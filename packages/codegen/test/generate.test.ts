@@ -570,6 +570,46 @@ it("takes an AWS resource in a deleted state for missing", () => {
   expect(generate(b, groupSpec).code).toContain(deleted);
 });
 
+describe("a create that answers with a list", () => {
+  const trustStore = loadBlueprint(
+    join(repo, `${awsInstalled}elastic-load-balancing-v2/trust-store.json`),
+  );
+  const spec = {
+    blueprint: trustStore.id,
+    deletes: false,
+    tags: false,
+    omitRequests: ["Names"],
+    fields: {
+      CaCertificatesBundleS3Bucket: { external: true, writeOnly: true },
+      CaCertificatesBundleS3Key: { writeOnly: true },
+      CaCertificatesBundleS3ObjectVersion: { required: true, writeOnly: true },
+    },
+  };
+  const newKeyEvidence = "A second create with the name is refused.";
+
+  it("takes the key only from an answer with one entry", () => {
+    expect(generate(trustStore, { ...spec, newKeyEvidence }).code).toMatch(
+      /const created = output\.TrustStores\?\.length === 1 \? output\.TrustStores\[0\]\?\.TrustStoreArn : undefined;\s+if \(created == null[^]+return \{ TrustStoreArn: created \};/,
+    );
+  });
+
+  it("asks for evidence that the create makes one resource", () => {
+    const b = structuredClone(trustStore);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists!.sameInput = "refused";
+    // A unique name that the create sends is enough.
+    expect(generate(b, spec).code).toContain("const created =");
+    delete b.identity.lookups;
+    create.notes = [];
+    expect(() => generate(b, spec)).toThrow(
+      "CreateTrustStore returns a list of resources. Set newKeyEvidence",
+    );
+    expect(generate(b, { ...spec, newKeyEvidence }).code).toContain(
+      "const created =",
+    );
+  });
+});
+
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;

@@ -759,6 +759,31 @@ export function generate(
       `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
     );
   }
+  // A create can answer with a list, and an answer with several entries would
+  // leave resources that deploy doesn't know. Only one can have a unique name.
+  const listed =
+    blueprint.provider === "AWS" &&
+    create.call.returns
+      .filter(isMapped)
+      .find((entry) => entry.field === assigned[0]);
+  if (
+    listed &&
+    listed.path.includes("[]") &&
+    !spec.newKeyEvidence &&
+    !blueprint.identity.lookups?.some(
+      (lookup) =>
+        lookup.unique &&
+        !lookup.conflicts?.length &&
+        lookup.fields.every((path) => inputs.includes(path)) &&
+        lookup.fields.some((path) =>
+          isRequiredBy(index.get(path), create.call.name),
+        ),
+    )
+  ) {
+    unsupported(
+      `${create.call.name} returns a list of resources. Set newKeyEvidence to the evidence that each request makes exactly one new resource`,
+    );
+  }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
   const params = generatedParams(
     context,
@@ -4744,7 +4769,20 @@ function createdKey(
     if (oneEntry && path.startsWith("[].")) {
       inList = true;
       path = path.slice(3);
-    } else if (path.includes("[]")) {
+    } else if (context.spec && blueprint.provider === "AWS") {
+      // `generate` has checked that the create makes one resource.
+      const entry = /^([^[]+)\[\]\.?([^[]*)$/.exec(path);
+      if (entry) {
+        const list = `output.${entry[1]!.replace(/\./g, "?.")}`;
+        const member = entry[2] && `?.${entry[2].replace(/\./g, "?.")}`;
+        guards.push(
+          `const created = ${list}?.length === 1 ? ${list}[0]${member} : undefined;`,
+          `if (created == null${param.field.type === "string" ? ' || created === ""' : ""}) { ${checks.map((check) => `${check} `).join("")}throw new Error("Create did not return one ${param.name}. Check the provider before retrying."); }`,
+        );
+        return `${param.name}: created`;
+      }
+    }
+    if (path.includes("[]")) {
       throw new Error(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );
