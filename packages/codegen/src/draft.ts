@@ -243,7 +243,11 @@ type Context = {
 };
 
 /** `Context` with the writer of the blueprint's calls. */
-type CallContext = Context & { client: ClientWriter; spec?: Decisions };
+type CallContext = Context & {
+  client: ClientWriter;
+  spec?: Decisions;
+  lookup?: UniqueLookup;
+};
 
 /** The error mappers of the provider package. */
 type Mapper =
@@ -618,7 +622,13 @@ export function generate(
     !chosenKey &&
     !/^(PUT |PATCH |(Put|Update|Modify|Set)[A-Z])/.test(create.call.name) &&
     ![...updates, remove].some((op) => op.call === create.call);
-  if (mayBeNew && !spec.newKeyEvidence) {
+  // The service assigns the key, so the read before the create looks for
+  // another unique value, such as the name.
+  const lookup =
+    spec.acceptCreateRace && !chosenKey
+      ? uniqueLookup(context, spec, create.call, read.call, unsupported)
+      : undefined;
+  if (mayBeNew && !spec.newKeyEvidence && !lookup) {
     unsupported(
       `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
     );
@@ -633,7 +643,7 @@ export function generate(
     const advice =
       token && !chosenKey
         ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}`
-        : raceAdvice(chosenKey);
+        : raceAdvice(chosenKey, blueprint);
     unsupported(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
     );
@@ -644,7 +654,7 @@ export function generate(
       create.call === remove.call)
   ) {
     unsupported(
-      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
+      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey, blueprint) : ""}`,
     );
   }
   if (spec.acceptCreateRace) {
@@ -653,11 +663,8 @@ export function generate(
         `Leave out acceptCreateRace, because ${create.call.name} isn't known to overwrite or return an existing resource`,
       );
     }
-    if (!chosenKey) {
-      unsupported("acceptCreateRace needs a key that the config contains");
-    }
     // The read before the create looks for the whole key only.
-    const other = blueprint.identity.lookups?.find(
+    const other = (chosenKey ? blueprint.identity.lookups : undefined)?.find(
       (lookup) =>
         (lookup.unique || lookup.conflicts?.length) &&
         (lookup.fields.some((path) => !keys.includes(path)) ||
@@ -734,6 +741,7 @@ export function generate(
     assigned.length &&
     outcomes.includes(undefined) &&
     !spec.newKeyEvidence &&
+    !lookup &&
     (blueprint.identity.lookups?.some(
       (lookup) => lookup.unique || lookup.conflicts?.length,
     ) ||
@@ -746,7 +754,12 @@ export function generate(
     );
   }
   const given = assigned.length ? givenName(index, create.call) : undefined;
-  if (given && outcomes.includes(undefined) && !spec.newKeyEvidence) {
+  if (
+    given &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    !lookup?.fields.some(({ path }) => path === given)
+  ) {
     unsupported(
       `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
     );
@@ -834,6 +847,7 @@ export function generate(
       ...context,
       client,
       name,
+      lookup,
       spec: {
         ...spec,
         omitRequests: spec.omitRequests.filter((path) => !otherPaths.has(path)),
@@ -1789,17 +1803,178 @@ function draftOperation(
   };
 }
 
-function raceAdvice(chosenKey: boolean): string {
-  return chosenKey
-    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it for every form of the key that the create accepts"
+function raceAdvice(chosenKey: boolean, blueprint: Blueprint): string {
+  const lookups = uniqueLookups(blueprint);
+  const key = chosenKey
+    ? "key"
+    : blueprint.provider === "AWS" && lookups.length === 1
+      ? lookups[0]!.fields.join(" and ")
+      : undefined;
+  return key
+    ? `. If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same ${key}, and readEvidence to the evidence that the read finds it for every form of the ${key} that the create accepts`
     : "";
 }
 
+/** Returns the names of the params that the lookup compares, if there is one. */
+function lookupNames({ lookup }: CallContext, params: Param[]) {
+  const names = lookup?.fields.map(({ path }) => nameOf(params, path)) ?? [];
+  return [names.slice(0, -1).join(", "), ...names.slice(-1)]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+function nameOf(params: Param[], path: string): string {
+  return params.find((param) => param.path === path)!.name;
+}
+
+function uniqueLookups({ identity }: Blueprint) {
+  return (identity.lookups ?? []).filter(
+    (lookup) => lookup.unique || lookup.conflicts?.length,
+  );
+}
+
+/**
+ * How to find an existing resource before a create, if the service assigns the
+ * key but refuses a second resource with the same value of other fields.
+ */
+type UniqueLookup = {
+  call: Call;
+
+  /** The list in the answer of the call. */
+  list: string;
+
+  /** The fields, with their paths in an entry of the list. */
+  fields: { path: string; member: string; required: boolean }[];
+};
+
+function uniqueLookup(
+  { blueprint, index, operations }: Context,
+  spec: Decisions,
+  create: Call,
+  read: Call,
+  unsupported: (reason: string) => never,
+): UniqueLookup {
+  const [unique, ...others] = uniqueLookups(blueprint);
+  if (blueprint.provider !== "AWS" || !unique || others.length) {
+    return unsupported(
+      "acceptCreateRace needs a key that the config contains, or a single unique lookup of an AWS resource",
+    );
+  }
+  const names = unique.fields.join(" and ");
+  const sent = create.sends.filter(isMapped).map((entry) => entry.field);
+  if (
+    unique.conflicts?.length ||
+    unique.fields.some((path) => !sent.includes(path))
+  ) {
+    unsupported(
+      `${create.name} might overwrite or return a resource with the same ${names}, which the config can't rule out`,
+    );
+  }
+  const required = (path: string) =>
+    isRequiredBy(index.get(path), create.name) ||
+    Boolean(spec.fields[path]?.required);
+  // Without any value to compare, every resource in the list would match.
+  if (!unique.fields.some(required)) {
+    unsupported(
+      `The service can choose ${names}. Set required to true for it, so that deploy can look for an existing resource`,
+    );
+  }
+  const lists = operations.get("list" as Lifecycle)?.steps ?? [];
+  const calls = [
+    read,
+    ...lists
+      .flatMap((step) => step.oneOfCalls)
+      .map((name) => withOneEntry(index, index.call(name))),
+  ];
+  for (const call of calls) {
+    const shape = readShape(call, (path) => path);
+    const fields = unique.fields.map((path) => ({
+      path,
+      member: shape.members.find(
+        (entry) => entry.field === path && !entry.path.includes("["),
+      )?.path,
+      required: required(path),
+    }));
+    if (
+      shape.list !== undefined &&
+      pageOf(call) !== null &&
+      fields.every(({ member }) => member) &&
+      call.sends.every((entry) =>
+        isMapped(entry)
+          ? !isRequiredBy(index.get(entry.field), call.name) ||
+            fields.some((f) => f.path === entry.field && f.required)
+          : !("required" in entry && entry.required),
+      )
+    ) {
+      return {
+        call,
+        list: shape.list,
+        fields: fields as UniqueLookup["fields"],
+      };
+    }
+  }
+  return unsupported(
+    `No call lists the resources with their ${names}, so deploy can't look for an existing one before the create`,
+  );
+}
+
+/**
+ * Returns the function that looks for an existing resource before a create. An
+ * optional field that the config leaves out matches every value, because the
+ * service can choose it.
+ */
+function existingLookup(
+  { client, index, name }: CallContext,
+  { call, list, fields }: UniqueLookup,
+  params: Param[],
+): string {
+  const value = (path: string) => `params.${nameOf(params, path)}`;
+  const request = call.sends.filter(isMapped).flatMap((entry) => {
+    const field = fields.find(({ path }) => path === entry.field);
+    const sent = field?.required && !index.get(field.path).sensitive;
+    return sent ? [[value(entry.field), entry.path] as [string, string]] : [];
+  });
+  const found = fields.map(({ path, member, required }) => {
+    const entry = `entry.${member.replace(/\./g, "?.")}`;
+    return required
+      ? entry
+      : `${value(path)} === undefined ? undefined : ${entry}`;
+  });
+  const entries = listSearch(
+    client,
+    call,
+    request.length ? literal(request, call.name) : undefined,
+    { list },
+    found,
+    fields.map(({ path }) => value(path)),
+  );
+  const missing = index
+    .errorsOf(call.name)
+    .some((error) => error.kind === "not found");
+  return `const findExisting = async (params: ${name}CreateParams) => {
+      ${client.setup}
+      try {
+        return await ${entries};
+      } catch (error) {
+        const known = matchError(error, ${client.method(call)});${missing ? '\n        if (known?.kind === "not found") return undefined;' : ""}
+        throw mapToStandardError(error, { known });
+      }
+};`;
+}
+
 /** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
-function createRace(context: Context, spec: Decisions): string {
+function createRace(
+  context: CallContext,
+  spec: Decisions,
+  params: Param[],
+): string {
   const lag = context.operations.get("create")?.readLag?.seconds;
   const seconds =
     spec.readLagsCreate === false ? undefined : (spec.readLagSeconds ?? lag);
+  const names = lookupNames(context, params);
+  if (names) {
+    return ` Deploy looks for a resource with the same ${names} before it creates one, and refuses to take it over. If someone else creates it between the search and the create, deploy takes it over or overwrites it.${seconds ? ` The search can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
+  }
   return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${seconds ? ` A read can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
 }
 
@@ -2980,7 +3155,7 @@ function resourceModule(
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
         : "") +
-      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
+      (spec?.acceptCreateRace ? createRace(context, spec, params) : ""),
     77,
   )
     .map((line) => ` * ${line}`)
@@ -3026,7 +3201,9 @@ function resourceModule(
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       checksFailures: body.code.some((code) => code.includes("checkFailures(")),
-      findsEntry: Boolean(spec) && shape.list !== undefined,
+      findsEntry:
+        Boolean(spec) &&
+        (shape.list !== undefined || context.lookup !== undefined),
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
@@ -4320,7 +4497,12 @@ function operationBodies(
             ]),
             "mapToStandardError",
           )}`
-      : "";
+      : context.lookup
+        ? `
+      if (await findExisting(params)) {
+        throw new Error("Refusing to take over an existing ${context.name} with the same ${lookupNames(context, params)}.");
+      }`
+        : "";
   const outputFor = ({ call }: DraftOperation) =>
     takesOutput.has(call.name) ? ", await readOutput(key)" : "";
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key${outputFor(remove)})`;
@@ -4340,6 +4522,11 @@ function operationBodies(
     "mapToStandardError",
   )}\n${lookup.check}`;
   const helpers: string[] = [];
+  if (context.lookup) {
+    helpers.push(existingLookup(context, context.lookup, params));
+    matchError = true;
+    mappers.add("mapToStandardError");
+  }
   if (sharedRead) {
     helpers.push(
       `const readOutput = async (key: ${context.name}Key) => {\n${readOutput}\n      return ${lookup.value};\n};`,
@@ -4376,7 +4563,7 @@ function operationBodies(
           ]
         : ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
-      !preflight || sharedRead,
+      !preflight || sharedRead || Boolean(context.lookup),
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
       sharedRead
@@ -4553,16 +4740,37 @@ function findInList(
   { list, members, deleted }: ReadShape,
   keys: Param[],
 ): string {
-  const page = pageOf(call);
-  const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
   const own = keys.flatMap((param) => {
     const member = members.find((entry) => entry.field === param.path);
     return member && !member.path.includes("[")
       ? [[`entry.${member.path.replace(/\./g, "?.")}`, `key.${param.name}`]]
       : [];
   });
-  const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  return listSearch(
+    client,
+    call,
+    request,
+    { list, deleted },
+    own.map(([entry]) => entry!),
+    own.map(([, key]) => key!),
+  );
+}
+
+/** Returns the expression that finds the entry with the wanted values. */
+function listSearch(
+  client: ClientWriter,
+  call: Call,
+  request: string | undefined,
+  { list, deleted }: Pick<ReadShape, "list" | "deleted">,
+  found: string[],
+  wanted: string[],
+): string {
+  const page = pageOf(call);
+  const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
+  const input = page
+    ? `{ ${request ? `...${request}, ` : ""}${page.sent}: token }`
+    : (request ?? "{}");
+  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${found.join(", ")}], [${wanted.join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */
