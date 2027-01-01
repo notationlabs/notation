@@ -21,6 +21,13 @@ pub fn member(object: std.json.Value, name: str) -> std.json.Value {
     object.get(name) catch { NotFound => .Null }
 }
 
+/// Whether the answer `body` has the member `name`, even if it is null. Deploy
+/// doesn't compare a param that the answer leaves out.
+pub fn answers(body: str, name: str) -> bool {
+    let json = (try std.json.Value.parse(body)).ok() ?? .Null
+    notation.members(notation.at(json, "result")).contains(name)
+}
+
 /// Converts a value, unless it is null.
 pub fn given<T>(value: std.json.Value, convert: (std.json.Value) -> T fails E) -> Option<T> fails E {
     if value.is_null() { .None } else { .Some(convert(value)?) }
@@ -29,6 +36,12 @@ pub fn given<T>(value: std.json.Value, convert: (std.json.Value) -> T fails E) -
 // These functions read a value inside a param. An output of another resource can
 // have another type than the SDK needs, so they refuse a value that doesn't fit
 // before deploy sends it.
+
+/// Without this check, an object whose members are all optional would be sent as
+/// `{}`. For a policy, that means every model.
+pub fn check_object(value: std.json.Value, path: str) fails { notation.Fault } {
+    if !value.is_object() { fail misfit(path, "an object") }
+}
 
 pub fn text_in(value: std.json.Value, path: str) -> str fails { notation.Fault } {
     value.as_str() ?? fail misfit(path, "text")

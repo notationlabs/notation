@@ -66,6 +66,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - An input that can have any JSON value, outside a list, a map or an object
 - An object with a member that an update can't send or a read doesn't return
 - A reference that isn't text
+- A member of an object whose name can't be a name in Blood, such as `600`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late, and an error that asks for a retry
 - Enum values that aren't names in Blood, such as `1.0` and `<=`, and values that differ only in case
@@ -73,7 +74,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 
 For a resource marked `untested`, the Blood engine refuses every replacement, as the TypeScript engine does.
 
-A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
+`blood/test/generated.test.ts` compiles what the generator writes for every blueprint in the coverage scan that it accepts. A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
 
 Run `blood check blood/packages` and `blood test blood/packages` after you add a resource. Document it in `blood/docs/providers/cloudflare`.
 

@@ -441,8 +441,20 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
         const unset = valueOfNull(param, plan.spec);
         if (isNested(param)) {
           const json = conversions.output("value", param.path, member.type);
-          const otherwise = unset === undefined ? ".Null" : jsonValue(unset);
-          return `    out.insert(${text(param.name)}, found.${member.field}.map { move value => ${json} } ?? ${otherwise})`;
+          const otherwise =
+            unset === undefined
+              ? [
+                  `if notation.cloudflare.nested.answers(reply.body, ${text(path)}) {`,
+                  ".Null",
+                ]
+              : ["{", jsonValue(unset)];
+          return [
+            `    if found.${member.field} is .Some(value) {`,
+            `        out.insert(${text(param.name)}, ${json})`,
+            `    } else ${otherwise[0]}`,
+            `        out.insert(${text(param.name)}, ${otherwise[1]})`,
+            "    }",
+          ].join("\n");
         }
         const found = `found.${member.field}${
           member.type.variants ? ".map { move x => x.text() }" : ""
@@ -517,7 +529,10 @@ function input(
       : argument(plan, param, member, lifecycle);
     if (!fails) return `        ${member.field}: ${code},`;
     const sent = `sent_${snake(param.path)}`;
-    before.push(`    let ${sent} = ${code}`);
+    const type = member.optional
+      ? `Option<${member.type.type}>`
+      : member.type.type;
+    before.push(`    let ${sent}: ${type} = ${code}`);
     return `        ${member.field}: ${sent},`;
   });
   return { before, code: `.{\n${fields.join("\n")}\n    }` };
@@ -535,7 +550,10 @@ function sentParam(param: Param, lifecycle: Lifecycle): string | undefined {
   return lifecycle === "update" && !param.immutable ? param.path : undefined;
 }
 
-/** Returns the argument for any other param, and whether its code can fail. */
+/**
+ * Returns the argument for a param that is a single value, and whether its code
+ * can fail.
+ */
 function argument(
   plan: Plan,
   param: Param,

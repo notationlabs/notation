@@ -17,6 +17,7 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn create_filters(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.CreateDatasetInputFilters fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "filters")?
     .{
         key: blueprints.cloudflare.ai_gateway.DatasetFiltersKey.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "key"), "filters[].key")?),
         operator: blueprints.cloudflare.ai_gateway.DatasetFiltersOperator.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "operator"), "filters[].operator")?),
@@ -33,6 +34,7 @@ priv fn read_filters(from: blueprints.cloudflare.ai_gateway.GetDatasetOutputFilt
 }
 
 priv fn update_filters(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.UpdateDatasetInputFilters fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "filters")?
     .{
         key: blueprints.cloudflare.ai_gateway.DatasetFiltersKey.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "key"), "filters[].key")?),
         operator: blueprints.cloudflare.ai_gateway.DatasetFiltersOperator.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "operator"), "filters[].operator")?),
@@ -41,8 +43,8 @@ priv fn update_filters(from: std.json.Value) -> blueprints.cloudflare.ai_gateway
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints.cloudflare.Http } fails { notation.Fault } {
-    let sent_enable = notation.cloudflare.param(i, "Enable").as_bool() ?? fail .Refused("${i.id} has no Enable")
-    let sent_filters = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Filters"), "filters") { item => create_filters(item)? }?
+    let sent_enable: bool = notation.cloudflare.param(i, "Enable").as_bool() ?? fail .Refused("${i.id} has no Enable")
+    let sent_filters: Vec<blueprints.cloudflare.ai_gateway.CreateDatasetInputFilters> = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Filters"), "filters") { item => create_filters(item)? }?
     let reply = blueprints.cloudflare.ai_gateway.create_dataset(.{
         gateway_id: i.text("GatewayId"),
         account_id: i.text("AccountId"),
@@ -67,14 +69,18 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints
     let found = notation.cloudflare.found(reply, "AiGatewayDataset")?
     let out = notation.cloudflare.key_of(i, ["AccountId", "GatewayId", "DatasetId"])
     out.insert("Enable", notation.value(found.enable))
-    out.insert("Filters", found.filters.map { move value => notation.value([read_filters(item) for item in value]) } ?? .Null)
+    if found.filters is .Some(value) {
+        out.insert("Filters", notation.value([read_filters(item) for item in value]))
+    } else if notation.cloudflare.nested.answers(reply.body, "filters") {
+        out.insert("Filters", .Null)
+    }
     out.insert("DatasetName", notation.value(found.name))
     out
 }
 
 pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails { notation.Fault } {
-    let sent_enable = notation.cloudflare.param(i, "Enable").as_bool() ?? fail .Refused("${i.id} has no Enable")
-    let sent_filters = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Filters"), "filters") { item => update_filters(item)? }?
+    let sent_enable: bool = notation.cloudflare.param(i, "Enable").as_bool() ?? fail .Refused("${i.id} has no Enable")
+    let sent_filters: Vec<blueprints.cloudflare.ai_gateway.UpdateDatasetInputFilters> = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Filters"), "filters") { item => update_filters(item)? }?
     let _ = blueprints.cloudflare.ai_gateway.update_dataset(.{
         account_id: i.text("AccountId"),
         gateway_id: i.text("GatewayId"),

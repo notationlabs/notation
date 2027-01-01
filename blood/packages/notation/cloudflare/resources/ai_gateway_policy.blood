@@ -23,12 +23,14 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn create_action_alerts(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.CreatePolicyInputActionAlerts fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "action.alerts")?
     .{
         percentage: notation.cloudflare.nested.integer_in(notation.cloudflare.nested.member(from, "percentage"), "action.alerts[].percentage")?,
     }
 }
 
 priv fn create_action(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.CreatePolicyInputAction fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "action")?
     .{
         type: blueprints.cloudflare.ai_gateway.CreatePolicyInputActionType.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "type"), "action.type")?),
         except: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "except")) { value => notation.cloudflare.nested.bool_in(value, "action.except")? }?,
@@ -41,6 +43,7 @@ priv fn create_action(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.
 }
 
 priv fn create_resource(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.CreatePolicyInputResource fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "resource")?
     .{
         models: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "models")) { value => notation.cloudflare.nested.list_in(value, "resource.models") { item => notation.cloudflare.nested.text_in(item, "resource.models")? }? }?,
         providers: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "providers")) { value => notation.cloudflare.nested.list_in(value, "resource.providers") { item => notation.cloudflare.nested.text_in(item, "resource.providers")? }? }?,
@@ -73,12 +76,14 @@ priv fn read_resource(from: blueprints.cloudflare.ai_gateway.GetPolicyOutputReso
 }
 
 priv fn update_action_alerts(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.UpdatePolicyInputActionAlerts fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "action.alerts")?
     .{
         percentage: notation.cloudflare.nested.integer_in(notation.cloudflare.nested.member(from, "percentage"), "action.alerts[].percentage")?,
     }
 }
 
 priv fn update_action(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.UpdatePolicyInputAction fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "action")?
     .{
         type: blueprints.cloudflare.ai_gateway.UpdatePolicyInputActionType.of(notation.cloudflare.nested.text_in(notation.cloudflare.nested.member(from, "type"), "action.type")?),
         except: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "except")) { value => notation.cloudflare.nested.bool_in(value, "action.except")? }?,
@@ -91,6 +96,7 @@ priv fn update_action(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.
 }
 
 priv fn update_resource(from: std.json.Value) -> blueprints.cloudflare.ai_gateway.UpdatePolicyInputResource fails { notation.Fault } {
+    notation.cloudflare.nested.check_object(from, "resource")?
     .{
         models: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "models")) { value => notation.cloudflare.nested.list_in(value, "resource.models") { item => notation.cloudflare.nested.text_in(item, "resource.models")? }? }?,
         providers: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "providers")) { value => notation.cloudflare.nested.list_in(value, "resource.providers") { item => notation.cloudflare.nested.text_in(item, "resource.providers")? }? }?,
@@ -98,8 +104,8 @@ priv fn update_resource(from: std.json.Value) -> blueprints.cloudflare.ai_gatewa
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints.cloudflare.Http } fails { notation.Fault } {
-    let sent_action = create_action(notation.cloudflare.param(i, "Action"))?
-    let sent_resource = create_resource(notation.cloudflare.param(i, "Resource"))?
+    let sent_action: blueprints.cloudflare.ai_gateway.CreatePolicyInputAction = create_action(notation.cloudflare.param(i, "Action"))?
+    let sent_resource: blueprints.cloudflare.ai_gateway.CreatePolicyInputResource = create_resource(notation.cloudflare.param(i, "Resource"))?
     let reply = blueprints.cloudflare.ai_gateway.create_policy(.{
         account_id: i.text("AccountId"),
         gateway_id: i.text("GatewayId"),
@@ -126,18 +132,26 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints
     }
     let found = notation.cloudflare.found(reply, "AiGatewayPolicy")?
     let out = notation.cloudflare.key_of(i, ["AccountId", "GatewayId", "PolicyId"])
-    out.insert("Action", found.action.map { move value => read_action(value) } ?? .Null)
+    if found.action is .Some(value) {
+        out.insert("Action", read_action(value))
+    } else if notation.cloudflare.nested.answers(reply.body, "action") {
+        out.insert("Action", .Null)
+    }
     out.insert("Actor", notation.value(found.actor))
     out.insert("Condition", notation.value(found.condition))
     out.insert("Enabled", notation.value(found.enabled))
     out.insert("PolicyName", notation.value(found.name))
-    out.insert("Resource", found.resource.map { move value => read_resource(value) } ?? .Null)
+    if found.resource is .Some(value) {
+        out.insert("Resource", read_resource(value))
+    } else if notation.cloudflare.nested.answers(reply.body, "resource") {
+        out.insert("Resource", .Null)
+    }
     out
 }
 
 pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails { notation.Fault } {
-    let sent_action = notation.cloudflare.nested.given(notation.cloudflare.param(i, "Action")) { value => update_action(value)? }?
-    let sent_resource = notation.cloudflare.nested.given(notation.cloudflare.param(i, "Resource")) { value => update_resource(value)? }?
+    let sent_action: Option<blueprints.cloudflare.ai_gateway.UpdatePolicyInputAction> = notation.cloudflare.nested.given(notation.cloudflare.param(i, "Action")) { value => update_action(value)? }?
+    let sent_resource: Option<blueprints.cloudflare.ai_gateway.UpdatePolicyInputResource> = notation.cloudflare.nested.given(notation.cloudflare.param(i, "Resource")) { value => update_resource(value)? }?
     let _ = blueprints.cloudflare.ai_gateway.update_policy(.{
         account_id: i.text("AccountId"),
         gateway_id: i.text("GatewayId"),

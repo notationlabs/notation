@@ -152,7 +152,8 @@ function variantsOf(plan: Plan, path: string, values: string[]) {
   const variants = values.map((entry) => ({ entry, variant: pascal(entry) }));
   const names = variants.map(({ variant }) => variant);
   if (
-    names.some((name) => !/^[A-Z][A-Za-z0-9]*$/.test(name)) ||
+    // `Self` is a keyword in Blood.
+    names.some((name) => !/^(?!Self$)[A-Z][A-Za-z0-9]*$/.test(name)) ||
     new Set(names).size !== names.length
   ) {
     throw new Error(
@@ -209,6 +210,8 @@ function memberLines(
 
 function checkNames(plan: Plan, path: string, members: string[]) {
   const names = members.map((member) => snake(plan.index.get(member).name));
+  const wrong = members.find((_, i) => !/^[a-z_][a-z0-9_]*$/.test(names[i]!));
+  if (wrong) throw unsupported(plan, `${wrong}, which can't be a name`);
   if (new Set(names).size !== names.length) {
     throw new Error(
       `${plan.blueprint.id}: Two members of ${path} have the same name in Blood`,
@@ -377,7 +380,7 @@ export class Conversions {
   /** Returns code that converts `from`, a value of an answer, to JSON. */
   output(from: string, path: string, type: BloodType): string {
     if (isA(type, "Option")) {
-      return `${from}.map { value => ${this.output("value", path, type.of!)} } ?? .Null`;
+      throw unsupported(this.#plan, `${path} with items that can be null`);
     }
     if (isA(type, "Vec")) {
       const entry = this.output("item", path, type.of!);
@@ -436,7 +439,7 @@ export class Conversions {
     // An object can't contain itself, so its name isn't needed before this.
     const code =
       side === "input"
-        ? this.#inputFunction(name, call, type, own)
+        ? this.#inputFunction(name, call, path, type, own)
         : this.#outputFunction(name, type, own);
     const found = this.#functions.get(name);
     if (found !== undefined && found !== code) {
@@ -451,6 +454,7 @@ export class Conversions {
   #inputFunction(
     name: string,
     call: string,
+    path: string,
     type: BloodType,
     members: ObjectMember[],
   ): string {
@@ -463,6 +467,7 @@ export class Conversions {
     });
     return [
       `priv fn ${name}(from: ${JSON_VALUE}) -> ${type.type} fails { notation.Fault } {`,
+      `    notation.cloudflare.nested.check_object(from, ${text(path)})?`,
       "    .{",
       ...lines,
       "    }",
