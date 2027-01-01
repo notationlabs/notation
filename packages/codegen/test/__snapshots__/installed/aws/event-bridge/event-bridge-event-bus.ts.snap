@@ -64,7 +64,7 @@ export type EventBridgeEventBusSchema = {
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
 const eventBridgeEventBus = resource<EventBridgeEventBusSchema>({
-  type: "aws/eventbridge/EventBridgeEventBus",
+  type: "aws/eventBridge/EventBridgeEventBus",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

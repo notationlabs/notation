@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
 import { checkGenerated, generateFile } from "../src/generate.ts";
+import { isOptionalService, serviceNames } from "../src/services.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const installed =
@@ -358,6 +359,47 @@ const groupSpec = {
   deletes: "schedules",
   omitRequests: ["ClientToken"],
 };
+
+it("keeps the folder and type names that a service already has", () => {
+  const names = { folder: "event-bridge", type: "eventBridge" };
+  expect(serviceNames("aws", "eventbridge")).toEqual(names);
+  expect(serviceNames("aws", "ecr")).toEqual({ folder: "ecr", type: "ecr" });
+  // API Gateway v2 has this folder. Cloudflare has no such service.
+  expect(() => serviceNames("aws", "api-gateway")).toThrow("aws/apigatewayv2");
+  expect(serviceNames("cloudflare", "api-gateway").folder).toBe("api-gateway");
+});
+
+it("gives an optional service its own client and subpath", () => {
+  const config = loadBlueprint(
+    join(repo, `${awsInstalled}codedeploy/deployment-config.json`),
+  );
+  const decision = { blueprint: config.id, deletes: false };
+  const module = '"@notation/blueprints-aws-codedeploy/deployment-config"';
+  const { code: included } = generate(config, decision);
+  expect(included).toContain('provider: "@notation/aws/resources"');
+  expect(included).toContain('from "src/resources/utils/aws-clients"');
+  expect(included).toContain(`import { values } from ${module}`);
+
+  const { code } = generate(config, decision, undefined, true);
+  expect(code).toContain('provider: "@notation/aws/resources/codedeploy"');
+  expect(code).toContain('from "src/resources/codedeploy/client"');
+  expect(code).toContain(
+    `const values = (await optionalPackage("codedeploy", () => import(${module}))).values`,
+  );
+  // A static import of a value would fail before the error that says what to
+  // install.
+  expect(code).not.toContain("import { values }");
+  expect(code).not.toContain("utils/aws-clients");
+});
+
+it("takes the kind of an AWS service from the manifest of its package", () => {
+  const aws = join(repo, "packages/aws");
+  expect(isOptionalService(aws, "aws", "codedeploy")).toBe(true);
+  expect(isOptionalService(aws, "aws", "sns")).toBe(false);
+  expect(() => isOptionalService(aws, "aws", "no-such")).toThrow(
+    "pok aws add no-such",
+  );
+});
 
 it("changes AWS tags with the separate calls of the blueprint", () => {
   const { code } = generate(scheduleGroup, groupSpec);
@@ -829,5 +871,224 @@ describe("an AWS resource with several calls for an operation", () => {
     const { code } = generate(b, groupSpec);
     expect(code).toContain("LockToken: output.LockToken");
     expect(code).toContain("deleteRequest(key, await readOutput(key))");
+  });
+});
+
+describe("what an AWS service does without a word", () => {
+  const choose = (b: typeof scheduleGroup, choice: object = {}) =>
+    generate(b, { ...groupSpec, ...choice }).code;
+  const named = (b: typeof scheduleGroup, name: string) =>
+    b.fields.find((field) => field.name === name)!;
+  const called = (b: typeof scheduleGroup, name: string) =>
+    b.calls.find((call) => call.name === name)!;
+
+  /** Gives the group a field, which UpdateGroup changes if `mutable`. */
+  function withField(field: object, mutable = true) {
+    const b = structuredClone(scheduleGroup);
+    const { requiredBy: _, createOnly: __, ...rest } = named(b, "Name");
+    const updatedBy = mutable ? { updatedBy: ["UpdateGroup"] } : {};
+    b.fields.push({ ...rest, name: "Config", ...updatedBy, ...field } as never);
+    const send = { path: "Config", field: "Config" };
+    called(b, "CreateScheduleGroup").sends.push(send);
+    called(b, "GetScheduleGroup").returns.push(send);
+    if (!mutable) return b;
+    b.calls.push({
+      ...structuredClone(called(b, "GetScheduleGroup")),
+      name: "UpdateGroup",
+      sends: [{ path: "Name", field: "Name" }, send],
+    });
+    b.operations
+      .find((op) => op.name === "update")!
+      .steps.push({ oneOfCalls: ["UpdateGroup"] });
+    return b;
+  }
+  const required = { fields: { Config: { required: true } } };
+
+  it("asks whether a delete finishes later", () => {
+    const b = structuredClone(scheduleGroup);
+    const remove = b.operations.find((op) => op.name === "delete")!;
+    delete remove.steps[0]!.poll;
+    named(b, "State").values = ["ACTIVE"];
+    remove.notes = [];
+    expect(choose(b)).not.toContain("context?.deleting");
+    for (const state of ["DELETING", "PendingDeletion", "delete-failed"]) {
+      named(b, "State").values = ["ACTIVE", state];
+      expect(() => choose(b)).toThrow(
+        `State can be ${state}. Set waitForDelete to true`,
+      );
+    }
+    expect(choose(b, { waitForDelete: false })).not.toContain("deleting");
+    const code = choose(b, { waitForDelete: true });
+    expect(code).toContain("if (context?.deleting) {");
+    expect(code).toContain('{"changing":[],"failed":["delete-failed"]}');
+
+    named(b, "State").values = ["ACTIVE"];
+    const note = { behaviour: "The delete is asynchronous.", claims: {} };
+    remove.notes = [note as never];
+    expect(() => choose(b)).toThrow("Set waitForDelete");
+
+    remove.steps[0]!.poll = {
+      call: "GetScheduleGroup",
+      field: "State",
+      succeedsWhen: { absent: true },
+    };
+    expect(() => choose(b, { waitForDelete: false })).toThrow(
+      "Leave out waitForDelete",
+    );
+  });
+
+  it("asks whether an update finishes later", () => {
+    const b = withField({});
+    const create = b.operations.find((op) => op.name === "create")!;
+    delete create.steps[0]!.poll;
+    named(b, "State").values = ["ACTIVE", "UPDATING"];
+    expect(() => choose(b, required)).toThrow(
+      "UpdateGroup can return before the service has finished. Set waitStates",
+    );
+    const waitStates = { State: ["UPDATING"] };
+    expect(choose(b, { ...required, waitStates })).toContain("updated: true");
+
+    // The poll of the create names a state that the update can cause too.
+    named(b, "State").values = ["ACTIVE", "PENDING"];
+    create.steps[0]!.poll = {
+      call: "GetScheduleGroup",
+      field: "State",
+      succeedsWhen: ["ACTIVE"],
+    };
+    expect(choose(b, required)).toContain("updated: true");
+  });
+
+  it("asks whether a change waits for the maintenance window", () => {
+    const b = withField({});
+    const now = { path: "ApplyImmediately", text: "Apply now.", claims: {} };
+    called(b, "UpdateGroup").sends.push(now as never);
+    const omitRequests = [...groupSpec.omitRequests, "ApplyImmediately"];
+    for (const choice of [required, { ...required, omitRequests }]) {
+      expect(() => choose(b, choice)).toThrow("Set applyImmediately to true");
+    }
+    const atOnce = choose(b, { ...required, applyImmediately: true });
+    expect(atOnce).toContain("ApplyImmediately: true");
+    expect(atOnce).not.toContain("maintenance window");
+    const later = choose(b, { ...required, applyImmediately: false });
+    expect(later).toContain("ApplyImmediately: false");
+    expect(later).toContain("A change can wait for the maintenance window.");
+    expect(() => choose(scheduleGroup, { applyImmediately: true })).toThrow(
+      "No call takes applyImmediately",
+    );
+  });
+
+  it("requires evidence that a create with an assigned key never returns an existing resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    called(b, "CreateScheduleGroup").returns = [{ path: "Arn", field: "Arn" }];
+    delete create.onCreateIfExists;
+    create.notes = [];
+    called(b, "CreateScheduleGroup").notes = [];
+    expect(() => choose(b)).toThrow(
+      "existing resource with the same Name. Set newKeyEvidence",
+    );
+    const newKeyEvidence = "The reference lists a conflict error.";
+    expect(choose(b, { newKeyEvidence })).toContain("output.Arn");
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(choose(b)).toContain("output.Arn");
+    delete create.onCreateIfExists;
+    named(b, "Name").name = "Color";
+    for (const call of b.calls) {
+      for (const entry of [...call.sends, ...call.returns]) {
+        if ("field" in entry && entry.field === "Name") entry.field = "Color";
+      }
+    }
+    expect(choose(b)).toContain("output.Arn");
+  });
+
+  it("asks before a change replaces a resource that another blueprint's call could change", () => {
+    const call = { blueprintId: "aws/scheduler/config", call: "PutConfig" };
+    const b = withField({ updatedBy: [call] }, false);
+    expect(() => choose(b)).toThrow(
+      "Only PutConfig of aws/scheduler/config can change Config",
+    );
+    const field = (choice: object) => ({ fields: { Config: choice } });
+    expect(choose(b, field({ replace: true }))).toContain("immutable: true");
+    expect(choose(b, field({ rejectReplace: "Keep it." }))).toContain(
+      'rejectReplace: () => "Keep it."',
+    );
+    const ordinary = withField({}, false);
+    expect(choose(ordinary)).toContain("immutable: true");
+    expect(() => choose(ordinary, field({ replace: true }))).toThrow(
+      "Leave out replace for Config",
+    );
+  });
+
+  describe("an object with a member that the resource can't manage", () => {
+    const {
+      requiredBy: _,
+      createOnly: __,
+      ...member
+    } = named(scheduleGroup, "Name");
+    const config = (port: object, others: object[] = [{}]) =>
+      withField({
+        type: "object",
+        fields: [
+          { ...member, name: "Port", ...port },
+          ...others.map((other) => ({ ...member, name: "Path", ...other })),
+        ],
+      });
+    const omit = (...omitFields: string[]) => ({ ...required, omitFields });
+
+    it("leaves out only that member, and refuses it in the config", () => {
+      for (const refused of [
+        { acceptedBy: ["CreateScheduleGroup"] },
+        { neverReturned: { claims: {} }, type: "binary" },
+      ]) {
+        const b = config(refused);
+        expect(() => choose(b, required)).toThrow(
+          "add Config.Port to omitFields",
+        );
+        const code = choose(b, omit("Config.Port"));
+        expect(code).toContain('withoutOutputs(output.Config, ["Port"])');
+        expect(code).toMatch(/Path: v\.optional/);
+        expect(code).not.toMatch(/Port: v\./);
+        const check = /v\.check\((\(value\).+?), "This resource/.exec(
+          code,
+        )![1]!;
+        const accepts = new Function("value", `return (${check})(value)`);
+        expect(accepts({ Path: "/" })).toBe(true);
+        expect(accepts({ Port: "80" })).toBe(false);
+      }
+    });
+
+    it("leaves out nothing else", () => {
+      const port = { acceptedBy: ["CreateScheduleGroup"] };
+      expect(() => choose(config(port), omit("Config.Path"))).toThrow(
+        "Remove Config.Path",
+      );
+      expect(() => choose(config(port), omit("Config.Other"))).toThrow(
+        "Unknown field Config.Other",
+      );
+      const requiredBy = [{ call: "CreateScheduleGroup" }];
+      const needed = config({ ...port, requiredBy });
+      expect(() => choose(needed, omit("Config.Port"))).toThrow(
+        "CreateScheduleGroup requires Config.Port",
+      );
+    });
+
+    it("leaves out the object if it needs the member", () => {
+      const requiredBy = [{ call: "CreateScheduleGroup" }];
+      const port = { acceptedBy: ["CreateScheduleGroup"] };
+      for (const b of [config({ ...port, requiredBy }), config(port, [])]) {
+        expect(() => choose(b, required)).toThrow("add Config to omitFields");
+        expect(choose(b, { omitFields: ["Config"] })).not.toContain("Config");
+        named(b, "Config").requiredBy = requiredBy as never;
+        expect(() => choose(b)).toThrow("but CreateScheduleGroup requires");
+      }
+    });
   });
 });

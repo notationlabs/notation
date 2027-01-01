@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises eleven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-dynamodb`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-s3`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
+`lazy(create)` (`packages/aws/src/resources/utils/checked-client.ts`) memoises the clients. `packages/aws/src/resources/utils/aws-clients.ts` has eleven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-dynamodb`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-s3`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry. The Blood CLI checks the login itself. It sends the account to the Node process that runs the classes of the app, and `expectAwsAccount()` then refuses the credentials of any other account.
 
@@ -47,6 +47,24 @@ Each of these resources handles its errors in its own `try`/`catch`. A `catch` f
 - `mapToStandardError` returns `ResourceOperationPendingError` for a `retry` error, such as `ThrottlingException`, so deploy tries the operation again after the SDK's own retries. The mapper also retries an API Gateway 409 `ConflictException` with the specific concurrent modification message. Other conflicts keep their original classification.
 - `mapToStandardCreateError`, for `CreateLogGroup`, returns `ResourceCreationUnknownError` when the create may have made the log group, as `awsCallMayHaveTakenEffect` decides below, and `ResourceAlreadyExistsError` for an `already exists` error. Otherwise it returns what `mapToStandardError` returns.
 - `mapToCreatedError`, for `PutRetentionPolicy` after `CreateLogGroup`, returns `ResourceCreationUnknownError`, so deploy reads the log group and updates it to match the config.
+
+### Optional services
+
+`packages/aws/package.json` decides whether a service is included. The blueprint package of an included service is in `dependencies`, and that of an optional service is an optional peer in `peerDependencies`. Package managers don't warn about an optional peer that is missing.
+
+The two kinds differ in these places:
+
+| | Included, such as SNS | Optional, such as CodeDeploy |
+| :--- | :--- | :--- |
+| Import path and `provider` | `@notation/aws/resources` | `@notation/aws/resources/codedeploy` |
+| Client | `utils/aws-clients.ts` | `codedeploy/client.ts` |
+| Loads the blueprint package | With a static import | With `optionalPackage()` |
+
+`optionalPackage()` (`packages/aws/src/resources/utils/optional-package.ts`) imports the package dynamically at the top level of the module. Node.js resolves static imports before it runs any code, so only a dynamic import can fail with a message that says what to install.
+
+A state record has the `provider` of its class. After the resource has left the code, deploy imports the class from that path to delete it. **The path must therefore stay the same.** If an optional service becomes an included one, its old path still has to export classes with the old `provider`.
+
+The login of an optional service is the login of `@notation/aws/resources`. Deploy recognises every class of these paths as an AWS resource, so it also checks the account and the region of the stage for them (see `isAwsResource` in `packages/reconciler/src/aws-target.ts`).
 
 ### Error classification
 

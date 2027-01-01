@@ -88,7 +88,7 @@ export type APIGatewayV2IntegrationSchema = {
 // TODO: depend on aws/apigatewayv2/vpc-link, which has no resource in the
 //   package yet.
 const apiGatewayV2Integration = resource<APIGatewayV2IntegrationSchema>({
-  type: "aws/apigatewayv2/APIGatewayV2Integration",
+  type: "aws/apiGateway/APIGatewayV2Integration",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

@@ -229,6 +229,7 @@ export class BlueprintEmitter {
   private readonly excluded: (path: string) => boolean;
   private readonly required: (path: string) => boolean;
   private readonly timestamp: Timestamp;
+  private readonly unsupported: string[];
 
   constructor(
     index: FieldIndex,
@@ -236,8 +237,11 @@ export class BlueprintEmitter {
     /** Whether the request that sends the value must send the field. */
     required: (path: string) => boolean,
     timestamp: Timestamp,
+    /** The paths of the members that the validator refuses. */
+    unsupported: string[] = [],
   ) {
     this.index = index;
+    this.unsupported = unsupported;
     this.timestamp = timestamp;
     this.excluded = excluded;
     this.required = required;
@@ -252,10 +256,13 @@ export class BlueprintEmitter {
     const { collections, item } = parseType(field.type);
     const entry =
       item === "object"
-        ? this.object(
-            this.index.container(path),
-            field.role === "output",
-            field.exactlyOneMember !== undefined,
+        ? this.refusing(
+            path,
+            this.object(
+              this.index.container(path),
+              field.role === "output",
+              field.exactlyOneMember !== undefined,
+            ),
           )
         : this.scalar(path, item);
 
@@ -263,6 +270,22 @@ export class BlueprintEmitter {
       list: (inner) => `v.array(${inner})`,
       map: (inner) => `v.record(v.string(), ${inner})`,
     });
+  }
+
+  // `v.object` accepts a member that it doesn't know, and the request would
+  // send it. A strict object would also refuse a read with a new member. The
+  // check comes before the object, which drops the member.
+  private refusing(path: string, validator: string): string {
+    const names = this.unsupported
+      .filter((member) => this.index.ancestors(member)[0] === path)
+      .map((member) => this.index.get(member).name);
+    const checks = names.map(
+      (name) =>
+        `v.check((value) => value?.[${JSON.stringify(name)}] === undefined, ${JSON.stringify(`This resource doesn't support ${name}`)})`,
+    );
+    return checks.length
+      ? `v.pipe(v.any(), ${checks.join(", ")}, ${validator})`
+      : validator;
   }
 
   // When members of the object are required for some values of a sibling

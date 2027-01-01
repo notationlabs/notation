@@ -47,6 +47,14 @@ type Provider = {
   ): Promise<ProviderAccount | CredentialProblem>;
 };
 
+/**
+ * The package that checks the login of a resource. An optional service, such as
+ * `@notation/aws/resources/ecr`, has the login of the package it belongs to.
+ */
+function loginPackage({ provider }: { provider: string }): string {
+  return provider.replace(/^(@notation\/[^/]+\/resources)\/.+$/, "$1");
+}
+
 // State can be the only place a provider is named. Keep track of the
 // packages already checked for this preparation, including the store.
 const checkedProviders = new WeakMap<ProviderAccount[], Set<string>>();
@@ -57,11 +65,10 @@ export async function checkStateAccounts(
   registry: ResourceRegistry,
 ) {
   const checked =
-    checkedProviders.get(accounts) ??
-    new Set(resources.map((resource) => resource.provider));
+    checkedProviders.get(accounts) ?? new Set(resources.map(loginPackage));
   const missing = new Set(
     [...registry.values()]
-      .map((Resource) => Resource.provider)
+      .map(loginPackage)
       .filter((provider) => !checked.has(provider)),
   );
   if (!missing.size) return;
@@ -99,7 +106,7 @@ async function storeProviders(
     scope: { app, stage },
     declarationChecks: false,
   });
-  return new Set(graph.resources.map((resource) => resource.provider));
+  return new Set(graph.resources.map(loginPackage));
 }
 
 /** Checks the providers for an explicit `notation state deploy` before reading or creating the store. */
@@ -145,7 +152,7 @@ export async function prepareApp(
   );
   // A pinned store only needs its state token. An unpinned store also
   // needs the provider login to look for its endpoint or create it.
-  const providers = new Set(resources.map((resource) => resource.provider));
+  const providers = new Set(resources.map(loginPackage));
   if (
     command !== "destroy" &&
     typeof state === "object" &&

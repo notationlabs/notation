@@ -10,6 +10,7 @@ import {
 
 type Fixture = {
   type: string;
+  provider?: string;
   output?: StateNode["output"];
   retired?: string[];
   lastOperation?: StateNode["lastOperation"];
@@ -19,6 +20,7 @@ type Case = {
   name: string;
   records?: string[];
   declared?: string;
+  provider?: string;
   skip?: boolean;
   each?: string;
   unrelated?: boolean;
@@ -106,7 +108,9 @@ for (const row of table.cases) {
         const result = await checkAwsStage(
           {
             deploymentId: "shop:dev",
-            resources: row.declared ? [{ type: row.declared }] : [],
+            resources: row.declared
+              ? [{ type: row.declared, provider: row.provider }]
+              : [],
             records,
             state: { values: async () => records, awsTarget },
             aws: async () => ({ region: () => current.region, accountId }),

@@ -26,6 +26,9 @@
     "other": { "type": "aws/lambda/LambdaIamRole", "output": { "Arn": "arn:aws:iam::222222222222:role/app" } },
     "east": { "type": "aws/eventBridge/EventBus", "output": { "Arn": "arn:aws:events:us-east-1:111111111111:event-bus/audit" } },
     "worker": { "type": "cloudflare/workers/WorkerScript" },
+    "unlisted": { "type": "aws/codedeploy/CodeDeployDeploymentConfig", "provider": "@notation/aws/resources" },
+    "optional": { "type": "aws/codedeploy/CodeDeployDeploymentConfig", "provider": "@notation/aws/resources/codedeploy" },
+    "foreign": { "type": "aws/acme/Widget", "provider": "@acme/aws" },
     "short": { "type": "aws/eventBridge/EventBus", "output": { "Arn": "arn:aws:events:eu-west-2:111111111111" } },
     "wrongService": { "type": "aws/eventBridge/EventBus", "output": { "Arn": "arn:aws:sqs:eu-west-2:111111111111:jobs" } },
     "extraPath": { "type": "aws/sqs/Queue", "output": { "QueueUrl": "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs/extra" } },
@@ -43,7 +46,7 @@
     "govRole": { "type": "aws/lambda/LambdaIamRole", "output": { "Arn": "arn:aws-us-gov:iam::111111111111:role/app" } }
   },
   "groups": {
-    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","bucket","bucketPolicy","schedule","topic","table","queue"],
+    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","bucket","bucketPolicy","schedule","topic","table","queue","unlisted","optional"],
     "regional": ["api","default","bus","rule","mapping","function","schedule","topic","table","queue","url"],
     "global": ["role","policy","attachment"]
   },
@@ -60,6 +63,9 @@
   "cases": [
     { "name": "no records", "records": [], "skip": true },
     { "name": "another provider", "records": ["worker"], "declared": "cloudflare/workers/WorkerScript", "skip": true },
+    { "name": "an AWS type of another package", "records": ["foreign"], "declared": "aws/acme/Widget", "provider": "@acme/aws", "skip": true },
+    { "name": "first deploy of an optional service", "records": [], "declared": "aws/codedeploy/CodeDeployDeploymentConfig", "provider": "@notation/aws/resources/codedeploy", "operations": ["deploy"], "save": true },
+    { "name": "optional service in another region", "records": ["optional"], "saved": "111111111111/us-east-1", "local": "Set AWS_REGION to us-east-1" },
     { "name": "AWS declarations alone", "records": [], "declared": "aws/eventBridge/EventBus", "operations": ["plan","destroy"], "skip": true },
     { "name": "first deploy ignores stale binding", "records": [], "declared": "aws/eventBridge/EventBus", "operations": ["deploy"], "saved": "111111111111/us-east-1", "save": true },
     { "name": "inherit from a bus", "records": ["bus","logs","policy","worker"], "save": true },

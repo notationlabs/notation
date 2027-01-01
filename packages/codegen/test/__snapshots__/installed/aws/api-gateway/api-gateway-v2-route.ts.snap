@@ -74,7 +74,7 @@ export type APIGatewayV2RouteSchema = {
 // TODO: depend on aws/apigatewayv2/model, which has no resource in the package
 //   yet.
 const apiGatewayV2Route = resource<APIGatewayV2RouteSchema>({
-  type: "aws/apigatewayv2/APIGatewayV2Route",
+  type: "aws/apiGateway/APIGatewayV2Route",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
