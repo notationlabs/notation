@@ -249,23 +249,27 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | Namespace | Resources |
 | :--- | :--- |
 | `access` | `AccessPolicy` |
+| `addressing` | `AddressingRegionalHostname`, `AddressingServiceBinding` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
-| `dns` | `DNSRecord` |
+| `dns` | `DNSInternalView`, `DNSRecord` |
+| `dnsFirewall` | `DnsFirewallCluster` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |
 | `infrastructureTargets` | `InfrastructureTarget` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
-| `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
+| `magicTransit` | `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site`, `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix`, `MagicTransitTcpProtectionPrefix` |
 | `pipelines` | `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
+| `secondaryDns` | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
+| `smartShield` | `SmartShieldSchedule` |
 | `tokens` | `AccountToken` |
-| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | `turnstile` | `TurnstileWidget` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `webAnalytics` | `WebAnalyticsSite` |

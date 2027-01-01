@@ -8,6 +8,14 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare more Cloudflare network resources with `notation.cloudflare`. All of them are **Untested**, so deploy refuses to replace them:
+
+- `addressing_service_binding`. See [Addressing](docs/providers/cloudflare/addressing.md).
+- `dns_internal_view`. See [DNS](docs/providers/cloudflare/dns.md#internal-view).
+- `magic_transit_bgp_filter_profile` and `magic_transit_tcp_protection_prefix`. See [Magic Transit](docs/providers/cloudflare/magic-transit.md).
+- `secondary_dns_acl` and `secondary_dns_tsig`. See [Secondary DNS](docs/providers/cloudflare/secondary-dns.md).
+- `tunnel_warp_connector` and `tunnel_warp_connector_hostname`. See [Tunnels](docs/providers/cloudflare/tunnels.md#mesh-node).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

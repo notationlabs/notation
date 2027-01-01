@@ -347,10 +347,23 @@ export const deploy = {
           heading: "Networking",
           icon: "cloud",
           links: [
+            { label: "Addressing", slug: "providers/cloudflare/addressing" },
             { label: "DNS", slug: "providers/cloudflare/dns" },
+            {
+              label: "DNS Firewall",
+              slug: "providers/cloudflare/dns-firewall",
+            },
             {
               label: "Magic Transit",
               slug: "providers/cloudflare/magic-transit",
+            },
+            {
+              label: "Secondary DNS",
+              slug: "providers/cloudflare/secondary-dns",
+            },
+            {
+              label: "Smart Shield",
+              slug: "providers/cloudflare/smart-shield",
             },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
             {

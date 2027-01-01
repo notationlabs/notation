@@ -1,3 +1,5 @@
+export * from "./magic-transit-bgp-filter-profile";
+export * from "./magic-transit-cf1-site";
 export * from "./magic-transit-cf1-site-ramp";
 export * from "./magic-transit-dns-protection-rule";
 export * from "./magic-transit-endpoint-health-check";
@@ -10,3 +12,4 @@ export * from "./magic-transit-syn-protection-rule";
 export * from "./magic-transit-tcp-flow-protection-filter";
 export * from "./magic-transit-tcp-flow-protection-rule";
 export * from "./magic-transit-tcp-protection-allowlist-prefix";
+export * from "./magic-transit-tcp-protection-prefix";

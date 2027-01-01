@@ -35,6 +35,12 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Access Policies: Write | Access policies |
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
+| Cloudflare One Connectors: Write | [Mesh nodes](./tunnels.md#mesh-node) and their hostnames |
+| DNS View: Write | [Internal DNS views](./dns.md#internal-view) |
+| Magic Transit: Write | [BGP filter profiles](./magic-transit.md#bgp-filter-profile) |
+| DDoS Protection: Write | [Protected prefixes](./magic-transit.md#protected-prefix) |
+| Account Settings: Write | [Secondary DNS](./secondary-dns.md) |
+| IP Prefixes: Write | [Service bindings](./addressing.md) |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
@@ -222,18 +228,21 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Service | Resource types |
 | :--- | :--- |
 | Access | `AccessPolicy` |
+| [Addressing](./addressing.md) | `AddressingServiceBinding` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
-| DNS | `DNSRecord` |
+| [DNS](./dns.md) | `DNSInternalView`, `DNSRecord` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
+| [Magic Transit](./magic-transit.md) | `MagicTransitBgpFilterProfile`, `MagicTransitTcpProtectionPrefix` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
+| [Secondary DNS](./secondary-dns.md) | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
 | Tokens | `AccountToken` |
-| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
