@@ -1,0 +1,60 @@
+namespace notation.cloudflare
+
+/// Declares a route for a hostname and a route for a network. Returns the
+/// manifest, and the errors that the app prints.
+priv fn declared_routes(hostname: str, network: str) -> (Option<notation.Manifest>, str) needs {
+    std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Env, Provider
+} {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    provide { notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+        let secret = notation.env(.{ id: "edge-secret", key: "EDGE_SECRET" })
+        let edge = tunnel(.{ id: "edge", name: "edge", tunnel_secret: secret })
+        let _ = tunnel_hostname_route(.{
+            id: "db", hostname: hostname.clone(), tunnel_id: .Output(edge.tunnel_id()), match_type: .Some(.Exact),
+        })
+        let _ = tunnel_route(.{
+            id: "office", network: network.clone(), tunnel_id: .Output(edge.tunnel_id()), virtual_network_id: .Id("v1"),
+        })
+    }
+    let out = std.sys.Stdio.Capture.stdout_text() ?? ""
+    ((try std.json.decode<notation.Manifest>(out)).ok(), std.sys.Stdio.Capture.stderr_text() ?? "")
+}
+
+test "a route refers to its tunnel, or to an ID from elsewhere" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program } {
+            let manifest = declared_routes("db.internal", "10.0.0.0/8").0 ?? fail std.NotFound {}
+            let edge = manifest.resources.find({ r => r.kind == "cloudflare/tunnels/Tunnel" }) ?? fail std.NotFound {}
+            let office = manifest.resources.find({ r => r.kind == "cloudflare/tunnels/TunnelRoute" }) ?? fail std.NotFound {}
+            assert office.depends_on == [edge.id.clone()]
+            assert notation.same(notation.value(office.params), object([
+                ("AccountId", notation.value("a")),
+                ("Network", notation.value("10.0.0.0/8")),
+                ("TunnelId", notation.value(notation.output(edge.id, "TunnelId"))),
+                ("VirtualNetworkId", notation.value("v1")),
+            ]))
+        }
+    }
+}
+
+test "a route refuses what the pattern in its decisions refuses" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program } {
+            for name in ["db.internal", "a", "_x.example.com", "1.2.3.4.5"] {
+                assert declared_routes(name, "fd00::/8").1.is_empty()
+            }
+            // The decisions have JavaScript patterns. In JavaScript, `$` doesn't
+            // match before a line break at the end, and `\d` matches only ASCII
+            // digits.
+            for name in ["1.2.3.4", "*.example.com", "Example.com", "a..b", "a-", "", "a\n", "٣.example.com"] {
+                assert declared_routes(name, "10.0.0.0/8").1.contains("isn't a valid hostname")
+            }
+            for network in ["10.0.0.0", "10.0.0.0/33", "300.0.0.0/8", "10.0.0.0/8\n", "fd00/8"] {
+                assert declared_routes("a", network).1.contains("isn't a valid network")
+            }
+        }
+    }
+}

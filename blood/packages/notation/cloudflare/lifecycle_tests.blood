@@ -481,6 +481,34 @@ priv fn scenarios() -> Vec<Scenario> {
         empty: [ok("POST $A/tokens", r#"{"id":"t1","value":"secret"}"#)],
         there: [ok("GET $A/tokens/t1", r#"{"id":"t1","name":"app","status":"active","policies":[{"id":"p","effect":"allow","permission_groups":[{"id":"g1","name":"G"}],"resources":{"com.cloudflare.api.account.a":"*"}}]}"#)],
     })
+    out.push(Scenario {
+        name: "tunnel", kind: "tunnels/Tunnel",
+        params: r#"{"AccountId":"a","TunnelName":"t","TunnelSecret":"hunter2"}"#,
+        ids: r#"{"TunnelId":"t1"}"#,
+        empty: [ok("POST $A/cfd_tunnel", r#"{"id":"t1","token":"hunter2","credentials_file":{"TunnelSecret":"hunter2"}}"#)],
+        there: [ok("GET $A/cfd_tunnel/t1", r#"{"id":"t1","name":"t","deleted_at":null}"#)],
+    })
+    out.push(Scenario {
+        name: "tunnel virtual network", kind: "tunnels/TunnelVirtualNetwork",
+        params: r#"{"AccountId":"a","VirtualNetworkName":"v","Comment":""}"#,
+        ids: r#"{"VirtualNetworkId":"v1"}"#,
+        empty: [ok("POST $A/teamnet/virtual_networks", r#"{"id":"v1"}"#)],
+        there: [ok("GET $A/teamnet/virtual_networks/v1", r#"{"id":"v1","name":"v","comment":"","is_default_network":false,"deleted_at":null}"#)],
+    })
+    out.push(Scenario {
+        name: "tunnel route", kind: "tunnels/TunnelRoute",
+        params: r#"{"AccountId":"a","Network":"10.0.0.0/8","TunnelId":"t1","VirtualNetworkId":"v1"}"#,
+        ids: r#"{"RouteId":"r1"}"#,
+        empty: [ok("POST $A/teamnet/routes", r#"{"id":"r1"}"#)],
+        there: [ok("GET $A/teamnet/routes/r1", r#"{"id":"r1","network":"10.0.0.0/8","tunnel_id":"t1","virtual_network_id":"v1","comment":"","deleted_at":null}"#)],
+    })
+    out.push(Scenario {
+        name: "tunnel hostname route", kind: "tunnels/TunnelHostnameRoute",
+        params: r#"{"AccountId":"a","Hostname":"db.internal","Comment":"","TunnelId":"t1"}"#,
+        ids: r#"{"HostnameRouteId":"h1"}"#,
+        empty: [ok("POST $A/zerotrust/routes/hostname", r#"{"id":"h1"}"#)],
+        there: [ok("GET $A/zerotrust/routes/hostname/h1", r#"{"id":"h1","hostname":"db.internal","match_type":"suffix","tunnel_id":"t1","comment":null,"deleted_at":null}"#)],
+    })
     out
 }
 
@@ -829,4 +857,54 @@ test "R2 bucket lock answers" {
         Case { op: .Create, replies: [free.clone(), refused(put, 500, 10001)], result: "Unknown" },
         Case { op: .Create, replies: [free.clone(), refused(put, 200, 971), free, ok(put, "{}")], result: "ok" },
     ])
+}
+
+/// An error with a message. The generated resources match an error by its message
+/// too, and not only by its status and code.
+priv fn said(route: str, status: u64, code: u64, message: str) -> Route {
+    Route { route: route.clone(), status, body: "{\"success\":false,\"errors\":[{\"code\":$code,\"message\":\"$message\"}],\"result\":null}" }
+}
+
+test "tunnel answers" {
+    let post = "POST $A/cfd_tunnel"
+    let get = "GET $A/cfd_tunnel/t1"
+    let patch = "PATCH $A/cfd_tunnel/t1"
+    let delete = "DELETE $A/cfd_tunnel/t1"
+    let made = ok(post, r#"{"id":"t1","token":"hunter2"}"#)
+    made.sent = .Some(r#"{"name":"t","tunnel_secret":"hunter2"}"#)
+    let exhausted: Vec<Route> = []
+    for _ in 0..TRIES { exhausted.push(refused(post, 429, 971)) }
+    check_cases("tunnel", [
+        Case { op: .Create, replies: [refused(post, 429, 971), raw(post, r#"{"success":false,"errors":[{"code":971,"message":"wait"}]}"#), made], result: "ok" },
+        Case { op: .Create, replies: exhausted, result: "Refused" },
+        // Deploy must not take over a tunnel that someone else made.
+        Case { op: .Create, replies: [said(post, 409, 1013, "You already have a tunnel with this name. Delete the existing tunnel, or choose a different name for your new tunnel")], result: "Refused" },
+        Case { op: .Create, replies: [lost(post)], result: "Unknown" },
+        Case { op: .Create, replies: [ok(post, "{}")], result: "Unknown" },
+        Case { op: .Read, replies: [said(get, 404, 1002, "Tunnel not found")], result: "NotFound" },
+        Case { op: .Read, replies: [ok(get, r#"{"id":"t1","name":"t","deleted_at":"2026-01-01T00:00:00Z"}"#)], result: "NotFound" },
+        Case { op: .Read, replies: [ok(get, "null")], result: "NotFound" },
+        // A page from a proxy doesn't mean that the tunnel is gone.
+        Case { op: .Read, replies: [raw(get, "<html>")], result: "Unknown" },
+        Case { op: .Read, replies: [refused(get, 403, 10000)], result: "Refused" },
+        // Cloudflare also answers this if the new name is taken, so deploy then
+        // reads the tunnel to check whether it still exists.
+        Case { op: .Update, replies: [said(patch, 404, 1002, "Tunnel not found")], result: "NotFound" },
+        Case { op: .Delete, replies: [ok(delete, "null")], result: "ok" },
+        Case { op: .Delete, replies: [said(delete, 404, 1002, "Tunnel not found")], result: "ok" },
+        Case { op: .Delete, replies: [refused(delete, 400, 1022)], result: "Refused" },
+    ])
+    provide { std.sys.MemFs } {
+        let created = run(scenario("tunnel"), .Create)
+        assert created.output.len() == 1
+    }
+}
+
+test "an update of a tunnel route clears what the code leaves out" {
+    let route = ok("PATCH $A/teamnet/routes/r1", "{}")
+    route.sent = .Some(r#"{"comment":"","network":"10.0.0.0/8","tunnel_id":"t1","virtual_network_id":"v1"}"#)
+    check_cases("tunnel route", [Case { op: .Update, replies: [route], result: "ok" }])
+    let host = ok("PATCH $A/zerotrust/routes/hostname/h1", "{}")
+    host.sent = .Some(r#"{"comment":"","hostname":"db.internal","match_type":"suffix","tunnel_id":"t1"}"#)
+    check_cases("tunnel hostname route", [Case { op: .Update, replies: [host], result: "ok" }])
 }

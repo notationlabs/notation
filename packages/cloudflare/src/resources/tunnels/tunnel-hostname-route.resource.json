@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/tunnels/hostname-route",
   "level": "standard",
+  "blood": true,
   "name": "TunnelHostnameRoute",
   "deletes": false,
   "deletedWhenSet": "deleted_at",

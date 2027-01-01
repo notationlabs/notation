@@ -129,7 +129,7 @@ priv fn check_overrides(
             fail PlanError { message: "--replace $id needs an instance hash. Run plan --replace $id first." }
         }
         if kind.protect && !options.override_loss_protection.contains(id) {
-            fail replacement_loss(record)
+            fail replacement_loss(record, kind)
         }
     }
 }

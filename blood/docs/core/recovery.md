@@ -42,6 +42,8 @@ If a create now fails because a name or route is taken, inspect the account and 
 
 Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
 
+A `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute` or `TunnelHostnameRoute` has no lookup either, but Cloudflare refuses a second one with the same name, address range or hostname. The new create then fails, and you follow the check above.
+
 If the provider confirms a create but returns no ID, and the type has no lookup, `plan` and `deploy` stop instead of creating a second resource. Delete the resource in the provider console, then run `plan --live --replace <id>` and the `deploy` command that it prints. `destroy` only removes such a resource from state, because Deploy can't delete it without its ID.
 
 ## Unfinished updates

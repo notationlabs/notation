@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/tunnels/tunnel",
   "level": "standard",
+  "blood": true,
   "name": "Tunnel",
   "deletes": "tunnel ID and credentials",
   "rejectReplacement": "Replacing this tunnel would delete its ID and credentials. Its connectors, routes and DNS records would stop working.",
@@ -9,6 +10,7 @@
     "account_id": {
       "rejectReplace": "A tunnel can't move to another account. Replacing it would delete its ID and credentials. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
     },
+    "config_src": { "default": "local" },
     "tunnel_secret": { "required": true }
   }
 }

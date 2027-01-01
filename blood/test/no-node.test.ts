@@ -1,5 +1,5 @@
 import { existsSync, globSync } from "node:fs";
-import { cp, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, inject, test, vi } from "vitest";
 import { changes } from "./helpers/checks";
@@ -11,24 +11,16 @@ import {
   type RunOptions,
   planNodes,
 } from "./helpers/project";
+import { copySdk, lockPackages } from "./helpers/sdk";
 
 async function setup(
   project: Project,
   ...tools: string[]
 ): Promise<RunOptions> {
-  // The app only imports the SDK. Leave its tests and test dependencies out.
-  await cp(
-    join(import.meta.dirname, "../packages/notation"),
-    join(project.dir, "sdk"),
-    {
-      recursive: true,
-      filter: (file) => !file.endsWith("_tests.blood"),
-    },
-  );
-  await project.write("sdk/package.blood", 'Package { name: "notation" }');
+  await copySdk(project.dir);
   await project.write(
     "workspace.blood",
-    'Workspace { members: [".", "sdk", ".notation/*"] }',
+    'Workspace { members: [".", "sdk", "blueprints", ".notation/*"] }',
   );
   await project.write(
     "package.blood",
@@ -39,6 +31,7 @@ async function setup(
     deps: [Dep { name: "notation", source: .Path { path: "sdk" } }]
 }`,
   );
+  lockPackages(project.dir);
   return {
     env: {
       PATH: await nativePath(project.dir, ...tools),

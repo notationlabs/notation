@@ -40,11 +40,11 @@ pub fn kind_of(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.
         "cloudflare/secrets-store/SecretsStore" => .Some(secrets_store.kind()),
         "cloudflare/secrets-store/SecretsStoreSecret" => .Some(secrets_store_secret.kind()),
         "cloudflare/tokens/AccountToken" => .Some(account_token.kind()),
-        _ => .None,
+        _ => generated.kind_of(kind),
     }
 }
 
-priv fn not_here(i: notation.Instance) -> notation.Fault {
+pub fn not_here(i: notation.Instance) -> notation.Fault {
     .Refused("Notation can't do this with ${i.kind}")
 }
 
@@ -87,7 +87,7 @@ pub fn create(
         "cloudflare/secrets-store/SecretsStore" => secrets_store.create(i)?,
         "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.create(i)?,
         "cloudflare/tokens/AccountToken" => account_token.create(i)?,
-        _ => fail not_here(i),
+        _ => generated.create(i)?,
     }
 }
 
@@ -137,7 +137,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client, st
         "cloudflare/secrets-store/SecretsStore" => secrets_store.read(i)?,
         "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.read(i)?,
         "cloudflare/tokens/AccountToken" => account_token.read(i)?,
-        _ => fail not_here(i),
+        _ => generated.read(i)?,
     }
 }
 
@@ -172,7 +172,7 @@ pub fn update(
         "cloudflare/workers/WorkerSubdomain" => worker_subdomain.update(i, changed)?,
         "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.update(i, changed)?,
         "cloudflare/tokens/AccountToken" => account_token.update(i, changed)?,
-        _ => fail not_here(i),
+        _ => generated.update(i)?,
     }
 }
 
@@ -212,6 +212,6 @@ pub fn delete(i: notation.Instance, dependents: Vec<notation.Dependent> = []) ne
         "cloudflare/secrets-store/SecretsStore" => secrets_store.delete(i),
         "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.delete(i)?,
         "cloudflare/tokens/AccountToken" => account_token.delete(i)?,
-        _ => fail not_here(i),
+        _ => generated.delete(i)?,
     }
 }

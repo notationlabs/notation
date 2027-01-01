@@ -59,8 +59,17 @@ pub struct Kind {
     pub delete_takes_dependents: bool = false
     /// Why a change of a fixed param must never replace the resource.
     pub keep: Option<str> = .None
+    /// Like `keep`, but for single fixed params. Has the reason for each param,
+    /// keyed by the param's name.
+    pub keeps: Map<str, str> = Map.new()
     /// Whether even an explicit replacement needs a loss protection override.
     pub protect: bool = false
+    /// Why deploy refuses a replacement without an override, as a full sentence.
+    /// If it's empty, deploy uses a message of its own.
+    pub loss: str = ""
+    /// What a delete loses, such as `tunnel ID and credentials`. Deploy asks for
+    /// approval of the loss.
+    pub deletes: str = ""
 }
 
 /// The keys and immutable params, and computed outputs that survive updates.

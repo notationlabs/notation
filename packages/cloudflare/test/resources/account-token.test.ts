@@ -607,13 +607,13 @@ describe("AccountToken", () => {
       await token.create({
         ...params,
         Condition: { requestIp: { in: RANGES, notIn: ["192.0.2.1/32"] } },
-        ExpiresOn: "2027-01-01T00:00:00Z",
+        ExpiresOn: "2099-01-01T00:00:00Z",
         NotBefore: "2026-12-01T00:00:00Z",
       });
 
       expect(calls.find((c) => c.url.pathname === TOKENS)!.body).toMatchObject({
         condition: { request_ip: { in: RANGES, not_in: ["192.0.2.1/32"] } },
-        expires_on: "2027-01-01T00:00:00Z",
+        expires_on: "2099-01-01T00:00:00Z",
         not_before: "2026-12-01T00:00:00Z",
       });
     });
@@ -624,25 +624,25 @@ describe("AccountToken", () => {
       await expect(
         tokenWithConfig({
           Condition: { requestIp: { in: RANGES } },
-          ExpiresOn: "2027-01-01T00:00:00.500Z",
+          ExpiresOn: "2099-01-01T00:00:00.500Z",
           NotBefore: "2026-01-01T00:00:00Z",
         }).getParams(),
       ).resolves.toMatchObject({
         Condition: { requestIp: { in: [...RANGES].sort() } },
-        ExpiresOn: "2027-01-01T00:00:00Z",
+        ExpiresOn: "2099-01-01T00:00:00Z",
         NotBefore: "2026-01-01T00:00:00Z",
       });
     });
 
     it("rejects a time that is not in UTC", () => {
       expect(() =>
-        tokenWithConfig({ ExpiresOn: "2027-01-01T00:00:00+01:00" }),
+        tokenWithConfig({ ExpiresOn: "2099-01-01T00:00:00+01:00" }),
       ).toThrow("Use an ISO 8601 time in UTC");
     });
 
     it("rejects a date that doesn't exist", () => {
       expect(() =>
-        tokenWithConfig({ ExpiresOn: "2027-02-30T00:00:00Z" }),
+        tokenWithConfig({ ExpiresOn: "2099-02-30T00:00:00Z" }),
       ).toThrow("Use a date and time that exist");
     });
 
@@ -668,14 +668,14 @@ describe("AccountToken", () => {
       await expect(
         readToken({
           condition: { request_ip: { in: RANGES, not_in: [] } },
-          expires_on: "2027-01-01T00:00:00Z",
+          expires_on: "2099-01-01T00:00:00Z",
         }),
       ).resolves.toEqual({
         ...key,
         Name: params.Name,
         Policies: params.Policies,
         Condition: { requestIp: { in: [...RANGES].sort() } },
-        ExpiresOn: "2027-01-01T00:00:00Z",
+        ExpiresOn: "2099-01-01T00:00:00Z",
       });
     });
 

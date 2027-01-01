@@ -1,6 +1,6 @@
 # Generate a resource
 
-Use the installed blueprint for the calls, request and response mappings, keys, types, errors and update rules. Record notation's decisions in JSON. A writer for another SDK can use these same inputs.
+Use the installed blueprint for the calls, request and response mappings, keys, types, errors and update rules. Record notation's decisions in JSON. The same decisions give the TypeScript resource and, with `"blood": true`, the [Blood resource](#blood-resources).
 
 The [Flagship app](../cloudflare/src/resources/flagship/flagship-app.resource.json) uses the module name `flagship-app`. Its [example](../cloudflare/test/resources/flagship-app.example.ts) supplies configs for the shared live test. From the repository root, run
 
@@ -9,7 +9,7 @@ node packages/codegen/src/cli.ts generate packages/cloudflare/src/resources/flag
 node packages/codegen/src/cli.ts check
 ```
 
-`generate` formats and writes the module and live test registration, then typechecks the package unless only the blueprint version changed. `check` compares each generated file with the expected output without writing. Pass it a decisions file to check just that resource.
+`generate` formats and writes the module and live test registration, then typechecks the package unless only the blueprint version changed. `check` compares each generated file with the expected output without writing. Pass it a decisions file to check just that resource and the Blood files.
 
 ## Decisions
 
@@ -29,6 +29,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                                                      |
 | `deletedWhenSet`                   | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                       |
 | `readLagsCreate`, `readLagSeconds` | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                               |
+| `blood`                            | Use `true` to generate the Blood resource too                                                                                                            |
 | `fields`                           | Decisions by top-level blueprint field name, as below                                                                                                    |
 
 A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
@@ -36,6 +37,36 @@ A field can specify its public `name`, a string `pattern` as a regular expressio
 For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
 
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+
+## Blood resources
+
+Add `"blood": true` to the decisions of a Cloudflare resource, and run `generate` as before. It writes these files, which need no Node.js:
+
+| File in `blood/packages`                        | Contents                                                         |
+| ----------------------------------------------- | ---------------------------------------------------------------- |
+| `notation/cloudflare/<service>/<module>.blood`  | The function that declares the resource, its options and outputs |
+| `notation/cloudflare/resources/<module>.blood`  | The operations that deploy calls                                 |
+| `notation/cloudflare/resources/generated.blood` | The list that finds a generated resource by its type             |
+| `blueprints/`                                   | An SDK with only the calls that the generated resources make     |
+
+Every generated Blood resource shares the SDK, so `generate` updates all these files, whichever decisions file you give it. It never overwrites a hand-written file. `notation/cloudflare/blueprints.blood` is hand-written. It sends the SDK's requests, repeats the ones that Cloudflare limits, and turns the SDK's errors into the errors of deploy.
+
+Deploy also uses the Blood operations for resources that a TypeScript app declares, so both must act the same. An option has the name of its field in the blueprint, or the `name` that you chose. An `external` field takes a `notation.Reference`, which is an output or an ID.
+
+The generator stops with the reason if it can't write a resource in Blood. It can't write these yet:
+
+- AWS resources, because the Blood SDK has only Cloudflare calls
+- Resources marked `untested`, and `deletionRefused`
+- A key that the provider doesn't assign, a key inside another value, and `outputs`
+- Lists, maps and objects as inputs, and `null` as a `default` or `clear`
+- `writeOnly` for a field that isn't sensitive
+- An update that reads show late, and an error that asks for a retry
+- Enum values that start with a digit
+- A `pattern` for a reference or a secret, or one with syntax that might mean something else in Blood, such as `\s` or a named group
+
+A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
+
+Run `blood check blood/packages` and `blood test blood/packages` after you add a resource. Document it in `blood/docs/providers/cloudflare`.
 
 ## Ownership and changes
 

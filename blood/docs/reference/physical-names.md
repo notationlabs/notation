@@ -114,7 +114,7 @@ Deploy checks identifier and name uniqueness across four points:
 
 ## Explicit names
 
-Resources without `NameRule` entries take their cloud name directly from parameters. Examples include Cloudflare `R2Bucket`, `KVNamespace`, `Queue`, `ArtifactsNamespace`, `ArtifactsRepository`, `VectorizeIndex`, `DNSRecord`, and `Workflow`. Compose stage-scoped names with `notation.Infra.app()` and `notation.Infra.stage()`:
+Resources without `NameRule` entries take their cloud name directly from parameters. Examples include Cloudflare `R2Bucket`, `KVNamespace`, `Queue`, `ArtifactsNamespace`, `ArtifactsRepository`, `VectorizeIndex`, `DNSRecord`, `Tunnel`, and `Workflow`. Compose stage-scoped names with `notation.Infra.app()` and `notation.Infra.stage()`:
 
 ```blood [infra/storage.blood]
 let app = notation.Infra.app()
