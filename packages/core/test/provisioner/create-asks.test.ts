@@ -223,6 +223,18 @@ it("asks again after a deploy that stopped while it waited", async () => {
   release({ kind: "declined" });
 });
 
+it("keeps the instructions readable after a stray key", async () => {
+  const { deploy, events } = setup();
+  const replies: CreateAnswer[] = [
+    { kind: "answer", value: "e" },
+    { kind: "declined" },
+  ];
+  await expect(deploy("first", async () => replies.shift()!)).rejects.toThrow();
+  expect(JSON.stringify(events)).toContain(
+    "Create the token ci. https://example.org/tokens",
+  );
+});
+
 it("has a creating record only while the create can change the provider", async () => {
   const { atChange, deploy, events } = setup();
   const seen: unknown[] = [];

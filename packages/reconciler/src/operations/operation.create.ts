@@ -976,6 +976,12 @@ function pausableCreate<Created>(
 }
 
 /**
+ * A shorter answer is a typing mistake. To hide every "e" in the output would
+ * make the instructions and the page unreadable.
+ */
+const MIN_SECRET_LENGTH = 8;
+
+/**
  * Returns what passes a request of the resource's `create` to `answer`.
  * Each value is recorded as a secret, so that it's removed from errors.
  */
@@ -989,7 +995,9 @@ export function answerFor(
       ...(request.problem && { problem: scrubSecretValues(request.problem) }),
       resourceId: resource.id,
     });
-    if (reply.kind === "answer") recordSecretStrings(reply.value);
+    if (reply.kind === "answer" && reply.value.length >= MIN_SECRET_LENGTH) {
+      recordSecretStrings(reply.value);
+    }
     return reply;
   };
 }
