@@ -1,5 +1,13 @@
 # @notation/reconciler
 
+## 0.44.0
+
+### Patch Changes
+
+- @notation/resource@0.44.0
+- @notation/state@0.44.0
+- @notation/utils@0.44.0
+
 ## 0.43.1
 
 ### Patch Changes

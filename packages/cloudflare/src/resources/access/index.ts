@@ -1,4 +1,6 @@
+export * from "./access-application";
 export * from "./access-application-ca";
+export * from "./access-application-policy";
 export * from "./access-certificate";
 export * from "./access-group";
 export * from "./access-idp-federation-grant";

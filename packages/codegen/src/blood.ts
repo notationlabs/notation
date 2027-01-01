@@ -63,9 +63,9 @@ function jsonValue(json: unknown): string {
 
 /** Returns the names of the calls that the resource makes. */
 export function callsOf(plan: Plan): string[] {
-  return Object.values(plan.operations).flatMap((operation) =>
-    operation ? [operation.call.name] : [],
-  );
+  return Object.values(plan.operations)
+    .flat()
+    .flatMap((operation) => (operation ? [operation.call.name] : []));
 }
 
 /**

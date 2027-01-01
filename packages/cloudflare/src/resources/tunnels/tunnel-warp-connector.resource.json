@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/tunnels/warp-connector",
+  "level": "untested",
+  "blood": true,
+  "name": "TunnelWarpConnector",
+  "deletes": "node ID and token",
+  "rejectReplacement": "Replacing this node would delete its ID and token. Its hosts, routes and hostnames would stop working.",
+  "newKeyEvidence": "The blueprint records that createWarpConnector returns the ID that later calls use to address the same node. Its only uncertain note on the create is about a token in the response, not about the ID. Cloudflare's API model, which the blueprint cites, says that the call creates a new node.",
+  "deletedWhenSet": "deleted_at",
+  "omitRequests": ["tunnel_secret"],
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A Mesh node can't move to another account. Replacing it would delete its ID and token. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

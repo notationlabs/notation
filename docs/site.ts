@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import type { DocsSite } from "@notation/docs";
 
 const root = new URL(".", import.meta.url);
@@ -326,6 +327,7 @@ export const deploy = {
             },
             { label: "Containers", slug: "providers/cloudflare/containers" },
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
+            { label: "Pages", slug: "providers/cloudflare/pages" },
             { label: "Flagship", slug: "providers/cloudflare/flagship" },
             { label: "AI Gateway", slug: "providers/cloudflare/ai-gateway" },
           ],
@@ -347,15 +349,49 @@ export const deploy = {
           heading: "Networking",
           icon: "cloud",
           links: [
+            { label: "Addressing", slug: "providers/cloudflare/addressing" },
+            {
+              label: "Custom Pages",
+              slug: "providers/cloudflare/custom-pages",
+            },
             { label: "DNS", slug: "providers/cloudflare/dns" },
+            {
+              label: "DNS Firewall",
+              slug: "providers/cloudflare/dns-firewall",
+            },
+            {
+              label: "Email Routing",
+              slug: "providers/cloudflare/email-routing",
+            },
+            {
+              label: "Load Balancers",
+              slug: "providers/cloudflare/load-balancers",
+            },
             {
               label: "Magic Transit",
               slug: "providers/cloudflare/magic-transit",
             },
+            { label: "Page Rules", slug: "providers/cloudflare/page-rules" },
+            {
+              label: "Secondary DNS",
+              slug: "providers/cloudflare/secondary-dns",
+            },
+            {
+              label: "Smart Shield",
+              slug: "providers/cloudflare/smart-shield",
+            },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
+            {
+              label: "Waiting Rooms",
+              slug: "providers/cloudflare/waiting-rooms",
+            },
             {
               label: "Web Analytics",
               slug: "providers/cloudflare/web-analytics",
+            },
+            {
+              label: "Web3",
+              slug: "providers/cloudflare/web3",
             },
           ],
         },
@@ -366,14 +402,28 @@ export const deploy = {
             { label: "Access", slug: "providers/cloudflare/access" },
             { label: "Accounts", slug: "providers/cloudflare/accounts" },
             {
+              label: "API Shield",
+              slug: "providers/cloudflare/api-shield",
+            },
+            {
+              label: "Cloudforce One",
+              slug: "providers/cloudflare/cloudforce-one",
+            },
+            {
               label: "Data Localization",
               slug: "providers/cloudflare/data-localization",
             },
             { label: "Data Loss Prevention", slug: "providers/cloudflare/dlp" },
+            { label: "Devices", slug: "providers/cloudflare/devices" },
             {
               label: "Digital Experience",
               slug: "providers/cloudflare/digital-experience",
             },
+            {
+              label: "Email Security",
+              slug: "providers/cloudflare/email-security",
+            },
+            { label: "Firewall", slug: "providers/cloudflare/firewall" },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",
@@ -381,7 +431,15 @@ export const deploy = {
             },
             { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            {
+              label: "Threat Intelligence",
+              slug: "providers/cloudflare/intel",
+            },
             { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
+            {
+              label: "Vulnerability Scanner",
+              slug: "providers/cloudflare/vulnerability-scanner",
+            },
           ],
         },
       ],
@@ -402,3 +460,28 @@ export const deploy = {
     },
   ],
 } satisfies DocsSite;
+
+// Links the service pages that the sections above leave out, by their title. A
+// new service then needs no edit here, where changes that add services at the
+// same time would conflict.
+for (const provider of ["aws", "cloudflare"]) {
+  const dir = new URL(`providers/${provider}/`, root);
+  const linked = JSON.stringify(deploy);
+  const links = readdirSync(dir)
+    .filter((file) => file.endsWith(".md"))
+    .map((file) => ({
+      label: /^# (.+)$/m.exec(readFileSync(new URL(file, dir), "utf8"))![1]!,
+      slug: `providers/${provider}/${file.slice(0, -3)}`,
+    }))
+    .filter(({ slug }) => !linked.includes(`"${slug}"`))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  if (links.length) {
+    deploy.categories
+      .find(({ slug }) => slug === provider)!
+      .sections.push({
+        heading: "Other Services",
+        icon: "cloud",
+        links,
+      });
+  }
+}

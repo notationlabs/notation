@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/devices/tunnel-hostname",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A tunnel hostname can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "tunnel_id": {
+      "external": true
+    },
+    "canonical": {
+      "required": true
+    },
+    "hostname": {
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  }
+}

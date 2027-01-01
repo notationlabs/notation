@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/magic-transit/cf1-site",
+  "level": "untested",
+  "deletes": "site ID and its ramps",
+  "rejectReplacement": "Replacing this site would delete its ID, which its ramps use.",
+  "newKeyEvidence": "The blueprint records that createCf1Site returns an array of created resources and that names are unique in an account. Cloudflare's API model, which the blueprint cites, says that the call creates new sites. Neither describes a create that returns an existing site.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A Cloudflare One site can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "description": {
+      "required": true
+    },
+    "location": {
+      "required": true
+    }
+  }
+}

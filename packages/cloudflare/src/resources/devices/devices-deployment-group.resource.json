@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/devices/deployment-group",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A deployment group can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "policy_ids": {
+      "required": true,
+      "external": true
+    }
+  }
+}
