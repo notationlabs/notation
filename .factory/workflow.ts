@@ -13,6 +13,8 @@ const MAX_BUILDS = 4;
 const MAX_REPAIRS = 3;
 const MAX_UPDATES = 10;
 const CHECKS = ["integration-tests", "blood-tests (engine)"];
+// For a change that passed CHECKS before the default branch moved. The whole suite runs again on the default branch.
+const MERGE_CHECKS = ["merge-check"];
 // The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains. For
 // AWS, they get credentials that last an hour, through aws-config.
 export const secrets = ["CLOUDFLARE_ACCOUNT_ID", "NOTATION_E2E_CLOUDFLARE_ZONE_ID"];
@@ -90,7 +92,7 @@ async function* land(step: StepRunner, round: string, work: Work, verdicts: Verd
       if (updated.status === "merged") {
         // The review and the live tests still count, because the merge had no conflict.
         pull = updated.pull;
-        checks = yield* step.call(`recheck:${key}`, github.checks(pull, CHECKS));
+        checks = yield* step.call(`recheck:${key}`, github.checks(pull, MERGE_CHECKS));
         work = { ...work, pull };
       } else {
         // All jobs change the same lists and the same generated Blood SDK. The job keeps the lock, so that another merge
@@ -98,7 +100,7 @@ async function* land(step: StepRunner, round: string, work: Work, verdicts: Verd
         work = yield* build(step, `merge:${key}`, { ...work, pull }, CONFLICT);
         pull = work.pull;
         const [rechecked, opinion] = yield* step.all(`reverify:${key}`, [
-          step.call(`recheck:${key}`, github.checks(pull, CHECKS)),
+          step.call(`recheck:${key}`, github.checks(pull, MERGE_CHECKS)),
           step.call(`rereview:${key}`, review(reviewer, { at: pull, secrets, container: small, context: { task: "You approved this change before. Only check how the builder resolved the conflicts with the default branch." } })),
         ]);
         yield* report(step, `rereport:${key}`, pull, { checks: rechecked, opinion });
