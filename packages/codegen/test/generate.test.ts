@@ -394,6 +394,38 @@ it("finds tag calls in another blueprint of the service, and their target", () =
   );
 });
 
+it("doesn't take a resource for missing if its tags can't be found", () => {
+  const { code } = generate(scheduleGroup, groupSpec);
+  const readTags = /const readTags = [^]+?\n};/.exec(code)![0];
+  expect(readTags).toContain("throw mapToStandardError(error, { known })");
+  expect(readTags).not.toContain("ResourceNotFoundError");
+});
+
+it("refuses tags that would replace the resource when they change", () => {
+  const b = structuredClone(scheduleGroup);
+  const calls = ["TagResource", "UntagResource", "ListTagsForResource"];
+  b.calls = b.calls.filter((call) => !calls.includes(call.name));
+  b.operations = b.operations.filter((op) => op.name !== "update");
+  for (const op of b.operations) {
+    op.steps = op.steps.filter(
+      (step) => !calls.includes(step.oneOfCalls[0]!),
+    ) as typeof op.steps;
+  }
+  const field = b.fields.find((field) => field.name === "Tags")!;
+  delete field.updatedBy;
+  expect(() => generate(b, groupSpec)).toThrow("Set tags to false");
+  expect(generate(b, { ...groupSpec, tags: false }).code).not.toContain("Tags");
+  field.createOnly = true;
+  expect(generate(b, groupSpec).code).toContain("Tags");
+});
+
+it("prefers the tags of the resource to those of something that it makes", () => {
+  const b = structuredClone(scheduleGroup);
+  const tags = b.fields.find((field) => field.name === "Tags")!;
+  b.fields.unshift({ ...structuredClone(tags), name: "ChildTags" });
+  expect(generate(b, groupSpec).code).toContain("tagList(params.Tags,");
+});
+
 it("refuses a second member of an object that takes exactly one", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;

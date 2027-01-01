@@ -67,7 +67,7 @@ export function tagsOfMap(
   );
 }
 
-/** Reads all pages of a resource's tags. */
+/** Reads all pages of a resource's tags. Throws if a page comes again. */
 export async function allTags(
   page: (token: string | undefined) => Promise<{
     tags: Tags;
@@ -75,11 +75,16 @@ export async function allTags(
   }>,
 ): Promise<Tags> {
   const tags: Tags = {};
+  const tokens = new Set<string>();
   let token: string | undefined;
   do {
     const result = await page(token);
     Object.assign(tags, result.tags);
     token = result.next || undefined;
+    if (token && tokens.has(token)) {
+      throw new Error("The list of tags returned the same page again");
+    }
+    if (token) tokens.add(token);
   } while (token);
   return tags;
 }

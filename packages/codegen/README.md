@@ -64,7 +64,7 @@ Codegen asks for a decision if the blueprint doesn't say how to find the resourc
 
 - `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
 - `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create, if it isn't the name of the blueprint.
-- `"tags": false` leaves out the tags. Use it if the tags can't be read or set on create, and document that the resource doesn't manage them.
+- `"tags": false` leaves out the tags. Use it if the tags can't be read, changed or set on create, and document that the resource doesn't manage them.
 
 ## Blood resources
 
