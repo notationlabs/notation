@@ -651,6 +651,20 @@ it("finds an AWS resource in one of the lists that a read returns", () => {
   expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
 });
 
+it("gives AWS JSON inside an object a type that the client accepts", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  const details = { ...rest, name: "Details", type: "json" };
+  const hook = { ...rest, name: "Hook", type: "object", fields: [details] };
+  b.fields.push(hook as typeof name);
+  const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
+  create.sends.push({ path: "Hook", field: "Hook" });
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain("Details: v.optional(v.any())");
+  expect(code).not.toContain("v.unknown()");
+});
+
 it("takes an AWS resource in a deleted state for missing", () => {
   const b = structuredClone(scheduleGroup);
   const state = b.fields.find((field) => field.name === "State")!;

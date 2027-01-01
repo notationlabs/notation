@@ -1038,9 +1038,9 @@ describe("a json field", () => {
       options(),
     );
 
-    expect(code).toContain("  Tags?: Record<string, unknown>;");
+    expect(code).toContain("  Tags?: Record<string, any>;");
     expect(code).toMatch(
-      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.unknown\(\)\),/,
+      /Tags: \{[^}]*value: v\.record\(v\.string\(\), v\.any\(\)\),/,
     );
   });
 });
