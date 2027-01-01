@@ -63,6 +63,8 @@ export type EventBridgeEventBusSchema = {
 //   by PutPermission, PutPermission, RemovePermission.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+// TODO: depend on aws/eventbridge/event-source, which has no resource in the
+//   package yet.
 const eventBridgeEventBus = resource<EventBridgeEventBusSchema>({
   type: "aws/eventBridge/EventBridgeEventBus",
   provider: "@notation/aws/resources",
@@ -320,7 +322,7 @@ const readParams = (output: DescribeEventBusOutput) => ({
  * A bus that receives events and sends each one to the targets of the bus's
  * rules that match it.
  *
- * Follows the blueprint `aws/eventbridge/event-bus` at version 2.4.0.
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.6.0.
  */
 export const EventBridgeEventBus = eventBridgeEventBus
   .defineSchema(eventBridgeEventBusItems)
