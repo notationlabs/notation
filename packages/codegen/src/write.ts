@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadBlueprint, type Blueprint } from "./blueprint.ts";
 import { draft, draftPaths, type Draft } from "./draft.ts";
+import { isOptionalService } from "./services.ts";
 
 /**
  * Writes the blueprint's draft into its package, unless the resource module
@@ -35,11 +36,8 @@ export function draftFile(
     if (fs.existsSync(file)) related.set(id, loadBlueprint(file));
   }
 
-  const packageDir = path.join(
-    repoDir,
-    "packages",
-    draftPaths(blueprint).packageName,
-  );
+  const { packageName, service } = draftPaths(blueprint);
+  const packageDir = path.join(repoDir, "packages", packageName);
   if (!fs.existsSync(packageDir)) {
     throw new Error(`The package ${packageDir} doesn't exist`);
   }
@@ -48,6 +46,7 @@ export function draftFile(
     packageDir,
     draft: draft(blueprint, {
       related,
+      optional: isOptionalService(packageDir, packageName, service),
       exists: (file) => fs.existsSync(path.join(packageDir, file)),
     }),
   };

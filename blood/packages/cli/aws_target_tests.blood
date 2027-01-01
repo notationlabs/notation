@@ -12,6 +12,7 @@ priv fn target_of(place: str) -> AwsTarget {
 priv struct TargetRecord {
     @std.Json(rename: "type")
     priv kind: str
+    priv provider: str = "test"
     priv output: Map<str, std.json.Value> = Map.new()
     priv retired: Vec<str> = []
     priv last_operation: Operation = .Create
@@ -32,6 +33,7 @@ priv struct TargetCase {
     priv name: str
     priv records: Vec<str> = []
     priv declared: str = ""
+    priv provider: str = ""
     priv skip: bool = false
     priv each: str = ""
     priv unrelated: bool = false
@@ -59,6 +61,7 @@ priv fn TargetTable.record(table: TargetTable, id: str, unrelated: bool = false,
     let data = table.records.get(id)?
     let record = test_record(id, 1)
     record.kind = data.kind.clone()
+    record.provider = data.provider.clone()
     record.output = if unrelated { table.unrelated.clone() } else { data.output.clone() }
     record.last_operation = if state.last_operation == .Create { data.last_operation } else { state.last_operation }
     record.needs_read = data.needs_read || state.needs_read
@@ -93,7 +96,7 @@ priv layer State.Target(move saved: str): State needs { State } {
 priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, std.test.Asserts } fails { EngineError } {
     let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
     if !row.declared.is_empty() {
-        wanted.resources.push(notation.Resource { id: "declared", kind: row.declared.clone(), params: Map.new() })
+        wanted.resources.push(notation.Resource { id: "declared", kind: row.declared.clone(), provider: row.provider.clone(), params: Map.new() })
     }
     let message = if row.local.is_empty() { row.error.clone() } else { row.local.clone() }
     let expected = if row.confirm { row.current.clone() } else { "" }
@@ -131,8 +134,8 @@ test "AWS targets agree with TypeScript" {
                         check_case(row, [table.record(id)? for id in row.records])?
                     } else {
                         for id in table.groups.get(row.each)? {
-                            let kind = table.records.get(id)?.kind
-                            assert is_aws(kind)
+                            let record = table.records.get(id)?
+                            assert is_aws(record.kind, record.provider)
                             for state in table.states {
                                 check_case(row, [table.record(id, row.unrelated, state)?])?
                             }
@@ -170,4 +173,14 @@ test "an app with provider classes is checked too" {
     } {
         assert Cloud.aws_region() == .Some("eu-west-2")
     }
+}
+
+test "an optional AWS service uses the AWS login" {
+    let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+    wanted.resources.push(notation.Resource { id: "queue", kind: "aws/sqs/Queue", params: Map.new() })
+    wanted.resources.push(notation.Resource {
+        id: "github", kind: "aws/codeconnections/CodeConnectionsConnection",
+        provider: "@notation/aws/resources/codeconnections", params: Map.new(),
+    })
+    assert providers_in(wanted, "deploy") == ["@notation/aws/resources"]
 }

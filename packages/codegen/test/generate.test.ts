@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
 import { checkGenerated, generateFile } from "../src/generate.ts";
+import { isOptionalService } from "../src/services.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const installed =
@@ -357,6 +358,43 @@ const groupSpec = {
   deletes: "schedules",
   omitRequests: ["ClientToken"],
 };
+
+it("gives an optional service its own client and subpath", () => {
+  const connection = loadBlueprint(
+    join(repo, `${awsInstalled}codeconnections/connection.json`),
+  );
+  const decision = {
+    blueprint: connection.id,
+    deletes: false,
+    tags: false,
+    fields: { HostArn: { external: true } },
+  };
+  const module = '"@notation/blueprints-aws-codeconnections/connection"';
+  const { code: included } = generate(connection, decision);
+  expect(included).toContain('provider: "@notation/aws/resources"');
+  expect(included).toContain('from "src/resources/utils/aws-clients"');
+  expect(included).toContain(`import { values } from ${module}`);
+
+  const { code } = generate(connection, decision, undefined, true);
+  expect(code).toContain('provider: "@notation/aws/resources/codeconnections"');
+  expect(code).toContain('from "src/resources/codeconnections/client"');
+  expect(code).toContain(
+    `const values = (await optionalPackage("codeconnections", () => import(${module}))).values`,
+  );
+  // A static import of a value would fail before the error that says what to
+  // install.
+  expect(code).not.toContain("import { values }");
+  expect(code).not.toContain("utils/aws-clients");
+});
+
+it("takes the kind of an AWS service from the manifest of its package", () => {
+  const aws = join(repo, "packages/aws");
+  expect(isOptionalService(aws, "aws", "codeconnections")).toBe(true);
+  expect(isOptionalService(aws, "aws", "sns")).toBe(false);
+  expect(() => isOptionalService(aws, "aws", "no-such")).toThrow(
+    "pok aws add no-such",
+  );
+});
 
 it("changes AWS tags with the separate calls of the blueprint", () => {
   const { code } = generate(scheduleGroup, groupSpec);

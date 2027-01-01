@@ -1,0 +1,51 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Blueprint } from "./blueprint.ts";
+import { camel } from "./code.ts";
+
+/** The Blueprints package of an AWS service, such as `ecr`. */
+export function awsBlueprints(service: string): string {
+  return `@notation/blueprints-aws-${service}`;
+}
+
+/** The function that returns the client of a service's client class. */
+export function awsClientName(className: string): string {
+  return `${camel(className)}Client`;
+}
+
+/** Returns the code of an optional service's `client.ts`. */
+export function optionalClient(
+  service: string,
+  blueprint: Pick<Blueprint, "service">,
+): string {
+  const className = blueprint.service.replace(/\s+/g, "");
+  const name = JSON.stringify(service);
+  return `import { checked, options } from "src/resources/utils/checked-client";
+import { optionalPackage } from "src/resources/utils/optional-package";
+
+const ${className} = (await optionalPackage(${name}, () => import(${JSON.stringify(awsBlueprints(service))}))).${className};
+
+export const ${awsClientName(className)} = checked(${name}, () => new ${className}(options()));
+`;
+}
+
+/**
+ * Whether users install the service's Blueprints package themselves. The
+ * `package.json` of `@notation/aws` decides it. The package of an included
+ * service is a dependency there, and that of an optional one a peer.
+ */
+export function isOptionalService(
+  packageDir: string,
+  provider: string,
+  service: string,
+): boolean {
+  const file = join(packageDir, "package.json");
+  if (provider !== "aws" || !existsSync(file)) return false;
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  const name = awsBlueprints(service);
+  if (manifest.dependencies?.[name]) return false;
+  if (manifest.peerDependencies?.[name]) return true;
+  throw new Error(
+    `${name} isn't in ${file}. Add the service with: pok aws add ${service}`,
+  );
+}

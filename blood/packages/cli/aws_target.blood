@@ -91,7 +91,17 @@ priv fn aws_type(kind: str) -> Option<AwsType> {
     }
 }
 
-priv fn is_aws(kind: str) -> bool { aws_type(kind).is_some() }
+/// Whether a resource or its record goes to the account and the region of the
+/// stage. Every class of `@notation/aws` does, also one that `aws_type` doesn't
+/// list. A declaration without a provider uses the package of its type.
+priv fn is_aws(kind: str, provider: str) -> bool {
+    aws_type(kind).is_some() || is_aws_package(if provider.is_empty() { builtin_package(kind) } else { provider.clone() })
+}
+
+/// An optional service has its own subpath, such as `@notation/aws/resources/ecr`.
+priv fn is_aws_package(provider: str) -> bool {
+    provider == AWS || provider.starts_with("$AWS/")
+}
 
 priv struct AwsStage {
     /// Each kept record lists the retired indexes that destroy may still delete.
@@ -105,8 +115,8 @@ priv struct AwsStage {
 priv fn check_aws_stage(
     records: Vec<Record>, wanted: notation.Manifest, operation: AwsOperation, confirmed: str,
 ) -> AwsStage needs { Cloud, State } fails { EngineError, TargetError } {
-    let recorded = records.any({ record => is_aws(record.kind) })
-    let declared = wanted.resources.any({ resource => is_aws(resource.kind) })
+    let recorded = records.any({ record => is_aws(record.kind, record.provider) })
+    let declared = wanted.resources.any({ resource => is_aws(resource.kind, resource.provider) })
     if !recorded && !(declared && operation == .Deploy) { return AwsStage {} }
     let .Some(home) = Cloud.aws_region() else { return AwsStage {} }
     // A first deploy must know that the coordinator supports target writes,
@@ -259,7 +269,8 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>, confirmed: Option
     let old_target = if saved.is_some() { saved.clone() } else { confirmed.clone() }
     let out: Vec<Located> = []
     for record in records {
-        let .Some(known) = aws_type(record.kind) else { continue }
+        if !is_aws(record.kind, record.provider) { continue }
+        let known = aws_type(record.kind) ?? AwsType {}
         let places: Vec<Place> = []
         let current = instance_place(record, known, record.output, saved)?
         if current is .Some(place) { places.push(place.clone()) }
