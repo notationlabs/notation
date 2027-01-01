@@ -1,5 +1,11 @@
 # create-notation
 
+## 0.5.1
+
+### Patch Changes
+
+- cda7995: Publish from GitHub Actions, with a provenance statement that links the packages to their source commit.
+
 ## 0.5.0
 
 ### Minor Changes

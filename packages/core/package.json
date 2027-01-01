@@ -1,7 +1,12 @@
 {
   "type": "module",
   "name": "@notation/core",
-  "version": "0.43.1",
+  "version": "0.44.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "packages/core"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -27,7 +32,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@notation/durable": "0.16.0",
+    "@notation/durable": "0.16.1",
     "@notation/reconciler": "workspace:*",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",

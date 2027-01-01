@@ -276,6 +276,20 @@ it("requires evidence for an ambiguous assigned key and rejects known adoption e
   expect(() => generate(b, decision)).toThrow("adopt");
 });
 
+it("unwraps an answer that lists result_info without members, as the client does", () => {
+  const set = loadBlueprint(
+    join(repo, installed, "vulnerability-scanner/credential-set.json"),
+  );
+  const call = "/accounts/{account_id}/vuln_scanner/credential_sets";
+  const { code } = generate(set, {
+    blueprint: set.id,
+    deletes: "credentials",
+    updateCall: `PATCH ${call}/{credential_set_id}`,
+  });
+  expect(code).toContain("CredentialSetId: output.id");
+  expect(code).toContain("CredentialSetName: output.name");
+});
+
 it("leaves out a field that only the update sends, if the blueprint or the decisions allow it", () => {
   const b = structuredClone(app);
   const call = b.calls.find((c) => c.clientFunction === "updateApp")!;

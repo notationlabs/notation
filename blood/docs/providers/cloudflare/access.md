@@ -202,3 +202,34 @@ These structs and enums configure approvals and infrastructure connection rules:
 | `ClipboardFormat` | `.Text` or `.File` |
 
 In `SshRules`, `usernames` defaults to `[]`, `allow_email_alias` defaults to `false`, and `capabilities` defaults to `.None`. All four `SshCapabilities` booleans default to `false`. Both `RdpRules` lists accept `Vec<ClipboardFormat>` and default to `[]`.
+
+## Other Access resources
+
+These functions declare resources that are **Untested**. They only follow Cloudflare's documentation, so try them on a stage without production traffic first. Plan and deploy refuse any change that would replace one of them. To make such a change, remove the resource from your code and deploy, then declare it again.
+
+| Function | Declares | Status | Permission |
+| :--- | :--- | :--- | :--- |
+| `access_certificate` | A root CA that verifies client certificates (mTLS) | **Untested** | **Access: Mutual TLS Certificates Write** |
+| `access_idp_federation_grant` | The sharing of an identity provider with other accounts of the Cloudflare Organization | **Untested** | **Access: Identity Providers Write** |
+| `access_user_population` | A named set of SCIM users | **Untested** | **Access: Organizations Write** |
+
+```blood [infra/access.blood]
+let _ = notation.cloudflare.access_certificate(
+    id: "devices",
+    name: "orders--prod--devices",
+    certificate: devices_ca_pem,
+    associated_hostnames: ["shop.example.com"],
+)
+let _ = notation.cloudflare.access_idp_federation_grant(
+    id: "login",
+    idp_id: .Id("<identity provider ID>"),
+)
+let _ = notation.cloudflare.access_user_population(
+    id: "suppliers",
+    name: "Suppliers",
+)
+```
+
+- **Certificates** need an Enterprise or pay-as-you-go Zero Trust plan. Deploy changes `name` and `associated_hostnames` in place, and refuses a new `certificate`. To renew a CA, declare a second certificate before you remove the first one. Cloudflare doesn't return the certificate, so deploy can't compare it with your code. `certificate_id()` returns the ID.
+- **Identity provider grants** do nothing until you also share the grant with the other accounts through Cloudflare's resource sharing. Deleting a grant immediately removes the identity provider from those accounts, and deploy asks you to approve it. Check that the identity provider has no grant before you declare one, because Cloudflare doesn't document what a second create does. `idp_federation_grant_id()` returns the ID.
+- **User populations** don't include their users, which you manage in Cloudflare. Deleting a population loses its list of users, and deploy asks you to approve it. `user_population_id()` returns the ID.

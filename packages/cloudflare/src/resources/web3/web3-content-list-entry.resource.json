@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/web3/content-list-entry",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "hostname_id": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    },
+    "type": {
+      "name": "EntryType"
+    }
+  }
+}

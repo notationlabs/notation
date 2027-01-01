@@ -248,20 +248,29 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 
 | Namespace | Resources |
 | :--- | :--- |
-| `access` | `AccessPolicy` |
+| `access` | `AccessApplicationCa`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
+| `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
 | `addressing` | `AddressingRegionalHostname`, `AddressingServiceBinding` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
+| `apiShield` | `ApiShieldTokenRule` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
+| `cloudforceOne` | `CloudforceOneSkill` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
+| `customPages` | `CustomPagesAccountAsset`, `CustomPagesZoneAsset` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
 | `dns` | `DNSInternalView`, `DNSRecord` |
 | `dnsFirewall` | `DnsFirewallCluster` |
+| `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |
 | `infrastructureTargets` | `InfrastructureTarget` |
+| `intel` | `IntelSinkholeIngress` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
+| `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
 | `magicTransit` | `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site`, `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix`, `MagicTransitTcpProtectionPrefix` |
+| `pageRules` | `PageRule` |
+| `pageShield` | `PageShieldPolicy` |
 | `pipelines` | `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
@@ -272,6 +281,10 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | `turnstile` | `TurnstileWidget` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| `vulnerabilityScanner` | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| `wafDetections` | `LeakedCredentialDetection` |
+| `waitingRooms` | `WaitingRoom`, `WaitingRoomEvent` |
+| `web3` | `Web3ContentListEntry` |
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |

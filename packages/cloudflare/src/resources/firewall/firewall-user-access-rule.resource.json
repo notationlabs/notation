@@ -1,0 +1,11 @@
+{
+  "blueprint": "cloudflare/firewall/user-access-rule",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "notes": {
+      "required": true
+    }
+  }
+}

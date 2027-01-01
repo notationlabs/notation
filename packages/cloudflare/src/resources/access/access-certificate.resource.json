@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/access/certificate",
+  "level": "untested",
+  "blood": true,
+  "createCall": "POST /accounts/{account_id}/access/certificates",
+  "readCall": "GET /accounts/{account_id}/access/certificates/{certificate_id}",
+  "updateCall": "PUT /accounts/{account_id}/access/certificates/{certificate_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/access/certificates/{certificate_id}",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A certificate can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}
