@@ -509,6 +509,21 @@ priv fn scenarios() -> Vec<Scenario> {
         empty: [ok("POST $A/zerotrust/routes/hostname", r#"{"id":"h1"}"#)],
         there: [ok("GET $A/zerotrust/routes/hostname/h1", r#"{"id":"h1","hostname":"db.internal","match_type":"suffix","tunnel_id":"t1","comment":null,"deleted_at":null}"#)],
     })
+    out.push(Scenario {
+        name: "AI Gateway policy", kind: "ai-gateway/AiGatewayPolicy",
+        params: r#"{"AccountId":"a","GatewayId":"g","PolicyName":"cap","Actor":"{cf.user.email}","Condition":"true","Resource":{"models":["m"]},"Action":{"type":"limit","amount":10,"technique":"sliding","window":60,"alerts":[{"percentage":80}]}}"#,
+        ids: r#"{"PolicyId":"p1"}"#,
+        empty: [ok("POST $A/ai-gateway/gateways/g/policies", r#"{"id":"p1"}"#)],
+        // Cloudflare can return null for a member that the code leaves out.
+        there: [ok("GET $A/ai-gateway/gateways/g/policies/p1", r#"{"id":"p1","name":"cap","actor":"{cf.user.email}","condition":"true","enabled":true,"resource":{"models":["m"],"providers":null},"action":{"type":"limit","amount":10.0,"technique":"sliding","window":60,"alerts":[{"percentage":80}]}}"#)],
+    })
+    out.push(Scenario {
+        name: "AI Gateway dataset", kind: "ai-gateway/AiGatewayDataset",
+        params: r#"{"AccountId":"a","GatewayId":"g","DatasetName":"slow","Enable":true,"Filters":[{"key":"duration","operator":"gt","value":[1000]},{"key":"model","operator":"eq","value":["m",null,true]}]}"#,
+        ids: r#"{"DatasetId":"d1"}"#,
+        empty: [ok("POST $A/ai-gateway/gateways/g/datasets", r#"{"id":"d1"}"#)],
+        there: [ok("GET $A/ai-gateway/gateways/g/datasets/d1", r#"{"id":"d1","name":"slow","enable":true,"filters":[{"key":"duration","operator":"gt","value":[1000]},{"key":"model","operator":"eq","value":["m",null,true]}]}"#)],
+    })
     out
 }
 
@@ -907,4 +922,37 @@ test "an update of a tunnel route clears what the code leaves out" {
     let host = ok("PATCH $A/zerotrust/routes/hostname/h1", "{}")
     host.sent = .Some(r#"{"comment":"","hostname":"db.internal","match_type":"suffix","tunnel_id":"t1"}"#)
     check_cases("tunnel hostname route", [Case { op: .Update, replies: [host], result: "ok" }])
+}
+
+test "the calls of a generated resource have its lists and objects" {
+    let action = r#""action":{"type":"limit","alerts":[{"percentage":80}],"amount":10,"technique":"sliding","window":60}"#
+    let rest = r#""actor":"{cf.user.email}","condition":"true","name":"cap","resource":{"models":["m"]}"#
+    let made = ok("POST $A/ai-gateway/gateways/g/policies", r#"{"id":"p1"}"#)
+    made.sent = .Some("{$action,$rest}")
+    let changed = ok("PATCH $A/ai-gateway/gateways/g/policies/p1", "{}")
+    changed.sent = .Some("{$action,\"enabled\":true,$rest}")
+    check_cases("AI Gateway policy", [
+        Case { op: .Create, replies: [made], result: "ok" },
+        Case { op: .Update, replies: [changed], result: "ok" },
+    ])
+    let dataset = ok("POST $A/ai-gateway/gateways/g/datasets", r#"{"id":"d1"}"#)
+    dataset.sent = .Some(r#"{"enable":true,"filters":[{"key":"duration","operator":"gt","value":[1000]},{"key":"model","operator":"eq","value":["m",null,true]}],"name":"slow"}"#)
+    check_cases("AI Gateway dataset", [Case { op: .Create, replies: [dataset], result: "ok" }])
+}
+
+test "a value of another type inside a param is refused before the call" {
+    provide { std.sys.MemFs } {
+        for (action, message) in [
+            (r#"{"type":"limit","amount":"10"}"#, "action.amount must be a number"),
+            (r#"{"type":"limit","alerts":{}}"#, "action.alerts must be a list"),
+            (r#"{"type":"limit","alerts":[{"percentage":0.5}]}"#, "action.alerts[].percentage must be an integer"),
+            ("{}", "action.type must be text"),
+        ] {
+            let policy = scenario("AI Gateway policy")
+            policy.params = "{\"AccountId\":\"a\",\"GatewayId\":\"g\",\"PolicyName\":\"cap\",\"Actor\":\"x\",\"Condition\":\"true\",\"Resource\":{},\"Action\":$action}"
+            let ran = run(policy, .Create)
+            assert ran.calls.is_empty() && ran.result == "Refused"
+            assert ran.message.contains(message)
+        }
+    }
 }
