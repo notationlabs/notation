@@ -99,6 +99,91 @@ aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Cr
 aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
 aws/dynamodb/table update: UpdateTable leaves out MultiRegionConsistency, since the create doesn't send MultiRegionConsistency
 aws/dynamodb/table update: UpdateTable leaves out DisassociationProtectionEnabled, since the create doesn't send DisassociationProtectionEnabled
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications, which no field maps. The tags to assign to the internet gateway.
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/internet-gateway create: CreateInternetGateway leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out NextToken, which no field maps. The token returned from a previous paginated request.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out InternetGatewayIds, which no field maps. The IDs of the internet gateways.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out Filters, which no field maps. The filters.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/internet-gateway read: DescribeInternetGateways leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/internet-gateway delete: DeleteInternetGateway leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/route-table create: CreateRouteTable leaves out TagSpecifications, which no field maps. The tags to assign to the route table.
+aws/ec2/route-table create: CreateRouteTable leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/route-table create: CreateRouteTable leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/route-table create: CreateRouteTable leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/route-table create: CreateRouteTable leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/route-table create: CreateRouteTable leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/route-table create: CreateRouteTable leaves out ClientToken, which no field maps
+aws/ec2/route-table read: DescribeRouteTables leaves out NextToken, which no field maps. The token returned from a previous paginated request.
+aws/ec2/route-table read: DescribeRouteTables leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
+aws/ec2/route-table read: DescribeRouteTables leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/route-table read: DescribeRouteTables leaves out RouteTableIds, which no field maps. The IDs of the route tables.
+aws/ec2/route-table read: DescribeRouteTables leaves out Filters, which no field maps. The filters.
+aws/ec2/route-table read: DescribeRouteTables leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/route-table read: DescribeRouteTables leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/route-table delete: DeleteRouteTable leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/security-group create: CreateSecurityGroup leaves out TagSpecifications, which no field maps. The tags to assign to the security group.
+aws/ec2/security-group create: CreateSecurityGroup leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/security-group create: CreateSecurityGroup leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/security-group create: CreateSecurityGroup leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/security-group create: CreateSecurityGroup leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/security-group create: CreateSecurityGroup leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out GroupIds, which no field maps. The IDs of the security groups.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out GroupNames, which no field maps. [Default VPC] The names of the security groups.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out NextToken, which no field maps. The token returned from a previous paginated request.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out Filters, which no field maps. The filters.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/security-group read: DescribeSecurityGroups leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/security-group delete: DeleteSecurityGroup leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/security-group delete: DeleteSecurityGroup leaves out GroupName, which no field maps
+aws/ec2/security-group update: ModifySecurityGroupAttribute leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/subnet create: CreateSubnet leaves out TagSpecifications, which no field maps. The tags to assign to the subnet.
+aws/ec2/subnet create: CreateSubnet leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/subnet create: CreateSubnet leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/subnet create: CreateSubnet leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/subnet create: CreateSubnet leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/subnet create: CreateSubnet leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/subnet read: DescribeSubnets leaves out Filters, which no field maps. The filters.
+aws/ec2/subnet read: DescribeSubnets leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/subnet read: DescribeSubnets leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/subnet read: DescribeSubnets leaves out SubnetIds, which no field maps. The IDs of the subnets.
+aws/ec2/subnet read: DescribeSubnets leaves out NextToken, which no field maps. The token returned from a previous paginated request.
+aws/ec2/subnet read: DescribeSubnets leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
+aws/ec2/subnet read: DescribeSubnets leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/subnet delete: DeleteSubnet leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/subnet update: ModifySubnetAttribute leaves out DisableLniAtDeviceIndex, which no field maps
+aws/ec2/subnet update: ModifySubnetAttribute leaves out DisableLniAtDeviceIndex.Value, which no field maps
+aws/ec2/subnet update: ModifySubnetAttribute leaves out AssignIpv6AddressOnCreation.Value, since the create doesn't send AssignIpv6AddressOnCreation. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out MapPublicIpOnLaunch.Value, since the create doesn't send MapPublicIpOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out MapCustomerOwnedIpOnLaunch.Value, since the create doesn't send MapCustomerOwnedIpOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out CustomerOwnedIpv4Pool, since the create doesn't send CustomerOwnedIpv4Pool. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableDns64.Value, since the create doesn't send EnableDns64. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out PrivateDnsHostnameTypeOnLaunch, since the create doesn't send PrivateDnsHostnameTypeOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableResourceNameDnsARecordOnLaunch.Value, since the create doesn't send EnableResourceNameDnsARecordOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableResourceNameDnsAAAARecordOnLaunch.Value, since the create doesn't send EnableResourceNameDnsAAAARecordOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableLniAtDeviceIndex, since the create doesn't send EnableLniAtDeviceIndex. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/vpc create: CreateVpc leaves out TagSpecifications, which no field maps. The tags to assign to the VPC.
+aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/vpc create: CreateVpc leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/vpc read: DescribeVpcs leaves out Filters, which no field maps. The filters.
+aws/ec2/vpc read: DescribeVpcs leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/vpc read: DescribeVpcs leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/vpc read: DescribeVpcs leaves out VpcIds, which no field maps. The IDs of the VPCs.
+aws/ec2/vpc read: DescribeVpcs leaves out NextToken, which no field maps. The token returned from a previous paginated request.
+aws/ec2/vpc read: DescribeVpcs leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
+aws/ec2/vpc read: DescribeVpcs leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/vpc delete: DeleteVpc leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps

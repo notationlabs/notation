@@ -29,6 +29,11 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
+  "aws/ec2/route": "The blueprint has no read operation",
+  "aws/ec2/route-table-association": "The blueprint has no read operation",
+  "aws/ec2/security-group-rule":
+    "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
