@@ -248,15 +248,11 @@ The accounts need:
   and Account API Tokens, and on DNS and Workers Routes of the test zone. It
   also needs Tag Write, for the tags of R2 buckets, queues and D1 databases,
   Queues Edit and D1 Edit, for queues, for D1 databases and for the check for
-  leftovers of both that ends every test file, and Workers R2 Data Catalog
-  Write, Flagship Write, Pipelines Write, Turnstile Sites Write, Account
-  Settings Write, Cloudflare Tunnel Write, AI Gateway Write, Account Filter
-  Lists Edit and Zero Trust Write, for the `R2Catalog`, `FlagshipApp`,
-  `FlagshipFlag`, `PipelinesStream`, `TurnstileWidget`, `WebAnalyticsSite`,
-  `Tunnel*`, `AiGateway`, `RulesList`, `GatewayList` and
-  `InfrastructureTarget` tests. The account needs a workers.dev subdomain, a
-  Secrets Store and a Zero Trust organization. Only the tests with the tag
-  `paid` need the Workers Paid plan.
+  leftovers of both that ends every test file. The tests of other services need
+  the permissions that the services' pages in `docs/providers/cloudflare/`
+  name. The account needs a workers.dev subdomain, a Secrets Store and a Zero
+  Trust organization. Only the tests with the tag `paid` need the Workers Paid
+  plan.
 - AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.

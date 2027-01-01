@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-The namespace `notation.cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Tunnels, Lists, AI Gateway, Access, Secrets Store, and Account Tokens with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
+The namespace `notation.cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, Workflows, Queues, KV, D1, R2 and the other resources listed below with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
 
 ## Before you start
 
@@ -221,23 +221,23 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 
 | Service | Resource types |
 | :--- | :--- |
+| Access | `AccessPolicy` |
+| [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
+| Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
+| Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
+| [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
+| DNS | `DNSRecord` |
+| KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
+| [Lists](./lists.md) | `RulesList` |
+| [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
+| R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
+| Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
+| Tokens | `AccountToken` |
+| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
 | Workflows | `Workflow`, `WorkflowsScriptTriggers` |
-| [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
-| KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
-| R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
-| Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
-| Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
-| DNS | `DNSRecord` |
-| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
-| [Lists](./lists.md) | `RulesList` |
-| [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
-| Access | `AccessPolicy` |
-| Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
-| Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
-| Tokens | `AccountToken` |
 
 ### Physical naming
 

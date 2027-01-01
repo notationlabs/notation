@@ -164,7 +164,7 @@ A generated physical name lets Notation create the replacement first, even with 
 
 ### Loss protection
 
-Protected resources block replacements that would destroy stored data, including `VectorizeIndex`, `VectorizeMetadataIndex`, `Workflow`, `ArtifactsRepository`, `ArtifactsNamespace`, `Tunnel`, `TunnelVirtualNetwork`, and `RulesList`.
+Protected resources block replacements that would destroy stored data, such as `VectorizeIndex`, `Workflow` and `Tunnel`.
 
 Pass `--override-loss-protection <id>` together with `--replace <id>@<hash>` to allow the replacement. You still need to approve the data loss:
 

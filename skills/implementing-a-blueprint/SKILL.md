@@ -22,7 +22,21 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 1. For Core and Standard, export `example(prefix)` from `test/resources/<module>.example.ts` with `config` and `changed`. Prefer an in-place update. Declare prerequisites inside the example with notation resources and use their output refs or return `dependencies`. Prefix every name. Include `drift` if safe. Set `recreate: false` if an external delete is unsafe.
 2. Run `node packages/codegen/src/cli.ts generate <module.resource.json>`. Commit the decisions, generated module, example and generated live test together. If the generator [supports it in Blood](../../packages/codegen/README.md#blood-resources), set `"blood": true` and commit the generated Blood files too. For Untested omit both test files. Add missing service clients and export the resource through the service and provider indexes.
 3. Only for hand-written resources, read [the implementation notes](hand-written.md). To leave generation, remove the decisions and generated headers and record the level.
-4. Document the resource, loss and limitations on its service page and in the provider lists. Update navigation, recovery docs, required test permissions and the changeset as applicable. Run the selected checks. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
+4. Document the resource, its loss, limitations and token permissions on its service page. Add a changeset. Then update the shared files below, and no others. Keep their entries in alphabetical order, so that parallel changes rarely conflict. Other docs state rules instead of listing every class, so don't add the resource there.
+
+   | File                                                                   | Change                                                               |
+   | :--------------------------------------------------------------------- | :------------------------------------------------------------------- |
+   | `packages/<provider>/src/resources/index.ts`                           | Export a new service                                                 |
+   | `docs/providers/<provider>/overview.md`                                | Its row in the table of resource namespaces                          |
+   | `docs/site.ts`                                                         | Link a new service page                                              |
+   | `blood/docs/providers/<provider>/overview.md` and `blood/CHANGELOG.md` | The row and an entry, if it has a Blood version                      |
+   | `docs/internals/<provider>-internals.md`                               | Only for a hand-written resource whose behavior needs an explanation |
+
+5. Run the selected checks. A new service client adds the service's blueprints to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` and check the diff. If a blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
+
+## Implement several blueprints together
+
+An issue can list many blueprints of a service. Read their facts together, write all decisions, then generate and check them together. Put them on one service page, with a short section for each. If the generator refuses a blueprint, or it can't be done safely, leave it out. Finish the rest, and name what you left out with the reason in the summary.
 
 ## Protect data and live resources
 
