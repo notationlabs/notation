@@ -32,7 +32,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@notation/durable": "0.16.0",
+    "@notation/durable": "0.16.1",
     "@notation/reconciler": "workspace:*",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",
