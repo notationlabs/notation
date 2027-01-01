@@ -71,12 +71,12 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
 
-An AWS call can answer without an error and list what it failed for, such as `failures` of `DeleteTaskDefinitions`. The generated resource then throws, with these differences:
+An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
 - A create that returns the ID of the new resource doesn't throw, because deploy would lose the resource.
-- A delete reads the resource first, and doesn't throw if the resource is already gone.
+- If a delete lists a failure, it reads the resource, and doesn't throw if the resource is already gone. A delete that is repeated while the service still deletes the resource can throw, and a later deploy finishes it.
 
-Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. Check the generated code if a call uses another name.
+Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. Check the generated code if a call uses another name, or puts the list inside another object.
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 

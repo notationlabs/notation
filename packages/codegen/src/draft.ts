@@ -3387,9 +3387,13 @@ function failureChecks(
   read: DraftOperation,
 ): string[] {
   if (context.blueprint.provider !== "AWS" || !context.spec) return [];
-  const state = read.call.returns.filter(isMapped).map(({ field }) => field);
+  const state = read.call.returns.flatMap((entry) =>
+    isMapped(entry) ? [entry.path, entry.field] : [entry.path],
+  );
   const paths = call.returns
-    .filter((entry) => !isMapped(entry) || !state.includes(entry.field))
+    .filter(
+      (entry) => !state.includes(isMapped(entry) ? entry.field : entry.path),
+    )
     .map((entry) => entry.path.replace(/\[\]$/, ""))
     .filter((path) =>
       /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
