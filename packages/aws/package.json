@@ -66,29 +66,122 @@
     "@aws-sdk/client-eventbridge": "^3.1164.0",
     "@aws-sdk/client-iam": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1164.0",
+    "@notation/blueprints-aws-acm": "^0.1.0",
+    "@notation/blueprints-aws-application-auto-scaling": "^0.1.0",
+    "@notation/blueprints-aws-appsync": "^0.1.0",
+    "@notation/blueprints-aws-athena": "^0.1.0",
+    "@notation/blueprints-aws-auto-scaling": "^0.1.0",
+    "@notation/blueprints-aws-backup": "^0.1.0",
     "@notation/blueprints-aws-cloudfront": "^0.4.0",
+    "@notation/blueprints-aws-cloudtrail": "^0.1.0",
+    "@notation/blueprints-aws-cloudwatch": "^0.1.1",
+    "@notation/blueprints-aws-codebuild": "^0.1.0",
     "@notation/blueprints-aws-codedeploy": "^0.1.0",
+    "@notation/blueprints-aws-cognito-identity": "^0.1.0",
+    "@notation/blueprints-aws-cognito-identity-provider": "^0.1.0",
     "@notation/blueprints-aws-ec2": "^0.4.0",
     "@notation/blueprints-aws-ecr": "^0.1.0",
+    "@notation/blueprints-aws-ecs": "^0.1.0",
+    "@notation/blueprints-aws-efs": "^0.1.0",
+    "@notation/blueprints-aws-eks": "^0.1.1",
+    "@notation/blueprints-aws-elastic-load-balancing-v2": "^0.1.0",
+    "@notation/blueprints-aws-elasticache": "^0.1.0",
+    "@notation/blueprints-aws-glue": "^0.1.0",
+    "@notation/blueprints-aws-guardduty": "^0.1.0",
     "@notation/blueprints-aws-iot": "^0.1.0",
+    "@notation/blueprints-aws-kinesis": "^0.1.0",
+    "@notation/blueprints-aws-kms": "^0.1.1",
+    "@notation/blueprints-aws-opensearch": "^0.1.0",
+    "@notation/blueprints-aws-rds": "^0.2.0",
+    "@notation/blueprints-aws-redshift": "^0.1.0",
+    "@notation/blueprints-aws-redshift-serverless": "^0.1.1",
+    "@notation/blueprints-aws-route53": "^0.1.0",
+    "@notation/blueprints-aws-sagemaker": "^0.1.0",
+    "@notation/blueprints-aws-secrets-manager": "^0.1.0",
+    "@notation/blueprints-aws-sesv2": "^0.1.1",
+    "@notation/blueprints-aws-sfn": "^0.2.0",
     "@notation/blueprints-aws-ssm": "^0.1.0",
+    "@notation/blueprints-aws-wafv2": "^0.1.0",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*",
     "@smithy/node-http-handler": "^4.14.2"
   },
   "peerDependencies": {
+    "@notation/blueprints-aws-acm": "^0.1.0",
+    "@notation/blueprints-aws-application-auto-scaling": "^0.1.0",
+    "@notation/blueprints-aws-appsync": "^0.1.0",
+    "@notation/blueprints-aws-athena": "^0.1.0",
+    "@notation/blueprints-aws-auto-scaling": "^0.1.0",
+    "@notation/blueprints-aws-backup": "^0.1.0",
     "@notation/blueprints-aws-cloudfront": "^0.4.0",
+    "@notation/blueprints-aws-cloudtrail": "^0.1.0",
+    "@notation/blueprints-aws-cloudwatch": "^0.1.1",
+    "@notation/blueprints-aws-codebuild": "^0.1.0",
     "@notation/blueprints-aws-codedeploy": "^0.1.0",
+    "@notation/blueprints-aws-cognito-identity": "^0.1.0",
+    "@notation/blueprints-aws-cognito-identity-provider": "^0.1.0",
     "@notation/blueprints-aws-ec2": "^0.4.0",
     "@notation/blueprints-aws-ecr": "^0.1.0",
+    "@notation/blueprints-aws-ecs": "^0.1.0",
+    "@notation/blueprints-aws-efs": "^0.1.0",
+    "@notation/blueprints-aws-eks": "^0.1.1",
+    "@notation/blueprints-aws-elastic-load-balancing-v2": "^0.1.0",
+    "@notation/blueprints-aws-elasticache": "^0.1.0",
+    "@notation/blueprints-aws-glue": "^0.1.0",
+    "@notation/blueprints-aws-guardduty": "^0.1.0",
     "@notation/blueprints-aws-iot": "^0.1.0",
-    "@notation/blueprints-aws-ssm": "^0.1.0"
+    "@notation/blueprints-aws-kinesis": "^0.1.0",
+    "@notation/blueprints-aws-kms": "^0.1.1",
+    "@notation/blueprints-aws-opensearch": "^0.1.0",
+    "@notation/blueprints-aws-rds": "^0.2.0",
+    "@notation/blueprints-aws-redshift": "^0.1.0",
+    "@notation/blueprints-aws-redshift-serverless": "^0.1.1",
+    "@notation/blueprints-aws-route53": "^0.1.0",
+    "@notation/blueprints-aws-sagemaker": "^0.1.0",
+    "@notation/blueprints-aws-secrets-manager": "^0.1.0",
+    "@notation/blueprints-aws-sesv2": "^0.1.1",
+    "@notation/blueprints-aws-sfn": "^0.2.0",
+    "@notation/blueprints-aws-ssm": "^0.1.0",
+    "@notation/blueprints-aws-wafv2": "^0.1.0"
   },
   "peerDependenciesMeta": {
+    "@notation/blueprints-aws-acm": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-application-auto-scaling": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-appsync": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-athena": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-auto-scaling": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-backup": {
+      "optional": true
+    },
     "@notation/blueprints-aws-cloudfront": {
       "optional": true
     },
+    "@notation/blueprints-aws-cloudtrail": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-cloudwatch": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-codebuild": {
+      "optional": true
+    },
     "@notation/blueprints-aws-codedeploy": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-cognito-identity": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-cognito-identity-provider": {
       "optional": true
     },
     "@notation/blueprints-aws-ec2": {
@@ -97,10 +190,67 @@
     "@notation/blueprints-aws-ecr": {
       "optional": true
     },
+    "@notation/blueprints-aws-ecs": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-efs": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-eks": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-elastic-load-balancing-v2": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-elasticache": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-glue": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-guardduty": {
+      "optional": true
+    },
     "@notation/blueprints-aws-iot": {
       "optional": true
     },
+    "@notation/blueprints-aws-kinesis": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-kms": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-opensearch": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-rds": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-redshift": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-redshift-serverless": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-route53": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-sagemaker": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-secrets-manager": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-sesv2": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-sfn": {
+      "optional": true
+    },
     "@notation/blueprints-aws-ssm": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-wafv2": {
       "optional": true
     }
   }

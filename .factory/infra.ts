@@ -20,11 +20,13 @@ new Container("review", {
   runtimes: [claude.runtime],
 });
 
-const agent = (id: string) =>
+type Options = { prompt?: string; model?: string; effort?: "medium" | "high" };
+
+const agent = (id: string, { prompt = id, model = "claude-opus-5-6", effort = "high" }: Options = {}) =>
   new claude.Agent(id, {
-    model: "claude-opus-5-6",
-    effort: "high",
-    systemPrompt: `./prompts/${id}.md`,
+    model,
+    effort,
+    systemPrompt: `./prompts/${prompt}.md`,
     settings: {
       env: {
         // An end-to-end test can take longer than the default limits. Claude Code
@@ -41,6 +43,9 @@ const agent = (id: string) =>
 const from = github.user(1670902);
 
 agent("resource-builder");
+// An issue can ask for one of these, as workflow.ts explains.
+agent("resource-builder-sonnet", { prompt: "resource-builder", model: "claude-sonnet-5-6" });
+agent("resource-builder-medium", { prompt: "resource-builder", effort: "medium" });
 agent("resource-reviewer");
 
 /** Declares a job that starts when an issue gets the label. The forms in .github/ISSUE_TEMPLATE add the labels. */
