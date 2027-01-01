@@ -1,5 +1,60 @@
 # @notation/aws
 
+## 0.43.0
+
+### Minor Changes
+
+- 50967ea: Add `dynamodb.Table` to `@notation/aws/resources`, which manages a DynamoDB table with its indexes, stream, encryption, expiry (TTL), point-in-time recovery, deletion protection and tags. Deploy leaves an optional setting alone until config sets it. It refuses to replace a table, because the new table would be empty, unless you override the protection. Deploy doesn't take over a table that it didn't create.
+- d15df85: Add `s3.Bucket` and `s3.BucketPolicy` to `@notation/aws/resources`. `Bucket` manages an Amazon S3 bucket with its public access block, object ownership, default encryption, versioning and tags. Deploy leaves a setting alone if config never set it. Notation never deletes objects, and refuses a bucket name that is taken. `BucketPolicy` manages the policy of a bucket, and refuses to replace or delete a policy that it didn't write. The deploying identity needs the `s3` permissions in the AWS S3 docs.
+- bc99e59: Add `scheduler.Schedule` to `@notation/aws/resources`, which manages an EventBridge Scheduler schedule. Set its name, its group and the ARN of a role that `scheduler.amazonaws.com` can assume. Deploy updates a schedule in place, and replaces it when its name or group changes. Deploy doesn't take over a schedule that it didn't create.
+- bd63be1: Add `sns.Topic` to `@notation/aws/resources`, which manages a standard or FIFO Amazon SNS topic. Deploy generates the topic's name, changes the topic in place and outputs its `TopicArn`. It refuses a topic that already exists, and asks before it deletes a topic with its subscriptions. The deploying identity needs the `sns` permissions in the AWS SNS docs.
+
+### Patch Changes
+
+- 299f72e: Bring the API Gateway resources up to date with their blueprints:
+
+  - Deploy no longer plans the same update each time for an `Api` whose CORS headers or origins have capitals, or whose CORS methods are in lower case, for a `Stage` whose log group ARN ends with `:*`, or for a `Route` whose method is in lower case.
+  - Removing `DisableExecuteApiEndpoint`, `AutoDeploy`, `AuthorizationType`, `ApiKeyRequired`, `TimeoutInMillis` and some other fields from config now sets them back to the values of a new resource. API Gateway kept the old values before.
+  - Values that API Gateway refuses now fail before deploy calls AWS, such as a route path with a trailing slash, an authorizer without an audience, an empty stage variable or a tag key that starts with `aws:`.
+  - `RouteAuth` takes only the `AuthorizerType` `"JWT"`, and requires `JwtConfiguration`. AWS refused every other config.
+
+- 6174e8d: Bring `EventBridgeRule` up to date with its blueprint:
+
+  - Deploy no longer puts the same targets again each time when the config lists them in another order than EventBridge, or leaves out the defaults of an ECS target.
+  - Deploy no longer replaces a rule each time when `EventBusName` is the ARN of the bus.
+  - Deploy enables a rule that was disabled outside Notation when the config sets no `State`. This includes the rules of `schedule()`.
+  - A schedule that EventBridge refuses, such as `rate(5, "minute")` or `rate(1.5, "minutes")`, now fails before deploy calls AWS. So do a schedule on a custom bus, a rule without a pattern or a schedule, and targets that EventBridge refuses.
+
+- 59e7564: Bring `LambdaIamRole`, `LambdaRolePolicy` and `LambdaRolePolicyAttachment` up to date with their blueprints:
+
+  - Removing `Path: "/"` from the config of a `LambdaIamRole` no longer replaces the role.
+  - A path, description, session duration or permissions boundary that IAM refuses now fails before deploy sends it to IAM. So does a policy name or a policy document that IAM refuses, such as one with a `Principal`, a `Sid` with a hyphen, or more than 10,240 characters.
+
+- 3d6ede8: Bring the Lambda resources up to date with their blueprints:
+
+  - Removing a setting of a function from config, such as `timeout`, `memory`, `Layers` or `LoggingConfig`, now returns the function to Lambda's default. Before, Lambda kept the old value.
+  - Deploy no longer plans the same update each time when `TracingConfig`, `SnapStart` or `LoggingConfig` leaves out a member that Lambda fills with its default.
+  - Values that Lambda refuses now fail before deploy calls AWS, such as a `timeout` over 1,800 seconds, more than 5 layers, a one-letter environment variable, or a permission for an action of another service.
+  - `LambdaEventSourceMapping` refuses an SQS batch size over 10 without a batching window on an update too. Lambda accepted some of these updates, and left a mapping that it refuses to create again.
+
+- 44dbbf3: Bring `LambdaLogGroup` up to date with its blueprint:
+
+  - Deploy no longer plans the same retention update each time when an account-level retention policy overrides the log group's retention.
+  - A log group with `tags: {}` can be created. AWS refused the empty map.
+  - A `kmsKeyId` that isn't an ARN, and tags that CloudWatch Logs refuses, now fail before deploy calls AWS.
+
+- 6d5a0a9: Fix deploys that dropped a config key called `__proto__` without an error, such as a tag with that name. The provider now receives the key, and plan shows a change to it.
+
+  A contribution to a map can now also set a key such as `constructor`, which failed before with a conflict. A tag or a map entry with such a name is now removed from a Lambda function, a log group or an API Gateway resource when config no longer sets it.
+
+- Updated dependencies [6d5a0a9]
+- Updated dependencies [73444a8]
+  - @notation/utils@0.43.0
+  - @notation/resource@0.43.0
+  - @notation/core@0.43.0
+  - @notation/std@0.43.0
+  - @notation/build@0.43.0
+
 ## 0.42.0
 
 ### Patch Changes

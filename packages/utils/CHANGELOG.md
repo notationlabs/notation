@@ -1,5 +1,13 @@
 # @notation/utils
 
+## 0.43.0
+
+### Patch Changes
+
+- 6d5a0a9: Fix deploys that dropped a config key called `__proto__` without an error, such as a tag with that name. The provider now receives the key, and plan shows a change to it.
+
+  A contribution to a map can now also set a key such as `constructor`, which failed before with a conflict. A tag or a map entry with such a name is now removed from a Lambda function, a log group or an API Gateway resource when config no longer sets it.
+
 ## 0.42.0
 
 ## 0.41.0

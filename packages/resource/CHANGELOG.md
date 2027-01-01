@@ -1,5 +1,22 @@
 # @notation/resource
 
+## 0.43.0
+
+### Minor Changes
+
+- 73444a8: Resource authors can set `untested: true` until they can run a live test. Plan and deploy refuse to replace an untested resource, even with `--override-loss-protection`. You can still update it in place or destroy it.
+
+  Resource authors can use `requireCreateResult: true` with user-chosen keys. After an interrupted create, deploy and destroy refuse to take ownership based on the name alone.
+
+### Patch Changes
+
+- 6d5a0a9: Fix deploys that dropped a config key called `__proto__` without an error, such as a tag with that name. The provider now receives the key, and plan shows a change to it.
+
+  A contribution to a map can now also set a key such as `constructor`, which failed before with a conflict. A tag or a map entry with such a name is now removed from a Lambda function, a log group or an API Gateway resource when config no longer sets it.
+
+- Updated dependencies [6d5a0a9]
+  - @notation/utils@0.43.0
+
 ## 0.42.0
 
 ### Patch Changes

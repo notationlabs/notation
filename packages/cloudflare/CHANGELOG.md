@@ -1,5 +1,61 @@
 # @notation/cloudflare
 
+## 0.43.0
+
+### Minor Changes
+
+- cf72fdb: Add `aiGateway` to `@notation/cloudflare/resources`, for Cloudflare AI Gateway. `AiGateway` manages a gateway, `AiGatewayPolicy` its policies, `AiGatewayModelAlias` its model aliases, `AiGatewayCustomDomain` its hostnames and `AiGatewayDataset` its datasets. `AiGatewayCustomProvider` and `AiGatewayCustomProviderCost` manage a custom provider of the account and the prices of its models. Deploy refuses to take over an existing gateway, and refuses an update that could delete a gateway's logs. A Blood app declares policies and datasets with `notation.cloudflare.ai_gateway_policy` and `ai_gateway_dataset`. The API token needs the AI Gateway Write permission.
+- 5bf87da: Add `magicTransit` to `@notation/cloudflare/resources`, for Cloudflare Magic Transit and Magic WAN. It has classes for sites, site ACLs, NetFlow configurations, Cloudflare One site ramps, redundancy groups, endpoint health checks, DNS and TCP protection rules, TCP protection filters and allowlist prefixes. The classes are untested, because Notation's test account doesn't have the product. Deploy changes them in place where Cloudflare allows it, and refuses to replace them. The API token needs the Magic Transit Write or Magic WAN Write permission, and DDoS Protection Write for the protection classes.
+- 69957b2: Add `tunnels.Tunnel`, `tunnels.TunnelVirtualNetwork`, `tunnels.TunnelRoute` and `tunnels.TunnelHostnameRoute` to `@notation/cloudflare/resources`. They manage Cloudflare tunnels, and the private address ranges and hostnames that the tunnels serve. Deploy changes them in place and never takes over an existing one. It refuses to replace a tunnel or a virtual network, because that would delete its ID. A Blood app declares the same resources with `notation.cloudflare.tunnel` and the functions beside it. The API token needs the Cloudflare Tunnel Write permission.
+- 08055c6: Add `flagship.FlagshipApp` to `@notation/cloudflare/resources`, which manages a Cloudflare Flagship app, a container of feature flags. A new name renames the app in place. Deploy refuses to replace an app, because that would delete its flags. The API token needs the Flagship Write permission.
+- 29df919: Add `flagship.FlagshipFlag` to `@notation/cloudflare/resources`, which manages a feature flag of a Cloudflare Flagship app, with its variations and targeting rules. Deploy changes a flag in place, and sets back a flag that was changed outside notation. A new `Key` creates the new flag before it deletes the old one. Create fails when the app already has a flag with the key.
+- 2450dcb: Add `pipelines.PipelinesStream` to `@notation/cloudflare/resources`, which manages a stream of Cloudflare Pipelines. A stream receives events over HTTP or from a Worker. Deploy changes its HTTP and Worker binding settings in place, and refuses to replace a stream, because that would delete its buffered events. The API token needs the Pipelines Write and Workers R2 Storage Write permissions.
+- c42036c: Add `queues.QueuesEventSubscription` to `@notation/cloudflare/resources`, which sends events of a Cloudflare service, such as the completed instances of a workflow, to a queue. Deploy changes the name, the queue and the events in place, and sets back a subscription that was changed outside notation. Create fails when the workflow or the Worker already has a subscription.
+- abdd3a6: Add `turnstile.TurnstileWidget` to `@notation/cloudflare/resources`, which manages a Cloudflare Turnstile widget. Deploy changes a widget in place and outputs its `Sitekey`. It refuses to replace a widget, because that would delete the sitekey and secret. The secret isn't an output, so copy it from the Cloudflare dashboard. The API token needs the Turnstile Sites Write permission.
+
+### Patch Changes
+
+- 7265dd1: Refuse a `Description` of an `ArtifactsRepository` that has an unpaired surrogate, such as half of an emoji. Cloudflare stores other characters in its place.
+- f2f64cb: Bring `DNSRecord` up to date with its blueprint:
+
+  - Deploy no longer updates an `HTTPS` or `SVCB` record each time when its `value` has a port with leading zeros, or a numbered key with a space, a semicolon or a character outside ASCII. The same goes for a `CERT` record whose certificate has tabs or line breaks.
+  - Values that Cloudflare refuses now fail before deploy calls Cloudflare, such as a quoted `TXT` record with an open quote, a digest that isn't hexadecimal, a certificate that isn't Base64, or a service parameter with a key in upper case.
+
+- 6d5a0a9: Fix deploys that dropped a config key called `__proto__` without an error, such as a tag with that name. The provider now receives the key, and plan shows a change to it.
+
+  A contribution to a map can now also set a key such as `constructor`, which failed before with a conflict. A tag or a map entry with such a name is now removed from a Lambda function, a log group or an API Gateway resource when config no longer sets it.
+
+- 48e8565: Fix deploys that failed when Cloudflare's reads were behind a change of a `QueueConsumer`. The deploy now reads a new consumer again when the first read doesn't find it. A replace no longer fails with `already has a consumer` when Cloudflare still lists the consumer that it just deleted. A deploy also waits when Cloudflare doesn't find the queue of a new consumer yet.
+- 0d2d35f: Bring the R2 resources up to date with their blueprints:
+
+  - `R2PublicAccess` no longer fails a deploy when Cloudflare still shows the r2.dev domain as off after turning it on. The deploy that turns it on now waits 30 seconds, so that the next one doesn't read it as off.
+  - `R2LifecycleRule` no longer fails a deploy when Cloudflare answers the read after the create that the new bucket doesn't exist.
+  - `R2LifecycleRule` refuses a negative `MaxAge` in `DeleteObjectsTransition`. Cloudflare accepts it, but then uploads to the bucket and listings of its objects fail.
+  - `R2BucketLockConfiguration` refuses a rule `Id` with an unpaired surrogate, which Cloudflare fails to store in some locations.
+  - `R2EventNotification` tries again when Cloudflare refuses rules because another write for the queue ran at the same time.
+  - `R2CustomDomain` says to delete the DNS record when the zone already has one for the domain. Before, the deploy failed with "R2 custom domain was not found".
+  - `R2CustomDomain` says that `Enabled` may have changed when Cloudflare refuses an update because of a cipher name.
+  - `R2Bucket` says what to delete when Cloudflare refuses to delete a bucket that has incomplete multipart uploads or event notification rules.
+
+- 56df8d5: Bring `AccountToken` up to date with its blueprint. An update with a policy that maps a resource to an empty map now fails before deploy sends it to Cloudflare. Before, Cloudflare refused the update but still applied its other changes, such as a new name or new IP ranges.
+- 21a8722: Fix a `VectorizeMetadataIndex` deploy that failed with `max number of metadata indexes reached` when Cloudflare had already created the metadata index as the tenth of its index, but didn't list it yet. The messages for a metadata index that already exists, and for an index that is full, now say to wait until Cloudflare no longer lists the deleted one.
+- 5e6f427: Bring `WorkerScript` and `WorkerSubdomain` up to date with their blueprints. A plan or deploy right after a change of a Worker's logs, Logpush, tail consumers or preview URLs no longer reports the old setting as drift, for up to 4 seconds.
+- e7513aa: Bring `WorkersRoute` up to date with its blueprint. A `Pattern` whose host name ends in a dot, such as `example.com./*`, now fails before deploy calls Cloudflare, which refuses it.
+- cc19db1: Refuse more inputs of `Workflow`, `$workflow` and `WorkflowsScriptTriggers` that Cloudflare refuses, before a request sends them:
+
+  - A number outside 1 to 7 for a day of the week in a cron expression, such as `0`. Cloudflare counts from 1 for Sunday to 7 for Saturday.
+  - A line break in a cron expression.
+  - More than 5 triggers with the same repository event of Artifacts and different filters.
+  - A number or a boolean for `namespace` or `repo_name` in the filter of `cf.artifacts.repo.created`.
+
+- Updated dependencies [6d5a0a9]
+- Updated dependencies [73444a8]
+  - @notation/utils@0.43.0
+  - @notation/resource@0.43.0
+  - @notation/core@0.43.0
+  - @notation/std@0.43.0
+  - @notation/build@0.43.0
+
 ## 0.42.0
 
 ### Minor Changes
