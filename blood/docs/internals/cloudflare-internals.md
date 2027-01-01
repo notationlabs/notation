@@ -37,6 +37,8 @@ The client checks every error in a failed response for a rate limit. A throttle 
 
 The SDK finds an error's meaning in the blueprint of the call, from its status, code and message. `fault()` in `blood/packages/notation/cloudflare/blueprints.blood` turns it into a `notation.Fault`.
 
+Deploy saves the params as JSON. For a param with a list, a map or an object, such as the `action` of an [AI Gateway policy](../providers/cloudflare/ai-gateway.md#policies), the generated file has functions that convert it to the SDK's types and back. They use `blood/packages/notation/cloudflare/nested.blood`, which refuses a value of the wrong type before the call.
+
 ## Safe named creation
 
 Queues and KV namespaces receive provider-assigned IDs on creation. `create_named()` in `blood/packages/notation/cloudflare/resources/create_named.blood` protects against adopting an unrelated resource with the same name:

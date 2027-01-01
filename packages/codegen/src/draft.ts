@@ -1760,6 +1760,16 @@ function resourceModule(
   return { code: `${code.join("\n\n")}\n`, omitted };
 }
 
+/** Returns why a change of the param must never replace the resource, if it mustn't. */
+export function replaceRejection(param: Param, spec: Decisions) {
+  return (
+    spec.fields[param.path]?.rejectReplace ??
+    (param.path === "account_id" && spec.blueprint.startsWith("cloudflare/")
+      ? "Restore CLOUDFLARE_ACCOUNT_ID. This resource cannot move to another account."
+      : undefined)
+  );
+}
+
 /** Returns why deploy refuses to replace the resource, or undefined if it doesn't. */
 export function replacementRejection(name: string, spec: Decisions) {
   return (
@@ -1898,11 +1908,7 @@ function schemaItems(
       value = "v.custom<{} | null>((value) => value !== undefined)";
     }
     if (choice?.default === null) value = `v.nullable(${value})`;
-    const reject =
-      choice?.rejectReplace ??
-      (param === accountParam(context, params)
-        ? "Restore CLOUDFLARE_ACCOUNT_ID. This resource cannot move to another account."
-        : undefined);
+    const reject = context.spec && replaceRejection(param, context.spec);
     const flags = [
       `propertyType: "${param.propertyType}"`,
       `presence: "${param.required ? "required" : "optional"}"`,

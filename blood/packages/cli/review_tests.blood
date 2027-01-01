@@ -710,3 +710,49 @@ test "a skipped delete with no key warns about the possible resource at the prov
     assert text.contains("db")
     assert text.contains("Look for it at the provider")
 }
+
+test "an untested resource can be updated, but not replaced" {
+    let refusal = "a: Cannot replace an untested resource."
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Given)
+        kind.untested = true
+        world.kinds.insert(type_of(.Given), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        app[0].size = 1
+        assert settle(app) == ""
+
+        app[0].path = 1
+        assert settle(app) == "refused: $refusal"
+        app[0].path = 0
+        let forced = DeployOptions {
+            replace: [ReplaceTarget { id: "a", hash: .Some(hash_of(app, "a")?) }], override_loss_protection: ["a"],
+        }
+        assert deploy_code(code_of(app), forced) == refusal
+
+        // Someone changed a fixed param in the cloud.
+        let drifted = Lab.world()
+        drifted.things[0].params.insert("Path", notation.value("/9"))
+        Lab.put(drifted)
+        assert settle(app) == "refused: $refusal"
+    }
+}
+
+test "a replacement doesn't replace an untested resource that depends on it" {
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Route)
+        kind.untested = true
+        world.kinds.insert(type_of(.Route), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [part("a", .Given, []), part("b", .Route, [key("a")])]
+        assert settle(app) == ""
+        app[0].path = 1
+        arm(.None)
+        // Deploy has to delete the route before it can delete what the route uses.
+        std.test.assert_eq("failure", run_deploy(app), "b: Cannot replace an untested resource.")
+        assert Lab.world().calls.is_empty()
+    }
+}

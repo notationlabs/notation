@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/ai-gateway/policy",
   "level": "standard",
+  "blood": true,
   "deletes": "count of what callers have spent",
   "rejectReplacement": "Replacing this AI Gateway policy would delete it and its count of what callers have spent. A new policy can take up to 15 minutes to apply.",
   "fields": {
