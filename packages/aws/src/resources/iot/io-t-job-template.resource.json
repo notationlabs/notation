@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/iot/job-template",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "jobArn": {
+      "external": true
+    },
+    "presignedUrlConfig": {
+      "external": true
+    },
+    "destinationPackageVersions": {
+      "external": true
+    }
+  }
+}

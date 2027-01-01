@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/iot/scheduled-audit",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "dayOfMonth": {
+      "clearByOmission": true
+    },
+    "dayOfWeek": {
+      "clearByOmission": true
+    }
+  }
+}

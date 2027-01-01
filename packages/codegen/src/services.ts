@@ -30,6 +30,17 @@ export function serviceNames(provider: string, service: string) {
   return { folder: service, type: service };
 }
 
+/**
+ * The client class of a service in its Blueprints package. "Elastic Load
+ * Balancing v2" has the class `ElasticLoadBalancingV2`.
+ */
+export function awsClientClass(blueprint: Pick<Blueprint, "service">): string {
+  return blueprint.service
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join("");
+}
+
 /** The function that returns the client of a service's client class. */
 export function awsClientName(className: string): string {
   return `${camel(className)}Client`;
@@ -40,7 +51,7 @@ export function optionalClient(
   service: string,
   blueprint: Pick<Blueprint, "service">,
 ): string {
-  const className = blueprint.service.replace(/\s+/g, "");
+  const className = awsClientClass(blueprint);
   const name = JSON.stringify(service);
   return `import { checked, options } from "src/resources/utils/checked-client";
 import { optionalPackage } from "src/resources/utils/optional-package";
@@ -78,7 +89,7 @@ export function providerClient(
   service: string,
   blueprint: Pick<Blueprint, "service">,
 ): string {
-  const className = blueprint.service.replace(/\s+/g, "");
+  const className = awsClientClass(blueprint);
   return `import { ${className} } from "@notation/blueprints-${provider}/${service}";
 
 export const ${clientName(service)} = new ${className}();

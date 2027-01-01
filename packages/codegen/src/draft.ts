@@ -34,6 +34,7 @@ import {
 } from "./code.ts";
 import {
   awsBlueprints,
+  awsClientClass,
   awsClientName,
   clientName,
   serviceNames,
@@ -1567,7 +1568,7 @@ function clientWriter(
   }
 
   const serviceModule = layout.serviceModule(paths.service);
-  const className = blueprint.service.replace(/\s+/g, "");
+  const className = awsClientClass(blueprint);
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
   const name = (call: Call) =>

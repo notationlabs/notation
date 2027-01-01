@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/iot/role-alias",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "credentialDurationSeconds": {
+      "required": true
+    }
+  }
+}
