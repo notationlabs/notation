@@ -1,0 +1,13 @@
+{
+  "blueprint": "cloudflare/custom-pages/account-asset",
+  "level": "untested",
+  "deletes": "stored copy of the page",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An asset can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": {
+      "pattern": "^[A-Za-z0-9_]{1,200}$"
+    }
+  }
+}

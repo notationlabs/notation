@@ -8,6 +8,14 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
+
+- `api_shield_token_rule` checks the tokens of API requests. See [API Shield](docs/providers/cloudflare/api-shield.md).
+- `cloudforce_one_skill` runs a prompt on threat articles. See [Cloudforce One](docs/providers/cloudflare/cloudforce-one.md).
+- `intel_sinkhole_ingress` sends traffic to a sinkhole. See [Threat Intelligence](docs/providers/cloudflare/intel.md).
+- `vulnerability_scanner_target_environment`, `vulnerability_scanner_credential_set` and `vulnerability_scanner_credential` tell a scan which zone to check and how to sign in. See [Vulnerability Scanner](docs/providers/cloudflare/vulnerability-scanner.md).
+- `web3_content_list_entry` blocks IPFS content. See [Web3](docs/providers/cloudflare/web3.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

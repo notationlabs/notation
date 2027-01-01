@@ -223,7 +223,9 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | :--- | :--- |
 | Access | `AccessPolicy` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
+| [API Shield](./api-shield.md) | `ApiShieldTokenRule` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
+| [Cloudforce One](./cloudforce-one.md) | `CloudforceOneSkill` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
 | DNS | `DNSRecord` |
@@ -232,9 +234,12 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
+| [Threat Intelligence](./intel.md) | `IntelSinkholeIngress` |
 | Tokens | `AccountToken` |
 | [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| [Vulnerability Scanner](./vulnerability-scanner.md) | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| [Web3](./web3.md) | `Web3ContentListEntry` |
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
 | Workflows | `Workflow`, `WorkflowsScriptTriggers` |

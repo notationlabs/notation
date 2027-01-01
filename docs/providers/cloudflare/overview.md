@@ -250,13 +250,17 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | :--- | :--- |
 | `access` | `AccessPolicy` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
+| `apiShield` | `ApiShieldTokenRule` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
+| `cloudforceOne` | `CloudforceOneSkill` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
+| `customPages` | `CustomPagesAccountAsset`, `CustomPagesZoneAsset` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
 | `dns` | `DNSRecord` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |
 | `infrastructureTargets` | `InfrastructureTarget` |
+| `intel` | `IntelSinkholeIngress` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
 | `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
@@ -268,6 +272,9 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | `turnstile` | `TurnstileWidget` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| `vulnerabilityScanner` | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| `waitingRooms` | `WaitingRoom`, `WaitingRoomEvent` |
+| `web3` | `Web3ContentListEntry` |
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |

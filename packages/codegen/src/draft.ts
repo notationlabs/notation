@@ -1017,12 +1017,15 @@ function sendsOneEntry(blueprint: Blueprint, create: Call): boolean {
 /**
  * Returns a function that turns a call's response path into a path in what
  * the call's method returns. A Cloudflare method returns the `result` of the
- * answer, unless the answer has `result_info`, the cursor of a list's pages.
- * Then it returns `{ result, result_info }`. A method whose answer is bytes,
- * at the path `$`, returns them as `body`.
+ * answer, unless the answer has members in `result_info`, such as the cursor
+ * of a list's pages. Then it returns `{ result, result_info }`. A method whose
+ * answer is bytes, at the path `$`, returns them as `body`.
+ *
+ * Calls for a single resource can list `result_info` without members, and
+ * their methods return only the `result`.
  */
 function outputPath(blueprint: Blueprint, call: Call) {
-  const paged = call.returns.some((entry) => /^result_info\b/.test(entry.path));
+  const paged = call.returns.some((entry) => /^result_info\./.test(entry.path));
   if (blueprint.provider === "AWS") return (path: string) => path;
   return (path: string) => {
     if (path === "$") return "body";

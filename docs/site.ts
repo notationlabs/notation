@@ -347,6 +347,10 @@ export const deploy = {
           heading: "Networking",
           icon: "cloud",
           links: [
+            {
+              label: "Custom Pages",
+              slug: "providers/cloudflare/custom-pages",
+            },
             { label: "DNS", slug: "providers/cloudflare/dns" },
             {
               label: "Magic Transit",
@@ -354,8 +358,16 @@ export const deploy = {
             },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
             {
+              label: "Waiting Rooms",
+              slug: "providers/cloudflare/waiting-rooms",
+            },
+            {
               label: "Web Analytics",
               slug: "providers/cloudflare/web-analytics",
+            },
+            {
+              label: "Web3",
+              slug: "providers/cloudflare/web3",
             },
           ],
         },
@@ -364,6 +376,14 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            {
+              label: "API Shield",
+              slug: "providers/cloudflare/api-shield",
+            },
+            {
+              label: "Cloudforce One",
+              slug: "providers/cloudflare/cloudforce-one",
+            },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",
@@ -371,7 +391,15 @@ export const deploy = {
             },
             { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            {
+              label: "Threat Intelligence",
+              slug: "providers/cloudflare/intel",
+            },
             { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
+            {
+              label: "Vulnerability Scanner",
+              slug: "providers/cloudflare/vulnerability-scanner",
+            },
           ],
         },
       ],
