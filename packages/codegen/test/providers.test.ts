@@ -150,6 +150,20 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain("status === 404");
   });
 
+  it("expects null for an unset input that the read can return as null", () => {
+    const source = structuredClone(milestone);
+    delete source.fields.find(({ name }) => name === "title")!.requiredBy;
+    const read = source.calls.find(({ name }) => name === calls.read)!;
+    Object.assign(read.returns[1]!, { nullWhen: "the title isn't set" });
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+      fields: { title: { clear: "" } },
+    });
+    expect(code).toContain("default: null");
+    expect(code).toContain("title: params.Title ?? undefined");
+  });
+
   it("reads the body of an answer that has a mapped header", () => {
     const returns = [
       map("number"),

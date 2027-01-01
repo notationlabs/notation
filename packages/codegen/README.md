@@ -68,6 +68,7 @@ Before you release the package, do these by hand:
 The generator reads these facts from the blueprints of such a provider:
 
 - The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
+- If the read has `nullWhen` for an optional input that an update can change, `default` is `null` unless the decisions set it.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 

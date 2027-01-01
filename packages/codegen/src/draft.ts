@@ -721,7 +721,7 @@ export function generate(
   );
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
-  applyFieldChoices(index, params, spec, create, needed, unsupported);
+  applyFieldChoices(index, params, spec, create, read, needed, unsupported);
   const delayed = inOrder(operations).find((op) => delayPaths(op.call).length);
   if (delayed && spec.applyImmediately === undefined) {
     unsupported(
@@ -1275,6 +1275,7 @@ function applyFieldChoices(
   params: Param[],
   spec: Decisions,
   create: DraftOperation,
+  read: DraftOperation,
   updates: DraftOperation[],
   unsupported: (reason: string) => never,
 ) {
@@ -1423,6 +1424,17 @@ function applyFieldChoices(
             ? value
             : JSON.parse(value);
         spec.fields[path] = { ...spec.fields[path], default: fallback };
+      } else if (
+        !["AWS", "Cloudflare"].includes(index.blueprint.provider) &&
+        !param.immutable &&
+        !field.sensitive &&
+        !field.readWhenNeverSet &&
+        read.call.returns.some(
+          (entry) =>
+            isMapped(entry) && entry.field === path && "nullWhen" in entry,
+        )
+      ) {
+        spec.fields[path] = { ...spec.fields[path], default: null };
       }
     }
   }
