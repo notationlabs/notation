@@ -813,6 +813,10 @@ function generatedParams(
       ({ call }) =>
         call.onOmittedFields !== "kept" && !unchangedBy(field, call),
     );
+  const steps = context.operations.get("update")?.steps ?? [];
+  const updateCalls = blueprint.calls.filter((call) =>
+    steps.some((step) => namesCall(step.oneOfCalls, call.name)),
+  );
   const params = keyParams(context, inputs);
   for (const path of spec.outputs) {
     if (
@@ -889,13 +893,27 @@ function generatedParams(
     const changes = updates.filter((op) =>
       namesCall(field.updatedBy, op.call.name),
     );
+    const choice = spec.fields[path];
+    // The blueprint names a call that changes the field, but not where the call
+    // takes the value, such as a call that only adds entries. The decisions say
+    // what a change does instead.
+    const unsent =
+      blueprint.provider === "AWS" &&
+      field !== tagsField(blueprint) &&
+      field.updatedBy?.some(isOwnCall) &&
+      !updateCalls.some((call) => sentFields(index, call).includes(path));
+    if (unsent) changes.length = 0;
     const immutable = changes.length === 0;
     if (
       changes.some((op) => !senders(path).includes(op)) ||
       senders(path).some(
-        (op) => !changes.includes(op) && !unchangedBy(field, op.call),
+        (op) =>
+          !changes.includes(op) &&
+          !unchangedBy(field, op.call) &&
+          !repeats(blueprint, field, op.call),
       ) ||
       (immutable &&
+        !unsent &&
         field.updatedBy?.length &&
         (field === tagsField(blueprint) ||
           ((updates.length || blueprint.provider === "AWS") &&
@@ -909,8 +927,11 @@ function generatedParams(
         }`,
       );
     }
-    const others = immutable ? otherUpdates(index, path) : [];
-    const choice = spec.fields[path];
+    const others = unsent
+      ? field.updatedBy!
+      : immutable
+        ? otherUpdates(index, path)
+        : [];
     if (choice?.replace && (!others.length || choice.rejectReplace)) {
       unsupported(`Leave out replace for ${path}`);
     }
@@ -1989,7 +2010,8 @@ function findReadValues(
     const path = returned
       ? returned.path
       : objectReturned(index, shape, param.path);
-    if (path) at.set(param.name, path);
+    // A path such as `Memberships[].Domain` can have several values.
+    if (path && !path.includes("[]")) at.set(param.name, path);
     else missing.add(param.name);
   }
   return { at, missing };
@@ -3414,6 +3436,19 @@ function unchangedBy(field: Field, call: Call): boolean {
   );
 }
 
+/**
+ * Whether an update repeats the value that the create sent. The call requires a
+ * field that it isn't known to change, such as the type of the resource. The
+ * param is immutable, so the value is always the same.
+ */
+function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
+  return (
+    blueprint.provider === "AWS" &&
+    !field.updatedBy?.length &&
+    isRequiredBy(field, call.name)
+  );
+}
+
 // The fields that a call sends inside a param's object go in one object, such
 // as `durable_objects: params.DurableObjects && { namespace_id: ... }`, so
 // that the request leaves the object out when the param is unset. When they
@@ -3623,9 +3658,16 @@ function entryProjections(
 
 // A param left out of the config is unset with the value that the blueprint
 // lists for the update call.
-function updateSource(update: DraftOperation, spec?: Decisions) {
+function updateSource(
+  update: DraftOperation,
+  repeated: Param[],
+  spec?: Decisions,
+) {
   return (param: Param) => {
     if (param.role) return `key.${param.name}`;
+    if (repeated.some(({ path }) => path === param.path)) {
+      return `params.${param.name}`;
+    }
     if (param.immutable) return undefined;
     if (spec) {
       const choice = spec.fields[param.path];
@@ -3743,6 +3785,25 @@ function requestBuilders(
     `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
   ];
   for (const update of updates) {
+    const repeated = context.spec
+      ? params.filter(
+          (param) =>
+            !param.role &&
+            !param.tags &&
+            param.immutable &&
+            param.propertyType === "param" &&
+            sentFields(context.index, update.call).includes(param.path) &&
+            repeats(context.blueprint, param.field, update.call),
+        )
+      : [];
+    const paramsType = [
+      `${name}UpdateParams`,
+      ...(repeated.length
+        ? [
+            `Pick<${name}CreateParams, ${repeated.map((param) => JSON.stringify(param.name)).join(" | ")}>`,
+          ]
+        : []),
+    ].join(" & ");
     const updateEntries = requestEntries(
       context.index,
       update,
@@ -3753,7 +3814,7 @@ function requestBuilders(
             immutable: param.immutable || param.update !== update,
           }))
         : params,
-      updateSource(update, context.spec),
+      updateSource(update, repeated, context.spec),
       omitted,
       false,
       Boolean(context.spec),
@@ -3763,7 +3824,7 @@ function requestBuilders(
     types.push(client.inputType(update.call));
     if (withOutput(updateEntries)) takesOutput.add(update.call.name);
     code.push(
-      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${name}UpdateParams${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
+      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
     );
   }
   code.push(
