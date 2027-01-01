@@ -335,4 +335,4 @@ pok publish
 
 This moves the `release` branch to the current commit of `main`, and waits while GitHub Actions publishes it. If the run fails, run the command again.
 
-npm can't trust GitHub Actions to publish a package that doesn't exist yet. Publish a new package once with `pok publish --local`, then run `pok setup-publishing --only <name>`.
+Before you publish a new package for the first time, run `pok setup-publishing --only <name>`. It creates the package on npm with an empty placeholder version, and lets GitHub Actions publish it. Release the package within 2 days, or npm takes that permission away.

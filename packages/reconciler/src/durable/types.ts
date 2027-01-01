@@ -4,6 +4,7 @@ import type { BaseResource, RecordedOutputs } from "@notation/resource";
 import type { RetiredInstance, StateNode } from "@notation/state";
 import type { AwsSession } from "../aws-target";
 import type { ReconcilerEventEmitter } from "../events";
+import type { ResourceAnswerer } from "../operations";
 import type { Overrides } from "../overrides";
 import type { PrefetchedValues } from "../prefetch";
 import type { decideSource } from "../sources";
@@ -43,6 +44,8 @@ export type DurableWorkflowOptions = {
   registry?: ResourceRegistry;
   dryRun?: boolean;
   emit?: ReconcilerEventEmitter;
+  /** See `ResourceAnswerer`. Not saved with the execution. */
+  answer?: ResourceAnswerer;
   reporter?: OutcomeReporter;
   maxOperationAttempts?: number;
   /**
