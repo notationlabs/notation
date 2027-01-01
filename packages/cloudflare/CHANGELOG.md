@@ -1,5 +1,71 @@
 # @notation/cloudflare
 
+## 0.45.0
+
+### Minor Changes
+
+- 1c3647e: Add `access.AccessApplication` and `access.AccessApplicationPolicy` to `@notation/cloudflare/resources`. An application puts a Cloudflare Access login in front of hostnames, private addresses, Workers, infrastructure targets or a SAML service, and uses the reusable policies in `Policies`. An `AccessApplicationPolicy` belongs to one application, as an infrastructure application needs. Deploy changes both in place. It never takes over an existing application, and refuses to replace one, because everyone could reach the origin in between. The API token needs the Access: Apps and Policies Write permission.
+- be3eef6: Add `dataLocalization.DataLocalizationPrefixBinding` to `@notation/cloudflare/resources`. It limits the traffic of your own IP addresses to the data centers of a region. It is untested, so deploy refuses to replace it. A Blood app declares the same resource with `notation.cloudflare.data_localization_prefix_binding`. The API token needs the DLS: Write and IP Prefixes: Write permissions.
+- ce7007b: Add five resources to `@notation/cloudflare/resources`: `observability.ObservabilityIssueAutomation`, `workersForPlatforms.DispatchNamespace`, `pipelines.PipelinesPipeline`, `pages.PagesDomain` and `images.ImagesVariant`. They are **Untested**, so deploy refuses to replace them. A Blood app declares the same pipeline with `notation.cloudflare.pipelines_pipeline`.
+- be3eef6: Add `digitalExperience.DigitalExperienceTest` and `digitalExperience.DigitalExperienceRule` to `@notation/cloudflare/resources`. They manage the tests that devices with the Cloudflare One Client run, and the users and devices that run them. They are untested, so deploy refuses to replace them. A Blood app declares the same resources with `notation.cloudflare.digital_experience_test` and `notation.cloudflare.digital_experience_rule`. The API token needs the Cloudflare DEX Write permission.
+- be3eef6: Add the namespace `dlp` to `@notation/cloudflare/resources`, for Cloudflare Data Loss Prevention. It has `DLPCustomPromptTopic`, `DLPDataClass`, `DLPDataTag`, `DLPEmailRule`, `DLPProximityWordValidator`, `DLPSensitivityLevel` and `DLPWorkerValidator`. They are untested, so deploy refuses to replace them. A Blood app can declare all of them except `DLPWorkerValidator`. The API token needs the Zero Trust Write permission.
+- f57f81e: Add `emailSecurity` and `emailRouting` to `@notation/cloudflare/resources`. `emailSecurity` manages the domains that Cloudflare Email Security protects, with allow policies, blocked senders, content policies, trusted domains, TLS restrictions and URL ignore patterns. Deploy asks for approval before it deletes a protected domain. `emailRouting.EmailRoutingRule` forwards, drops or hands a Worker the mail for an address. These resources are **untested**, so deploy refuses to replace them. A Blood app can declare the allow policies, blocked senders, trusted domains, TLS restrictions and URL ignore patterns. The API token needs the Cloud Email Security: Write permission for Email Security, and Email Routing Rules Write for routing rules.
+- 50a897c: Add 12 resources for Cloudflare's network services to `@notation/cloudflare/resources`. All of them are **Untested**, so deploy refuses to replace them.
+
+  - `addressing`: `AddressingRegionalHostname` and `AddressingServiceBinding`
+  - `dns`: `DNSInternalView`
+  - `dnsFirewall`: `DnsFirewallCluster`
+  - `magicTransit`: `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site` and `MagicTransitTcpProtectionPrefix`
+  - `secondaryDns`: `SecondaryDnsAcl` and `SecondaryDnsTsig`
+  - `smartShield`: `SmartShieldSchedule`
+  - `tunnels`: `TunnelWarpConnector` and `TunnelWarpConnectorHostname`
+
+  Deploy never takes over an existing resource. A delete of a cluster, an internal view, a Cloudflare One site or a Mesh node needs approval. A Blood app can declare every one of these resources except `AddressingRegionalHostname`, `DnsFirewallCluster`, `MagicTransitCf1Site` and `SmartShieldSchedule`.
+
+- 7b532bd: Add resources for seven Cloudflare services to `@notation/cloudflare/resources`. They are all **Untested**. They only follow Cloudflare's documentation, and deploy refuses to replace them.
+
+  - `apiShield.ApiShieldTokenRule`
+  - `cloudforceOne.CloudforceOneSkill`
+  - `customPages.CustomPagesAccountAsset` and `customPages.CustomPagesZoneAsset`
+  - `intel.IntelSinkholeIngress`
+  - `vulnerabilityScanner.VulnerabilityScannerCredentialSet`, `vulnerabilityScanner.VulnerabilityScannerCredential` and `vulnerabilityScanner.VulnerabilityScannerTargetEnvironment`
+  - `waitingRooms.WaitingRoom` and `waitingRooms.WaitingRoomEvent`
+  - `web3.Web3ContentListEntry`
+
+  A Blood app can declare all of them except the custom pages and the waiting rooms.
+
+- 8344c9e: Add `ssl` to `@notation/cloudflare/resources`. Its nine classes manage certificate packs, keyless certificates, certificate signing requests, client certificates, Origin CA certificates, origin pull certificates and the origin trust store of Cloudflare. They are untested, so plan and deploy refuse to replace them. A Blood app can declare five of them. The API token needs the SSL and Certificates Write permission.
+- 2b070c5: Add `workersRouting.WorkersCustomDomain` to `@notation/cloudflare/resources`, which serves a host name with a Worker. Cloudflare adds the DNS record and the certificate. Deploy changes the Worker and the flags in place, and never takes over a host name that is already in use. The API token needs the Workers Scripts Write permission.
+
+  Add `notifications.NotificationsWebhook`, which manages a URL that Cloudflare sends alerts to. Deploy changes the name and the headers in place, and outputs the `WebhookId`. It refuses to replace a webhook, because that would delete the ID that notification policies use. The API token needs the Notifications Write permission.
+
+  Also add `hyperdrive.HyperdriveConfig`, which manages how Workers reach a Postgres or MySQL database through Hyperdrive. It is Untested, so Notation refuses to replace it.
+
+- 4f51a23: Add the namespace `devices` to `@notation/cloudflare/resources`, for devices that run the Cloudflare One Client. It has `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesPostureRule`, `DevicesTunnelHostname` and `DevicesWarpSubnet`. They are untested, so deploy changes them in place but refuses to replace them. A Blood app can declare all of them except posture rules. The API token needs the Zero Trust Write permission, and Cloudflare One Networks Write for subnets.
+- 4f51a23: Add `gateway.GatewayTrafficProfile`, `gateway.GatewayProxyEndpoint` and `gateway.GatewayPacFile` to `@notation/cloudflare/resources`. They manage reusable expressions for Gateway policies, proxies for browsers, and the files that tell browsers which proxy to use. They are untested, so deploy changes them in place but refuses to replace them. A Blood app can declare them too. The API token needs the Zero Trust Write permission.
+- c77f057: Add 11 **Untested** resources to `@notation/cloudflare/resources`. They follow Cloudflare's documentation, and deploy refuses to replace them. `loadBalancers` has `LoadBalancer`, `AccountLoadBalancer`, `LoadBalancerMonitor` and `UserLoadBalancerMonitor`. `firewall` has `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule` and `FirewallZoneLockdown`. `pageRules.PageRule`, `pageShield.PageShieldPolicy` and `wafDetections.LeakedCredentialDetection` each manage a rule of a zone. A Blood app can declare all of them except the two load balancers.
+- 3645978: Add `pages.PagesProject` to `@notation/cloudflare/resources`, which manages a Cloudflare Pages project with its build settings, variables, secrets and bindings. Deploy changes them in place and keeps settings that the config doesn't have. It never takes over an existing project, and it refuses to replace one, because that would delete its deployments. The API token needs the Pages Write permission.
+
+  Also add `pipelines.PipelinesSink`, which writes the events of a pipeline to files in an R2 bucket or to an Iceberg table. It is Untested, so Notation refuses to replace a sink.
+
+- 5be82ba: Add six classes to `@notation/cloudflare/resources`:
+
+  - `realtime.RealtimeSfuApp` manages a Cloudflare Realtime SFU app. Notation doesn't output its secret. The API token needs the Realtime permission.
+  - `aiSearch.AiSearchNamespace` manages an AI Search namespace and its public endpoint. It never takes over an existing namespace. The API token needs the AI Search Write permission.
+  - `aiSearch.AiSearchToken`, `stream.StreamLiveInput`, `stream.StreamWatermark` and `moq.MoqRelay` are **Untested**. They only follow Cloudflare's documentation, and deploy never replaces them.
+
+  A Blood app can declare four of them, with `realtime_sfu_app`, `ai_search_token`, `stream_watermark` and `moq_relay` of `notation.cloudflare`.
+
+### Patch Changes
+
+- Updated dependencies [72634d9]
+- Updated dependencies [4b14242]
+  - @notation/resource@0.45.0
+  - @notation/core@0.45.0
+  - @notation/build@0.45.0
+  - @notation/std@0.45.0
+  - @notation/utils@0.45.0
+
 ## 0.44.0
 
 ### Minor Changes

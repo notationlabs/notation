@@ -28,6 +28,11 @@ export type Screen = {
    * block when it was done.
    */
   finish(blocks: Block[], ...lines: string[]): void;
+  /**
+   * Clears the live area for a prompt, which writes its text with `write`. A
+   * live screen shows other output only after `resume`.
+   */
+  pause(): { write: (text: string) => void; resume: () => void };
   /** Leaves the last draw on the screen and restores the terminal. */
   close(): void;
 };
@@ -53,6 +58,7 @@ export function plainScreen(output: Output = process.stdout): Screen {
     columns: output.columns || Infinity,
     print,
     draw: () => {},
+    pause: () => ({ write: (text) => output.write(text), resume: () => {} }),
     finish: (_blocks, ...lines) => print(...lines),
     close: () => {},
   };
@@ -73,6 +79,9 @@ export function liveScreen(output: Output = process.stdout): Screen {
   // Finished blocks that were printed because the live area got too tall.
   const printed = new Set<string>();
   let open = true;
+  let paused = false;
+  // The lines that were printed during a pause. `resume` writes them.
+  const held: string[] = [];
 
   const restoreStreams = capture((text) => print(...text.split("\n")));
   const onExit = () => write(SHOW_CURSOR);
@@ -122,6 +131,10 @@ export function liveScreen(output: Output = process.stdout): Screen {
   }
 
   function print(...lines: string[]) {
+    if (paused) {
+      held.push(...lines);
+      return;
+    }
     const area = shown;
     replace([]);
     write(lines.map((line) => `${line}\r\n`).join(""));
@@ -131,6 +144,7 @@ export function liveScreen(output: Output = process.stdout): Screen {
   function draw(blocks: Block[], status?: string) {
     if (!open) return;
     last = { blocks, status };
+    if (paused) return;
     const footer = status === undefined ? [] : [status];
     // One row stays free, so that the terminal doesn't scroll.
     const room = rows() - 1 - footer.length - 1;
@@ -162,8 +176,17 @@ export function liveScreen(output: Output = process.stdout): Screen {
   const onResize = () => last && draw(last.blocks, last.status);
   process.stdout.on("resize", onResize);
 
+  function resume() {
+    if (!paused) return;
+    paused = false;
+    write(HIDE_CURSOR);
+    print(...held.splice(0));
+    if (last) draw(last.blocks, last.status);
+  }
+
   function close() {
     if (!open) return;
+    resume();
     open = false;
     if (shown.length > 0) write("\r\n");
     shown = [];
@@ -181,7 +204,14 @@ export function liveScreen(output: Output = process.stdout): Screen {
     },
     print,
     draw,
+    pause() {
+      replace([]);
+      paused = true;
+      write(SHOW_CURSOR);
+      return { write, resume };
+    },
     finish(blocks, ...lines) {
+      resume();
       const body = blocks
         .filter(({ key }) => !printed.has(key))
         .flatMap((block) => block.lines);

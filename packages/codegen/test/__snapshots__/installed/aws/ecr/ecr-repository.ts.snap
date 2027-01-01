@@ -1,0 +1,342 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRepositoryInput,
+  PutImageTagMutabilityInput,
+  DescribeRepositoriesOutput,
+} from "@notation/blueprints-aws-ecr";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ecrClient } from "src/resources/ecr/client";
+
+const values = (
+  await optionalPackage(
+    "ecr",
+    () => import("@notation/blueprints-aws-ecr/repository"),
+  )
+).values;
+
+export type ECRRepositoryKey = {
+  RegistryId: string;
+  RepositoryName: string;
+};
+
+export type ECRRepositoryCreateParams = {
+  RegistryId: string;
+  RepositoryName: string;
+  Tags?: v.InferOutput<(typeof ecrRepositoryItems)["Tags"]["value"]>;
+  ImageTagMutability: (typeof values)["imageTagMutability"][number];
+  ImageTagMutabilityExclusionFilters?: v.InferOutput<
+    (typeof ecrRepositoryItems)["ImageTagMutabilityExclusionFilters"]["value"]
+  >;
+  ImageScanningConfiguration?: v.InferOutput<
+    (typeof ecrRepositoryItems)["ImageScanningConfiguration"]["value"]
+  >;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof ecrRepositoryItems)["EncryptionConfiguration"]["value"]
+  >;
+};
+
+export type ECRRepositoryUpdateParams = {
+  ImageTagMutability: (typeof values)["imageTagMutability"][number];
+  ImageTagMutabilityExclusionFilters?: v.InferOutput<
+    (typeof ecrRepositoryItems)["ImageTagMutabilityExclusionFilters"]["value"]
+  >;
+};
+
+export type ECRRepositoryReadResult = {
+  RepositoryArn?: string;
+  RepositoryUri?: string;
+  CreatedAt?: Date;
+};
+
+export type ECRRepositorySchema = {
+  Key: ECRRepositoryKey;
+  CreateParams: ECRRepositoryCreateParams;
+  UpdateParams: ECRRepositoryUpdateParams;
+  ReadResult: ECRRepositoryReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const ecrRepository = resource<ECRRepositorySchema>({
+  type: "aws/ecr/ECRRepository",
+  provider: "@notation/aws/resources/ecr",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ecrRepositoryItems = {
+  // TODO: check: matching ^[0-9]{12}$.
+  // TODO: derive RegistryId, or leave it a param that the user sets.
+  /**
+   * The Amazon Web Services account ID associated with the registry to create the repository.
+   *
+   * Constraint: matching ^[0-9]{12}$
+   */
+  RegistryId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 2 to 256 characters, matching
+  //   ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$.
+  /**
+   * The name to use for the repository.
+   *
+   * Constraint: 2 to 256 characters, matching ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$
+   */
+  RepositoryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: DescribeRepositories doesn't return it.
+  /** The metadata that you apply to the repository to help you categorize and organize them. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** One part of a key-value pair that make up a tag. */
+        Key: v.string(),
+        /** A value acts as a descriptor within a tag category (key). */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: required, since PutImageTagMutability refuses a request without it,
+  //   though CreateRepository accepts one.
+  /** The tag mutability setting for the repository. */
+  ImageTagMutability: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.imageTagMutability),
+  },
+  // TODO: check: 1 to 5 entries.
+  // TODO: imageTagMutabilityExclusionFilters[].filter: check: 1 to 128
+  //   characters, matching ^[0-9a-zA-Z._*-]{1,128}$.
+  /**
+   * A list of filters that specify which image tags should be excluded from the repository's image tag mutability setting.
+   *
+   * Constraint: 1 to 5 entries
+   */
+  ImageTagMutabilityExclusionFilters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The type of filter to apply for excluding image tags from mutability settings. */
+        filterType: v.picklist(
+          values["imageTagMutabilityExclusionFilters[].filterType"],
+        ),
+        /**
+         * The filter value used to match image tags for exclusion from mutability settings.
+         *
+         * Constraint: 1 to 128 characters, matching ^[0-9a-zA-Z._*-]{1,128}$
+         */
+        filter: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by PutImageScanningConfiguration,
+  //   which the update doesn't make.
+  /** The imageScanningConfiguration parameter is being deprecated, in favor of specifying the image scanning configuration at the registry level. */
+  ImageScanningConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The setting that determines whether images are scanned after being pushed to a repository. */
+      scanOnPush: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: encryptionConfiguration.kmsKey: check: 1 to 2048 characters.
+  /** The encryption configuration for the repository. */
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The encryption type to use. */
+      encryptionType: v.picklist(
+        values["encryptionConfiguration.encryptionType"],
+      ),
+      /**
+       * If you use the KMS encryption type, specify the KMS key to use for encryption.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      kmsKey: v.optional(v.string()),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) that identifies the repository. */
+  RepositoryArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The URI for the repository. */
+  RepositoryUri: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time, in JavaScript date format, when the repository was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: ECRRepositoryCreateParams,
+): CreateRepositoryInput => ({
+  registryId: params.RegistryId,
+  repositoryName: params.RepositoryName,
+  tags: params.Tags,
+  imageTagMutability: params.ImageTagMutability,
+  imageTagMutabilityExclusionFilters: params.ImageTagMutabilityExclusionFilters,
+  imageScanningConfiguration: params.ImageScanningConfiguration,
+  encryptionConfiguration: params.EncryptionConfiguration,
+});
+
+const updateRequest = (
+  key: ECRRepositoryKey,
+  params: ECRRepositoryUpdateParams,
+): PutImageTagMutabilityInput => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+  imageTagMutability: params.ImageTagMutability,
+  imageTagMutabilityExclusionFilters: params.ImageTagMutabilityExclusionFilters,
+});
+
+const readRequest = (key: ECRRepositoryKey) => ({ registryId: key.RegistryId });
+
+const deleteRequest = (key: ECRRepositoryKey) => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+});
+
+const readParams = (
+  output: NonNullable<DescribeRepositoriesOutput["repositories"]>[number],
+) => ({
+  ImageTagMutability: output.imageTagMutability,
+  ImageTagMutabilityExclusionFilters: output.imageTagMutabilityExclusionFilters,
+  ImageScanningConfiguration: output.imageScanningConfiguration,
+  EncryptionConfiguration: output.encryptionConfiguration,
+  RepositoryArn: output.repositoryArn,
+  RepositoryUri: output.repositoryUri,
+  CreatedAt: output.createdAt,
+});
+
+/**
+ * A private repository for container images and OCI artifacts.
+ *
+ * Follows the blueprint `aws/ecr/repository` at version 1.0.0.
+ */
+export const ECRRepository = ecrRepository
+  .defineSchema(ecrRepositoryItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   RepositoryAlreadyExistsException already exists.
+    // TODO: Creating a repository under a customer managed KMS key requires
+    //   kms:CreateGrant, kms:DescribeKey, and kms:RetireGrant in addition to ECR
+    //   permissions.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.createRepository(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeRepositories, make ListTagsForResource.
+    // TODO: the request of DescribeRepositories leaves out repositoryNames,
+    //   which no field maps. A list of repositories to describe.
+    // TODO: the request of DescribeRepositories leaves out nextToken, which no
+    //   field maps. The nextToken value returned from a previous paginated
+    //   DescribeRepositories request where maxResults was used and the results
+    //   exceeded the value of that parameter.
+    // TODO: the request of DescribeRepositories leaves out maxResults, which no
+    //   field maps. The maximum number of repository results returned by
+    //   DescribeRepositories in paginated output.
+    // TODO: DescribeRepositories returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeRepositoriesOutput | undefined;
+      const ecr = ecrClient();
+      try {
+        output = await ecr.describeRepositories(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.describeRepositories);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.repositories?.find(
+        (entry) =>
+          entry.registryId === key.RegistryId &&
+          entry.repositoryName === key.RepositoryName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("ECRRepository was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make PutImageTagMutability only when Changing image tag mutability
+    //   or its exclusion filters.
+    // TODO: after PutImageTagMutability, make PutImageScanningConfiguration
+    //   when Changing the repository-level scan-on-push setting.
+    // TODO: after PutImageTagMutability, make TagResource when Adding or
+    //   changing tags.
+    // TODO: after PutImageTagMutability, make UntagResource when Removing tag
+    //   keys.
+    update: async (key, _patch, params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.putImageTagMutability(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a KMS-encrypted repository requires kms:RetireGrant. Where
+    //   blob-mounted layers still have references from other repositories, ECR
+    //   defers retiring the grants until those references are gone.
+    // TODO: the request of DeleteRepository leaves out force, which no field
+    //   maps. If true, deleting the repository force deletes the contents of the
+    //   repository.
+    delete: async (key) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.deleteRepository(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.deleteRepository);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type ECRRepositoryInstance = InstanceType<typeof ECRRepository>;
