@@ -1,5 +1,14 @@
 # @notation/std
 
+## 0.43.1
+
+### Patch Changes
+
+- Updated dependencies [1cf1b76]
+  - @notation/core@0.43.1
+  - @notation/resource@0.43.1
+  - @notation/utils@0.43.1
+
 ## 0.43.0
 
 ### Patch Changes
