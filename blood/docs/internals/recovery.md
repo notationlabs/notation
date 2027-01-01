@@ -34,7 +34,6 @@ When recovery is possible, `create()` calls `lookup()` before retrying. If `look
 
 | Evidence | Next action |
 | :--- | :--- |
-| Create asks a person for a value | Restore the prior record during the question, and write the `Creating` record again before the create continues |
 | Confirmed absence | Proceed with create within the retry cap |
 | Matching instance found | Take over the instance and compare observed params against desired params |
 | Lookup error | Stop immediately because a failed lookup does not prove absence |

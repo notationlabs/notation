@@ -15,10 +15,6 @@ priv struct Resume {
     priv id: str
     @std.Json(omit_empty)
     priv lost: str = ""
-    /// Whether the provider process can use the terminal to ask a person. Set
-    /// only when this resumes a create that asked a question.
-    @std.Json(omit_empty)
-    priv terminal: Option<bool> = .None
 }
 
 /// Runs an operation of a provider class. Its reply can be a question whether
@@ -74,18 +70,12 @@ priv struct ProviderReply {
     priv problem: str = ""
 }
 
-priv fn created(id: str, answer: std.json.Value) -> Created fails { notation.Fault } {
-    if notation.at(answer, "ask").as_str() is .Some(question) {
-        return Created { output: Map.new(), question }
-    }
-    let reply = provider_reply(id, answer)?
-    Created { output: reply.output, problem: reply.problem }
-}
-
 priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider, State } fails { notation.Fault } {
     let answer = run_operation(notation.value(request)) catch {
         EngineError { message, .. } => {
-            if request.op == "delete" { fail .Unknown(message) }
+            if request.op == "create" || request.op == "delete" {
+                fail .Unknown(message)
+            }
             fail .Refused(message)
         },
     }
@@ -153,27 +143,8 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
         if Cloud.kind(i.kind, i.params).is_some() {
             return Cloud.create(i)?
         }
-        let answer = run_operation(notation.value(ProviderCall { op: "create", instance: i.clone() })) catch {
-            EngineError { message, .. } => fail .Unknown(message),
-        }
-        created(i.id, answer)?
-    }
-
-    /// The provider process shows the prompt and keeps the value. The value is
-    /// not sent to this process.
-    fn ask(question: str) fails { notation.Fault } {
-        let terminal = Progress.pause()
-        defer { if terminal { Progress.resume() } }
-        let _ = Provider.exchange(notation.value(Resume { id: question.clone(), terminal: .Some(terminal) })) catch {
-            EngineError { message, .. } => fail .Refused(message),
-        }
-    }
-
-    fn resume_create(i: notation.Instance, question: str) -> Created fails { notation.Fault } {
-        let answer = run_operation(notation.value(Resume { id: question.clone() })) catch {
-            EngineError { message, .. } => fail .Unknown(message),
-        }
-        created(i.id, answer)?
+        let reply = invoke(ProviderCall { op: "create", instance: i.clone() })?
+        Created { output: reply.output, problem: reply.problem }
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {

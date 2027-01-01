@@ -1,7 +1,6 @@
 import type { ResourceAnswerer } from "@notation/core";
-import { closeSync, openSync, writeSync } from "node:fs";
 import { emitKeypressEvents, type Key } from "node:readline";
-import { ReadStream } from "node:tty";
+import type { ReadStream } from "node:tty";
 import type { Screen } from "./render/screen";
 import { styler } from "./style";
 
@@ -12,15 +11,13 @@ import { styler } from "./style";
 const DRAIN_TIME = 50;
 
 type AnswererOptions = {
-  /**
-   * Prepares the terminal for a prompt. The prompt reads from `input`, or from
-   * stdin if `input` is not set.
-   */
-  pause: () => ReturnType<Screen["pause"]> & { input?: ReadStream };
+  /** Clears the screen for a prompt. */
+  pause: Screen["pause"];
   /** Ends the question when the run stops. */
   signal?: AbortSignal;
   /** Called on Ctrl-C, which the terminal sends as a key during a prompt. */
   interrupt?: () => void;
+  input?: ReadStream;
 };
 
 /**
@@ -28,31 +25,6 @@ type AnswererOptions = {
  * is no prompt.
  */
 const interruptGroup = () => void process.kill(0, "SIGINT");
-
-/**
- * Answers the requests of resources in a process that the Blood CLI started.
- * Its stdin and stdout carry the protocol, so the prompt opens the terminal
- * itself. Blood clears its view before the prompt.
- */
-export function answerAtTerminal(): ResourceAnswerer {
-  const ended = new AbortController();
-  process.stdin.once("end", () => ended.abort());
-  return createAnswerer({
-    signal: ended.signal,
-    pause() {
-      const input = new ReadStream(openSync("/dev/tty", "r"));
-      const output = openSync("/dev/tty", "w");
-      return {
-        input,
-        write: (text) => writeSync(output, text),
-        resume() {
-          input.destroy();
-          closeSync(output);
-        },
-      };
-    },
-  });
-}
 
 type Question = Parameters<ResourceAnswerer>[0];
 
@@ -66,6 +38,7 @@ export function createAnswerer({
   pause,
   signal,
   interrupt = interruptGroup,
+  input = process.stdin,
 }: AnswererOptions): ResourceAnswerer {
   let previous: Promise<unknown> = Promise.resolve();
   let stopped = false;
@@ -74,7 +47,7 @@ export function createAnswerer({
       if (stopped || signal?.aborted) {
         return { kind: "declined", reason: "The deploy was stopped." } as const;
       }
-      const { input = process.stdin, write, resume } = pause();
+      const { write, resume } = pause();
       try {
         write(questionText(question));
         const value = await readSecret(input, write, interrupt, signal);

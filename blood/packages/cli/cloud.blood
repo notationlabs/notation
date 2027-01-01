@@ -5,10 +5,6 @@ namespace notation.cli
 pub struct Created {
     pub output: Map<str, std.json.Value>
     pub problem: str = ""
-    /// The ID of the question that the create asks a person, or "" when the
-    /// create is done. The create has not changed the cloud yet. `ask` waits
-    /// for the answer, and `resume_create` continues the create.
-    pub question: str = ""
 }
 
 /// A provider can report a value that its schema no longer accepts.
@@ -38,10 +34,6 @@ pub shareable service Cloud {
     /// The key and any credentials issued by the create. Only the key
     /// and the versions of the credentials go into state.
     fn create(i: notation.Instance) -> Created fails { notation.Fault }
-    fn ask(_question: str) fails { notation.Fault } { fail .Refused("This cloud asks no questions") }
-    fn resume_create(_i: notation.Instance, _question: str) -> Created fails { notation.Fault } {
-        fail .Refused("This cloud asks no questions")
-    }
     fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault }
     /// Looks for a resource without the part of its key that the cloud chose,
     /// and returns that part. Only for a type that `finds`.

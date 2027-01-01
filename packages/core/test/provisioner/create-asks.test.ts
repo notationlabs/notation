@@ -283,18 +283,15 @@ it("keeps the delivery and its lease while a person is slow", async () => {
   expect(asked).toBe(1);
 });
 
-it("asks for Blood's terminal, then confirms the lock before a change", async () => {
+it("doesn't ask for the Blood engine, and names the engine that can", async () => {
   const { token } = setup();
-  const asked: unknown[] = [];
   const answer = providerSession(
     [token as never],
     { app: "shop", stage: "dev" },
     "apply",
-    undefined,
-    answers(asked, SECRET),
   );
-  const create = {
-    op: "create" as const,
+  const reply = await answer({
+    op: "create",
     instance: {
       id: token.id,
       type: token.type,
@@ -302,26 +299,11 @@ it("asks for Blood's terminal, then confirms the lock before a change", async ()
       params: { Name: "ci" },
       outputs: {},
     },
-  };
-  expect(await answer(create)).toEqual({ ask: "0" });
-  expect(asked).toEqual([]);
-  expect(await answer({ op: "resume", id: "0", terminal: true })).toEqual({
-    answered: "0",
   });
-  expect(await answer({ op: "resume", id: "0" })).toEqual({ confirm: "1" });
-  const reply = await answer({ op: "resume", id: "1" });
-  expect(reply).toMatchObject({ output: { TokenId: "token-1" } });
-  expect(JSON.stringify(reply)).not.toContain(SECRET);
-
-  expect(await answer(create)).toEqual({ ask: "2" });
-  expect(await answer({ op: "resume", id: "2", terminal: false })).toEqual({
-    answered: "2",
-  });
-  expect(await answer({ op: "resume", id: "2" })).toMatchObject({
+  expect(reply).toMatchObject({
     fault: "refused",
-    message: expect.stringContaining("nobody can be asked here"),
+    message: expect.stringContaining("--engine typescript"),
   });
-  expect(asked).toHaveLength(1);
 });
 
 it("can't ask once an earlier attempt may have made the resource", async () => {

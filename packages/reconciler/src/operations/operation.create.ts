@@ -995,7 +995,7 @@ const MIN_SECRET_LENGTH = 8;
  * `answer`. It records each value of at least `MIN_SECRET_LENGTH` characters as
  * a secret, so that the value is removed from errors.
  */
-export function answerFor(
+function answerFor(
   resource: BaseResource,
   answer: ResourceAnswerer,
 ): AnswerRequest {

@@ -205,10 +205,10 @@ priv fn graph_inputs(
 
 priv fn open_extensions(
     app: notation.Manifest, deploy: bool,
-) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { Progress, std.sys.Process, std.sys.Fs } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     start_program(app.typescript_cli, [
         "graph", "--blood-manifest", "--providers", if deploy { "apply" } else { "plan" },
-    ], deploy && Progress.can_ask())?
+    ])?
 }
 
 /// A Blood app can import resource types from installed packages. The
@@ -310,13 +310,13 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 
 priv fn open_program(
     cli: str, stage: Option<str>, mode: BuildMode, config: str, session: AppSession,
-) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { Progress, std.sys.Process, std.sys.Fs } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let args = graph_args(stage, mode, config, session == .Apply)
     if session != .Graph {
         args.push("--providers")
         args.push(if session == .Apply { "apply" } else { "plan" })
     }
-    start_program(cli, move args, session == .Apply && Progress.can_ask())?
+    start_program(cli, move args)?
 }
 
 priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {

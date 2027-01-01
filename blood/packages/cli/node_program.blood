@@ -33,15 +33,8 @@ priv fn protocol_pipes() -> std.sys.SpawnOptions {
 priv fn start_program(
     executable: str,
     move args: Vec<str>,
-    terminal: bool = false,
 ) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     check_version(executable)?
-    let pipes = protocol_pipes()
-    // The system suspends a program that reads the terminal from a background
-    // process group, so this program runs in the group of the CLI. Ctrl-C then
-    // reaches it too, and it has to ignore that signal. See
-    // `leaveInterruptsToBlood` in packages/cli/src/graph.ts.
-    if terminal { pipes.own_group = false }
     let child = std.sys.spawn_io(std.sys.Command {
         program: executable.clone(),
         args: move args,
@@ -49,7 +42,7 @@ priv fn start_program(
         stdout: .Capture,
         stderr: .Inherit,
         timeout_ns: 0,
-    }, pipes) catch {
+    }, protocol_pipes()) catch {
         std.sys.IoError { .. } => fail EngineError {
             message: "could not run $executable. Install the app's packages first",
         },

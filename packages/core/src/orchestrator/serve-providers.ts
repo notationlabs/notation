@@ -13,9 +13,8 @@ import {
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
   validateValues,
+  type AnswerRequest,
   type BaseResource,
-  NOBODY_TO_ASK,
-  type CreateAnswer,
   type DurableObject,
   type NameScope,
   type ResourceDeletion,
@@ -23,7 +22,6 @@ import {
 } from "@notation/resource";
 import {
   addCredentialMarkers,
-  answerFor,
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   assertOverrides,
@@ -62,7 +60,6 @@ import {
   type EmitStep,
   type OperationEvent,
   type ResourceAction,
-  type ResourceAnswerer,
 } from "@notation/reconciler";
 import { scrubSecretValues } from "@notation/utils";
 import type { StateNode } from "@notation/state";
@@ -108,16 +105,7 @@ type Operation = { instance: Instance } & (
 );
 
 export type ProviderRequest =
-  | {
-      op: "resume";
-      id: string;
-      lost?: string;
-      /**
-       * Whether this process can use the terminal to ask a person. Set only in
-       * the first `resume` after an `ask` reply.
-       */
-      terminal?: boolean;
-    }
+  | { op: "resume"; id: string; lost?: string }
   | {
       op: "register";
       records: StateNode[];
@@ -156,8 +144,6 @@ export function providerSession(
   scope: NameScope,
   mode: "plan" | "apply",
   write?: Channel["write"],
-  /** Asks a person. Called only after Blood has cleared its view. */
-  answerer?: ResourceAnswerer,
 ) {
   const declared = new Map(
     resources.map((resource) => [resource.id, resource]),
@@ -176,7 +162,7 @@ export function providerSession(
     }
   });
   let registry = workflowRegistry({ resources });
-  const { ask, resume } = operationQuestions(answerer);
+  const { ask, resume } = lockQuestions();
 
   function inCode(id: string) {
     const resource = declared.get(id);
@@ -203,7 +189,7 @@ export function providerSession(
   }
 
   return async (request: ProviderRequest) => {
-    if (request.op === "resume") return resume(request);
+    if (request.op === "resume") return resume(request.id, request.lost);
     if (request.op === "register") {
       if (request.awsAccount) await expectProjectAwsAccount(request.awsAccount);
       const { registry: installed, failures } = await loadProviderRegistry(
@@ -361,11 +347,9 @@ export function providerSession(
         }
       }
     }
-    // A plan has no lock and creates no resource, so its operations have no
-    // questions for Blood.
-    return mode === "plan"
-      ? operation(resource, request, notices)
-      : ask((answer) => operation(resource, request, notices, answer));
+    const run = () => operation(resource, request, notices);
+    // A plan has no lock.
+    return mode === "plan" ? run() : ask(run);
   };
 }
 
@@ -378,26 +362,15 @@ const ANSWER_LIFETIME = 15_000;
 
 /**
  * Blood has the lock of the deployment, so an operation asks it before each
- * request that changes the provider. Blood also draws on the terminal, so an
- * operation asks Blood for the terminal before `answerer` asks a person. The
- * person's answer is not sent to Blood.
- *
- * `ask` returns the operation's result, or a question for Blood. `resume`
- * takes Blood's reply to the question, and returns the result or the next
- * question. A question for a person takes two calls of `resume`:
- * 1. The first says whether the terminal is free. It returns once the person
- *    has answered.
- * 2. The second continues the operation with the person's answer.
+ * request that changes the provider. `ask` returns the operation's result, or
+ * a question. `resume` answers the question, and returns what comes next.
  */
-function operationQuestions(answerer: ResourceAnswerer | undefined) {
+function lockQuestions() {
   type Reply = object;
-  type Resume = Extract<ProviderRequest, { op: "resume" }>;
-  const paused = new Map<string, (resume: Resume) => Promise<Reply>>();
+  const paused = new Map<string, (lost?: string) => Promise<Reply>>();
   let questions = 0;
 
-  function ask(
-    operation: (answer: ResourceAnswerer) => Promise<Reply>,
-  ): Promise<Reply> {
+  function ask(operation: () => Promise<Reply>): Promise<Reply> {
     let question = Promise.withResolvers<Reply>();
     let confirming: Promise<void> | undefined;
     const cancelled = new AbortController();
@@ -405,7 +378,7 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
     const askForLock = () =>
       new Promise<void>((confirmed, stop) => {
         const id = String(questions++);
-        paused.set(id, ({ lost }) => {
+        paused.set(id, (lost) => {
           question = Promise.withResolvers();
           // A parallel request can fail while the caller checks the lock.
           if (cancelled.signal.aborted) {
@@ -420,29 +393,6 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
           return reply();
         });
         question.resolve({ confirm: id });
-      });
-
-    const answer: ResourceAnswerer = (request) =>
-      new Promise((answered) => {
-        const id = String(questions++);
-        paused.set(id, async ({ terminal }) => {
-          const given: Promise<CreateAnswer> =
-            terminal && answerer
-              ? answerer(request)
-              : Promise.resolve({ kind: "declined", reason: NOBODY_TO_ASK });
-          // `given` also passes an error to the create, which can then clean
-          // up.
-          await given.catch(() => {});
-          // Blood writes its "creating" record before it resumes again, so the
-          // create must not continue until then.
-          paused.set(id, () => {
-            question = Promise.withResolvers();
-            answered(given);
-            return reply();
-          });
-          return { answered: id };
-        });
-        question.resolve({ ask: id });
       });
 
     async function confirm(): Promise<void> {
@@ -462,8 +412,8 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
     // the remaining 15 seconds, even if no further questions are asked.
     const signal = () =>
       AbortSignal.any([cancelled.signal, AbortSignal.timeout(ANSWER_LIFETIME)]);
-    const result = guardChanges(check, () => operation(answer), signal).finally(
-      () => cancelled.abort(),
+    const result = guardChanges(check, operation, signal).finally(() =>
+      cancelled.abort(),
     );
     function reply() {
       return Promise.race([result, question.promise]);
@@ -471,13 +421,11 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
     return reply();
   }
 
-  function resume(request: Resume): Promise<Reply> {
-    const continueWith = paused.get(request.id);
-    if (!continueWith) {
-      throw new Error(`No operation waits for ${request.id}`);
-    }
-    paused.delete(request.id);
-    return continueWith(request);
+  function resume(id: string, lost?: string): Promise<Reply> {
+    const answer = paused.get(id);
+    if (!answer) throw new Error(`No operation waits for ${id}`);
+    paused.delete(id);
+    return answer(lost);
   }
 
   return { ask, resume };
@@ -489,6 +437,16 @@ function stopwatch(): () => number {
   const uptime = performance.now();
   return () => Math.max(Date.now() - wall, performance.now() - uptime);
 }
+
+/**
+ * The terminal belongs to Blood, so a `create` in this process can't ask a
+ * person for a value.
+ */
+const cannotAsk: AnswerRequest = async () => ({
+  kind: "declined",
+  reason:
+    "The Blood engine can't ask for this value. Run the command again with --live --engine typescript.",
+});
 
 function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
   const entries = Object.entries(resource.schema);
@@ -662,7 +620,6 @@ async function operation(
   resource: BaseResource,
   request: Operation,
   events: EmitStep<OperationEvent>,
-  answer?: ResourceAnswerer,
 ) {
   const { params, outputs } = request.instance;
   const step = createStepRunner();
@@ -736,7 +693,7 @@ async function operation(
               await resource.create(
                 revealCredentials(params, resource),
                 context,
-                answer && answerFor(resource, answer),
+                cannotAsk,
               ),
             );
             const fields = resource.toResult(key ?? {});

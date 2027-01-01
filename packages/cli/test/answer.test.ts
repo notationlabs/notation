@@ -21,8 +21,8 @@ function terminal(signal?: AbortSignal) {
   const answer = createAnswerer({
     signal,
     interrupt,
+    input: input as unknown as ReadStream,
     pause: () => ({
-      input: input as unknown as ReadStream,
       write: (part) => void (text += part),
       resume,
     }),
