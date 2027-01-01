@@ -24,13 +24,13 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 3. Only for hand-written resources, read [the implementation notes](hand-written.md). To leave generation, remove the decisions and generated headers and record the level.
 4. Document the resource, its loss, limitations and token permissions on its service page. Add a changeset. Then update the shared files below, and no others. Keep their entries in alphabetical order, so that parallel changes rarely conflict. Other docs state rules instead of listing every class, so don't add the resource there.
 
-   | File | Change |
-   | :--- | :--- |
-   | `packages/<provider>/src/resources/index.ts` | Export a new service |
-   | `docs/providers/<provider>/overview.md` | Its row in the table of resource namespaces |
-   | `docs/site.ts` | Link a new service page |
-   | `blood/docs/providers/<provider>/overview.md` and `blood/CHANGELOG.md` | The row and an entry, if it has a Blood version |
-   | `docs/internals/<provider>-internals.md` | Only for a hand-written resource whose behavior needs an explanation |
+   | File                                                                   | Change                                                               |
+   | :--------------------------------------------------------------------- | :------------------------------------------------------------------- |
+   | `packages/<provider>/src/resources/index.ts`                           | Export a new service                                                 |
+   | `docs/providers/<provider>/overview.md`                                | Its row in the table of resource namespaces                          |
+   | `docs/site.ts`                                                         | Link a new service page                                              |
+   | `blood/docs/providers/<provider>/overview.md` and `blood/CHANGELOG.md` | The row and an entry, if it has a Blood version                      |
+   | `docs/internals/<provider>-internals.md`                               | Only for a hand-written resource whose behavior needs an explanation |
 
 5. Run the selected checks. A new service client adds the service's blueprints to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` and check the diff. If a blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
 
