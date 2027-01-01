@@ -1020,6 +1020,12 @@ describe("what an AWS service does without a word", () => {
       "created in the last 45 seconds",
     );
 
+    const lagging = { ...race, readLagsCreate: true };
+    create.readLag = undefined;
+    expect(choose(b, lagging).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created a short time before.",
+    );
+    create.readLag = { seconds: 45 } as never;
     expect(
       choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
     ).toContain("created in the last 60 seconds");
@@ -1031,6 +1037,18 @@ describe("what an AWS service does without a word", () => {
     delete b.identity.lookups;
     create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
     expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
+
+    // The blueprint doesn't say what a repeated create does.
+    create.onCreateIfExists = { differentInput: "refused" };
+    create.notes = [];
+    called(b, "CreateScheduleGroup").notes = [];
+    expect(choose(b)).not.toContain("takes it over");
+    expect(choose(b, race)).toContain("requireCreateResult: true");
+    create.notes = [
+      { behaviour: "It may be idempotent.", conflicts: ["S1, S2"] } as never,
+    ];
+    expect(() => choose(b)).toThrow("set acceptCreateRace.createEvidence");
+    create.notes = [];
 
     delete create.onCreateIfExists;
     called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
@@ -1046,6 +1064,23 @@ describe("what an AWS service does without a word", () => {
     }
     expect(() => choose(b, race)).toThrow(
       "needs a key that the config contains",
+    );
+  });
+
+  it("refuses to overwrite a setting of a whole account, or to delete by creating", () => {
+    const acceptCreateRace = { createEvidence: "One.", readEvidence: "Two." };
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    const account: typeof b = JSON.parse(
+      JSON.stringify(b).replaceAll('"Name"', '"AccountId"'),
+    );
+    expect(() => choose(account, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership of a shared setting",
+    );
+    b.operations.find((op) => op.name === "delete")!.steps = create.steps;
+    expect(() => choose(b, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership with an upsert.",
     );
   });
 

@@ -595,7 +595,13 @@ export function generate(
   const upserts =
     outcomes.includes(undefined) &&
     (!/^(POST |Create[A-Z])/.test(create.call.name) ||
-      updates.some((op) => op.call === create.call));
+      updates.some((op) => op.call === create.call) ||
+      // The sources disagree about a repeated create.
+      [...creation.notes, ...(create.call.notes ?? [])].some(
+        (note) =>
+          note.conflicts?.length &&
+          /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
+      ));
   const sent = sentFields(index, create.call);
   const chosenKey = keys.every((path) => sent.includes(path));
   const disputed = Boolean(
@@ -616,9 +622,9 @@ export function generate(
     );
   }
   if (spec.acceptCreateRace) {
-    if (!adopts && !upserts) {
+    if (!adopts && !outcomes.includes(undefined)) {
       unsupported(
-        `Leave out acceptCreateRace, because ${create.call.name} isn't known to overwrite or return an existing resource`,
+        `Leave out acceptCreateRace, because the blueprint says that ${create.call.name} refuses an existing resource`,
       );
     }
     if (!chosenKey) {
@@ -1713,16 +1719,16 @@ function draftOperation(
 
 function raceAdvice(chosenKey: boolean): string {
   return chosenKey
-    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it for every form of the key that the create accepts"
+    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it, for every form of the key that the create accepts"
     : "";
 }
 
 /** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
 function createRace(context: Context, spec: Decisions): string {
   const lag = context.operations.get("create")?.readLag?.seconds;
-  const seconds =
-    spec.readLagsCreate === false ? undefined : (spec.readLagSeconds ?? lag);
-  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${seconds ? ` A read can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
+  const lags = spec.readLagsCreate ?? Boolean(lag);
+  const seconds = spec.readLagSeconds ?? lag;
+  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
 }
 
 function stepToMake(operation: BlueprintOperation): number {
