@@ -32,6 +32,8 @@ import {
   wrap,
 } from "./code.ts";
 import {
+  isReadOption,
+  pageOf,
   tagPlan,
   tagShape,
   tagsField,
@@ -397,6 +399,7 @@ export function generate(
   };
   const tagSteps = new Set<string>();
   const calls = new Map<string, Call>();
+  const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     const declared = context.operations.get(lifecycle);
     const op = declared && {
@@ -425,10 +428,34 @@ export function generate(
       return unsupported(`Expected a single ${lifecycle} call${choose}`);
     }
     const callName = selected ?? stepCall(step);
-    const call =
-      calls.get(callName) ?? withoutRepeatedSends(index, index.call(callName));
+    let call = calls.get(callName);
+    if (!call) {
+      call = withOneEntry(
+        index,
+        withoutRepeatedSends(index, index.call(callName)),
+      );
+      if (blueprint.provider === "AWS") call = withOnePath(call);
+    }
     calls.set(callName, call);
     return { lifecycle, call, todos: [] };
+  }
+  // A request can have two names for a field, such as `IpAddress` and the older
+  // `PublicIp`. The decisions can leave out all but one of them.
+  function withOnePath(call: Call): Call {
+    const sends = call.sends.filter((entry) => {
+      const leftOut =
+        isMapped(entry) &&
+        spec.omitRequests.includes(entry.path) &&
+        call.sends.some(
+          (other) =>
+            isMapped(other) &&
+            other.field === entry.field &&
+            !spec.omitRequests.includes(other.path),
+        );
+      if (leftOut) otherPaths.add(entry.path);
+      return !leftOut;
+    });
+    return { ...call, sends };
   }
   // The steps are left out here, and checked below against the calls that the
   // module makes for the tags.
@@ -486,7 +513,10 @@ export function generate(
   ) {
     unsupported("Cannot establish ownership with an upsert");
   }
-  const shape = readShape(read.call, outputPath(blueprint, read.call));
+  const shape =
+    blueprint.provider === "AWS"
+      ? awsReadShape(context, read.call, spec.deletedStates)
+      : readShape(read.call, outputPath(blueprint, read.call));
   if (
     blueprint.provider !== "AWS" &&
     [create, read].some((op) =>
@@ -500,11 +530,14 @@ export function generate(
   ) {
     unsupported("The client does not expose a typed result");
   }
-  if (shape.list !== undefined || read.call.pageParameter) {
+  if (blueprint.provider === "AWS" && shape.list !== undefined) {
+    const problem = listProblem(index, keys, read.call, shape);
+    if (problem) unsupported(problem);
+  } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
   }
   for (const op of [read, update, remove]) {
-    if (!op) continue;
+    if (!op || (op === read && shape.list !== undefined)) continue;
     const sent = sentFields(index, op.call);
     if (!keys.length || keys.some((key) => !sent.includes(key))) {
       unsupported(`${op.lifecycle} does not address the full key`);
@@ -613,7 +646,15 @@ export function generate(
     inOrder(operations).map((op) => op.call),
   );
   const result = resourceModule(
-    { ...context, client, name, spec },
+    {
+      ...context,
+      client,
+      name,
+      spec: {
+        ...spec,
+        omitRequests: spec.omitRequests.filter((path) => !otherPaths.has(path)),
+      },
+    },
     {
       params,
       operations,
@@ -756,6 +797,11 @@ function generatedParams(
         `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
       );
     }
+    const partial =
+      update &&
+      !immutable &&
+      changesPart(index, path, create.call, update.call);
+    if (partial) unsupported(partial);
     params.push({
       path,
       field,
@@ -774,7 +820,9 @@ function generatedParams(
     }
   }
   if (!update) return params;
-  const when = context.operations.get("update")!.steps[0]!.when;
+  const when = context.operations
+    .get("update")!
+    .steps.find((step) => namesCall(step.oneOfCalls, update.call.name))!.when;
   const changed = params.filter((p) => !p.immutable && !p.tags);
   if (!changed.length) return params;
   if (
@@ -784,6 +832,57 @@ function generatedParams(
     unsupported(`Conditional update when ${when}`);
   }
   return params;
+}
+
+/**
+ * Returns why an AWS call can't replace the value of a field, if so. A call
+ * such as `AddPrincipals` keeps the entries that the config no longer has.
+ */
+function changesPart(
+  index: FieldIndex,
+  path: string,
+  create: Call,
+  update: Call,
+): string | undefined {
+  if (index.blueprint.provider !== "AWS") return undefined;
+  const isCollection = /^(list|map|set)</.test(index.get(path).type);
+  const pathsIn = (call: Call) =>
+    call.sends
+      .filter(isMapped)
+      .filter((entry) => topField(index, entry.field) === path)
+      .flatMap((entry) => entry.path.split("."));
+  const onCreate = pathsIn(create);
+  const part = pathsIn(update).find(
+    (name) =>
+      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+        name[0]!.toLowerCase() + name.slice(1),
+      ) ||
+        // Such as `UserIdsToAdd` and `UserIdsToRemove`.
+        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+          name,
+        )) &&
+      !onCreate.includes(name),
+  );
+  if (part) {
+    return `${update.name} changes only a part of ${path}, with ${part}`;
+  }
+  const kept = [path, ...index.paths()].find(
+    (member) =>
+      (member === path || index.ancestors(member).includes(path)) &&
+      index.get(member).onOmittedEntries?.entries === "kept",
+  );
+  if (kept) {
+    return `${update.name} keeps the entries of ${kept} that the request leaves out`;
+  }
+  return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
+    update.name,
+  ) ||
+    (isCollection &&
+      /^(Batch)?(Add|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
+        update.name,
+      ))
+    ? `${update.name} changes only a part of ${path}`
+    : undefined;
 }
 
 function applyFieldChoices(
@@ -847,6 +946,16 @@ function applyFieldChoices(
         .filter((member) => index.ancestors(member).includes(path));
       for (const member of nested) {
         const child = index.get(member);
+        // The schema leaves these out, and an AWS read does too.
+        if (
+          index.blueprint.provider === "AWS" &&
+          outputsInside(index, path).some(
+            (output) =>
+              member === output || index.ancestors(member).includes(output),
+          )
+        ) {
+          continue;
+        }
         if (child.references) hasReference = true;
         if (
           child.sensitive ||
@@ -1682,6 +1791,9 @@ type ReadShape = {
 
   /** The members that the read returns, by their path in the resource. */
   members: { path: string; field: string }[];
+
+  /** The member whose given values mean that the resource is deleted. */
+  deleted?: { path: string; values: string[] };
 };
 
 // When every member that the read returns is in the entries of one list, the
@@ -1814,6 +1926,115 @@ function withoutRepeatedSends(index: FieldIndex, call: Call): Call {
   return { ...call, sends: call.sends.filter((entry) => !repeats(entry)) };
 }
 
+/**
+ * Returns an AWS call that sends one value where the call takes a list of them.
+ * A read by key sends its key this way, such as at `VpcIds[]`.
+ */
+function withOneEntry(index: FieldIndex, call: Call): Call {
+  if (index.blueprint.provider !== "AWS") return call;
+  const sends = call.sends.map((entry) =>
+    isMapped(entry) &&
+    /^[^[]*\[\]$/.test(entry.path) &&
+    !entry.field.includes("[]") &&
+    parseType(index.get(entry.field).type).collections.length === 0
+      ? { ...entry, path: entry.path.replace("[]", "[0]") }
+      : entry,
+  );
+  return { ...call, sends: sends as Call["sends"] };
+}
+
+/**
+ * Returns where an AWS read has the resource. If a list has all of the key that
+ * the read returns, the resource is an entry of the list.
+ */
+function awsReadShape(
+  context: Context,
+  call: Call,
+  deletedStates: Decisions["deletedStates"],
+): ReadShape {
+  const { blueprint, index, keys, operations } = context;
+  const members = call.returns.filter(isMapped);
+  const lists = new Set(
+    members
+      .filter((entry) => keys.includes(entry.field))
+      .map((entry) => /^([^[]*?)\[\]\./.exec(entry.path)?.[1]),
+  );
+  const [list] = lists;
+  const shape: ReadShape =
+    lists.size === 1 && list !== undefined
+      ? {
+          list,
+          members: members
+            .filter((entry) => entry.path.startsWith(`${list}[].`))
+            .map((entry) => ({
+              path: entry.path.slice(`${list}[].`.length),
+              field: entry.field,
+            })),
+        }
+      : readShape(call, (path) => path);
+
+  // A service can return a deleted resource for a while, such as EC2 with the
+  // state `deleted`. The wait for the delete names these states.
+  if (deletedStates) {
+    const [[field, values] = []] = Object.entries(deletedStates);
+    const state = shape.members.find((entry) => entry.field === field);
+    if (Object.keys(deletedStates).length > 1 || (field && !state)) {
+      throw new Error(
+        `${blueprint.id}: deletedStates needs one field that the read returns.`,
+      );
+    }
+    if (state) shape.deleted = { path: state.path, values: values! };
+    return shape;
+  }
+  for (const { poll } of operations.get("delete")?.steps ?? []) {
+    if (poll?.call !== call.name || !Array.isArray(poll.succeedsWhen)) continue;
+    const state = shape.members.find((entry) => entry.field === poll.field);
+    if (state && !state.path.includes("[")) {
+      shape.deleted = { path: state.path, values: poll.succeedsWhen };
+    }
+  }
+  if (shape.deleted) return shape;
+  const gone = shape.members.find(
+    (entry) =>
+      !entry.path.includes("[") &&
+      /(state|status)$/i.test(entry.field) &&
+      index
+        .get(entry.field)
+        .values?.some((value) => /^(deleted|terminated)$/i.test(value)),
+  );
+  if (gone) {
+    throw new Error(
+      `${blueprint.id}: The read can return a deleted resource. Set deletedStates to the values of ${gone.field} that mean it is gone.`,
+    );
+  }
+  return shape;
+}
+
+/** Returns why a read that lists resources can't find one by its key, if so. */
+function listProblem(
+  index: FieldIndex,
+  keys: string[],
+  call: Call,
+  shape: ReadShape,
+): string | undefined {
+  const returned = (key: string) =>
+    shape.members.some(
+      (entry) => entry.field === key && !entry.path.includes("["),
+    );
+  const sent = sentFields(index, call);
+  const unknown = keys.find((key) => !returned(key) && !sent.includes(key));
+  if (unknown) return `The entries of the read lack ${unknown}`;
+  // A request can take only part of the key, such as the account.
+  const own = keys.filter((key) => index.get(key).role === "output");
+  const names = own.length ? own : keys.slice(-1);
+  const unmatched = names.find((key) => !returned(key));
+  if (unmatched) return `The entries of the read lack ${unmatched}`;
+  // A missing page would make deploy create the resource again.
+  return pageOf(call) === null
+    ? `Cannot tell how to read every page of ${call.name}`
+    : undefined;
+}
+
 type ResourceInput = {
   params: Param[];
   operations: Operations;
@@ -1860,6 +2081,14 @@ function resourceModule(
       return false;
     }
     const op = input.operations[item.operation]!;
+    if (
+      blueprint.provider === "AWS" &&
+      item.operation === "read" &&
+      isReadOption(op.call, item.path)
+    ) {
+      return false;
+    }
+    if (requiredTokens(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
     if (
       entry &&
@@ -1918,11 +2147,12 @@ function resourceModule(
     keys,
     shape,
     spec?.deletedWhenSet,
+    Boolean(spec),
   );
   const derived = derivedParams(name, dependencies);
   const readTodos = [
     ...operations.read.todos,
-    ...pagingTodos(operations.read, keys, requests.keySent),
+    ...(spec ? [] : pagingTodos(operations.read, keys, requests.keySent)),
     ...lookup.todos,
   ];
 
@@ -1941,6 +2171,8 @@ function resourceModule(
     readTodos,
     lookup,
     tagsCode(context, operations.read, params, shape),
+    shape,
+    keys,
     createdKey(context, operations.create, params),
   );
 
@@ -1964,6 +2196,9 @@ function resourceModule(
       usesValues: schema.usesValues || uses.values,
       matchError: body.matchError,
       mappers: body.mappers,
+      makesToken: requests.code.some((code) => code.includes("randomUUID()")),
+      leavesOutputs: read.code.includes("withoutOutputs("),
+      findsEntry: Boolean(spec) && shape.list !== undefined,
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
@@ -2040,6 +2275,15 @@ type ImportedNames = {
   matchError: boolean;
   mappers: Set<Mapper>;
 
+  /** Whether a request has an idempotency token. */
+  makesToken: boolean;
+
+  /** Whether the read leaves out the outputs inside an input. */
+  leavesOutputs: boolean;
+
+  /** Whether the read finds the resource in a list. */
+  findsEntry: boolean;
+
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
 };
@@ -2060,6 +2304,9 @@ function resourceImports(
     (dependency) => dependency.blocksDelete,
   );
   return importLines([
+    ...(names.makesToken
+      ? [{ from: "node:crypto", names: ["randomUUID"] }]
+      : []),
     { from: "valibot", namespace: "v" },
     {
       from: "@notation/resource",
@@ -2096,6 +2343,17 @@ function resourceImports(
       : []),
     { from: context.layout.errorsModule, names: [...names.mappers].sort() },
     { from: client.clientModule, names: [client.clientName] },
+    ...(names.findsEntry
+      ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
+      : []),
+    ...(names.leavesOutputs
+      ? [
+          {
+            from: "src/resources/utils/without-outputs",
+            names: ["withoutOutputs"],
+          },
+        ]
+      : []),
     ...(names.tagHelpers.length > 0
       ? [{ from: "src/resources/utils/tags", names: names.tagHelpers }]
       : []),
@@ -2363,6 +2621,26 @@ function withoutParam(
 ): "required" | "kept" | "removed" | "unrecorded" {
   if (isRequired(index, call, mappings)) return "required";
   return call.onOmittedFields ?? "unrecorded";
+}
+
+/**
+ * Returns the paths of the idempotency tokens that an AWS call requires. Each
+ * request gets a new token. A token made from the config could match an older
+ * request, and the service would then answer with that request's resource.
+ */
+function requiredTokens(call: Call): string[] {
+  return call.sends.flatMap((entry) =>
+    !isMapped(entry) &&
+    "required" in entry &&
+    entry.required &&
+    /^(client|idempotency|clientRequest|creatorRequest|request)(Token|Id)$/i.test(
+      entry.path,
+    ) &&
+    (/token$/i.test(entry.path) ||
+      /idempoten|unique/i.test(("text" in entry && entry.text) || ""))
+      ? [entry.path]
+      : [],
+  );
 }
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
@@ -2677,6 +2955,11 @@ function requestBuilders(
   );
   const tags = params.find((param) => param.tags);
   if (tags) createEntries.push(tagsOnCreate(tags));
+  const tokens = (operation: DraftOperation): [string, string][] =>
+    context.spec
+      ? requiredTokens(operation.call).map((path) => ["randomUUID()", path])
+      : [];
+  createEntries.push(...tokens(create));
   const readEntries = requestEntries(
     context.index,
     read,
@@ -2693,6 +2976,7 @@ function requestBuilders(
     omitted,
     true,
   );
+  deleteEntries.push(...tokens(operations.delete));
   const sameKey = JSON.stringify(readEntries) === JSON.stringify(deleteEntries);
   const request = (operation: DraftOperation, entries: [string, string][]) =>
     literal(entries, operation.call.name);
@@ -2711,6 +2995,7 @@ function requestBuilders(
       false,
       Boolean(context.spec),
     );
+    updateEntries.push(...tokens(update));
     types.push(client.inputType(update.call));
     code.push(
       `const updateRequest = (\n  key: ${name}Key,\n  params: ${name}UpdateParams,\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
@@ -2736,6 +3021,23 @@ export function valueOfNull(param: Param, spec: Decisions) {
     : undefined;
 }
 
+/**
+ * Returns the outermost outputs inside an input, which the provider adds to the
+ * value, such as the time of the next backup in the settings of a backup.
+ */
+function outputsInside(index: FieldIndex, path: string): string[] {
+  if (index.get(path).role === "output") return [];
+  const isOutput = (member: string) => index.get(member).role === "output";
+  return index
+    .paths()
+    .filter(
+      (member) =>
+        isOutput(member) &&
+        index.ancestors(member).includes(path) &&
+        !index.ancestors(member).some(isOutput),
+    );
+}
+
 function readParams(
   context: CallContext,
   read: DraftOperation,
@@ -2754,11 +3056,20 @@ function readParams(
         "text",
       );
       const unset = context.spec && valueOfNull(param, context.spec);
-      return `  ${param.name}: ${value}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
+      const outputs =
+        context.spec && context.blueprint.provider === "AWS"
+          ? outputsInside(context.index, param.path).map((path) =>
+              path.slice(param.path.length).replace(/^\./, ""),
+            )
+          : [];
+      const input = outputs.length
+        ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
+        : value;
+      return `  ${param.name}: ${input}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
     });
 
   return {
-    code: `const readParams = (output: ${context.spec ? `NonNullable<${type}>` : shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
+    code: `const readParams = (output: ${context.spec && shape.list === undefined ? `NonNullable<${type}>` : shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
     type,
   };
 }
@@ -2814,14 +3125,26 @@ function readLookup(
   keys: Param[],
   shape: ReadShape,
   deletedWhenSet?: string,
+  generated = false,
 ): { check: string; value: string; todos: string[] } {
+  if (generated && shape.list !== undefined) {
+    return {
+      check: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
+      value: "output",
+      todos: [],
+    };
+  }
   if (shape.list === undefined) {
     const deleted = shape.members.find(
       (entry) => entry.field === deletedWhenSet,
     );
-    const missing = deleted
-      ? `!output || output.${deleted.path.replace(/\./g, "?.")} != null`
-      : "!output";
+    const missing = [
+      "!output",
+      ...(deleted
+        ? [`output.${deleted.path.replace(/\./g, "?.")} != null`]
+        : []),
+      ...(shape.deleted ? [isDeleted("output", shape.deleted)] : []),
+    ].join(" || ");
     return {
       check: `      if (${missing}) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
       value: "output",
@@ -2853,6 +3176,13 @@ function readLookup(
   };
 }
 
+function isDeleted(
+  output: string,
+  { path, values }: NonNullable<ReadShape["deleted"]>,
+): string {
+  return `${JSON.stringify(values)}.includes(String(${output}.${path.replace(/\./g, "?.")}))`;
+}
+
 // Each operation makes its call in a try, whose catch handles the errors that
 // the operation expects and throws what an error mapper returns for every
 // other error.
@@ -2863,6 +3193,8 @@ function operationBodies(
   readTodos: string[],
   lookup: { check: string; value: string },
   tags: TagsCode | undefined,
+  shape: ReadShape,
+  keys: Param[],
   /** The statements that return the create's result from its call's `output`. */
   created: string[] | undefined,
 ): {
@@ -2909,20 +3241,39 @@ function operationBodies(
   };
 
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
+  // A list answers without an error when it has no such resource.
+  const sharedRead = Boolean(
+    tags || (spec && (shape.list !== undefined || shape.deleted)),
+  );
   const preflight =
     spec && !created
-      ? `\n${tryCall(
-          `await ${call(read, sameKey ? "keyRequest(params)" : "readRequest(params)")};
+      ? sharedRead
+        ? `
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
+        throw new Error("Refusing to take over an existing ${context.name}.");
+      }`
+        : `\n${tryCall(
+            `await ${call(read, sameKey ? "keyRequest(params)" : "readRequest(params)")};
            throw new Error("Refusing to take over an existing ${context.name}.");`,
-          handler(read, [
-            'if (known?.kind !== "not found") { throw mapToStandardError(error, { known }); }',
-          ]),
-          "mapToStandardError",
-        )}`
+            handler(read, [
+              'if (known?.kind !== "not found") { throw mapToStandardError(error, { known }); }',
+            ]),
+            "mapToStandardError",
+          )}`
       : "";
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key)`;
-  const readOutput = `      let output: ${client.outputType(read.call)} | undefined;\n${tryCall(
-    `output = await ${call(read, readRequest)};`,
+  const inList = Boolean(spec) && shape.list !== undefined;
+  const outputType = inList
+    ? listEntryType(client.outputType(read.call), shape.list!)
+    : client.outputType(read.call);
+  const readOutput = `      let output: ${outputType} | undefined;\n${tryCall(
+    inList
+      ? `output = await ${findInList(client, read.call, readRequest, shape, keys)};`
+      : `output = await ${call(read, readRequest)};`,
     handler(read, [
       `if (known?.kind !== "not found") {`,
       "  throw mapToStandardError(error, { known });",
@@ -2931,10 +3282,10 @@ function operationBodies(
     "mapToStandardError",
   )}\n${lookup.check}`;
   const helpers: string[] = [];
-  if (tags) {
+  if (sharedRead) {
     helpers.push(
       `const readOutput = async (key: ${context.name}Key) => {\n${readOutput}\n      return ${lookup.value};\n};`,
-      ...(tags.list
+      ...(tags?.list
         ? [
             `const readTags = async (target: string) => {\n${tryCall(
               `return await ${tags.list.code};`,
@@ -2967,11 +3318,11 @@ function operationBodies(
           ]
         : ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
-      !preflight,
+      !preflight || sharedRead,
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key) => {\n${
-      tags
-        ? `      const output = await readOutput(key);\n      return { ...key, ...readParams(output), ${tags.name}: ${tags.read} };`
+      sharedRead
+        ? `      const output = await readOutput(key);\n      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
@@ -3030,6 +3381,26 @@ function operationBodies(
       "    },",
     ].join("\n");
   }
+}
+
+/** Returns the expression that finds the resource in the pages of a list. */
+function findInList(
+  client: ClientWriter,
+  call: Call,
+  request: string,
+  { list, members, deleted }: ReadShape,
+  keys: Param[],
+): string {
+  const page = pageOf(call);
+  const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
+  const own = keys.flatMap((param) => {
+    const member = members.find((entry) => entry.field === param.path);
+    return member && !member.path.includes("[")
+      ? [[`entry.${member.path.replace(/\./g, "?.")}`, `key.${param.name}`]]
+      : [];
+  });
+  const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
+  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */

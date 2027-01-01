@@ -29,6 +29,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                          |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                         |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                          |
+| `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource      |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                  |
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                               |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                       |
@@ -43,6 +44,16 @@ An AWS field can hold bytes, such as a certificate. Set `text: true` if its valu
 
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
 
+## Reads of AWS resources
+
+Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+
+Codegen refuses a list whose entries lack the key, or whose next page it can't find. Options of a read that don't decide which resource it finds, such as `MaxResults` and `Filters`, need no entry in `omitRequests`. If a request can send a field at two paths, `omitRequests` can name all but one of them.
+
+An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
+
+An idempotency token that a call requires gets a new random value for each request.
+
 ## Tags of AWS resources
 
 Most AWS services change tags with separate calls, such as `TagResource` and `UntagResource`, which are often in another blueprint of the service. Codegen finds these calls from the blueprint's `updatedBy` and `subResource`. The config takes the tags as an object with a value for each key, whatever form the service uses.
@@ -52,7 +63,7 @@ An update removes the tags that aren't in the config, then adds the new and chan
 Codegen asks for a decision if the blueprint doesn't say how to find the resource's tags:
 
 - `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
-- `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create.
+- `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create, if it isn't the name of the blueprint.
 - `"tags": false` leaves out the tags. Use it if the tags can't be read, changed or set on create, and document that the resource doesn't manage them.
 
 ## Blood resources
@@ -99,7 +110,7 @@ Run `blood check blood/packages` and `blood test blood/packages` after you add a
 
 ## Ownership and changes
 
-Generation requires a direct read and delete by the full key. When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+Generation requires a direct read and delete by the full key. For AWS, a read can also [find the key in a list](#reads-of-aws-resources). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
 
 - For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
 - For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
@@ -139,6 +150,6 @@ Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare 
 
 ## When to write by hand
 
-Keep multi-step operations, discovery by list, queued writes and custom value conversions hand-written.
+Keep multi-step operations, discovery by anything except the key, queued writes and custom value conversions hand-written.
 
 For a custom resource, `node packages/codegen/src/cli.ts <installed-blueprint.json>` writes a draft if the module does not exist. To take over a generated module, remove its JSON and generated headers from the module and live test. Record the checking level in the module. The generator refuses to overwrite a hand-written file.
