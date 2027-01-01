@@ -10,6 +10,12 @@ When a Core or Standard change is ready, run its affected live test once. Set `t
 pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!cost && !bench && !paid' "${test_file:?Set the affected test path}"
 ```
 
+Before you finish a new or changed resource, run the hub's check for missing files and notices, with `base.sha` from your input. Fix what it lists. It takes a second and runs no tests.
+
+```sh
+FACTORY_BASE_SHA="${base_sha:?Set base.sha}" node .factory/e2e.mjs --check
+```
+
 At every level use the blueprint's facts. Do not retest its refusals or prove missing facts. Choose safe behavior and report the gap in your notes. Only investigate a missing fact when it decides whether user data could be deleted. If you cannot settle that safely, block the destructive path.
 
 For updates, change only what the changed facts affect. When only the followed version changes, give the reason and finish without install, build, tests or another review of the resource.

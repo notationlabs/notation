@@ -246,45 +246,13 @@ Stateless Cloudflare deployments take no deployment lock and leave live resource
 
 Import `@notation/cloudflare/resources` to instantiate Cloudflare resources directly in `infra/`:
 
-| Namespace | Resources |
-| :--- | :--- |
-| `access` | `AccessApplicationCa`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
-| `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
-| `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
-| `apiShield` | `ApiShieldTokenRule` |
-| `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
-| `cloudforceOne` | `CloudforceOneSkill` |
-| `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
-| `customPages` | `CustomPagesAccountAsset`, `CustomPagesZoneAsset` |
-| `d1` | `D1Database`, `D1DatabaseTags` |
-| `dns` | `DNSRecord` |
-| `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
-| `flagship` | `FlagshipApp`, `FlagshipFlag` |
-| `gateway` | `GatewayList` |
-| `infrastructureTargets` | `InfrastructureTarget` |
-| `intel` | `IntelSinkholeIngress` |
-| `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| `lists` | `RulesList` |
-| `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
-| `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
-| `pageRules` | `PageRule` |
-| `pageShield` | `PageShieldPolicy` |
-| `pipelines` | `PipelinesStream` |
-| `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
-| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
-| `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
-| `tokens` | `AccountToken` |
-| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
-| `turnstile` | `TurnstileWidget` |
-| `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
-| `vulnerabilityScanner` | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
-| `wafDetections` | `LeakedCredentialDetection` |
-| `waitingRooms` | `WaitingRoom`, `WaitingRoomEvent` |
-| `web3` | `Web3ContentListEntry` |
-| `webAnalytics` | `WebAnalyticsSite` |
-| `workers` | `WorkerScript`, `WorkerSubdomain` |
-| `workersRouting` | `WorkersRoute` |
-| `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
+```ts
+import { queues } from "@notation/cloudflare/resources";
+
+new queues.Queue("queue:jobs", { config: { QueueName: "jobs" } });
+```
+
+Each Cloudflare service has a namespace, such as `queues`, `aiGateway` or `loadBalancers`. The page of the service lists its resource classes, and your editor completes the names.
 
 ### Physical naming
 

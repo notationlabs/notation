@@ -86,6 +86,15 @@ export function selectChecks({ paths, added, read, base, glob }) {
       failures.push(`Invalid decisions in ${decisions}`);
       continue;
     }
+    // A new helper isn't a resource. The resources that use it bring their own tests.
+    if (
+      added.has(path) &&
+      !spec &&
+      !marker &&
+      !/type:\s*["'](?:aws|cloudflare)\//.test(source) &&
+      !read(path.replace(/[^/]+$/, "index.ts"))?.includes(`"./${name}"`)
+    )
+      continue;
     const managed = Boolean(spec || marker || added.has(path));
     const tests = `${folder}/test/resources/${name}`;
     const own = tests + ".e2e.test.ts";

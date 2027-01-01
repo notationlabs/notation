@@ -32,17 +32,21 @@ type Verdicts = { checks: github.CheckResults; live?: CommandResult; opinion: Re
 export default workflow<{ repo: string; issue: Issue }, string>(async function* (step, { params: { issue } }) {
   let work: Work | undefined;
   let findings: string | undefined;
+  let reviewed: string | undefined;
 
   for (let round = 0; round <= MAX_REPAIRS; round++) {
     const built: Work = yield* lock(step, `build:${round}`, { name: "build", limit: MAX_BUILDS }, () => build(step, `${round}`, work, findings));
     const { pull } = built;
     work = built;
+    // The reviewer has already read the rest of the change.
+    const context = reviewed ? { task: `You reviewed commit ${reviewed} of this change before. Since then, the builder repaired it, and may have merged the default branch. Only check that the repair fixes these findings and breaks nothing else:\n\n${findings}` } : undefined;
 
     const [checks, live, opinion] = yield* step.all(`verify:${round}`, [
       step.call(`checks:${round}`, github.checks(pull, CHECKS)),
       step.call(`live:${round}`, run('node "$FACTORY_BASE_DIR/.factory/e2e.mjs"', { name: "live tests", at: pull, secrets, container: small })),
-      step.call(`review:${round}`, review(reviewer, { at: pull, secrets, container: small })),
+      step.call(`review:${round}`, review(reviewer, { at: pull, secrets, container: small, context })),
     ]);
+    reviewed = pull.head;
     yield* report(step, `report:${round}`, pull, { checks, live, opinion });
     findings = problems({ checks, live, opinion });
     if (findings) continue;
