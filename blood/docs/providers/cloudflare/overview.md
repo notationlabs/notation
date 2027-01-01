@@ -221,7 +221,8 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 
 | Service | Resource types |
 | :--- | :--- |
-| Access | `AccessPolicy` |
+| [Access](./access.md) | `AccessPolicy`, `AccessCertificate`, `AccessIdpFederationGrant`, `AccessUserPopulation` |
+| [Accounts](./accounts.md) | `AccountOauthClient`, `AccountResourceGroup` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |

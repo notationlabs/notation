@@ -1,0 +1,17 @@
+{
+  "blueprint": "cloudflare/access/application-ca",
+  "level": "untested",
+  "createCall": "POST /accounts/{account_id}/access/apps/{app_id}/ca",
+  "readCall": "GET /accounts/{account_id}/access/apps/{app_id}/ca",
+  "deleteCall": "DELETE /accounts/{account_id}/access/apps/{app_id}/ca",
+  "deletes": "key pair, whose public key your SSH servers trust",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A CA can't move to another account. Replacing it would delete its key pair. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "app_id": {
+      "external": true,
+      "rejectReplace": "A CA can't move to another application. Replacing it would delete its key pair, whose public key SSH servers trust."
+    }
+  }
+}
