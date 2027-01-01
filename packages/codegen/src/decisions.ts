@@ -12,6 +12,7 @@ const field = z.strictObject({
   default: z.json().optional(),
   clear: z.json().optional(),
   clearByOmission: z.literal(true).optional(),
+  rejectClear: text.optional(),
   rejectReplace: text.optional(),
   replace: z.literal(true).optional(),
 });

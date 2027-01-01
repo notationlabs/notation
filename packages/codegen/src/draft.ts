@@ -1469,6 +1469,29 @@ function applyFieldChoices(
     ) {
       unsupported(`${path} cannot have a default`);
     }
+    const clear = field.clearRequest?.value;
+    const clearsUnset =
+      update &&
+      ((clear !== undefined && field.clearedBy?.includes(update.call.name)) ||
+        (!field.cannotClear &&
+          (update.call.onOmittedFields === "removed" ||
+            (field.clearRequest?.omit &&
+              field.clearedBy?.includes(update.call.name)))));
+    if (choice?.rejectClear) {
+      if (
+        !update ||
+        param.required ||
+        param.immutable ||
+        clearsUnset ||
+        choice.default !== undefined ||
+        choice.clear !== undefined ||
+        choice.clearByOmission
+      ) {
+        unsupported(`Leave out rejectClear for ${path}`);
+      }
+      // Deploy never compares the value of a field that isn't set.
+      continue;
+    }
     if (choice?.clear !== undefined || choice?.clearByOmission) {
       if (
         param.required ||
@@ -1480,18 +1503,12 @@ function applyFieldChoices(
         unsupported(`Invalid clear operation for ${path}`);
       }
     } else if (update && !param.required && !param.immutable) {
-      const clear = field.clearRequest?.value;
       if (clear !== undefined && field.clearedBy?.includes(update.call.name)) {
         spec.fields[path] = { ...choice, clear: JSON.parse(clear) };
-      } else if (
-        field.cannotClear ||
-        (update.call.onOmittedFields !== "removed" &&
-          !(
-            field.clearRequest?.omit &&
-            field.clearedBy?.includes(update.call.name)
-          ))
-      ) {
-        unsupported(`Specify required, clear or clearByOmission for ${path}`);
+      } else if (!clearsUnset) {
+        unsupported(
+          `Specify required, clear, clearByOmission or rejectClear for ${path}`,
+        );
       }
     }
     if (
@@ -3007,7 +3024,22 @@ function resourceModule(
       );
     }
     const rejection = replacementRejection(name, spec);
-    if (rejection) {
+    const kept = params.filter((param) => spec.fields[param.path]?.rejectClear);
+    if (kept.length) {
+      body.code.push(
+        `    rejectChange: (previous, desired, { replace }) => {
+      if (replace) return ${JSON.stringify(rejection || undefined)};
+      if (!desired || isUnknownAfterApply(desired)) return undefined;
+${kept
+  .map(
+    (param) =>
+      `      if (previous.${param.name} !== undefined && desired.${param.name} === undefined) return ${JSON.stringify(spec.fields[param.path]!.rejectClear)};`,
+  )
+  .join("\n")}
+      return undefined;
+    },`,
+      );
+    } else if (rejection) {
       body.code.push(
         `    rejectChange: (_previous, _desired, { replace }) => replace ? ${JSON.stringify(rejection)} : undefined,`,
       );
@@ -3158,6 +3190,11 @@ function resourceImports(
         "ResourceNotFoundError",
         ...(context.spec?.deletionRefused
           ? ["ResourceDeletionRefusedError"]
+          : []),
+        ...(Object.values(context.spec?.fields ?? {}).some(
+          (field) => field.rejectClear,
+        )
+          ? ["isUnknownAfterApply"]
           : []),
       ],
     },

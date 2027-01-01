@@ -43,7 +43,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 
 A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If codegen can't make the call that changes a field, a change replaces the resource. This happens if the call is in another blueprint, or if the blueprint doesn't say where the call takes the value. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Codegen refuses both if `updateCalls` could name a call that sends the field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
-For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
+For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or rule out removal. With `required: true`, the config must always have the field. With a message in `rejectClear`, the config can leave out the field until it has been set, and deploy then refuses to remove it. For example, a Secrets Manager secret can have no `Type`, but it isn't known how an update removes one.
 
 An update can send a field that the create can't, such as `enabled` of a keyless certificate. The resource has no param for such a field. If the blueprint says that the update keeps the fields a request leaves out, codegen leaves the field out. If the blueprint doesn't say, add the field's request path to `omitRequests`. Then an update might reset a value that was set outside deploy, so document that the resource doesn't manage the field. Codegen refuses the resource if the update requires the field or clears it. To manage the field, write the resource by hand.
 
@@ -147,6 +147,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 
 - AWS resources, because the Blood SDK has only Cloudflare calls
 - `deletionRefused`
+- `rejectClear`
 - A key that the provider doesn't assign, a key inside another value, and `outputs`
 - `null` as a `default` or `clear`
 - An input that can have any JSON value, outside a list, a map or an object

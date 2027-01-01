@@ -1208,6 +1208,39 @@ describe("what an AWS service does without a word", () => {
     expect(choose(b)).toContain("output.Arn");
   });
 
+  it("refuses to remove a field if it isn't known how to clear it", () => {
+    const b = withField({});
+    const choice = (config: object) => ({ fields: { Config: config } });
+    const keep = { rejectClear: "Set another value." };
+    expect(() => choose(b)).toThrow(
+      "Specify required, clear, clearByOmission or rejectClear for Config",
+    );
+    const code = choose(b, choice(keep));
+    expect(code).toMatch(/Config: \{[^}]+presence: "optional"/);
+    const check = /rejectChange: (\([^]+?return undefined;\s+\}),\s+\}\)/.exec(
+      code,
+    )![1]!;
+    const unknown = {};
+    const rejectChange = new Function("isUnknownAfterApply", `return ${check}`)(
+      (value: unknown) => value === unknown,
+    );
+    const change = (previous: object, desired: unknown, replace = false) =>
+      rejectChange(previous, desired, { replace });
+    expect(change({ Config: "a" }, {})).toBe("Set another value.");
+    expect(change({ Config: "a" }, { Config: "b" })).toBeUndefined();
+    expect(change({}, {})).toBeUndefined();
+    expect(change({ Config: "a" }, undefined)).toBeUndefined();
+    expect(change({ Config: "a" }, unknown)).toBeUndefined();
+    expect(change({ Config: "a" }, {}, true)).toContain("would delete its");
+
+    const needless = "Leave out rejectClear for Config";
+    for (const other of [{ required: true }, { clear: "" }, { default: "" }]) {
+      expect(() => choose(b, choice({ ...keep, ...other }))).toThrow(needless);
+    }
+    called(b, "UpdateGroup").onOmittedFields = "removed";
+    expect(() => choose(b, choice(keep))).toThrow(needless);
+  });
+
   it("asks before a change replaces a resource that another blueprint's call could change", () => {
     const call = { blueprintId: "aws/scheduler/config", call: "PutConfig" };
     const b = withField({ updatedBy: [call] }, false);
