@@ -365,6 +365,7 @@ export const deploy = {
               label: "Infrastructure Targets",
               slug: "providers/cloudflare/infrastructure-targets",
             },
+            { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
             { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
           ],

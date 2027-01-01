@@ -7,6 +7,7 @@ export * as dns from "./dns";
 export * as flagship from "./flagship";
 export * as gateway from "./gateway";
 export * as infrastructureTargets from "./infrastructure-targets";
+export * as lists from "./lists";
 export * as magicTransit from "./magic-transit";
 export * as pipelines from "./pipelines";
 export * as queues from "./queues";

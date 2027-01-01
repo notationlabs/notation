@@ -121,7 +121,7 @@ If resources form a dependency cycle through optional, non-replacing contributio
 
 ## Loss protection
 
-Protected resources – including Cloudflare KV namespaces, R2 buckets, Queues, Vectorize indexes, Workflows, Artifacts repositories, Tunnels, tunnel virtual networks, AI Gateway policies, and Worker scripts with Durable Object namespaces – block destructive replacements during `plan` and `deploy`.
+Protected resources – including Cloudflare KV namespaces, R2 buckets, Queues, Vectorize indexes, Workflows, Artifacts repositories, Tunnels, tunnel virtual networks, lists, AI Gateway policies, and Worker scripts with Durable Object namespaces – block destructive replacements during `plan` and `deploy`.
 
 To intentionally replace a protected resource, preview the instance hash with `--replace <id>` and confirm data loss with `--override-loss-protection <id>`:
 
