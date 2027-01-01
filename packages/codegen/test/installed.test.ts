@@ -57,6 +57,8 @@ const refused: Record<string, string> = {
     "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed sends enabled, which the request can't set",
   "cloudflare/vectorize/vector":
     "POST /accounts/{account_id}/vectorize/v2/indexes/{index_name}/upsert sends body[].id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "cloudflare/web-analytics/site":
+    "PUT /accounts/{account_id}/rum/site_info/{site_id} sends enabled, which the request can't set",
   "cloudflare/workers-builds/build": "The blueprint has no delete operation",
   "cloudflare/workers-builds/preview-build-config":
     "The blueprint has no create operation",
