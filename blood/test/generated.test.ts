@@ -162,13 +162,7 @@ test("a call is made again after an error that its blueprint says to retry", asy
     plans.map(source),
     blueprints.map((entry) => (entry.id === id ? route : entry)),
   );
-  const tests = "blood/packages/notation/cloudflare";
-  // Has the client that gives the answers in a list.
-  files.set(
-    `${tests}/client_tests.blood`,
-    readFileSync(join(repo, tests, "client_tests.blood"), "utf8"),
-  );
-  files.set(`${tests}/retried_tests.blood`, RETRIED);
+  files.set("blood/packages/notation/cloudflare/retried_tests.blood", RETRIED);
   expect(
     await check(files, ["test", "sdk/cloudflare/retried_tests.blood"]),
   ).toBe("");
@@ -176,10 +170,26 @@ test("a call is made again after an error that its blueprint says to retry", asy
 
 const RETRIED = `namespace notation.cloudflare
 
-/// Runs an operation whose first call fails, and returns the number of calls.
+/// Refuses the first call, and answers the next ones.
+priv layer Client.Late(move sent: std.sync.Shared<std.sync.Mutex<u64>>): Client {
+    fn send(_call: Call) -> Answer fails { notation.Fault } {
+        let n = std.sync.Shared.with_mutex(sent) { mut n =>
+            n += 1
+            n
+        }
+        if n == 1 {
+            return Answer { status: 409, body: r#"{"success":false,"errors":[{"code":4242,"message":"Not ready"}]}"# }
+        }
+        Answer { status: 200, body: r#"{"success":true,"result":{"id":"r1","network":"10.0.0.0/8","tunnel_id":"t1","virtual_network_id":"v1","comment":""}}"# }
+    }
+
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+/// Returns the number of calls that an operation makes.
 priv fn calls_of(operation: str) -> u64 fails { notation.Fault } {
-    let route = r#"{"success":true,"result":{"id":"r1","network":"10.0.0.0/8","tunnel_id":"t1","virtual_network_id":"v1","comment":""}}"#
-    let shared = std.sync.Shared.new_mutex(Answers { list: [(409, error(4242, "Not ready")), (200, route)] })
+    let shared = std.sync.Shared.new_mutex(0u64)
     let params: Map<str, std.json.Value> = Map.new()
     for (name, value) in [("AccountId", "a"), ("Network", "10.0.0.0/8"), ("TunnelId", "t1"), ("VirtualNetworkId", "v1")] {
         params.insert(name, notation.value(value))
@@ -187,7 +197,7 @@ priv fn calls_of(operation: str) -> u64 fails { notation.Fault } {
     let outputs: Map<str, std.json.Value> = Map.new()
     outputs.insert("RouteId", notation.value("r1"))
     let i = notation.Instance { id: "x", kind: "cloudflare/tunnels/TunnelRoute", params, outputs }
-    let ran = provide { Client.Listed(std.sync.Shared.share(shared)) } {
+    let ran = provide { Client.Late(std.sync.Shared.share(shared)) } {
         try {
             match operation {
                 "create" => { let _ = generated.create(i)? },
@@ -197,7 +207,7 @@ priv fn calls_of(operation: str) -> u64 fails { notation.Fault } {
             }
         }
     }
-    let sent = std.sync.Shared.with_mutex(shared) { mut a => a.sent }
+    let sent = std.sync.Shared.with_mutex(shared) { mut n => n }
     std.sync.Shared.release_mutex(move shared)
     ran?
     sent

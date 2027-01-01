@@ -10,6 +10,17 @@ priv fn temporary(status: u64, code: u64 = 1, may_have_applied: Option<bool> = .
     }
 }
 
+/// Adds up the time that `with_retries` waits. It sends no calls.
+priv layer Client.Waiting(move waited: std.sync.Shared<std.sync.Mutex<u64>>): Client {
+    fn send(_call: Call) -> Answer fails { notation.Fault } { fail .Refused("unexpected call") }
+
+    fn wait(milliseconds: u64) {
+        std.sync.Shared.with_mutex(waited) { mut total => total += milliseconds }
+    }
+
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
 priv struct Tried {
     /// `ok`, or the fault that deploy gets.
     priv result: str
@@ -19,10 +30,10 @@ priv struct Tried {
 
 /// Makes a call that fails with `problem` for the first `failures` times.
 priv fn trying(problem: blueprints.Error, creates: bool = true, failures: u64 = 1) -> Tried {
-    let shared = std.sync.Shared.new_mutex(Answers { list: [] })
+    let shared = std.sync.Shared.new_mutex(0u64)
     let tries: u64 = 0
     let result = "ok"
-    provide { Client.Listed(std.sync.Shared.share(shared)) } {
+    provide { Client.Waiting(std.sync.Shared.share(shared)) } {
         let _ = with_retries(creates: creates) {
             tries += 1
             if tries > failures { Result<u64, blueprints.Error>.Ok(tries) } else { .Err(problem.clone()) }
@@ -34,7 +45,7 @@ priv fn trying(problem: blueprints.Error, creates: bool = true, failures: u64 = 
             },
         }
     }
-    let waited = std.sync.Shared.with_mutex(shared) { mut a => a.waited }
+    let waited = std.sync.Shared.with_mutex(shared) { mut total => total }
     std.sync.Shared.release_mutex(move shared)
     Tried { result, tries, waited }
 }
