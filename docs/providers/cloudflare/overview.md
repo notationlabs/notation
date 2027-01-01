@@ -262,7 +262,6 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
 | `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
-| `notifications` | `NotificationsPolicy` |
 | `observability` | `ObservabilityIssueAutomation` |
 | `pages` | `PagesDomain` |
 | `pipelines` | `PipelinesPipeline`, `PipelinesStream` |

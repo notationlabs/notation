@@ -6,8 +6,6 @@ Declare Cloudflare tunnels, and the private addresses and hostnames that they se
 
 Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_policy` and `ai_gateway_dataset` of `notation.cloudflare`. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
 
-Declare the SQL of a Cloudflare pipeline, which moves events from a stream to a sink, with `pipelines_pipeline` of `notation.cloudflare`. It is untested. See [Pipelines](docs/providers/cloudflare/pipelines.md).
-
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
 Declare Access certificates, identity provider grants and user populations with `access_certificate`, `access_idp_federation_grant` and `access_user_population` of `notation.cloudflare`. See [Access](docs/providers/cloudflare/access.md#other-access-resources). Declare OAuth clients and resource groups of an account with `account_oauth_client` and `account_resource_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are Untested.

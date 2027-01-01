@@ -12,7 +12,6 @@ export * as infrastructureTargets from "./infrastructure-targets";
 export * as kv from "./kv";
 export * as lists from "./lists";
 export * as magicTransit from "./magic-transit";
-export * as notifications from "./notifications";
 export * as observability from "./observability";
 export * as pages from "./pages";
 export * as pipelines from "./pipelines";
