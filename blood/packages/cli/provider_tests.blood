@@ -42,7 +42,7 @@ priv layer State.LostAfter(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): Sta
 priv fn exchanges(confirmed: u64) -> Vec<str> {
     let log: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { confirmed })
     defer std.sync.Shared.release_mutex(move log)
-    let last = provide { Provider.TwoChanges(log), State.LostAfter(log), SilentProgress } {
+    let last = provide { Provider.TwoChanges(log), State.LostAfter(log) } {
         try { run_operation(notation.value("create"))?.encode() } catch { EngineError { message, .. } => message }
     }
     let out = std.sync.Shared.with_mutex(log) { mut now => now.requests.clone() }
@@ -100,14 +100,57 @@ test "a pending update without a saved loss asks the provider once" {
     }
 }
 
-/// Needs the terminal twice, as for a value that it refuses.
-priv layer Provider.AsksTwice(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Provider {
+/// Its creates ask two questions first. Logs the state during each question,
+/// and when the create continues.
+priv layer Cloud.AsksTwice(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, declines: bool): Cloud needs { Cloud, State } {
+    fn create(_i: notation.Instance) -> Created fails { notation.Fault } {
+        Created { output: Map.new(), question: "1" }
+    }
+    fn ask(question: str) fails { notation.Fault } { note_state(log, "ask $question") }
+    fn resume_create(i: notation.Instance, question: str) -> Created fails { notation.Fault } {
+        note_state(log, "resume $question")
+        if question == "1" { return Created { output: Map.new(), question: "2" } }
+        if declines { fail .Refused("No value was given.") }
+        Cloud.create(i)?
+    }
+    ..
+}
+
+priv fn note_state(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, step: str) needs { State } {
+    let records = State.records() ?? []
+    let state = if records.is_empty() { "no record" } else if records[0].last_operation == .Creating { "creating" } else { "created" }
+    std.sync.Shared.with_mutex(log) { mut now => now.push("$step: $state") }
+}
+
+test "state has no creating record while a create waits for an answer" {
+    for declines in [false, true] {
+        let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+        defer std.sync.Shared.release_mutex(move log)
+        provide { Simulation } {
+            provide { Cloud.AsksTwice(log, declines) } {
+                let app: Vec<Part> = [part("a", .Opaque, [])]
+                assert run_deploy(app).is_empty() == !declines
+                assert Lab.world().records.len() == (if declines { 0u64 } else { 1u64 })
+            }
+        }
+        let steps = std.sync.Shared.with_mutex(log) { mut now => now.clone() }
+        assert steps == ["ask 1: no record", "resume 1: creating", "ask 2: no record", "resume 2: creating"]
+    }
+}
+
+/// Answers a create with a question, and then with its result.
+priv layer Provider.AsksOnce(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Provider {
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
         let count = std.sync.Shared.with_mutex(log) { mut now =>
             now.push(request.encode())
             now.len()
         }
-        if count > 2 { notation.value("done") } else { notation.cloudflare.object([("ask", notation.value("7"))]) }
+        let reply = match count {
+            1 => r#"{"ask":"7"}"#,
+            2 => r#"{"answered":"7"}"#,
+            _ => r#"{"output":{"id":"made"}}"#,
+        }
+        std.json.Value.parse(reply) ?? .Null
     }
 }
 
@@ -115,35 +158,28 @@ priv layer Progress.Logged(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, inter
     fn line(_text: str) {}
     fn building(_id: str) {}
     fn event(_change: Event) {}
-    fn pause() -> bool {
-        std.sync.Shared.with_mutex(log) { mut now => if interactive { now.push("pause") } }
-        interactive
-    }
-    fn resume() { std.sync.Shared.with_mutex(log) { mut now => now.push("resume") } }
-}
-
-priv fn asked(interactive: bool) -> Vec<str> {
-    let requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
-    defer std.sync.Shared.release_mutex(move requests)
-    let screen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
-    defer std.sync.Shared.release_mutex(move screen)
-    let held: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { confirmed: 0 })
-    defer std.sync.Shared.release_mutex(move held)
-    provide { Provider.AsksTwice(requests), State.LostAfter(held), Progress.Logged(screen, interactive) } {
-        let _ = try run_operation(notation.value("create"))
-    }
-    let out = std.sync.Shared.with_mutex(requests) { mut now => now.clone() }
-    let changes = std.sync.Shared.with_mutex(screen) { mut now => now.clone() }
-    for change in changes { out.push(change.clone()) }
-    out
+    fn pause() -> bool { interactive }
+    fn resume() { std.sync.Shared.with_mutex(log) { mut now => now.push("screen") } }
 }
 
 test "a provider class gets the terminal only while it asks a person" {
-    let yes = "{\"op\":\"resume\",\"id\":\"7\",\"terminal\":true}"
-    assert asked(true) == ["\"create\"", yes.clone(), yes, "pause", "resume", "pause", "resume"]
-}
-
-test "a provider class can't ask when nobody is at the terminal" {
-    let no = "{\"op\":\"resume\",\"id\":\"7\",\"terminal\":false}"
-    assert asked(false) == ["\"create\"", no.clone(), no]
+    for interactive in [true, false] {
+        let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+        defer std.sync.Shared.release_mutex(move log)
+        provide { Simulation, Provider.AsksOnce(log) } {
+            provide { Cloud.Fake, Progress.Logged(log, interactive) } {
+                provide { Cloud.Providers(true) } {
+                    let i = notation.Instance { id: "a", kind: "custom/Thing", params: Map.new(), outputs: Map.new() }
+                    assert Cloud.create(i)?.question == "7"
+                    Cloud.ask("7")?
+                    assert Cloud.resume_create(i, "7")?.output.get_cloned("id") == .Some(notation.value("made"))
+                }
+            }
+        }
+        let seen = std.sync.Shared.with_mutex(log) { mut now => now.clone() }
+        let expected: Vec<str> = ["{\"op\":\"resume\",\"id\":\"7\",\"terminal\":$interactive}"]
+        if interactive { expected.push("screen") }
+        expected.push("{\"op\":\"resume\",\"id\":\"7\"}")
+        assert seen.slice(1, seen.len()) == expected
+    }
 }

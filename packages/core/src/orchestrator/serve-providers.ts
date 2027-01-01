@@ -15,6 +15,7 @@ import {
   validateValues,
   type BaseResource,
   NOBODY_TO_ASK,
+  type CreateAnswer,
   type DurableObject,
   type NameScope,
   type ResourceDeletion,
@@ -414,14 +415,20 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
     const answer: ResourceAnswerer = (request) =>
       new Promise((answered) => {
         const id = String(questions++);
-        paused.set(id, ({ terminal }) => {
-          question = Promise.withResolvers();
-          answered(
+        paused.set(id, async ({ terminal }) => {
+          const given: Promise<CreateAnswer> =
             terminal && answerer
               ? answerer(request)
-              : { kind: "declined", reason: NOBODY_TO_ASK },
-          );
-          return reply();
+              : Promise.resolve({ kind: "declined", reason: NOBODY_TO_ASK });
+          // The create receives the error, so that it can clean up.
+          await given.catch(() => {});
+          // Blood records that the create continues, and then resumes it.
+          paused.set(id, () => {
+            question = Promise.withResolvers();
+            answered(given);
+            return reply();
+          });
+          return { answered: id };
         });
         question.resolve({ ask: id });
       });
@@ -717,7 +724,7 @@ async function operation(
               await resource.create(
                 revealCredentials(params, resource),
                 context,
-                answerFor(resource, answer),
+                answer && answerFor(resource, answer),
               ),
             );
             const fields = resource.toResult(key ?? {});

@@ -269,9 +269,12 @@ priv fn create(
     // After the first attempt, one whose reply was lost may have created it. The
     // record then stays, whatever a later attempt says.
     let attempts: u64 = 0
+    let question = ""
     while true {
-        attempts += 1
-        let result = Cloud.create(sent) catch {
+        if question.is_empty() { attempts += 1 }
+        let result = try {
+            if question.is_empty() { Cloud.create(sent)? } else { Cloud.resume_create(sent, question)? }
+        } catch {
             notation.Fault.Exists(text) => {
                 let restore_to = if replaced.is_some() { replaced.clone() } else { prior.clone() }
                 if can_recover(kind, record) {
@@ -300,12 +303,22 @@ priv fn create(
                     return take_over(kind, found, replaced, .Some(record.clone()))?
                 }
                 State.confirm()?
+                question = ""
                 continue
             },
             fault => {
                 if attempts == 1 { restore(i.id, prior)? }
                 fail failed(i, "create", scrub_fault(fault, sent))
             },
+        }
+        question = result.question.clone()
+        if !question.is_empty() {
+            // The create asks before it changes the cloud, so a run that stops
+            // during the question leaves the record as it was.
+            if attempts == 1 { restore(i.id, prior)? }
+            Cloud.ask(question) catch { fault => fail failed(i, "create", scrub_fault(fault, sent)) }
+            State.write(record)?
+            continue
         }
         let key = recorded_key(kind, result.output)
         record.output = creation_output(i, move result.output) catch {

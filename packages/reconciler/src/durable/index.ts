@@ -93,7 +93,12 @@
  *                              provider's update lag
  *   *:physical-names           the names that deploy generates for a
  *                              resource, or for its replacement
- *   *:create:remote:effect:<n> one create attempt, as a step.effect
+ *   *:create:remote:effect:<n> one create attempt, as a step.effect. It
+ *                              ends early when create asks a question
+ *   *:create:remote:effect:<n>:<q>   the rest of the attempt after <q>
+ *                              questions
+ *   *:create:ask:<n>[:<q>]     the wait for the answer to the question that
+ *                              ended that effect. Records no answer
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
  *   *:delete:read:*            the read after an explicit delete refusal
@@ -106,6 +111,11 @@
  *                              record
  *   state:persist:<id>:creating   conditional write of the "creating"
  *                              record, before a create is attempted
+ *   state:persist:<id>:asking:<n>[:<q>]   conditional write of the record
+ *                              that the create started from, while it waits
+ *                              for an answer
+ *   state:persist:<id>:creating:<n>[:<q>]   the "creating" record again,
+ *                              after the answer
  *   state:persist:<id>:updating   the dependencies and fields that an
  *                              update may change, before the update
  *   state:persist:<id>:deleting   require a read if a delete leaves its record
@@ -171,7 +181,7 @@
  *
  * Effect IDs are persisted in the same way. A create attempt's effect ID is
  * notation:create:<execution id>:<resource id>:<n>, with both IDs
- * URI-encoded. A create that follows a takeover in the same execution adds
+ * URI-encoded. After question <q> of the attempt, it ends with :<q>. A create that follows a takeover in the same execution adds
  * /taken-over to the execution ID of the create that took the resource over,
  * so a create after a second takeover uses
  * <execution id>/taken-over/taken-over.

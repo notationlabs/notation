@@ -32,6 +32,7 @@ afterEach(() => fs.rmSync(directory, { recursive: true }));
 /** A token that only a person can create, and a resource that takes it. */
 function setup() {
   const received: unknown[] = [];
+  const atChange: unknown[] = [];
   const Token = resource<{
     Key: { TokenId: string };
     CreateParams: { Name: string };
@@ -63,6 +64,7 @@ function setup() {
           });
           if (Value.startsWith("pasted")) {
             await beforeChange();
+            atChange.push(await records());
             return { TokenId: "token-1", Value };
           }
           problem = `The token ${Value} is not valid.`;
@@ -123,7 +125,7 @@ function setup() {
       signal,
       emit: (event) => void events.push(event),
     });
-  return { deploy, events, received, token };
+  return { atChange, deploy, events, received, token };
 }
 
 async function records() {
@@ -208,16 +210,32 @@ it("asks again after a deploy that stopped while it waited", async () => {
     stop.signal,
   );
   await expect(stopped).rejects.toThrow("stopped");
-  expect(await records()).toMatchObject([{ lastOperation: "creating" }]);
+  // The create asks before it makes anything, so no record says that it may have.
+  expect(await records()).toEqual([]);
 
   const asked: unknown[] = [];
   await deploy("second", answers(asked, SECRET));
   expect(asked).toHaveLength(1);
-  // The person may have created a token that they never pasted.
-  expect(events.map(({ event }) => event)).toContain(
+  expect(events.map(({ event }) => event)).not.toContain(
     "reconciler.create.repeated",
   );
   release({ kind: "declined" });
+});
+
+it("has a creating record only while the create can change the provider", async () => {
+  const { atChange, deploy, events } = setup();
+  const seen: unknown[] = [];
+  const values = ["refused-value", SECRET];
+  await deploy("first", async () => {
+    seen.push(await records());
+    return { kind: "answer", value: values.shift()! };
+  });
+  expect(seen).toEqual([[], []]);
+  expect(atChange).toMatchObject([[{ lastOperation: "creating" }]]);
+  expect(await records()).toHaveLength(2);
+  expect(events.map(({ event }) => event)).not.toContain(
+    "reconciler.create.repeated",
+  );
 });
 
 it("keeps the delivery and its lease while a person is slow", async () => {
@@ -274,16 +292,18 @@ it("asks for Blood's terminal, then confirms the lock before a change", async ()
   expect(await answer(create)).toEqual({ ask: "0" });
   expect(asked).toEqual([]);
   expect(await answer({ op: "resume", id: "0", terminal: true })).toEqual({
-    confirm: "1",
+    answered: "0",
   });
+  expect(await answer({ op: "resume", id: "0" })).toEqual({ confirm: "1" });
   const reply = await answer({ op: "resume", id: "1" });
   expect(reply).toMatchObject({ output: { TokenId: "token-1" } });
   expect(JSON.stringify(reply)).not.toContain(SECRET);
 
   expect(await answer(create)).toEqual({ ask: "2" });
-  expect(
-    await answer({ op: "resume", id: "2", terminal: false }),
-  ).toMatchObject({
+  expect(await answer({ op: "resume", id: "2", terminal: false })).toEqual({
+    answered: "2",
+  });
+  expect(await answer({ op: "resume", id: "2" })).toMatchObject({
     fault: "refused",
     message: expect.stringContaining("nobody can be asked here"),
   });

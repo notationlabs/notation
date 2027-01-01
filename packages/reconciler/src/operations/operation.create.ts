@@ -17,6 +17,8 @@ import {
   resolveOutputRefs,
   validateValues,
   type AnswerRequest,
+  type CreateAnswer,
+  type CreateRequest,
   type BaseResource,
   type DurableObject,
   type ResourceOperationContext,
@@ -33,6 +35,7 @@ import { pendingLoss } from "../plan";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
+  type PersistStage,
   type ResourceAnswerer,
   type StepRunner,
   emitLifecycleEvent,
@@ -553,9 +556,10 @@ async function* refuseReplaced(
 async function* restoreRecord(
   params: CreateResourceParams,
   record: StateNode | undefined = params.prior,
+  stage: PersistStage = "restored",
 ): AsyncGenerator<unknown, void, unknown> {
   if (!record) {
-    yield* params.persist(null, "restored");
+    yield* params.persist(null, stage);
     return;
   }
   yield* params.persist(
@@ -563,7 +567,7 @@ async function* restoreRecord(
       ...toPersistedState(record, record.dependsOn ?? params.dependsOn),
       retired: record.retired ?? [],
     },
-    "restored",
+    stage,
   );
 }
 
@@ -815,6 +819,15 @@ async function* createAttempt(
   // of this attempt sent. A redelivery holds no value for those versions, and
   // may have rotated to newer ones. With the newer versions in its input, the
   // effect would refuse to continue the create that the first delivery began.
+  const conversation = pausableCreate(
+    (answer) =>
+      resource.create(
+        revealCredentials(resourceParams, resource),
+        context,
+        answer,
+      ),
+    params.answer && answerFor(resource, params.answer),
+  );
   const firstSent = yield* step.run(`create:remote:sent:${attempt}`, async () =>
     getSentVersions(resourceParams),
   );
@@ -829,91 +842,157 @@ async function* createAttempt(
   // result records that, so that each replay warns the same way.
   let repeated = false;
 
-  try {
-    return yield* createEffect();
-  } catch (error) {
-    throw withLastError(error, lastError);
+  // Each question ends an effect, and the answer starts the next one.
+  for (let questions = 0; ; questions += 1) {
+    const key = questions ? `${attempt}:${questions}` : `${attempt}`;
+    let result: CreateAttemptResult | CreateAsked;
+    try {
+      result = yield* createEffect(key);
+    } catch (error) {
+      throw withLastError(error, lastError);
+    }
+    repeated ||= Boolean(result.repeated);
+    if (!("asked" in result)) {
+      return repeated ? { ...result, repeated: true } : result;
+    }
+
+    // `create` asks before it changes the provider, so while it waits the
+    // record is the one that the create started from. A deploy that stops
+    // here then leaves no "creating" record. An earlier attempt may have
+    // made the resource if it set a context or was cut off, so the
+    // "creating" record stays in that case.
+    const unchanged = !repeated && !context;
+    if (unchanged) yield* restoreRecord(params, params.prior, `asking:${key}`);
+    yield* step.run(`create:ask:${key}`, conversation.reply);
+    if (unchanged) {
+      yield* params.persist(creatingRecord(params), `creating:${key}`);
+    }
   }
 
-  function createEffect() {
-    return step.effect(`create:remote:effect:${attempt}`, {
-      effectId: createEffectId(params.executionId, resource.id, attempt),
-      operation: `notation:create:${resource.type}`,
-      input: (context
-        ? { params: effectParams, context }
-        : { params: effectParams }) as DurableObject,
-      retryIn: CREATE_LOOKUP_RETRY_MS,
-      maxAttempts: Math.min(
-        params.maxOperationAttempts ?? DEFAULT_MAX_OPERATION_ATTEMPTS,
-        MAX_CREATE_LOOKUP_ATTEMPTS,
-      ),
-      lookup: async () => {
-        if (!lookup) {
-          repeated = true;
-          return { status: "not-found" };
-        }
-        try {
-          return await lookup();
-        } catch (error) {
-          lastError = scrubError(error);
-          throw lastError;
-        }
+  function createEffect(key: string) {
+    return step.effect<CreateAttemptResult | CreateAsked>(
+      `create:remote:effect:${key}`,
+      {
+        effectId: createEffectId(params.executionId, resource.id, key),
+        operation: `notation:create:${resource.type}`,
+        input: (context
+          ? { params: effectParams, context }
+          : { params: effectParams }) as DurableObject,
+        retryIn: CREATE_LOOKUP_RETRY_MS,
+        maxAttempts: Math.min(
+          params.maxOperationAttempts ?? DEFAULT_MAX_OPERATION_ATTEMPTS,
+          MAX_CREATE_LOOKUP_ATTEMPTS,
+        ),
+        lookup: async () => {
+          if (!lookup) {
+            repeated = true;
+            return { status: "not-found" };
+          }
+          try {
+            return await lookup();
+          } catch (error) {
+            lastError = scrubError(error);
+            throw lastError;
+          }
+        },
+        perform: async (): Promise<CreateAttemptResult | CreateAsked> => {
+          try {
+            const next = await conversation.run();
+            if (next === ASKED) {
+              return { asked: true, ...(repeated ? { repeated: true } : {}) };
+            }
+            // The effect records what this returns, so the credentials are
+            // taken out of the result first.
+            const { key, credentials, invalid } = await holdCreated(
+              resource,
+              next,
+            );
+            return {
+              key: key ? resource.toResult(key) : undefined,
+              ...(credentials ? { credentials } : {}),
+              ...(invalid ? { invalid } : {}),
+              sent: getSentVersions(resourceParams),
+              ...(repeated ? { repeated: true as const } : {}),
+            };
+          } catch (error) {
+            // The effect records the error. See `runPendingOperation`.
+            lastError = scrubError(error);
+            throw markSentVersions(lastError, getSentVersions(resourceParams));
+          }
+        },
+        failsOn: (error) =>
+          lookup === undefined || !ResourceCreationUnknownError.is(error),
       },
-      perform: async (): Promise<CreateAttemptResult> => {
-        try {
-          // The effect records what this returns, so the credentials are
-          // taken out of the result first.
-          const { key, credentials, invalid } = await holdCreated(
-            resource,
-            await resource.create(
-              revealCredentials(resourceParams, resource),
-              context,
-              answerFor(resource, params.answer),
-            ),
-          );
-          return {
-            key: key ? resource.toResult(key) : undefined,
-            ...(credentials ? { credentials } : {}),
-            ...(invalid ? { invalid } : {}),
-            sent: getSentVersions(resourceParams),
-            ...(repeated ? { repeated: true as const } : {}),
-          };
-        } catch (error) {
-          // The effect records the error. See `runPendingOperation`.
-          lastError = scrubError(error);
-          throw markSentVersions(lastError, getSentVersions(resourceParams));
-        }
-      },
-      failsOn: (error) =>
-        lookup === undefined || !ResourceCreationUnknownError.is(error),
-    });
+    );
   }
 }
 
+/** The result of an effect that ended because `create` asked a question. */
+type CreateAsked = { asked: true; repeated?: true };
+
+const ASKED = Symbol("asked");
+
 /**
- * Returns what passes the requests of the resource's `create` to `answer`.
- * Each value is recorded as a secret, so that it's removed from errors. It
- * stays in memory: `create` runs inside one step, and only the result of the
- * step is saved.
+ * Runs `create` so that it can wait for an answer between two steps. The
+ * running `create` and the answers stay in memory, and are never saved. In a
+ * new process, `run` starts `create` again, and it asks again.
+ */
+function pausableCreate<Created>(
+  create: (answer?: AnswerRequest) => Promise<Created>,
+  answerer: AnswerRequest | undefined,
+) {
+  let running: Promise<Created> | undefined;
+  let asked = Promise.withResolvers<typeof ASKED>();
+  let question: CreateRequest | undefined;
+  let answer: ((reply: Promise<CreateAnswer>) => void) | undefined;
+  let reply: Promise<CreateAnswer> | undefined;
+
+  const pause: AnswerRequest = (request) =>
+    new Promise((resolve) => {
+      question = request;
+      answer = resolve;
+      asked.resolve(ASKED);
+    });
+
+  return {
+    /** Starts or continues `create`, until its result or its next question. */
+    async run(): Promise<Created | typeof ASKED> {
+      asked = Promise.withResolvers();
+      if (running && reply) answer?.(reply);
+      else running = create(answerer && pause);
+      reply = undefined;
+      return Promise.race([running, asked.promise]);
+    },
+    /**
+     * Gets the answer to the question. `create` continues only in the next
+     * `run`, after its "creating" record is written again.
+     */
+    async reply(): Promise<void> {
+      if (!question || !answerer) return;
+      reply = answerer(question);
+      // `create` receives the error, so that it can clean up.
+      await reply.catch(() => {});
+    },
+  };
+}
+
+/**
+ * Returns what passes a request of the resource's `create` to `answer`.
+ * Each value is recorded as a secret, so that it's removed from errors.
  */
 export function answerFor(
   resource: BaseResource,
-  answer: ResourceAnswerer | undefined,
-): AnswerRequest | undefined {
-  return (
-    answer &&
-    (async (request) => {
-      const reply = await answer({
-        ...request,
-        ...(request.problem && {
-          problem: scrubSecretValues(request.problem),
-        }),
-        resourceId: resource.id,
-      });
-      if (reply.kind === "answer") recordSecretStrings(reply.value);
-      return reply;
-    })
-  );
+  answer: ResourceAnswerer,
+): AnswerRequest {
+  return async (request) => {
+    const reply = await answer({
+      ...request,
+      ...(request.problem && { problem: scrubSecretValues(request.problem) }),
+      resourceId: resource.id,
+    });
+    if (reply.kind === "answer") recordSecretStrings(reply.value);
+    return reply;
+  };
 }
 
 /**
@@ -956,7 +1035,7 @@ async function* emitCreateRepeated(
 function createEffectId(
   executionId: string,
   resourceId: string,
-  attempt: number,
+  attempt: string,
 ): string {
   return [
     "notation:create",
