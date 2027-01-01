@@ -6,7 +6,9 @@ namespace notation.cloudflare
 // packages/resource/src/standard-errors.ts
 
 /// Sends the SDK's requests with `Client`. The SDK doesn't retry, so this layer
-/// sends a request again if Cloudflare says that it can succeed later.
+/// sends a request again after a rate limit, and after the other errors that
+/// `is_temporary` knows. `with_retries` handles the errors that only the blueprint
+/// of the call describes.
 pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
     fn send(request: blueprints.cloudflare.Request) -> blueprints.cloudflare.Answer fails { blueprints.NoAnswer } {
         let call = Call {
@@ -33,6 +35,57 @@ pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
     }
 }
 
+/// Makes a call of the SDK, and makes it again after an error that its blueprint
+/// lists as temporary.
+pub fn with_retries<T>(call: () -> Result<T, blueprints.Error>) -> T needs { Client } fails { blueprints.Error } {
+    repeated(false, call)?
+}
+
+/// Makes the call that creates a resource, as `with_retries` does. Doesn't make it
+/// again if it may have made the resource, because the next call could make
+/// another one.
+pub fn create_with_retries<T>(call: () -> Result<T, blueprints.Error>) -> T needs { Client } fails { blueprints.Error } {
+    repeated(true, call)?
+}
+
+priv fn repeated<T>(
+    creates: bool, call: () -> Result<T, blueprints.Error>,
+) -> T needs { Client } fails { blueprints.Error } {
+    let attempts: u64 = 0
+    while true {
+        attempts += 1
+        let error = match call() {
+            .Ok(reply) => return reply,
+            .Err(error) => error,
+        }
+        if !can_repeat(error, creates) { fail error }
+        if attempts == notation.MAX_OPERATION_ATTEMPTS {
+            let end = if error.message.ends_with(".") { " Gave up after $attempts attempts." } else { " after $attempts attempts" }
+            error.message.push(end)
+            fail error
+        }
+        Client.wait(RETRY_AFTER_MS)
+    }
+    fail blueprints.Error { kind: .Unknown, message: "", call: "", path: "" }
+}
+
+// packages/resource/src/standard-errors.ts
+const RETRY_AFTER_MS: u64 = 10_000
+
+priv fn can_repeat(error: blueprints.Error, creates: bool) -> bool {
+    if error.kind != .Retry || (creates && may_have_applied(error)) { return false }
+    // `Client.Blueprints` has already sent the request `TRIES` times for these.
+    let call = Call { method: error.call.split(" ")[0].clone(), path: error.path.clone() }
+    let answer = Answer { status: error.status ?? 0, body: error.body.clone() }
+    !is_temporary(call, answer, (try std.json.Value.parse(error.body)).ok() ?? .Null)
+}
+
+/// Whether the call may have changed something. Cloudflare can answer with a
+/// server error after it makes the change.
+priv fn may_have_applied(error: blueprints.Error) -> bool {
+    error.may_have_applied ?? ((error.status ?? 0) >= 500 && (error.kind == .Unknown || error.kind == .Retry))
+}
+
 /// Converts an error of the SDK to the fault that deploy handles.
 pub fn fault(error: blueprints.Error) -> notation.Fault {
     if error.kind == .NoAnswer {
@@ -53,8 +106,7 @@ pub fn fault(error: blueprints.Error) -> notation.Fault {
     if status == 401 || status == 403 {
         return no_access(method, error.path, status, code, error.message)
     }
-    let unclear = status >= 500 && (error.kind == .Unknown || error.kind == .Retry)
-    if error.may_have_applied ?? unclear { .Unknown(message) } else { .Refused(message) }
+    if may_have_applied(error) { .Unknown(message) } else { .Refused(message) }
 }
 
 /// Returns the output of a create, with the ID that Cloudflare chose. Fails with

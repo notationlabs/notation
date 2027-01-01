@@ -28,21 +28,25 @@ const blueprints = globSync(
 )
   .filter((path) => !path.endsWith("/package.json"))
   .map((path) => loadBlueprint(join(repo, path)));
-const committed = globSync(
-  "packages/cloudflare/src/resources/**/*.resource.json",
-  { cwd: repo },
-)
-  .map((path) =>
-    decisions.parse(JSON.parse(readFileSync(join(repo, path), "utf8"))),
-  )
-  .filter((spec) => spec.blood);
+const specs = globSync("packages/cloudflare/src/resources/**/*.resource.json", {
+  cwd: repo,
+}).map((path) =>
+  decisions.parse(JSON.parse(readFileSync(join(repo, path), "utf8"))),
+);
+const committed = specs.filter((spec) => spec.blood);
 
 const blueprintOf = (spec: Decisions) =>
   blueprints.find(({ id }) => id === spec.blueprint)!;
 const source = (plan: Plan) => ({ source: "a test", plan });
 
-/** Checks the code in a copy of the Blood packages, and returns the errors. */
-async function check(files: Map<string, string>): Promise<string> {
+/**
+ * Runs a command of Blood on the code in a copy of the Blood packages, and
+ * returns what it prints if it fails.
+ */
+async function check(
+  files: Map<string, string>,
+  command = ["check", "--all-errors"],
+): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "notation-generated-"));
   try {
     await copySdk(dir);
@@ -61,7 +65,7 @@ async function check(files: Map<string, string>): Promise<string> {
       await writeFile(target, code);
     }
     lockPackages(dir);
-    return await promisify(execFile)("blood", ["check", "--all-errors"], {
+    return await promisify(execFile)("blood", command, {
       cwd: dir,
       maxBuffer: 1 << 26,
     }).then(
@@ -101,16 +105,21 @@ function addInput(
 
 test("the resources that codegen can write compile", async () => {
   const plans = committed.map((spec) => generate(blueprintOf(spec), spec).plan);
-  for (const { result } of coverage()) {
-    if (!result) continue;
+  const others = [
+    ...specs
+      .filter((spec) => !spec.blood)
+      .map((spec) => generate(blueprintOf(spec), spec).plan),
+    ...[...coverage()].flatMap(({ result }) => (result ? [result.plan] : [])),
+  ];
+  for (const plan of others) {
     try {
-      bloodCode([source(result.plan)], blueprints);
-      plans.push(result.plan);
+      bloodCode([source(plan)], blueprints);
+      plans.push(plan);
     } catch {
       // Codegen refuses it.
     }
   }
-  expect(plans.length).toBeGreaterThan(committed.length + 25);
+  expect(plans.length).toBeGreaterThan(committed.length + 50);
   expect(await check(bloodCode(plans.map(source), blueprints))).toBe("");
 });
 
@@ -143,3 +152,73 @@ test("the values that stand for a list or a map that the app leaves out compile"
   ).toContain("blueprints.Nullable<");
   expect(await check(files)).toBe("");
 });
+
+test("a call is made again after an error that its blueprint says to retry", async () => {
+  const id = "cloudflare/tunnels/route";
+  const route = structuredClone(blueprints.find((entry) => entry.id === id)!);
+  route.errors.push({ kind: "retry", status: 409, code: "4242" });
+  const plans = committed.map(
+    (spec) =>
+      generate(spec.blueprint === id ? route : blueprintOf(spec), spec).plan,
+  );
+  const files = bloodCode(
+    plans.map(source),
+    blueprints.map((entry) => (entry.id === id ? route : entry)),
+  );
+  files.set("blood/packages/notation/cloudflare/retried_tests.blood", RETRIED);
+  expect(
+    await check(files, ["test", "sdk/cloudflare/retried_tests.blood"]),
+  ).toBe("");
+});
+
+const RETRIED = `namespace notation.cloudflare
+
+/// Refuses the first call, and answers the next ones.
+priv layer Client.Late(move sent: std.sync.Shared<std.sync.Mutex<u64>>): Client {
+    fn send(_call: Call) -> Answer fails { notation.Fault } {
+        let n = std.sync.Shared.with_mutex(sent) { mut n =>
+            n += 1
+            n
+        }
+        if n == 1 {
+            return Answer { status: 409, body: r#"{"success":false,"errors":[{"code":4242,"message":"Not ready"}]}"# }
+        }
+        Answer { status: 200, body: r#"{"success":true,"result":{"id":"r1","network":"10.0.0.0/8","tunnel_id":"t1","virtual_network_id":"v1","comment":""}}"# }
+    }
+
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+/// Returns the number of calls that an operation makes.
+priv fn calls_of(operation: str) -> u64 fails { notation.Fault } {
+    let shared = std.sync.Shared.new_mutex(0u64)
+    let params: Map<str, std.json.Value> = Map.new()
+    for (name, value) in [("AccountId", "a"), ("Network", "10.0.0.0/8"), ("TunnelId", "t1"), ("VirtualNetworkId", "v1")] {
+        params.insert(name.clone(), notation.value(value))
+    }
+    let outputs: Map<str, std.json.Value> = Map.new()
+    outputs.insert("RouteId", notation.value("r1"))
+    let i = notation.Instance { id: "x", kind: "cloudflare/tunnels/TunnelRoute", params, outputs }
+    let ran = provide { Client.Late(std.sync.Shared.share(shared)) } {
+        try {
+            match operation {
+                "create" => { let _ = generated.create(i)? },
+                "read" => { let _ = generated.read(i)? },
+                "update" => generated.update(i)?,
+                _ => generated.delete(i)?,
+            }
+        }
+    }
+    let sent = std.sync.Shared.with_mutex(shared) { mut n => n }
+    std.sync.Shared.release_mutex(move shared)
+    ran?
+    sent
+}
+
+test "every operation makes its call again" {
+    for operation in ["create", "read", "update", "delete"] {
+        assert calls_of(operation)? == 2
+    }
+}
+`;
