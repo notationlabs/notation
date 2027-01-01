@@ -39,6 +39,8 @@ pub layer Progress.Redacted: Progress needs { Progress, Credentials } {
     fn tick() { Progress.tick() }
     fn shown() -> bool { Progress.shown() }
     fn close_view() { Progress.close_view() }
+    fn pause() -> bool { Progress.pause() }
+    fn resume() { Progress.resume() }
 }
 
 priv fn scrubbed_error(error: RunError) -> RunError needs { Credentials } {

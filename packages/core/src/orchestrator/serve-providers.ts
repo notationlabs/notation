@@ -14,6 +14,7 @@ import {
   ResourceNotFoundError,
   validateValues,
   type BaseResource,
+  NOBODY_TO_ASK,
   type DurableObject,
   type NameScope,
   type ResourceDeletion,
@@ -21,6 +22,7 @@ import {
 } from "@notation/resource";
 import {
   addCredentialMarkers,
+  answerFor,
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   assertOverrides,
@@ -59,6 +61,7 @@ import {
   type EmitStep,
   type OperationEvent,
   type ResourceAction,
+  type ResourceAnswerer,
 } from "@notation/reconciler";
 import { scrubSecretValues } from "@notation/utils";
 import type { StateNode } from "@notation/state";
@@ -104,7 +107,13 @@ type Operation = { instance: Instance } & (
 );
 
 export type ProviderRequest =
-  | { op: "resume"; id: string; lost?: string }
+  | {
+      op: "resume";
+      id: string;
+      lost?: string;
+      /** The reply to `ask`: whether this process can use the terminal. */
+      terminal?: boolean;
+    }
   | {
       op: "register";
       records: StateNode[];
@@ -143,6 +152,8 @@ export function providerSession(
   scope: NameScope,
   mode: "plan" | "apply",
   write?: Channel["write"],
+  /** Asks a person, once Blood has made room in the terminal. */
+  answerer?: ResourceAnswerer,
 ) {
   const declared = new Map(
     resources.map((resource) => [resource.id, resource]),
@@ -161,7 +172,7 @@ export function providerSession(
     }
   });
   let registry = workflowRegistry({ resources });
-  const { ask, resume } = lockQuestions();
+  const { ask, resume } = operationQuestions(answerer);
 
   function inCode(id: string) {
     const resource = declared.get(id);
@@ -188,7 +199,7 @@ export function providerSession(
   }
 
   return async (request: ProviderRequest) => {
-    if (request.op === "resume") return resume(request.id, request.lost);
+    if (request.op === "resume") return resume(request);
     if (request.op === "register") {
       if (request.awsAccount) await expectProjectAwsAccount(request.awsAccount);
       const { registry: installed, failures } = await loadProviderRegistry(
@@ -346,9 +357,10 @@ export function providerSession(
         }
       }
     }
-    const run = () => operation(resource, request, notices);
-    // A plan has no lock.
-    return mode === "plan" ? run() : ask(run);
+    // A plan has no lock, and creates nothing.
+    return mode === "plan"
+      ? operation(resource, request, notices)
+      : ask((answer) => operation(resource, request, notices, answer));
   };
 }
 
@@ -361,15 +373,20 @@ const ANSWER_LIFETIME = 15_000;
 
 /**
  * Blood has the lock of the deployment, so an operation asks it before each
- * request that changes the provider. `ask` returns the operation's result, or
- * a question. `resume` answers the question, and returns what comes next.
+ * request that changes the provider. Blood also draws on the terminal, so the
+ * operation asks for it before `answerer` puts a question to a person. The
+ * person's answer never leaves this process. `ask` returns the operation's result, or a question.
+ * `resume` answers the question, and returns what comes next.
  */
-function lockQuestions() {
+function operationQuestions(answerer: ResourceAnswerer | undefined) {
   type Reply = object;
-  const paused = new Map<string, (lost?: string) => Promise<Reply>>();
+  type Resume = Extract<ProviderRequest, { op: "resume" }>;
+  const paused = new Map<string, (resume: Resume) => Promise<Reply>>();
   let questions = 0;
 
-  function ask(operation: () => Promise<Reply>): Promise<Reply> {
+  function ask(
+    operation: (answer: ResourceAnswerer) => Promise<Reply>,
+  ): Promise<Reply> {
     let question = Promise.withResolvers<Reply>();
     let confirming: Promise<void> | undefined;
     const cancelled = new AbortController();
@@ -377,7 +394,7 @@ function lockQuestions() {
     const askForLock = () =>
       new Promise<void>((confirmed, stop) => {
         const id = String(questions++);
-        paused.set(id, (lost) => {
+        paused.set(id, ({ lost }) => {
           question = Promise.withResolvers();
           // A parallel request can fail while the caller checks the lock.
           if (cancelled.signal.aborted) {
@@ -392,6 +409,21 @@ function lockQuestions() {
           return reply();
         });
         question.resolve({ confirm: id });
+      });
+
+    const answer: ResourceAnswerer = (request) =>
+      new Promise((answered) => {
+        const id = String(questions++);
+        paused.set(id, ({ terminal }) => {
+          question = Promise.withResolvers();
+          answered(
+            terminal && answerer
+              ? answerer(request)
+              : { kind: "declined", reason: NOBODY_TO_ASK },
+          );
+          return reply();
+        });
+        question.resolve({ ask: id });
       });
 
     async function confirm(): Promise<void> {
@@ -411,8 +443,8 @@ function lockQuestions() {
     // the remaining 15 seconds, even if no further questions are asked.
     const signal = () =>
       AbortSignal.any([cancelled.signal, AbortSignal.timeout(ANSWER_LIFETIME)]);
-    const result = guardChanges(check, operation, signal).finally(() =>
-      cancelled.abort(),
+    const result = guardChanges(check, () => operation(answer), signal).finally(
+      () => cancelled.abort(),
     );
     function reply() {
       return Promise.race([result, question.promise]);
@@ -420,11 +452,13 @@ function lockQuestions() {
     return reply();
   }
 
-  function resume(id: string, lost?: string): Promise<Reply> {
-    const answer = paused.get(id);
-    if (!answer) throw new Error(`No operation waits for ${id}`);
-    paused.delete(id);
-    return answer(lost);
+  function resume(request: Resume): Promise<Reply> {
+    const continueWith = paused.get(request.id);
+    if (!continueWith) {
+      throw new Error(`No operation waits for ${request.id}`);
+    }
+    paused.delete(request.id);
+    return continueWith(request);
   }
 
   return { ask, resume };
@@ -609,6 +643,7 @@ async function operation(
   resource: BaseResource,
   request: Operation,
   events: EmitStep<OperationEvent>,
+  answer?: ResourceAnswerer,
 ) {
   const { params, outputs } = request.instance;
   const step = createStepRunner();
@@ -682,6 +717,7 @@ async function operation(
               await resource.create(
                 revealCredentials(params, resource),
                 context,
+                answerFor(resource, answer),
               ),
             );
             const fields = resource.toResult(key ?? {});

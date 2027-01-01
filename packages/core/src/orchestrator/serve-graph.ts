@@ -11,6 +11,7 @@ import {
 import {
   assertNoHiddenCredential,
   checkPlannedParams,
+  type ResourceAnswerer,
 } from "@notation/reconciler";
 import type { StateNode } from "@notation/state";
 import type { Deployment } from "src/config/deployment";
@@ -82,11 +83,13 @@ export async function serveGraph(
   channel: Channel,
   applyStateless = false,
   providers?: "plan" | "apply",
+  answerer?: ResourceAnswerer,
 ): Promise<void> {
   const { manifest, scope, resources, answer } = await graphSession(
     deployment,
     providers,
     channel.write,
+    answerer,
   );
   channel.write(`${JSON.stringify(manifest)}\n`);
   if (manifest.stateless) {
@@ -109,6 +112,7 @@ export async function graphSession(
   { declare, entryPoint, app, stage, state }: Deployment,
   providers?: "plan" | "apply",
   write?: Channel["write"],
+  answerer?: ResourceAnswerer,
 ) {
   const scope = { app, stage };
   const { resources } = await getResourceGraph(declare ?? entryPoint, scope, {
@@ -149,7 +153,7 @@ export async function graphSession(
     })),
   };
   const provider =
-    providers && providerSession(resources, scope, providers, write);
+    providers && providerSession(resources, scope, providers, write, answerer);
   const outputs = outputsPerRequest(resources);
   const respond = async (request: GraphQuery) => {
     if ("provider" in request) {

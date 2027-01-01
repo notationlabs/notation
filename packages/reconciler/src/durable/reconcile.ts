@@ -936,6 +936,7 @@ async function* applyAction(
     case "create":
     case "drift-recreate": {
       const { tookOver } = yield* createResourceOperation(step, {
+        answer: opts.answer,
         ...shared,
         persist: session.persist,
       });
@@ -1266,6 +1267,7 @@ async function* replaceCreateFirst(
   );
   await approveRetirement(opts, session.node, retired);
   const { tookOver } = yield* createResourceOperation(createStep, {
+    answer: opts.answer,
     ...created,
     emit,
     // The persisted output describes the resource that is replaced.
@@ -1412,6 +1414,7 @@ async function* createAfterDelete(
   // against it would conflict. The record is read again for the create.
   const recreated = yield* openStateSession(createStep, opts, shared.resource);
   const { tookOver } = yield* createResourceOperation(createStep, {
+    answer: opts.answer,
     ...created,
     emit: durableEmitter(createStep, opts.emit),
     // The persisted output describes the resource that was just deleted.

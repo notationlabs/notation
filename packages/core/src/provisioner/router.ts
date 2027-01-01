@@ -5,6 +5,7 @@ import {
   type Overrides,
   type RunReporter,
   type ReconcilerEventEmitter,
+  type ResourceAnswerer,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import * as durable from "@notation/reconciler/durable";
@@ -38,6 +39,8 @@ export type NotationRouterOptions = {
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
+  /** Answers the requests of a `create`. Without it, they are declined. */
+  answer?: ResourceAnswerer;
   reporter?: RunReporter;
 };
 
@@ -133,6 +136,7 @@ export function createNotationRouter({
   lease,
   registry,
   emit = () => {},
+  answer,
   reporter,
 }: NotationRouterOptions) {
   const deployment = parseDeploymentId(state.deploymentId);
@@ -172,6 +176,7 @@ export function createNotationRouter({
         registry: fullRegistry,
         aws: projectAwsSession,
         emit,
+        answer,
         reporter,
         accounts,
         ...options,

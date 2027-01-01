@@ -33,8 +33,13 @@ priv fn protocol_pipes() -> std.sys.SpawnOptions {
 priv fn start_program(
     executable: str,
     move args: Vec<str>,
+    terminal: bool = false,
 ) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     check_version(executable)?
+    let pipes = protocol_pipes()
+    // The system suspends a program that reads the terminal from a group of its
+    // own. In this group it also gets Ctrl-C, which it has to ignore.
+    if terminal { pipes.own_group = false }
     let child = std.sys.spawn_io(std.sys.Command {
         program: executable.clone(),
         args: move args,
@@ -42,7 +47,7 @@ priv fn start_program(
         stdout: .Capture,
         stderr: .Inherit,
         timeout_ns: 0,
-    }, protocol_pipes()) catch {
+    }, pipes) catch {
         std.sys.IoError { .. } => fail EngineError {
             message: "could not run $executable. Install the app's packages first",
         },

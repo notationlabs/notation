@@ -16,6 +16,7 @@ import {
   withDefaults,
   resolveOutputRefs,
   validateValues,
+  type AnswerRequest,
   type BaseResource,
   type DurableObject,
   type ResourceOperationContext,
@@ -26,12 +27,13 @@ import {
   type StateNode,
 } from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
-import { scrubError } from "@notation/utils";
+import { scrubError, scrubSecretValues } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
 import { pendingLoss } from "../plan";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
+  type ResourceAnswerer,
   type StepRunner,
   emitLifecycleEvent,
   emitErrorEvent,
@@ -57,6 +59,7 @@ import {
   addCredentialMarkers,
   getSentVersions,
   holdCreated,
+  recordSecretStrings,
   revealCredentials,
   withSentVersions,
 } from "../credentials";
@@ -865,6 +868,7 @@ async function* createAttempt(
             await resource.create(
               revealCredentials(resourceParams, resource),
               context,
+              answerFor(resource, params.answer),
             ),
           );
           return {
@@ -884,6 +888,32 @@ async function* createAttempt(
         lookup === undefined || !ResourceCreationUnknownError.is(error),
     });
   }
+}
+
+/**
+ * Returns what passes the requests of the resource's `create` to `answer`.
+ * Each value is recorded as a secret, so that it's removed from errors. It
+ * stays in memory: `create` runs inside one step, and only the result of the
+ * step is saved.
+ */
+export function answerFor(
+  resource: BaseResource,
+  answer: ResourceAnswerer | undefined,
+): AnswerRequest | undefined {
+  return (
+    answer &&
+    (async (request) => {
+      const reply = await answer({
+        ...request,
+        ...(request.problem && {
+          problem: scrubSecretValues(request.problem),
+        }),
+        resourceId: resource.id,
+      });
+      if (reply.kind === "answer") recordSecretStrings(reply.value);
+      return reply;
+    })
+  );
 }
 
 /**

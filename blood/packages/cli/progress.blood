@@ -159,6 +159,11 @@ pub shareable service Progress {
     fn tick() {}
     fn shown() -> bool { false }
     fn close_view() {}
+    /// Clears the view, so that the provider process can ask the person at the
+    /// terminal. Waits while another resource asks. Returns false when nobody
+    /// can answer.
+    fn pause() -> bool { false }
+    fn resume() {}
 }
 
 priv fn print_line(text: str) needs { std.sys.Stdio } {
@@ -187,7 +192,7 @@ pub layer Progress.Stdio(stream: bool, reporting: bool, display: Screen, pretty:
     fn tick() {
         if !stream && reporting {
             std.sync.Shared.with_mutex(access) { mut view =>
-                tick_view(mut view, std.sys.Clock.now() / 1000000)
+                if !view.paused { tick_view(mut view, std.sys.Clock.now() / 1000000) }
             }
         }
     }
@@ -211,13 +216,52 @@ pub layer Progress.Stdio(stream: bool, reporting: bool, display: Screen, pretty:
 
     fn line(text: str) {
         std.sync.Shared.with_mutex(access) { mut view =>
+            if view.paused {
+                view.pending.push(.Line(text.clone()))
+                return
+            }
             clear_view(mut view)
             if stream { std.sys.Stdio.eprintln(text) } else { print_line(text) }
         }
     }
 
+    /// The mutex is free during the pause, so that other resources can
+    /// continue. What they report is shown after it.
+    fn pause() -> bool {
+        if stream || !display.interactive { return false }
+        while true {
+            let paused = std.sync.Shared.with_mutex(access) { mut view =>
+                let free = !view.paused
+                if free {
+                    clear_view(mut view)
+                    view.paused = true
+                }
+                free
+            }
+            if paused { return true }
+            std.time.sleep(std.time.millis(50))
+        }
+        false
+    }
+
+    fn resume() {
+        std.sync.Shared.with_mutex(access) { mut view =>
+            view.paused = false
+            for output in std.mem.take(mut view.pending) {
+                match output {
+                    .Line(text) => print_line(text),
+                    .Change(change) => render_event(mut view, change, reporting, std.sys.Clock.now() / 1000000),
+                }
+            }
+        }
+    }
+
     fn event(change: Event) {
         std.sync.Shared.with_mutex(access) { mut view =>
+            if view.paused {
+                view.pending.push(.Change(change.clone()))
+                return
+            }
             if stream {
                 if change.event == "reconciler.run.finished" { view.finished = true }
                 if acted(change) { view.acted = true }

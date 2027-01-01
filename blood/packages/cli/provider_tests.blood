@@ -42,7 +42,7 @@ priv layer State.LostAfter(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): Sta
 priv fn exchanges(confirmed: u64) -> Vec<str> {
     let log: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { confirmed })
     defer std.sync.Shared.release_mutex(move log)
-    let last = provide { Provider.TwoChanges(log), State.LostAfter(log) } {
+    let last = provide { Provider.TwoChanges(log), State.LostAfter(log), SilentProgress } {
         try { run_operation(notation.value("create"))?.encode() } catch { EngineError { message, .. } => message }
     }
     let out = std.sync.Shared.with_mutex(log) { mut now => now.requests.clone() }
@@ -98,4 +98,52 @@ test "a pending update without a saved loss asks the provider once" {
             }
         }
     }
+}
+
+/// Needs the terminal twice, as for a value that it refuses.
+priv layer Provider.AsksTwice(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Provider {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        let count = std.sync.Shared.with_mutex(log) { mut now =>
+            now.push(request.encode())
+            now.len()
+        }
+        if count > 2 { notation.value("done") } else { notation.cloudflare.object([("ask", notation.value("7"))]) }
+    }
+}
+
+priv layer Progress.Logged(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, interactive: bool): Progress {
+    fn line(_text: str) {}
+    fn building(_id: str) {}
+    fn event(_change: Event) {}
+    fn pause() -> bool {
+        std.sync.Shared.with_mutex(log) { mut now => if interactive { now.push("pause") } }
+        interactive
+    }
+    fn resume() { std.sync.Shared.with_mutex(log) { mut now => now.push("resume") } }
+}
+
+priv fn asked(interactive: bool) -> Vec<str> {
+    let requests: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move requests)
+    let screen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move screen)
+    let held: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { confirmed: 0 })
+    defer std.sync.Shared.release_mutex(move held)
+    provide { Provider.AsksTwice(requests), State.LostAfter(held), Progress.Logged(screen, interactive) } {
+        let _ = try run_operation(notation.value("create"))
+    }
+    let out = std.sync.Shared.with_mutex(requests) { mut now => now.clone() }
+    let changes = std.sync.Shared.with_mutex(screen) { mut now => now.clone() }
+    for change in changes { out.push(change.clone()) }
+    out
+}
+
+test "a provider class gets the terminal only while it asks a person" {
+    let yes = "{\"op\":\"resume\",\"id\":\"7\",\"terminal\":true}"
+    assert asked(true) == ["\"create\"", yes.clone(), yes, "pause", "resume", "pause", "resume"]
+}
+
+test "a provider class can't ask when nobody is at the terminal" {
+    let no = "{\"op\":\"resume\",\"id\":\"7\",\"terminal\":false}"
+    assert asked(false) == ["\"create\"", no.clone(), no]
 }

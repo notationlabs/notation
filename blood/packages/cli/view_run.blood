@@ -7,7 +7,15 @@ priv struct Running {
     priv explained: bool = false
 }
 
+/// What a resource reported during a pause.
+priv enum PendingOutput {
+    Line(str),
+    Change(Event),
+}
+
 priv struct RunView {
+    priv paused: bool = false
+    priv pending: Vec<PendingOutput> = []
     priv id: str = ""
     priv again: str = ""
     priv workflow: str = ""

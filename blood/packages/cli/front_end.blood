@@ -208,7 +208,7 @@ priv fn open_extensions(
 ) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     start_program(app.typescript_cli, [
         "graph", "--blood-manifest", "--providers", if deploy { "apply" } else { "plan" },
-    ])?
+    ], deploy)?
 }
 
 /// A Blood app can import resource types from installed packages. The
@@ -316,7 +316,7 @@ priv fn open_program(
         args.push("--providers")
         args.push(if session == .Apply { "apply" } else { "plan" })
     }
-    start_program(cli, move args)?
+    start_program(cli, move args, session == .Apply)?
 }
 
 priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {

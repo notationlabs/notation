@@ -13,9 +13,19 @@ import {
   type Deployment,
 } from "@notation/core";
 import { bundle, type BundleOptions } from "@notation/build/resources";
+import { answerAtTerminal } from "./answer";
 import { compile } from "./compile";
 import { fromBlood, type Manifest } from "./blood";
 import { redirectStdoutToStderr } from "./stdio";
+
+/**
+ * Blood starts a process that applies changes in its own process group, so that
+ * the process can use the terminal. Ctrl-C then reaches both. Blood decides
+ * when to stop, and ends this process by closing its input.
+ */
+function leaveInterruptsToBlood(providers?: "plan" | "apply") {
+  if (providers === "apply") process.on("SIGINT", () => {});
+}
 
 /** Runs `serveGraph` on stdin and stdout. Other output goes to stderr. */
 export async function graph(
@@ -24,6 +34,7 @@ export async function graph(
   applyStateless = false,
   providers?: "plan" | "apply",
 ) {
+  leaveInterruptsToBlood(providers);
   const { write, restore } = redirectStdoutToStderr();
   try {
     if (build) {
@@ -34,6 +45,7 @@ export async function graph(
       { input: process.stdin, write },
       applyStateless,
       providers,
+      answerAtTerminal(),
     );
   } finally {
     restore();
@@ -43,6 +55,7 @@ export async function graph(
 /** The first request supplies the declarations. Later requests use the
  * provider classes that evaluated them, including their named dependencies. */
 export async function bloodGraph(providers?: "plan" | "apply") {
+  leaveInterruptsToBlood(providers);
   const { write, restore } = redirectStdoutToStderr();
   try {
     let session: Awaited<ReturnType<typeof graphSession>> | undefined;
@@ -58,6 +71,7 @@ export async function bloodGraph(providers?: "plan" | "apply") {
             await fromBlood(request.manifest),
             providers,
             write,
+            answerAtTerminal(),
           );
           return session.manifest;
         }
