@@ -248,7 +248,8 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 
 | Namespace | Resources |
 | :--- | :--- |
-| `access` | `AccessApplication`, `AccessApplicationPolicy`, `AccessPolicy` |
+| `access` | `AccessApplication`, `AccessApplicationCa`, `AccessApplicationPolicy`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
+| `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |

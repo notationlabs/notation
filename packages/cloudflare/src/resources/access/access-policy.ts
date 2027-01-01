@@ -18,7 +18,7 @@ import {
   storedParams,
   unmanagedMembers,
   type PolicyParams,
-} from "./policy-params";
+} from "./access-policy.shared";
 
 export type { AccessRule };
 

@@ -1,4 +1,5 @@
 export * as access from "./access";
+export * as accounts from "./accounts";
 export * as aiGateway from "./ai-gateway";
 export * as artifacts from "./artifacts";
 export * as containers from "./containers";

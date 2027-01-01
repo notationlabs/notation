@@ -435,7 +435,7 @@ Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name
 
 ## Access
 
-Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` and `AccessApplicationPolicy` share the code that handles both (`packages/cloudflare/src/resources/access/policy-params.ts`), so that a read doesn't differ from the params:
+Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` and `AccessApplicationPolicy` share the code that handles both (`packages/cloudflare/src/resources/access/access-policy.shared.ts`), so that a read doesn't differ from the params:
 
 - `deriveParams` writes an IP address as a range, a country code in capitals and an email domain in lower case, and adds the SSH members that default to `false`.
 - `read` drops each member that config can't set, such as the empty `name` of an `azureAD` rule. It keeps a rule whose kind notation doesn't know, so that deploy notices the rule and removes it.
