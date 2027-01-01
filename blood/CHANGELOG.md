@@ -4,6 +4,8 @@
 
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).
 
+Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_policy` and `ai_gateway_dataset` of `notation.cloudflare`. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0
