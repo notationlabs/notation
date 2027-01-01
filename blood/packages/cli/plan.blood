@@ -192,6 +192,13 @@ priv fn replacement_loss(record: Record, kind: notation.Kind) -> PlanError {
     PlanError { message: "Replacing ${record.id} $loss. $allow" }
 }
 
+// TypeScript: DefineResourceMeta.untested in packages/resource/src/resource.ts
+priv fn check_untested(id: str, kind: notation.Kind) fails { PlanError } {
+    if kind.untested {
+        fail PlanError { message: "$id: Cannot replace an untested resource." }
+    }
+}
+
 /// Refuses a replacement that would lose data.
 pub fn check_change(
     resource: notation.Resource,
@@ -232,6 +239,9 @@ pub fn check_change(
         if before != after {
             fail PlanError { message: "Cloudflare can't change the network mode of ${resource.id} from $before to $after. Keep $before or replace the application. Its containers stop until the replacement starts." }
         }
+    }
+    if replace && change.replace_fields.any({ f => f.known }) {
+        check_untested(resource.id, kind)?
     }
     if options.override_loss_protection.contains(resource.id) || (partial && !replace)
         || (replace && !change.replace_fields.any({ f => f.known })) {

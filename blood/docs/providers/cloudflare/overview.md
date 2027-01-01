@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-The namespace `notation.cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Tunnels, Access, Secrets Store, and Account Tokens with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
+The namespace `notation.cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Tunnels, AI Gateway, Access, Secrets Store, and Account Tokens with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
 
 ## Before you start
 
@@ -35,6 +35,7 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Access Policies: Write | Access policies |
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
+| AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
 
 The quickstart needs Workers Scripts, Workers KV Storage, and Workers R2 Storage edit permissions. Worker routes and DNS records require zone-scoped permissions on the target zone.
@@ -230,6 +231,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | DNS | `DNSRecord` |
 | [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
 | Access | `AccessPolicy` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |

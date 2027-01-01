@@ -20,10 +20,13 @@ import { generateBlood } from "../src/generate.ts";
 const repo = join(import.meta.dirname, "../../..");
 const installed =
   "packages/cloudflare/node_modules/@notation/blueprints-cloudflare";
-const tunnels = "packages/cloudflare/src/resources/tunnels";
-const read = (path: string) =>
-  JSON.parse(readFileSync(join(repo, tunnels, path), "utf8")) as Decisions;
-const route = loadBlueprint(join(repo, installed, "tunnels/route.json"));
+const resources = "packages/cloudflare/src/resources";
+const tunnels = `${resources}/tunnels`;
+const read = (path: string, folder = tunnels) =>
+  JSON.parse(readFileSync(join(repo, folder, path), "utf8")) as Decisions;
+const blueprint = (path: string) =>
+  loadBlueprint(join(repo, installed, `${path}.json`));
+const route = blueprint("tunnels/route");
 const spec = read("tunnel-route.resource.json");
 
 function blood(blueprint: Blueprint, decisions: Decisions) {
@@ -39,7 +42,7 @@ function blood(blueprint: Blueprint, decisions: Decisions) {
 
 it("sends the value that clears an option, and reads null as its default", () => {
   const code = blood(
-    loadBlueprint(join(repo, installed, "tunnels/hostname-route.json")),
+    blueprint("tunnels/hostname-route"),
     read("tunnel-hostname-route.resource.json"),
   );
   expect(code).toContain(
@@ -81,15 +84,129 @@ it("keeps the values of an enum that aren't in kebab case", () => {
   expect(() => blood(b, enumSpec)).toThrow("can't be variants");
 });
 
+/** Returns the decisions of a resource that has none yet. */
+function decisions(id: string, fields: Decisions["fields"]): Decisions {
+  return {
+    blueprint: id,
+    level: "standard",
+    deletes: false,
+    omitRequests: [],
+    outputs: [],
+    fields,
+  };
+}
+
+const policy = blueprint("ai-gateway/policy");
+const policySpec = read(
+  "ai-gateway-policy.resource.json",
+  `${resources}/ai-gateway`,
+);
+
+it("gives an object with a discriminator an enum with a variant for each value", () => {
+  const code = blood(policy, policySpec);
+  expect(code).toContain('@std.Json(tag: "type", rename_all: "kebab-case")');
+  // `amount` goes only with `limit`, which needs it. `no-limit` takes nothing.
+  const action = code.split("pub enum AiGatewayPolicyAction {")[1]!;
+  expect(action).toMatch(/^\n    NoLimit\n    Block \{[^}]*\}\n    Limit \{/);
+  expect(action.split("    Limit {")[1]).toMatch(/^ {8}amount: f64$/m);
+  expect(action.split("    Limit {")[0]).not.toContain("amount");
+  expect(code).toContain("pub action: AiGatewayPolicyAction\n");
+});
+
+it("converts a list of objects before the call, and back after a read", () => {
+  const code = blood(
+    blueprint("ai-gateway/dataset"),
+    read("ai-gateway-dataset.resource.json", `${resources}/ai-gateway`),
+  );
+  expect(code).toContain("pub filters: Vec<AiGatewayDatasetFilters>\n");
+  expect(code).toContain("pub value: Vec<std.json.Value>\n");
+  const create = code.split("pub fn create(")[1]!;
+  expect(create.indexOf("let sent_filters =")).toBeLessThan(
+    create.indexOf("create_dataset("),
+  );
+  // A required input that isn't text can be missing, so it fails before the call too.
+  expect(create.indexOf("let sent_enable =")).toBeLessThan(
+    create.indexOf("create_dataset("),
+  );
+  expect(code).toContain(
+    "notation.value([read_filters(item) for item in value])",
+  );
+});
+
+it("takes a map, and a list of references", () => {
+  const monitor = blueprint("load-balancers/monitor");
+  const code = blood(monitor, {
+    ...decisions(monitor.id, { probe_zone: { external: true } }),
+    updateCall:
+      "PUT /accounts/{account_id}/load_balancers/monitors/{monitor_id}",
+  });
+  expect(code).toContain(
+    "pub header: Option<Map<str, std.json.Value>> = .None\n",
+  );
+  expect(code).toContain('nested.map_in(value, "header")');
+  expect(code).toContain("nested.json_map(value)");
+
+  const view = blueprint("dns/internal-view");
+  expect(
+    blood(
+      view,
+      decisions(view.id, {
+        name: { required: true },
+        zones: { required: true, external: true },
+      }),
+    ),
+  ).toContain("pub zones: Vec<notation.Reference>\n");
+});
+
+it("sends and compares a list as JSON when the app leaves it out", () => {
+  const b = structuredClone(route);
+  const comment = b.fields.find((field) => field.name === "comment")!;
+  comment.type = "list<string>";
+  comment.clearRequest!.value = "[]";
+  const code = blood(b, {
+    ...spec,
+    fields: { ...spec.fields, comment: { default: ["$a"], clear: [] } },
+  });
+  expect(code).toContain(
+    String.raw`defaults.insert("Comment", notation.cloudflare.nested.json("[\"$$a\"]"))`,
+  );
+  expect(code).toContain('nested.param_or(i, "Comment", "[]")');
+});
+
+it("disables the replacement of an untested resource", () => {
+  const code = blood(route, { ...spec, level: "untested" });
+  expect(code).toContain("        untested: true,\n");
+  expect(code).toContain("/// Untested. Replacement is disabled.\n");
+  expect(blood(route, spec)).not.toContain("untested");
+});
+
+it("refuses a move to another account without a reason in the decisions", () => {
+  const { account_id: _, ...fields } = spec.fields;
+  expect(blood(route, { ...spec, fields })).toContain(
+    'keeps.insert("AccountId", "Restore CLOUDFLARE_ACCOUNT_ID.',
+  );
+});
+
+it("refuses an object whose members the SDK can't send", () => {
+  const { plan } = generate(policy, policySpec);
+  const sdk = bloodSdk({
+    blueprints: [policy],
+    calls: { "cloudflare/ai-gateway": callsOf(plan) },
+  }).functions.get("cloudflare/ai-gateway")!;
+  const update = sdk.get(plan.operations.update!.call.name)!;
+  update.input!.members!.get("action")!.type.members!.delete("window");
+  expect(() => bloodResource(plan, sdk)).toThrow(
+    "the update without action.window, which an app can give",
+  );
+});
+
 it.each<[string, (b: Blueprint, s: Decisions) => void]>([
-  ["a resource marked untested", (_, s) => (s.level = "untested")],
   ["deletionRefused", (_, s) => (s.deletionRefused = "Remove its clients.")],
   ["outputs other than the key", (_, s) => (s.outputs = ["created_at"])],
+  ["null as the default", (_, s) => (s.fields.comment = { default: null })],
   [
-    "of the type list<string>",
-    (b) =>
-      (b.fields.find((field) => field.name === "comment")!.type =
-        "list<string>"),
+    "of the type json",
+    (b) => (b.fields.find((field) => field.name === "comment")!.type = "json"),
   ],
 ])("refuses what it can't write in Blood: %s", (reason, change) => {
   const blueprint = structuredClone(route);

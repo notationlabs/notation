@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/ai-gateway/dataset",
   "level": "standard",
+  "blood": true,
   "deletes": false,
   "fields": {
     "gateway_id": { "external": true },

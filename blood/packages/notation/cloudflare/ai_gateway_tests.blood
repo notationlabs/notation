@@ -1,0 +1,38 @@
+namespace notation.cloudflare
+
+priv fn params_of(manifest: notation.Manifest, name: str) -> Map<str, std.json.Value> fails { std.NotFound } {
+    (manifest.resources.find({ r => r.id.ends_with(name) }) ?? fail std.NotFound {}).params.clone()
+}
+
+test "the params of a policy have the same JSON as in TypeScript" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program } {
+            provide { notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+                let _ = ai_gateway_policy(.{
+                    id: "cap", gateway_id: .Id("g"), policy_name: "cap", actor: "{cf.user.email}", condition: "true",
+                    resource: .{ models: .Some(["m"]) },
+                    action: .Limit { amount: 10.0, technique: .NamedInterval, period: .Some(.Daily), alerts: .Some([.{ percentage: 80 }]) },
+                })
+                let _ = ai_gateway_policy(.{
+                    id: "open", gateway_id: .Id("g"), policy_name: "open", actor: "x", condition: "true",
+                    resource: .{}, action: .NoLimit,
+                })
+                let _ = ai_gateway_dataset(.{
+                    id: "slow", gateway_id: .Id("g"), dataset_name: "slow", enable: true,
+                    filters: [.{ key: .TokensIn, operator: .Gt, value: [notation.value(1000u64)] }],
+                })
+            }
+            let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text() ?? "")?
+            let cap = params_of(manifest, "cap")?
+            assert notation.same(cap.get_cloned("Action") ?? .Null, std.json.Value.parse(r#"{"type":"limit","alerts":[{"percentage":80}],"amount":10,"period":"daily","technique":"named-interval"}"#)?)
+            assert notation.same(cap.get_cloned("Resource") ?? .Null, std.json.Value.parse(r#"{"models":["m"]}"#)?)
+            let open = params_of(manifest, "open")?
+            assert notation.same(open.get_cloned("Action") ?? .Null, std.json.Value.parse(r#"{"type":"no-limit"}"#)?)
+            assert notation.same(open.get_cloned("Resource") ?? .Null, std.json.Value.parse("{}")?)
+            assert !open.contains("Enabled")
+            let slow = params_of(manifest, "slow")?
+            assert notation.same(slow.get_cloned("Filters") ?? .Null, std.json.Value.parse(r#"[{"key":"tokens_in","operator":"gt","value":[1000]}]"#)?)
+        }
+    }
+}

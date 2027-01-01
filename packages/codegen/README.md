@@ -53,18 +53,28 @@ Every generated Blood resource shares the SDK, so `generate` updates all these f
 
 Deploy also uses the Blood operations for resources that a TypeScript app declares, so both must act the same. An option has the name of its field in the blueprint, or the `name` that you chose. An `external` field takes a `notation.Reference`, which is an output or an ID.
 
+A list, a map or an object in the blueprint becomes a `Vec`, a `Map<str, …>` or a struct. An object becomes an enum if one of its members decides which of the others go with it. For example, the `action` of an AI Gateway policy has `type`, so its variants are `NoLimit`, `Block` and `Limit`, and only `Limit` has an `amount`. A value inside them without a fixed type is a `std.json.Value`. If such a field is `external`, each ID inside it is a `notation.Reference` too.
+
+These values can contain outputs that deploy knows only later. The operations check each value with `notation/cloudflare/nested.blood`, which is hand-written, and refuse one of another type before they call Cloudflare.
+
 The generator stops with the reason if it can't write a resource in Blood. It can't write these yet:
 
 - AWS resources, because the Blood SDK has only Cloudflare calls
-- Resources marked `untested`, and `deletionRefused`
+- `deletionRefused`
 - A key that the provider doesn't assign, a key inside another value, and `outputs`
-- Lists, maps and objects as inputs, and `null` as a `default` or `clear`
+- `null` as a `default` or `clear`
+- An input that can have any JSON value, outside a list, a map or an object
+- An object with a member that an update can't send or a read doesn't return
+- A reference that isn't text
+- A member of an object whose name can't be a name in Blood, such as `600`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late, and an error that asks for a retry
-- Enum values that start with a digit
+- Enum values that aren't names in Blood, such as `1.0` and `<=`, and values that differ only in case
 - A `pattern` for a reference or a secret, or one with syntax that might mean something else in Blood, such as `\s` or a named group
 
-A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
+For a resource marked `untested`, the Blood engine refuses every replacement, as the TypeScript engine does.
+
+`blood/test/generated.test.ts` compiles what the generator writes for every blueprint in the coverage scan that it accepts. A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
 
 Run `blood check blood/packages` and `blood test blood/packages` after you add a resource. Document it in `blood/docs/providers/cloudflare`.
 

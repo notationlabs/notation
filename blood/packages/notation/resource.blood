@@ -67,6 +67,9 @@ pub struct Kind {
     /// Why deploy refuses a replacement without an override, as a full sentence.
     /// If it's empty, deploy uses a message of its own.
     pub loss: str = ""
+    /// Whether the type has never passed a live test. Deploy then refuses every
+    /// replacement, also with a loss protection override.
+    pub untested: bool = false
     /// What a delete loses, such as `tunnel ID and credentials`. Deploy asks for
     /// approval of the loss.
     pub deletes: str = ""

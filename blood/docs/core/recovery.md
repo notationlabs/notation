@@ -40,7 +40,7 @@ How Deploy searches depends on where the resource's key comes from:
 
 If a create now fails because a name or route is taken, inspect the account and the saved record. **A matching name alone does not prove ownership.** Only remove a duplicate after verifying that the interrupted run created it and that no deployment uses it.
 
-Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
+Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, `AiGatewayPolicy`, `AiGatewayDataset`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
 
 A `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute` or `TunnelHostnameRoute` has no lookup either, but Cloudflare refuses a second one with the same name, address range or hostname. The new create then fails, and you follow the check above.
 

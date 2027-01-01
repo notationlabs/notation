@@ -1,0 +1,17 @@
+namespace notation.cloudflare.nested
+
+test "a map converts to the type of the SDK and back" {
+    let ports = json(r#"{"a.b":[80,443],"none":[]}"#)
+    let map = map_in(ports, "ports") { item => list_in(item, "ports") { port => integer_in(port, "ports")? }? }?
+    assert map.get_cloned("a.b") == .Some([80i64, 443i64])
+    let back = json_map(map) { item => notation.value(item) }
+    std.test.assert_eq("ports", back.encode(), ports.encode())
+    let wrong = try map_in(json("[1]"), "ports") { item => integer_in(item, "ports")? }
+    assert wrong.is_err()
+}
+
+test "a member with a dot in its name isn't a path" {
+    let object = json(r#"{"a":{"b":1},"a.b":2}"#)
+    assert member(object, "a.b").as_i64() == .Some(2)
+    assert member(object, "c").is_null()
+}

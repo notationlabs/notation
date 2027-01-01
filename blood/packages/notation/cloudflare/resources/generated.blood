@@ -5,6 +5,8 @@ namespace notation.cloudflare.generated
 
 pub fn kind_of(kind: str) -> Option<notation.Kind> {
     match kind {
+        "cloudflare/ai-gateway/AiGatewayDataset" => .Some(notation.cloudflare.ai_gateway_dataset.kind()),
+        "cloudflare/ai-gateway/AiGatewayPolicy" => .Some(notation.cloudflare.ai_gateway_policy.kind()),
         "cloudflare/tunnels/Tunnel" => .Some(notation.cloudflare.tunnel.kind()),
         "cloudflare/tunnels/TunnelHostnameRoute" => .Some(notation.cloudflare.tunnel_hostname_route.kind()),
         "cloudflare/tunnels/TunnelRoute" => .Some(notation.cloudflare.tunnel_route.kind()),
@@ -16,6 +18,8 @@ pub fn kind_of(kind: str) -> Option<notation.Kind> {
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
+            "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.create(i)?,
+            "cloudflare/ai-gateway/AiGatewayPolicy" => notation.cloudflare.ai_gateway_policy.create(i)?,
             "cloudflare/tunnels/Tunnel" => notation.cloudflare.tunnel.create(i)?,
             "cloudflare/tunnels/TunnelHostnameRoute" => notation.cloudflare.tunnel_hostname_route.create(i)?,
             "cloudflare/tunnels/TunnelRoute" => notation.cloudflare.tunnel_route.create(i)?,
@@ -28,6 +32,8 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
+            "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.read(i)?,
+            "cloudflare/ai-gateway/AiGatewayPolicy" => notation.cloudflare.ai_gateway_policy.read(i)?,
             "cloudflare/tunnels/Tunnel" => notation.cloudflare.tunnel.read(i)?,
             "cloudflare/tunnels/TunnelHostnameRoute" => notation.cloudflare.tunnel_hostname_route.read(i)?,
             "cloudflare/tunnels/TunnelRoute" => notation.cloudflare.tunnel_route.read(i)?,
@@ -40,6 +46,8 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
 pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
+            "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.update(i)?,
+            "cloudflare/ai-gateway/AiGatewayPolicy" => notation.cloudflare.ai_gateway_policy.update(i)?,
             "cloudflare/tunnels/Tunnel" => notation.cloudflare.tunnel.update(i)?,
             "cloudflare/tunnels/TunnelHostnameRoute" => notation.cloudflare.tunnel_hostname_route.update(i)?,
             "cloudflare/tunnels/TunnelRoute" => notation.cloudflare.tunnel_route.update(i)?,
@@ -52,6 +60,8 @@ pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails {
 pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
+            "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.delete(i)?,
+            "cloudflare/ai-gateway/AiGatewayPolicy" => notation.cloudflare.ai_gateway_policy.delete(i)?,
             "cloudflare/tunnels/Tunnel" => notation.cloudflare.tunnel.delete(i)?,
             "cloudflare/tunnels/TunnelHostnameRoute" => notation.cloudflare.tunnel_hostname_route.delete(i)?,
             "cloudflare/tunnels/TunnelRoute" => notation.cloudflare.tunnel_route.delete(i)?,
