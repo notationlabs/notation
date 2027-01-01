@@ -640,7 +640,8 @@ export function generate(
   }
   if (
     (upserts && !mayBeNew && !spec.acceptCreateRace) ||
-    (outcomes.includes(undefined) && create.call === remove.call)
+    ((outcomes.includes(undefined) || spec.acceptCreateRace) &&
+      create.call === remove.call)
   ) {
     unsupported(
       `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
@@ -655,11 +656,12 @@ export function generate(
     if (!chosenKey) {
       unsupported("acceptCreateRace needs a key that the config contains");
     }
-    // The read before the create looks for the key only.
+    // The read before the create looks for the whole key only.
     const other = blueprint.identity.lookups?.find(
       (lookup) =>
         (lookup.unique || lookup.conflicts?.length) &&
-        lookup.fields.some((path) => !keys.includes(path)),
+        (lookup.fields.some((path) => !keys.includes(path)) ||
+          keys.some((path) => !lookup.fields.includes(path))),
     );
     if (other) {
       unsupported(
@@ -702,8 +704,10 @@ export function generate(
   const inputs = sentFields(index, create.call);
   const assigned = keys.filter((path) => !inputs.includes(path));
   if (
-    (outcomes.includes(undefined) || spec.acceptCreateRace) &&
-    keys.every((key) => key === "account_id" || key === "zone_id")
+    (outcomes.includes(undefined) &&
+      keys.every((key) => key === "account_id" || key === "zone_id")) ||
+    (spec.acceptCreateRace &&
+      keys.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
@@ -1787,13 +1791,15 @@ function draftOperation(
 
 function raceAdvice(chosenKey: boolean): string {
   return chosenKey
-    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace to the evidence that the create affects only the resource with the same key"
+    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it for every form of the key that the create accepts"
     : "";
 }
 
 /** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
-function createRace(context: Context): string {
-  const seconds = context.operations.get("create")?.readLag?.seconds;
+function createRace(context: Context, spec: Decisions): string {
+  const lag = context.operations.get("create")?.readLag?.seconds;
+  const seconds =
+    spec.readLagsCreate === false ? undefined : (spec.readLagSeconds ?? lag);
   return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${seconds ? ` A read can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
 }
 
@@ -2974,7 +2980,7 @@ function resourceModule(
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
         : "") +
-      (spec?.acceptCreateRace ? createRace(context) : ""),
+      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
     77,
   )
     .map((line) => ` * ${line}`)

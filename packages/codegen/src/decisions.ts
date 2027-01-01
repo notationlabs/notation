@@ -25,7 +25,9 @@ export const decisions = z.strictObject({
   blood: z.literal(true).optional(),
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
-  acceptCreateRace: text.optional(),
+  acceptCreateRace: z
+    .strictObject({ createEvidence: text, readEvidence: text })
+    .optional(),
   tags: z
     .union([
       z.literal(false),
