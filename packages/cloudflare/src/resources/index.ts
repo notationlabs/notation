@@ -14,6 +14,7 @@ export * as tokens from "./tokens";
 export * as tunnels from "./tunnels";
 export * as turnstile from "./turnstile";
 export * as vectorize from "./vectorize";
+export * as webAnalytics from "./web-analytics";
 export * as workers from "./workers";
 export * as workersRouting from "./workers-routing";
 export * as workflows from "./workflows";

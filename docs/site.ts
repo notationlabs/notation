@@ -353,6 +353,10 @@ export const deploy = {
               slug: "providers/cloudflare/magic-transit",
             },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
+            {
+              label: "Web Analytics",
+              slug: "providers/cloudflare/web-analytics",
+            },
           ],
         },
         {
