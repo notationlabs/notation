@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/waiting-rooms/waiting-room",
+  "level": "untested",
+  "deletes": "events, rules and the queue of visitors",
+  "name": "WaitingRoom",
+  "newKeyEvidence": "Cloudflare documents that POST creates a room and returns the ID that it assigns. The name must be unique, and a hostname and path that another room uses are unavailable, so the blueprint describes no create that returns an existing room.",
+  "updateCall": "PUT /zones/{zone_id}/waiting_rooms/{waiting_room_id}",
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "name": {
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  }
+}

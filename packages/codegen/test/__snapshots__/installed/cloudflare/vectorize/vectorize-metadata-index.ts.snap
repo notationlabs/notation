@@ -153,9 +153,7 @@ const deleteRequest = (key: VectorizeMetadataIndexKey) => ({
 });
 
 const readParams = (
-  output: NonNullable<
-    NonNullable<ListMetadataIndexesOutput["result"]>["metadataIndexes"]
-  >[number],
+  output: NonNullable<ListMetadataIndexesOutput["metadataIndexes"]>[number],
 ) => ({
   IndexType: output.indexType,
 });
@@ -209,7 +207,7 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndex
           throw mapToStandardError(error, { known });
         }
       }
-      const entry = output?.result?.metadataIndexes?.find(
+      const entry = output?.metadataIndexes?.find(
         (entry) => entry.propertyName === key.PropertyName,
       );
       if (!entry) {

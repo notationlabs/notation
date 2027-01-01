@@ -1,5 +1,15 @@
 # @notation/core
 
+## 0.44.0
+
+### Patch Changes
+
+- cda7995: Publish from GitHub Actions, with a provenance statement that links the packages to their source commit.
+  - @notation/reconciler@0.44.0
+  - @notation/resource@0.44.0
+  - @notation/state@0.44.0
+  - @notation/utils@0.44.0
+
 ## 0.43.1
 
 ### Patch Changes

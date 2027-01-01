@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/reconciler",
-  "version": "0.43.1",
+  "version": "0.44.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/notationlabs/notation.git",
@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@notation/blueprints-core": "^0.2.2",
-    "@notation/durable": "0.16.0",
+    "@notation/durable": "0.16.1",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",
     "@notation/utils": "workspace:*",

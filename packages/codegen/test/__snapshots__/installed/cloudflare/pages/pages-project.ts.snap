@@ -1,0 +1,1054 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateProjectInput,
+  UpdateProjectInput,
+  GetProjectOutput,
+} from "@notation/blueprints-cloudflare/pages";
+import { values } from "@notation/blueprints-cloudflare/pages/project";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { pages } from "src/api/pages";
+import type { D1DatabaseInstance } from "src/resources/d1/d1-database";
+import type { KVNamespaceInstance } from "src/resources/kv/kv-namespace";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
+
+export type PagesProjectKey = {
+  ProjectName: string;
+  AccountId: string;
+};
+
+export type PagesProjectCreateParams = {
+  ProjectName: string;
+  AccountId: string;
+  BuildConfig?: v.InferOutput<
+    (typeof pagesProjectItems)["BuildConfig"]["value"]
+  >;
+  DeploymentConfigs?: v.InferOutput<
+    (typeof pagesProjectItems)["DeploymentConfigs"]["value"]
+  >;
+  ProductionBranch: string;
+  Source?: v.InferOutput<(typeof pagesProjectItems)["Source"]["value"]>;
+};
+
+export type PagesProjectUpdateParams = {
+  BuildConfig?: v.InferOutput<
+    (typeof pagesProjectItems)["BuildConfig"]["value"]
+  >;
+  DeploymentConfigs?: v.InferOutput<
+    (typeof pagesProjectItems)["DeploymentConfigs"]["value"]
+  >;
+  ProductionBranch: string;
+  Source?: v.InferOutput<(typeof pagesProjectItems)["Source"]["value"]>;
+};
+
+export type PagesProjectReadResult = {
+  BuildImageAutoUpgrade?: v.InferOutput<
+    (typeof pagesProjectItems)["BuildImageAutoUpgrade"]["value"]
+  >;
+  CanonicalDeployment?: v.InferOutput<
+    (typeof pagesProjectItems)["CanonicalDeployment"]["value"]
+  >;
+  CreatedOn?: string;
+  Domains?: Array<string>;
+  Framework?: string;
+  FrameworkVersion?: string;
+  ProjectId?: string;
+  LatestDeployment?: v.InferOutput<
+    (typeof pagesProjectItems)["LatestDeployment"]["value"]
+  >;
+  PreviewScriptName?: string;
+  ProductionScriptName?: string;
+  Subdomain?: string;
+  UsesFunctions?: boolean;
+};
+
+export type PagesProjectSchema = {
+  Key: PagesProjectKey;
+  CreateParams: PagesProjectCreateParams;
+  UpdateParams: PagesProjectUpdateParams;
+  ReadResult: PagesProjectReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type PagesProjectDependencies = {
+  d1Database: D1DatabaseInstance;
+  kVNamespace: KVNamespaceInstance;
+  r2Bucket: R2BucketInstance;
+  vectorizeIndex: VectorizeIndexInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/hyperdrive/config, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/queues/queue, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const pagesProject = resource<PagesProjectSchema>({
+  type: "cloudflare/pages/PagesProject",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const pagesProjectItems = {
+  // TODO: check: Begins with a lowercase letter or digit and contains only
+  //   lowercase letters, digits, and hyphens.
+  /**
+   * Name for the Pages project.
+   *
+   * Constraint: Begins with a lowercase letter or digit and contains only lowercase letters, digits, and hyphens.
+   */
+  ProjectName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at most 32 characters.
+  /**
+   * Identifier.
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: build_config.build_caching: After caching is enabled, the first build
+  //   populates the cache. Later builds restore from it. Cloudflare evicts the
+  //   least recently read artifacts when the cache exceeds its storage quota.
+  /** Configs for the project build process. */
+  BuildConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Enable build caching for the project. */
+      build_caching: v.optional(v.boolean()),
+      /** Command used to build project. */
+      build_command: v.optional(v.string()),
+      /** Output directory of the build. */
+      destination_dir: v.optional(v.string()),
+      /** Directory to run the command. */
+      root_dir: v.optional(v.string()),
+      /** The classifying tag for analytics. */
+      web_analytics_tag: v.optional(v.string()),
+      /** The auth token for analytics. */
+      web_analytics_token: v.optional(v.string()),
+    }),
+  },
+  // TODO: Pages allows separate configuration for production and preview.
+  //   Preview configuration applies to all preview branches.
+  // TODO: deployment_configs.preview.env_vars: Set encrypted text secrets
+  //   before the deployment that uses them. Pages Functions can read them at
+  //   runtime.
+  // TODO: deployment_configs.production.env_vars: Set encrypted text secrets
+  //   before the deployment that uses them. Pages Functions can read them at
+  //   runtime.
+  /** Configs for deployments in a project. */
+  DeploymentConfigs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Configs for preview deploys. */
+      preview: v.optional(
+        v.object({
+          /** Constellation bindings used for Pages Functions. */
+          ai_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                project_id: v.string(),
+              }),
+            ),
+          ),
+          /** Whether to always use the latest compatibility date for Pages Functions. */
+          always_use_latest_compatibility_date: v.optional(v.boolean()),
+          /** Analytics Engine bindings used for Pages Functions. */
+          analytics_engine_datasets: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Name of the dataset. */
+                dataset: v.string(),
+              }),
+            ),
+          ),
+          /** Browser bindings used for Pages Functions. */
+          browsers: v.optional(v.record(v.string(), v.unknown())),
+          /** The major version of the build image to use for Pages Functions. */
+          build_image_major_version: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Compatibility date used for Pages Functions. */
+          compatibility_date: v.optional(v.string()),
+          /** Compatibility flags used for Pages Functions. */
+          compatibility_flags: v.optional(v.array(v.string())),
+          /** D1 databases used for Pages Functions. */
+          d1_databases: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** UUID of the D1 database. */
+                id: v.string(),
+              }),
+            ),
+          ),
+          /** Durable Object namespaces used for Pages Functions. */
+          durable_object_namespaces: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** ID of the Durable Object namespace. */
+                namespace_id: v.string(),
+              }),
+            ),
+          ),
+          /** Environment variables used for builds and Pages Functions. */
+          env_vars: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                type: v.picklist(
+                  values["deployment_configs.preview.env_vars[].type"],
+                ),
+                /** Environment variable value. */
+                value: v.string(),
+              }),
+            ),
+          ),
+          /** Whether to fail open when the deployment config cannot be applied. */
+          fail_open: v.optional(v.boolean()),
+          /** Hyperdrive bindings used for Pages Functions. */
+          hyperdrive_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                id: v.string(),
+              }),
+            ),
+          ),
+          /** KV namespaces used for Pages Functions. */
+          kv_namespaces: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** ID of the KV namespace. */
+                namespace_id: v.string(),
+              }),
+            ),
+          ),
+          /** Limits for Pages Functions. */
+          limits: v.optional(
+            v.object({
+              /** CPU time limit in milliseconds. */
+              cpu_ms: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+          /** mTLS bindings used for Pages Functions. */
+          mtls_certificates: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                certificate_id: v.string(),
+              }),
+            ),
+          ),
+          /** Placement setting used for Pages Functions. */
+          placement: v.optional(
+            v.object({
+              /** Placement mode. */
+              mode: v.string(),
+            }),
+          ),
+          /** Queue Producer bindings used for Pages Functions. */
+          queue_producers: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Name of the Queue. */
+                name: v.string(),
+              }),
+            ),
+          ),
+          /** R2 buckets used for Pages Functions. */
+          r2_buckets: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Jurisdiction of the R2 bucket. */
+                jurisdiction: v.optional(v.string()),
+                /** Name of the R2 bucket. */
+                name: v.string(),
+              }),
+            ),
+          ),
+          /** Services used for Pages Functions. */
+          services: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** The entrypoint to bind to. */
+                entrypoint: v.optional(v.string()),
+                /** The Service environment. */
+                environment: v.optional(v.string()),
+                /** The Service name. */
+                service: v.string(),
+              }),
+            ),
+          ),
+          /** The usage model for Pages Functions. */
+          usage_model: v.optional(
+            v.picklist(values["deployment_configs.preview.usage_model"]),
+          ),
+          /** Vectorize bindings used for Pages Functions. */
+          vectorize_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                index_name: v.string(),
+              }),
+            ),
+          ),
+          /** Hash of the Wrangler configuration used for the deployment. */
+          wrangler_config_hash: v.optional(v.string()),
+        }),
+      ),
+      /** Configs for production deploys. */
+      production: v.optional(
+        v.object({
+          /** Constellation bindings used for Pages Functions. */
+          ai_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                project_id: v.string(),
+              }),
+            ),
+          ),
+          /** Whether to always use the latest compatibility date for Pages Functions. */
+          always_use_latest_compatibility_date: v.optional(v.boolean()),
+          /** Analytics Engine bindings used for Pages Functions. */
+          analytics_engine_datasets: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Name of the dataset. */
+                dataset: v.string(),
+              }),
+            ),
+          ),
+          /** Browser bindings used for Pages Functions. */
+          browsers: v.optional(v.record(v.string(), v.unknown())),
+          /** The major version of the build image to use for Pages Functions. */
+          build_image_major_version: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Compatibility date used for Pages Functions. */
+          compatibility_date: v.optional(v.string()),
+          /** Compatibility flags used for Pages Functions. */
+          compatibility_flags: v.optional(v.array(v.string())),
+          /** D1 databases used for Pages Functions. */
+          d1_databases: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** UUID of the D1 database. */
+                id: v.string(),
+              }),
+            ),
+          ),
+          /** Durable Object namespaces used for Pages Functions. */
+          durable_object_namespaces: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** ID of the Durable Object namespace. */
+                namespace_id: v.string(),
+              }),
+            ),
+          ),
+          /** Environment variables used for builds and Pages Functions. */
+          env_vars: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                type: v.picklist(
+                  values["deployment_configs.production.env_vars[].type"],
+                ),
+                /** Environment variable value. */
+                value: v.string(),
+              }),
+            ),
+          ),
+          /** Whether to fail open when the deployment config cannot be applied. */
+          fail_open: v.optional(v.boolean()),
+          /** Hyperdrive bindings used for Pages Functions. */
+          hyperdrive_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                id: v.string(),
+              }),
+            ),
+          ),
+          /** KV namespaces used for Pages Functions. */
+          kv_namespaces: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** ID of the KV namespace. */
+                namespace_id: v.string(),
+              }),
+            ),
+          ),
+          /** Limits for Pages Functions. */
+          limits: v.optional(
+            v.object({
+              /** CPU time limit in milliseconds. */
+              cpu_ms: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+          /** mTLS bindings used for Pages Functions. */
+          mtls_certificates: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                certificate_id: v.string(),
+              }),
+            ),
+          ),
+          /** Placement setting used for Pages Functions. */
+          placement: v.optional(
+            v.object({
+              /** Placement mode. */
+              mode: v.string(),
+            }),
+          ),
+          /** Queue Producer bindings used for Pages Functions. */
+          queue_producers: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Name of the Queue. */
+                name: v.string(),
+              }),
+            ),
+          ),
+          /** R2 buckets used for Pages Functions. */
+          r2_buckets: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** Jurisdiction of the R2 bucket. */
+                jurisdiction: v.optional(v.string()),
+                /** Name of the R2 bucket. */
+                name: v.string(),
+              }),
+            ),
+          ),
+          /** Services used for Pages Functions. */
+          services: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                /** The entrypoint to bind to. */
+                entrypoint: v.optional(v.string()),
+                /** The Service environment. */
+                environment: v.optional(v.string()),
+                /** The Service name. */
+                service: v.string(),
+              }),
+            ),
+          ),
+          /** The usage model for Pages Functions. */
+          usage_model: v.optional(
+            v.picklist(values["deployment_configs.production.usage_model"]),
+          ),
+          /** Vectorize bindings used for Pages Functions. */
+          vectorize_bindings: v.optional(
+            v.record(
+              v.string(),
+              v.object({
+                index_name: v.string(),
+              }),
+            ),
+          ),
+          /** Hash of the Wrangler configuration used for the deployment. */
+          wrangler_config_hash: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** Production branch of the project. */
+  ProductionBranch: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: source.config: For a push, Pages discards excluded file paths and
+  //   builds when any remaining path matches an inclusion. It bypasses path
+  //   matching for pushes with no file changes, at least 3,000 file changes, or
+  //   at least 20 commits.
+  // TODO: source.config.preview_deployment_setting: With custom preview branch
+  //   rules, exclusions take precedence. Pages skips branches that match neither
+  //   an exclusion nor an inclusion.
+  /** Configs for the project source control. */
+  Source: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      config: v.object({
+        /** Whether to enable automatic deployments when pushing to the source repository. */
+        deployments_enabled: v.optional(v.boolean()),
+        /** The owner of the repository. */
+        owner: v.optional(v.string()),
+        /** The owner ID of the repository. */
+        owner_id: v.optional(v.string()),
+        /** A list of paths that should be excluded from triggering a preview deployment. */
+        path_excludes: v.optional(v.array(v.string())),
+        /** A list of paths that should be watched to trigger a preview deployment. */
+        path_includes: v.optional(v.array(v.string())),
+        /** Whether to enable PR comments. */
+        pr_comments_enabled: v.optional(v.boolean()),
+        /** A list of branches that should not trigger a preview deployment. */
+        preview_branch_excludes: v.optional(v.array(v.string())),
+        /** A list of branches that should trigger a preview deployment. */
+        preview_branch_includes: v.optional(v.array(v.string())),
+        /** Controls whether commits to preview branches trigger a preview deployment. */
+        preview_deployment_setting: v.optional(
+          v.picklist(values["source.config.preview_deployment_setting"]),
+        ),
+        /** The production branch of the repository. */
+        production_branch: v.optional(v.string()),
+        /** Whether to trigger a production deployment on commits to the production branch. */
+        production_deployments_enabled: v.optional(v.boolean()),
+        /** The ID of the repository. */
+        repo_id: v.optional(v.string()),
+        /** The name of the repository. */
+        repo_name: v.optional(v.string()),
+      }),
+      /** The source control management provider. */
+      type: v.picklist(values["source.type"]),
+    }),
+  },
+  /** Present when the project is set to a retired build image major version and its builds have been moved to a newer one. `build_image_major_version` in `deployment_configs` then reports the version the builds run on. */
+  BuildImageAutoUpgrade: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The retired build image major version the project is set to. */
+      from_version: v.optional(v.pipe(v.number(), v.integer())),
+      /** The build image major version the project's builds run on. */
+      to_version: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** Most recent production deployment of the project. */
+  CanonicalDeployment: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A list of alias URLs pointing to this deployment. */
+      aliases: v.optional(v.array(v.string())),
+      /** Configs for the project build process. */
+      build_config: v.optional(
+        v.object({
+          /** Enable build caching for the project. */
+          build_caching: v.optional(v.boolean()),
+          /** Command used to build project. */
+          build_command: v.optional(v.string()),
+          /** Assets output directory of the build. */
+          destination_dir: v.optional(v.string()),
+          /** Directory to run the command. */
+          root_dir: v.optional(v.string()),
+          /** The classifying tag for analytics. */
+          web_analytics_tag: v.optional(v.string()),
+          /** The auth token for analytics. */
+          web_analytics_token: v.optional(v.string()),
+        }),
+      ),
+      /** When the deployment was created. */
+      created_on: v.optional(v.string()),
+      /** Info about what caused the deployment. */
+      deployment_trigger: v.optional(
+        v.object({
+          /** Additional info about the trigger. */
+          metadata: v.optional(
+            v.object({
+              /** Where the trigger happened. */
+              branch: v.optional(v.string()),
+              /** Whether the deployment trigger commit was dirty. */
+              commit_dirty: v.optional(v.boolean()),
+              /** Hash of the deployment trigger commit. */
+              commit_hash: v.optional(v.string()),
+              /** Message of the deployment trigger commit. */
+              commit_message: v.optional(v.string()),
+            }),
+          ),
+          /** What caused the deployment. */
+          type: v.optional(
+            v.picklist(values["canonical_deployment.deployment_trigger.type"]),
+          ),
+        }),
+      ),
+      /** Environment variables used for builds and Pages Functions. */
+      env_vars: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            type: v.optional(
+              v.picklist(values["canonical_deployment.env_vars[].type"]),
+            ),
+            /** Environment variable value. */
+            value: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Type of deploy. */
+      environment: v.optional(
+        v.picklist(values["canonical_deployment.environment"]),
+      ),
+      /** Id of the deployment. */
+      id: v.optional(v.string()),
+      /** Whether the deployment was skipped. */
+      is_skipped: v.optional(v.boolean()),
+      /** The status of the deployment. */
+      latest_stage: v.optional(
+        v.object({
+          /** When the stage ended. */
+          ended_on: v.optional(v.string()),
+          /** The current build stage. */
+          name: v.optional(
+            v.picklist(values["canonical_deployment.latest_stage.name"]),
+          ),
+          /** When the stage started. */
+          started_on: v.optional(v.string()),
+          /** State of the current stage. */
+          status: v.optional(
+            v.picklist(values["canonical_deployment.latest_stage.status"]),
+          ),
+        }),
+      ),
+      /** When the deployment was last modified. */
+      modified_on: v.optional(v.string()),
+      /** Id of the project. */
+      project_id: v.optional(v.string()),
+      /** Name of the Pages project. */
+      project_name: v.optional(v.string()),
+      /** Short Id (8 character) of the deployment. */
+      short_id: v.optional(v.string()),
+      /** Why the deployment was skipped. */
+      skip_reason: v.optional(
+        v.picklist(values["canonical_deployment.skip_reason"]),
+      ),
+      /** Configs for the project source control. */
+      source: v.optional(
+        v.object({
+          config: v.optional(
+            v.object({
+              /** Whether to enable automatic deployments when pushing to the source repository. */
+              deployments_enabled: v.optional(v.boolean()),
+              /** The owner of the repository. */
+              owner: v.optional(v.string()),
+              /** The owner ID of the repository. */
+              owner_id: v.optional(v.string()),
+              /** A list of paths that should be excluded from triggering a preview deployment. */
+              path_excludes: v.optional(v.array(v.string())),
+              /** A list of paths that should be watched to trigger a preview deployment. */
+              path_includes: v.optional(v.array(v.string())),
+              /** Whether to enable PR comments. */
+              pr_comments_enabled: v.optional(v.boolean()),
+              /** A list of branches that should not trigger a preview deployment. */
+              preview_branch_excludes: v.optional(v.array(v.string())),
+              /** A list of branches that should trigger a preview deployment. */
+              preview_branch_includes: v.optional(v.array(v.string())),
+              /** Controls whether commits to preview branches trigger a preview deployment. */
+              preview_deployment_setting: v.optional(
+                v.picklist(
+                  values[
+                    "canonical_deployment.source.config.preview_deployment_setting"
+                  ],
+                ),
+              ),
+              /** The production branch of the repository. */
+              production_branch: v.optional(v.string()),
+              /** Whether to trigger a production deployment on commits to the production branch. */
+              production_deployments_enabled: v.optional(v.boolean()),
+              /** The ID of the repository. */
+              repo_id: v.optional(v.string()),
+              /** The name of the repository. */
+              repo_name: v.optional(v.string()),
+            }),
+          ),
+          /** The source control management provider. */
+          type: v.optional(
+            v.picklist(values["canonical_deployment.source.type"]),
+          ),
+        }),
+      ),
+      /** List of past stages. */
+      stages: v.optional(
+        v.array(
+          v.object({
+            /** When the stage ended. */
+            ended_on: v.optional(v.string()),
+            /** The current build stage. */
+            name: v.optional(
+              v.picklist(values["canonical_deployment.stages[].name"]),
+            ),
+            /** When the stage started. */
+            started_on: v.optional(v.string()),
+            /** State of the current stage. */
+            status: v.optional(
+              v.picklist(values["canonical_deployment.stages[].status"]),
+            ),
+          }),
+        ),
+      ),
+      /** The live URL to view this deployment. */
+      url: v.optional(v.string()),
+      /** Whether the deployment uses functions. */
+      uses_functions: v.optional(v.boolean()),
+    }),
+  },
+  /** When the project was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of associated custom domains for the project. */
+  Domains: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Framework the project is using. */
+  Framework: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Version of the framework the project is using. */
+  FrameworkVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** ID of the project. */
+  ProjectId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Most recent deployment of the project. */
+  LatestDeployment: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A list of alias URLs pointing to this deployment. */
+      aliases: v.optional(v.array(v.string())),
+      /** Configs for the project build process. */
+      build_config: v.optional(
+        v.object({
+          /** Enable build caching for the project. */
+          build_caching: v.optional(v.boolean()),
+          /** Command used to build project. */
+          build_command: v.optional(v.string()),
+          /** Assets output directory of the build. */
+          destination_dir: v.optional(v.string()),
+          /** Directory to run the command. */
+          root_dir: v.optional(v.string()),
+          /** The classifying tag for analytics. */
+          web_analytics_tag: v.optional(v.string()),
+          /** The auth token for analytics. */
+          web_analytics_token: v.optional(v.string()),
+        }),
+      ),
+      /** When the deployment was created. */
+      created_on: v.optional(v.string()),
+      /** Info about what caused the deployment. */
+      deployment_trigger: v.optional(
+        v.object({
+          /** Additional info about the trigger. */
+          metadata: v.optional(
+            v.object({
+              /** Where the trigger happened. */
+              branch: v.optional(v.string()),
+              /** Whether the deployment trigger commit was dirty. */
+              commit_dirty: v.optional(v.boolean()),
+              /** Hash of the deployment trigger commit. */
+              commit_hash: v.optional(v.string()),
+              /** Message of the deployment trigger commit. */
+              commit_message: v.optional(v.string()),
+            }),
+          ),
+          /** What caused the deployment. */
+          type: v.optional(
+            v.picklist(values["latest_deployment.deployment_trigger.type"]),
+          ),
+        }),
+      ),
+      /** Environment variables used for builds and Pages Functions. */
+      env_vars: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            type: v.optional(
+              v.picklist(values["latest_deployment.env_vars[].type"]),
+            ),
+            /** Environment variable value. */
+            value: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Type of deploy. */
+      environment: v.optional(
+        v.picklist(values["latest_deployment.environment"]),
+      ),
+      /** Id of the deployment. */
+      id: v.optional(v.string()),
+      /** Whether the deployment was skipped. */
+      is_skipped: v.optional(v.boolean()),
+      /** The status of the deployment. */
+      latest_stage: v.optional(
+        v.object({
+          /** When the stage ended. */
+          ended_on: v.optional(v.string()),
+          /** The current build stage. */
+          name: v.optional(
+            v.picklist(values["latest_deployment.latest_stage.name"]),
+          ),
+          /** When the stage started. */
+          started_on: v.optional(v.string()),
+          /** State of the current stage. */
+          status: v.optional(
+            v.picklist(values["latest_deployment.latest_stage.status"]),
+          ),
+        }),
+      ),
+      /** When the deployment was last modified. */
+      modified_on: v.optional(v.string()),
+      /** Id of the project. */
+      project_id: v.optional(v.string()),
+      /** Name of the Pages project. */
+      project_name: v.optional(v.string()),
+      /** Short Id (8 character) of the deployment. */
+      short_id: v.optional(v.string()),
+      /** Why the deployment was skipped. */
+      skip_reason: v.optional(
+        v.picklist(values["latest_deployment.skip_reason"]),
+      ),
+      /** Configs for the project source control. */
+      source: v.optional(
+        v.object({
+          config: v.optional(
+            v.object({
+              /** Whether to enable automatic deployments when pushing to the source repository. */
+              deployments_enabled: v.optional(v.boolean()),
+              /** The owner of the repository. */
+              owner: v.optional(v.string()),
+              /** The owner ID of the repository. */
+              owner_id: v.optional(v.string()),
+              /** A list of paths that should be excluded from triggering a preview deployment. */
+              path_excludes: v.optional(v.array(v.string())),
+              /** A list of paths that should be watched to trigger a preview deployment. */
+              path_includes: v.optional(v.array(v.string())),
+              /** Whether to enable PR comments. */
+              pr_comments_enabled: v.optional(v.boolean()),
+              /** A list of branches that should not trigger a preview deployment. */
+              preview_branch_excludes: v.optional(v.array(v.string())),
+              /** A list of branches that should trigger a preview deployment. */
+              preview_branch_includes: v.optional(v.array(v.string())),
+              /** Controls whether commits to preview branches trigger a preview deployment. */
+              preview_deployment_setting: v.optional(
+                v.picklist(
+                  values[
+                    "latest_deployment.source.config.preview_deployment_setting"
+                  ],
+                ),
+              ),
+              /** The production branch of the repository. */
+              production_branch: v.optional(v.string()),
+              /** Whether to trigger a production deployment on commits to the production branch. */
+              production_deployments_enabled: v.optional(v.boolean()),
+              /** The ID of the repository. */
+              repo_id: v.optional(v.string()),
+              /** The name of the repository. */
+              repo_name: v.optional(v.string()),
+            }),
+          ),
+          /** The source control management provider. */
+          type: v.optional(v.picklist(values["latest_deployment.source.type"])),
+        }),
+      ),
+      /** List of past stages. */
+      stages: v.optional(
+        v.array(
+          v.object({
+            /** When the stage ended. */
+            ended_on: v.optional(v.string()),
+            /** The current build stage. */
+            name: v.optional(
+              v.picklist(values["latest_deployment.stages[].name"]),
+            ),
+            /** When the stage started. */
+            started_on: v.optional(v.string()),
+            /** State of the current stage. */
+            status: v.optional(
+              v.picklist(values["latest_deployment.stages[].status"]),
+            ),
+          }),
+        ),
+      ),
+      /** The live URL to view this deployment. */
+      url: v.optional(v.string()),
+      /** Whether the deployment uses functions. */
+      uses_functions: v.optional(v.boolean()),
+    }),
+  },
+  /** Name of the preview script. */
+  PreviewScriptName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Name of the production script. */
+  ProductionScriptName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Cloudflare subdomain associated with the project. */
+  Subdomain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether the project uses functions. */
+  UsesFunctions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: PagesProjectCreateParams,
+): CreateProjectInput => ({
+  account_id: params.AccountId,
+  build_config: params.BuildConfig,
+  deployment_configs: params.DeploymentConfigs,
+  name: params.ProjectName,
+  production_branch: params.ProductionBranch,
+  source: params.Source,
+});
+
+const updateRequest = (
+  key: PagesProjectKey,
+  params: PagesProjectUpdateParams,
+): UpdateProjectInput => ({
+  project_name: key.ProjectName,
+  account_id: key.AccountId,
+  build_config: params.BuildConfig,
+  deployment_configs: params.DeploymentConfigs,
+  production_branch: params.ProductionBranch,
+  source: params.Source,
+});
+
+const keyRequest = (key: PagesProjectKey) => ({
+  project_name: key.ProjectName,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetProjectOutput) => ({
+  BuildConfig: output.build_config,
+  DeploymentConfigs: output.deployment_configs,
+  ProductionBranch: output.production_branch,
+  Source: output.source,
+  BuildImageAutoUpgrade: output.build_image_auto_upgrade,
+  CanonicalDeployment: output.canonical_deployment,
+  CreatedOn: output.created_on,
+  Domains: output.domains,
+  Framework: output.framework,
+  FrameworkVersion: output.framework_version,
+  ProjectId: output.id,
+  LatestDeployment: output.latest_deployment,
+  PreviewScriptName: output.preview_script_name,
+  ProductionScriptName: output.production_script_name,
+  Subdomain: output.subdomain,
+  UsesFunctions: output.uses_functions,
+});
+
+/**
+ * A Pages site with build settings, optional Git integration, and separate
+ * production and preview configuration.
+ *
+ * Follows the blueprint `cloudflare/pages/project` at version 1.0.0.
+ */
+export const PagesProject = pagesProject
+  .defineSchema(pagesProjectItems)
+  .defineOperations({
+    // TODO: For Git integration, first grant Pages access to the GitHub or
+    //   GitLab repository. Deploying from GitLab requires the Maintainer role or
+    //   higher.
+    // TODO: Cloudflare restricts new project creation during the first 48 hours
+    //   of using Pages. A temporary creation block lifts when that window ends.
+    create: async (params) => {
+      try {
+        await pages.createProject(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetProjectOutput | undefined;
+      try {
+        output = await pages.getProject(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("PagesProject was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/pages/projects/{project_name} leaves out name,
+    //   which no field maps. Name supplied in the update body, separate from the
+    //   project name in the path.
+    update: async (key, _patch, params) => {
+      try {
+        await pages.updateProject(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Remove the CNAME records that point to the project before deleting
+    //   it. Otherwise those DNS records can continue pointing at the deleted
+    //   project.
+    delete: async (key) => {
+      try {
+        await pages.deleteProject(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<PagesProjectDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.d1Database.output.AccountId,
+    ProjectName: deps.r2Bucket.output.BucketName,
+  }));
+
+export type PagesProjectInstance = InstanceType<typeof PagesProject>;

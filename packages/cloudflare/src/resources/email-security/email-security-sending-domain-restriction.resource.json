@@ -1,0 +1,19 @@
+{
+  "blueprint": "cloudflare/email-security/sending-domain-restriction",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "createCall": "POST /accounts/{account_id}/email-security/settings/sending_domain_restrictions",
+  "deleteCall": "DELETE /accounts/{account_id}/email-security/settings/sending_domain_restrictions/{sending_domain_restriction_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A sending domain restriction can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "domain": {
+      "name": "DomainName"
+    },
+    "comments": {
+      "required": true
+    }
+  }
+}
