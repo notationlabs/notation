@@ -23,6 +23,8 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/cognito-identity-provider/user-pool-domain":
+    "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
