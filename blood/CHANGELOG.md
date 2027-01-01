@@ -8,6 +8,8 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare Access certificates, identity provider grants and user populations with `access_certificate`, `access_idp_federation_grant` and `access_user_population` of `notation.cloudflare`. See [Access](docs/providers/cloudflare/access.md#other-access-resources). Declare OAuth clients and resource groups of an account with `account_oauth_client` and `account_resource_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are Untested.
+
 Declare the settings of devices that run the Cloudflare One Client with `devices_deployment_group`, `devices_ip_profile`, `devices_managed_network`, `devices_tunnel_hostname` and `devices_warp_subnet` of `notation.cloudflare`. These resources are untested. See [Devices](docs/providers/cloudflare/devices.md).
 
 Declare the traffic profiles, proxy endpoints and PAC files of Cloudflare Gateway with `gateway_traffic_profile`, `gateway_proxy_endpoint` and `gateway_pac_file` of `notation.cloudflare`. These resources are untested. See [Gateway](docs/providers/cloudflare/gateway.md).

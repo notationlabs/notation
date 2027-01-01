@@ -2,6 +2,8 @@
 
 Cloudflare Gateway filters the DNS queries and web traffic of your organization's devices. Notation manages the parts that policies and devices share. It has no resource for the Gateway policies themselves, or for DNS locations.
 
+Create DNS locations in the Cloudflare dashboard. Cloudflare reports a deleted location as an invalid request instead of a missing resource, and returns some settings in another form than it received them. Deploy can't yet handle either.
+
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`GatewayList`](#declare-a-list) | A set of values, such as hostnames or email addresses | |
