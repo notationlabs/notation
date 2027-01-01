@@ -167,6 +167,7 @@ it("copies an optional member of any JSON type without a check that can fail", (
   const rule = blueprint("page-rules/page-rule");
   const code = blood(rule, {
     ...decisions(rule.id, {
+      zone_id: { external: true },
       actions: { required: true },
       targets: { required: true },
     }),
