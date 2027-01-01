@@ -3,6 +3,9 @@ type Page<T> = {
 
   /** The token of the next page, if there is one. */
   next?: string | null;
+
+  /** The keys of the resources of other kinds, which share the same names. */
+  others?: unknown[][];
 };
 
 /**
@@ -10,7 +13,7 @@ type Page<T> = {
  * undefined if it isn't on any page.
  *
  * Throws if the entries can't show whether the resource exists: several have the
- * key, or one has it in another case. Some services store a name in lower case.
+ * key, one has it in another case, or a resource of another kind has it. Some services store a name in lower case.
  * Deploy would create a resource again if it took that one for missing.
  */
 export async function findEntry<T>(
@@ -18,15 +21,17 @@ export async function findEntry<T>(
   keyOf: (entry: T) => unknown[],
   wanted: unknown[],
 ): Promise<T | undefined> {
-  const same = (entry: T, normal: (part: unknown) => string) => {
-    const key = keyOf(entry);
-    return wanted.every((part, i) => normal(part) === normal(key[i]));
-  };
+  const sameKey = (key: unknown[], normal: (part: unknown) => string) =>
+    wanted.every((part, i) => normal(part) === normal(key[i]));
+  const same = (entry: T, normal: (part: unknown) => string) =>
+    sameKey(keyOf(entry), normal);
+  const lowerCase = (part: unknown) => String(part).toLowerCase();
   let otherCase: T | undefined;
+  let otherKind: unknown[] | undefined;
   const tokens = new Set<string>();
   let token: string | undefined;
   do {
-    const { entries, next } = await page(token);
+    const { entries, next, others } = await page(token);
     const found = (entries ?? []).filter((entry) => same(entry, String));
     if (found.length > 1) {
       throw new Error(
@@ -34,15 +39,19 @@ export async function findEntry<T>(
       );
     }
     if (found.length === 1) return found[0];
-    otherCase ??= entries?.find((entry) =>
-      same(entry, (part) => String(part).toLowerCase()),
-    );
+    otherCase ??= entries?.find((entry) => same(entry, lowerCase));
+    otherKind ??= others?.find((key) => sameKey(key, lowerCase));
     token = next || undefined;
     if (token && tokens.has(token)) {
       throw new Error("The list returned the same page again");
     }
     if (token) tokens.add(token);
   } while (token);
+  if (otherKind) {
+    throw new Error(
+      `A resource of another kind has the key ${otherKind.join(", ")}`,
+    );
+  }
   if (otherCase) {
     throw new Error(
       `The service stores ${wanted.join(", ")} as ${keyOf(otherCase).join(", ")}. Use that form`,
