@@ -203,16 +203,16 @@ Notation compiles runtime modules separately from infrastructure declarations (s
 
 ## Optional services
 
-Each AWS service needs its own AWS SDK client. `@notation/aws` installs the clients of the main services, whose classes are in `@notation/aws/resources`. The other services are optional, so you install a package for each one that you use. The package has the name of the service, such as `@notation/blueprints-aws-codeconnections` for [CodeConnections](./codeconnections.md):
+Each AWS service needs its own AWS SDK client. `@notation/aws` installs the clients of the main services, whose classes are in `@notation/aws/resources`. The other services are optional, so you install a package for each one that you use. The package has the name of the service, such as `@notation/blueprints-aws-codedeploy` for [CodeDeploy](./codedeploy.md):
 
 ```sh [Terminal]
-@pm.add("@notation/blueprints-aws-codeconnections")
+@pm.add("@notation/blueprints-aws-codedeploy")
 ```
 
 Then import the classes from the path of the service:
 
-```ts [infra/github.ts]
-import { CodeConnectionsConnection } from "@notation/aws/resources/codeconnections";
+```ts [infra/release.ts]
+import { CodeDeployDeploymentConfig } from "@notation/aws/resources/codedeploy";
 ```
 
 Without the package, the import fails and names the package and the version to install. The page of each optional service names its package and its path.

@@ -362,7 +362,7 @@ importers:
       '@aws-sdk/client-lambda':
         specifier: ^3.1164.0
         version: 3.1164.0
-      '@notation/blueprints-aws-codeconnections':
+      '@notation/blueprints-aws-codedeploy':
         specifier: ^0.1.0
         version: 0.1.0
       '@notation/reconciler':
@@ -749,8 +749,8 @@ packages:
     resolution: {integrity: sha512-sbw0zBin2l8CoG4mOQ8bQkiOjvq1/S4y7rPbvnFGzk0tyMldZl2SrQ4DGEj2zcVUT50KP5lLNIZBDPQblEdURg==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-codeconnections@3.1200.0':
-    resolution: {integrity: sha512-PtVRGyR17RCOPRHLFl27H3cIe9BB0IsRsUsw/fNpKTHXWjmgqBD8qnKHnpEtupQN9aKXfT3cfPlTIGvkNRh7aA==}
+  '@aws-sdk/client-codedeploy@3.1200.0':
+    resolution: {integrity: sha512-qHIflOsqjoR6udV0CmjZO2t+ySJzatKdNkWt22bBCPGYcVFqYMsYY6PWEt+5OhSysKk4nfqiaZMdpyqJebkjvA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-dynamodb@3.1199.0':
@@ -2066,8 +2066,8 @@ packages:
   '@notation/blueprints-aws-cloudwatch-logs@0.5.0':
     resolution: {integrity: sha512-ywcpuoXOh52CM4OMaU/K8ycARMUpKMXK1BT09Jow2qVyjj1X3j4hsTyr+2cAgLe601UcWHJ1ki3FT4jmAlCbAg==}
 
-  '@notation/blueprints-aws-codeconnections@0.1.0':
-    resolution: {integrity: sha512-5E1CjG7T4uIzGedWvjGd5wX0Gbxq0Z7MSKi/DnZTyJ2CyKCeF2Whqm2PPGtaljteoZjXfd69BmwVtqJXKc5TUA==}
+  '@notation/blueprints-aws-codedeploy@0.1.0':
+    resolution: {integrity: sha512-9864CNyZkq+gv6krLP5C4MMryFHY7vCrM7baEbg8QK0oxZTprwSreujJuTX4LSa5jwmVkGmVhHFbUtKRSSOUyw==}
 
   '@notation/blueprints-aws-dynamodb@0.1.1':
     resolution: {integrity: sha512-e50r0dF0yq6F8CDWkDtQgKutwR+WH0pFCDHkVXOyRUEv7Bl93jXSk0t5HFtRQQZGUCuxLl5kN+tDdZtVaZiBJA==}
@@ -5464,7 +5464,7 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-codeconnections@3.1200.0':
+  '@aws-sdk/client-codedeploy@3.1200.0':
     dependencies:
       '@aws-sdk/core': 3.982.5
       '@aws-sdk/credential-provider-node': 3.973.5
@@ -7154,9 +7154,9 @@ snapshots:
       '@aws-sdk/client-cloudwatch-logs': 3.1199.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-codeconnections@0.1.0':
+  '@notation/blueprints-aws-codedeploy@0.1.0':
     dependencies:
-      '@aws-sdk/client-codeconnections': 3.1200.0
+      '@aws-sdk/client-codedeploy': 3.1200.0
       '@notation/blueprints-core': 0.2.2
 
   '@notation/blueprints-aws-dynamodb@0.1.1':

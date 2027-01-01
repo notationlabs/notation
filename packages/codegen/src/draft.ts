@@ -32,11 +32,7 @@ import {
   pascal,
   wrap,
 } from "./code.ts";
-import {
-  awsBlueprints,
-  awsClientName,
-  serviceNames,
-} from "./services.ts";
+import { awsBlueprints, awsClientName, serviceNames } from "./services.ts";
 import {
   isReadOption,
   pageOf,

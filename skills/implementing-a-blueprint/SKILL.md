@@ -39,8 +39,8 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 
 For an optional service:
 
-- Export the resource only from `packages/aws/src/resources/<service>/index.ts`, and create this file if it is missing. Don't add the service to `resources/index.ts` or to the tables in `overview.md`. Its page names the package to install and the import path, as [CodeConnections](../../docs/providers/aws/codeconnections.md) does.
-- In a hand-written module, set `provider` to `@notation/aws/resources/<service>`. Import only types from the blueprint package. Load its values with `optionalPackage`, as the [generated connection](../../packages/aws/src/resources/codeconnections/code-connections-connection.ts) does.
+- Export the resource only from `packages/aws/src/resources/<service>/index.ts`, and create this file if it is missing. Don't add the service to `resources/index.ts` or to the tables in `overview.md`. Its page names the package to install and the import path, as [CodeDeploy](../../docs/providers/aws/codedeploy.md) does.
+- In a hand-written module, set `provider` to `@notation/aws/resources/<service>`. Import only types from the blueprint package. Load its values with `optionalPackage`, as the [generated deployment configuration](../../packages/aws/src/resources/codedeploy/code-deploy-deployment-config.ts) does.
 - Don't change `package.json`, the lockfile or `client.ts`. If the generator says that the service is missing, report it instead of adding it in a resource job.
 
 To prepare a batch of optional services before the resource jobs start, run this and commit the result:

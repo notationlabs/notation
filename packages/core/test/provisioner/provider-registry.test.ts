@@ -594,8 +594,8 @@ it("resolves a package two levels down the project's dependency tree, as pnpm in
 
 it("loads the classes of an optional service from the subpath in its records", async () => {
   const repoRoot = path.resolve(import.meta.dirname, "../../../..");
-  const name = "@notation/aws/resources/codeconnections";
-  const type = "aws/codeconnections/CodeConnectionsConnection";
+  const name = "@notation/aws/resources/codedeploy";
+  const type = "aws/codedeploy/CodeDeployDeploymentConfig";
   const { registry, failures } = await loadProviderRegistry([name], repoRoot);
   expect(failures).toEqual([]);
   expect(registry.get(type)?.provider).toBe(name);

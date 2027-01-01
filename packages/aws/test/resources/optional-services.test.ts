@@ -74,11 +74,11 @@ describe("optionalPackage", () => {
   const fails = (message: string) => async () => {
     throw Object.assign(new Error(message), { code: "ERR_MODULE_NOT_FOUND" });
   };
-  const name = `${prefix}codeconnections`;
+  const name = `${prefix}codedeploy`;
 
   it("says what to install", async () => {
     const missing = fails(`Cannot find package '${name}' imported from /app`);
-    await expect(optionalPackage("codeconnections", missing)).rejects.toThrow(
+    await expect(optionalPackage("codedeploy", missing)).rejects.toThrow(
       `npm install "${name}@${manifest.peerDependencies[name]}"`,
     );
   });
@@ -86,7 +86,7 @@ describe("optionalPackage", () => {
   it("keeps the error of a package that is installed but broken", async () => {
     const message = `Cannot find package '@aws-sdk/x' imported from /app/${name}/dist/index.js`;
     await expect(
-      optionalPackage("codeconnections", fails(message)),
+      optionalPackage("codedeploy", fails(message)),
     ).rejects.toThrow(message);
   });
 });

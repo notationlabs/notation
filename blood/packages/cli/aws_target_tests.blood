@@ -179,8 +179,8 @@ test "an optional AWS service uses the AWS login" {
     let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
     wanted.resources.push(notation.Resource { id: "queue", kind: "aws/sqs/Queue", params: Map.new() })
     wanted.resources.push(notation.Resource {
-        id: "github", kind: "aws/codeconnections/CodeConnectionsConnection",
-        provider: "@notation/aws/resources/codeconnections", params: Map.new(),
+        id: "github", kind: "aws/codedeploy/CodeDeployDeploymentConfig",
+        provider: "@notation/aws/resources/codedeploy", params: Map.new(),
     })
     assert providers_in(wanted, "deploy") == ["@notation/aws/resources"]
 }

@@ -54,10 +54,10 @@ Each of these resources handles its errors in its own `try`/`catch`. A `catch` f
 
 The two kinds differ in these places:
 
-| | Included, such as SNS | Optional, such as CodeConnections |
+| | Included, such as SNS | Optional, such as CodeDeploy |
 | :--- | :--- | :--- |
-| Import path and `provider` | `@notation/aws/resources` | `@notation/aws/resources/codeconnections` |
-| Client | `utils/aws-clients.ts` | `codeconnections/client.ts` |
+| Import path and `provider` | `@notation/aws/resources` | `@notation/aws/resources/codedeploy` |
+| Client | `utils/aws-clients.ts` | `codedeploy/client.ts` |
 | Loads the blueprint package | With a static import | With `optionalPackage()` |
 
 `optionalPackage()` (`packages/aws/src/resources/utils/optional-package.ts`) imports the package dynamically at the top level of the module. Node.js resolves static imports before it runs any code, so only a dynamic import can fail with a message that says what to install.

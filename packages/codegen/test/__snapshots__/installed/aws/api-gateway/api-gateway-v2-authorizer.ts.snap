@@ -68,7 +68,7 @@ export type APIGatewayV2AuthorizerSchema = {
 //   yet.
 // TODO: depend on aws/iam/role, which has no resource in the package yet.
 const apiGatewayV2Authorizer = resource<APIGatewayV2AuthorizerSchema>({
-  type: "aws/apigatewayv2/APIGatewayV2Authorizer",
+  type: "aws/apiGateway/APIGatewayV2Authorizer",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

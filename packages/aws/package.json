@@ -66,16 +66,16 @@
     "@aws-sdk/client-eventbridge": "^3.1164.0",
     "@aws-sdk/client-iam": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1164.0",
-    "@notation/blueprints-aws-codeconnections": "^0.1.0",
+    "@notation/blueprints-aws-codedeploy": "^0.1.0",
     "@notation/reconciler": "workspace:*",
     "@notation/state": "workspace:*",
     "@smithy/node-http-handler": "^4.14.2"
   },
   "peerDependencies": {
-    "@notation/blueprints-aws-codeconnections": "^0.1.0"
+    "@notation/blueprints-aws-codedeploy": "^0.1.0"
   },
   "peerDependenciesMeta": {
-    "@notation/blueprints-aws-codeconnections": {
+    "@notation/blueprints-aws-codedeploy": {
       "optional": true
     }
   }

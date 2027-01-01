@@ -369,26 +369,21 @@ it("keeps the folder and type names that a service already has", () => {
 });
 
 it("gives an optional service its own client and subpath", () => {
-  const connection = loadBlueprint(
-    join(repo, `${awsInstalled}codeconnections/connection.json`),
+  const config = loadBlueprint(
+    join(repo, `${awsInstalled}codedeploy/deployment-config.json`),
   );
-  const decision = {
-    blueprint: connection.id,
-    deletes: false,
-    tags: false,
-    fields: { HostArn: { external: true } },
-  };
-  const module = '"@notation/blueprints-aws-codeconnections/connection"';
-  const { code: included } = generate(connection, decision);
+  const decision = { blueprint: config.id, deletes: false };
+  const module = '"@notation/blueprints-aws-codedeploy/deployment-config"';
+  const { code: included } = generate(config, decision);
   expect(included).toContain('provider: "@notation/aws/resources"');
   expect(included).toContain('from "src/resources/utils/aws-clients"');
   expect(included).toContain(`import { values } from ${module}`);
 
-  const { code } = generate(connection, decision, undefined, true);
-  expect(code).toContain('provider: "@notation/aws/resources/codeconnections"');
-  expect(code).toContain('from "src/resources/codeconnections/client"');
+  const { code } = generate(config, decision, undefined, true);
+  expect(code).toContain('provider: "@notation/aws/resources/codedeploy"');
+  expect(code).toContain('from "src/resources/codedeploy/client"');
   expect(code).toContain(
-    `const values = (await optionalPackage("codeconnections", () => import(${module}))).values`,
+    `const values = (await optionalPackage("codedeploy", () => import(${module}))).values`,
   );
   // A static import of a value would fail before the error that says what to
   // install.
@@ -398,7 +393,7 @@ it("gives an optional service its own client and subpath", () => {
 
 it("takes the kind of an AWS service from the manifest of its package", () => {
   const aws = join(repo, "packages/aws");
-  expect(isOptionalService(aws, "aws", "codeconnections")).toBe(true);
+  expect(isOptionalService(aws, "aws", "codedeploy")).toBe(true);
   expect(isOptionalService(aws, "aws", "sns")).toBe(false);
   expect(() => isOptionalService(aws, "aws", "no-such")).toThrow(
     "pok aws add no-such",
