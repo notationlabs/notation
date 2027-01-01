@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/sagemaker/experiment",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DisplayName": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

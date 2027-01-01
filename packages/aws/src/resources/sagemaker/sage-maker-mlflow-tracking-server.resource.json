@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/sagemaker/mlflow-tracking-server",
+  "level": "untested",
+  "deletes": "experiments, runs and registered models",
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "TrackingServerSize": {
+      "required": true
+    },
+    "AutomaticModelRegistration": {
+      "required": true
+    },
+    "WeeklyMaintenanceWindowStart": {
+      "required": true
+    },
+    "S3BucketOwnerAccountId": {
+      "required": true
+    },
+    "S3BucketOwnerVerification": {
+      "required": true
+    }
+  },
+  "waitForDelete": true,
+  "outputs": ["TrackingServerArn", "TrackingServerUrl"]
+}
