@@ -179,6 +179,19 @@ const LAYOUTS: Record<string, Layout> = {
   },
 };
 
+/**
+ * The layout of a provider without an entry in `LAYOUTS`. Its Blueprints
+ * package and its provider package have the same modules as Cloudflare's.
+ */
+function layoutOf(provider: string): Layout {
+  return (
+    LAYOUTS[provider] ?? {
+      ...LAYOUTS.cloudflare!,
+      serviceModule: (service) => `@notation/blueprints-${provider}/${service}`,
+    }
+  );
+}
+
 const OPTIONAL_AWS: Layout = {
   ...LAYOUTS.aws!,
   clientModule: (service) => `src/resources/${service}/client`,
@@ -593,7 +606,7 @@ export function generate(
   }
   if (
     outcomes.includes(undefined) &&
-    (!/^(POST |Create[A-Z])/.test(create.call.name) ||
+    (!/^(POST |Create[A-Z]|Mutation\.\w*[cC]reate)/.test(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
       create.call === remove.call)
   ) {
@@ -604,7 +617,7 @@ export function generate(
       ? awsReadShape(context, read.call, spec.deletedStates)
       : readShape(read.call, outputPath(blueprint, read.call));
   if (
-    blueprint.provider !== "AWS" &&
+    blueprint.provider === "Cloudflare" &&
     [create, read].some((op) =>
       op.call.returns.some(
         (entry) =>
@@ -1400,12 +1413,7 @@ function draftContext(blueprint: Blueprint, optional = false): Context {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
   }
 
-  const layout = optional ? OPTIONAL_AWS : LAYOUTS[paths.packageName];
-  if (!layout) {
-    throw new Error(
-      `No Blueprints package has the clients of ${paths.packageName}`,
-    );
-  }
+  const layout = optional ? OPTIONAL_AWS : layoutOf(paths.packageName);
 
   const index = new FieldIndex(blueprint);
   const operations = new Map(
@@ -1606,10 +1614,16 @@ function sendsOneEntry(blueprint: Blueprint, create: Call): boolean {
  *
  * Calls for a single resource can list `result_info` without members, and
  * their methods return only the `result`.
+ *
+ * The methods of providers other than AWS and Cloudflare return the JSON answer
+ * as it is, so `$[].id` is the `id` of an entry of the output.
  */
 function outputPath(blueprint: Blueprint, call: Call) {
   const paged = call.returns.some((entry) => /^result_info\./.test(entry.path));
   if (blueprint.provider === "AWS") return (path: string) => path;
+  if (blueprint.provider !== "Cloudflare") {
+    return (path: string) => path.replace(/^\$\.?/, "");
+  }
   return (path: string) => {
     if (path === "$") return "body";
     return paged ? path : path.replace(/^result(\.|(?=\[\]))/, "");

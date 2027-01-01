@@ -19,7 +19,7 @@ const field = z.strictObject({
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
 // required fields and wire mappings from the same installed blueprint.
 export const decisions = z.strictObject({
-  blueprint: z.string().regex(/^(cloudflare|aws)\/[\w-]+\/[\w-]+$/),
+  blueprint: z.string().regex(/^[a-z0-9-]+\/[\w-]+\/[\w-]+$/),
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
   blood: z.literal(true).optional(),
