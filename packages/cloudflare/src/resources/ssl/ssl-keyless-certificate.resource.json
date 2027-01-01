@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/ssl/keyless-certificate",
+  "level": "untested",
+  "blood": true,
+  "deletes": "edge certificate",
+  "omitRequests": ["enabled"],
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A keyless certificate can't move to another zone. Declare another one with a new resource ID instead."
+    },
+    "name": {
+      "required": true
+    },
+    "tunnel": {
+      "required": true,
+      "external": true
+    }
+  }
+}

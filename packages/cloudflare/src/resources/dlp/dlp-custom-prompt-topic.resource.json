@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/dlp/custom-prompt-topic",
+  "level": "untested",
+  "blood": true,
+  "deletes": "ID, which data classes can use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A prompt topic can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "description": {
+      "required": true
+    },
+    "name": {
+      "name": "TopicName"
+    },
+    "profile_id": {
+      "external": true
+    }
+  }
+}

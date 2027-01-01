@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/ssl/origin-pull-certificate",
+  "level": "untested",
+  "blood": true,
+  "deletes": "client certificate and private key",
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "An origin pull certificate can't move to another zone. Declare another one with a new resource ID instead."
+    }
+  }
+}

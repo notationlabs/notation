@@ -85,6 +85,31 @@ To manage an existing record with Deploy, delete it in the Cloudflare dashboard 
 
 Deploy also refuses records that Cloudflare forbids beside another record at the same name, such as an `A` record next to a `CNAME` record.
 
+## Internal view
+
+A view is a named group of internal DNS zones. A resolver policy of Cloudflare Gateway selects a view, and the zones of the view then answer the queries. Internal DNS needs an Enterprise account.
+
+> **This resource is Untested.** Notation's test account doesn't have Internal DNS, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it. You can still destroy it.
+
+```blood [infra/dns.blood]
+pub fn declare_views() needs { notation.cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let view = notation.cloudflare.dns_internal_view(
+        id: "office-view",
+        name: "$prefix--office",
+        zones: [.Id("<internal zone ID>")],
+    )
+}
+```
+
+A view needs `CLOUDFLARE_ACCOUNT_ID` and the **DNS View Write** permission on the account. `name` must be unique in the account. The zones must be internal, and their names must differ from each other. A view can also have no zones, as `[]`.
+
+Deploy changes the name and the zones in place. If Cloudflare returns the zones in another order than your code, every deploy tries to change them back.
+
+> **A delete breaks the Gateway policies that use the view.** Cloudflare allows the delete, and the queries that match these policies then fail with `SERVFAIL`. The zones stay. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete, because a new view gets another ID.
+
+Deploy doesn't take over an existing view. The create fails if the account already has a view with the name.
+
 ## Reference
 
 ### Record options
@@ -176,3 +201,13 @@ Cloudflare rewrites several fields into canonical stored form, and Deploy applie
 When writing `HTTPS` or `SVCB` parameter values, omit leading zeros in port numbers and escape spaces inside numbered keys as `key65333="a\ b"` so subsequent plans show no diff.
 
 `notation plan --live` detects records edited or deleted outside Deploy and restores declared fields on the next deploy. Deploy leaves record tags and plan-specific settings such as CNAME flattening untouched.
+
+### Internal view options
+
+`dns_internal_view(options: DNSInternalViewOptions) -> DNSInternalView` declares `cloudflare/dns/DNSInternalView`, which is **Untested**. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. `internal_view_id()` returns its ID.
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state, of 1 to 64 bytes |
+| `name` | Required name of 1 to 255 characters, unique in the account |
+| `zones` | Required list of a `notation.Reference` for each internal zone. Can be empty |

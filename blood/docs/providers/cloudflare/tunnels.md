@@ -10,6 +10,8 @@ Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 | [`tunnel_virtual_network`](#virtual-network) | A separate space of private addresses |
 | [`tunnel_route`](#route) | The private address range that a tunnel serves |
 | [`tunnel_hostname_route`](#hostname-route) | The private hostname that a tunnel serves |
+| [`tunnel_warp_connector`](#mesh-node) (**Untested**) | A Linux host that joins your network to Cloudflare Mesh |
+| [`tunnel_warp_connector_hostname`](#mesh-hostname) (**Untested**) | A name for a Mesh node |
 
 ## Tunnel
 
@@ -110,11 +112,52 @@ Write `hostname` in lowercase, without a wildcard or a dot at either end. An IP 
 
 An account can have one route for each hostname, whatever its `match_type`. Deploy changes the route in place.
 
+## Mesh node
+
+Cloudflare Mesh connects private networks through a Linux host that runs the Cloudflare One Client. Cloudflare's documentation calls this host a Mesh node, and its API calls it a WARP Connector. Mesh is in beta.
+
+> **`tunnel_warp_connector` and `tunnel_warp_connector_hostname` are Untested.** They only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them. You can still destroy them.
+
+```blood [infra/office.blood]
+let node = notation.cloudflare.tunnel_warp_connector(
+    id: "office-node",
+    name: "$prefix--office-node",
+)
+```
+
+These resources need the **Cloudflare One Connectors Write** or **Cloudflare One Connector: WARP Write** permission on the account.
+
+Deploy creates the node but doesn't connect a host to it. Copy the node's token from the Cloudflare dashboard and [register the host](https://developers.cloudflare.com/mesh/get-started/) with it. Anyone with the token can connect a host as this node, so keep it secret.
+
+To send traffic for private addresses to the node, pass `.Output(node.warp_connector_id())` as the `tunnel_id` of a [`tunnel_route`](#route).
+
+- **`ha: .Some(true)`** lets several hosts stand in for each other. You can only choose it when you create the node, so deploy refuses a change. Deploy can't notice if it differs from your code.
+- **The secret of a node** isn't managed by Notation. If you set one outside Notation, check that it still works after you rename the node, because Cloudflare doesn't document that a rename keeps it.
+- **A delete** loses the node's ID and token, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve it. Remove the client from the host yourself.
+
+## Mesh hostname
+
+A Mesh hostname gives a node a name of a single label:
+
+```blood [infra/office.blood]
+let _ = notation.cloudflare.tunnel_warp_connector_hostname(
+    id: "office-node-name",
+    tunnel_id: .Output(node.warp_connector_id()),
+    hostname: "office",
+)
+```
+
+Write `hostname` in lowercase, because Cloudflare saves it that way.
+
+Every node with hostnames has a single canonical hostname, which is the first one by default. To choose another one, set `canonical: .Some(true)` on it. **Don't use `.Some(false)`**, because Cloudflare refuses to take the status away. Don't use `.Some(true)` on two hostnames of the same node either, because each deploy then moves the status between them. When you remove `canonical` from your code, the hostname keeps the status until another one takes it.
+
 ## Resources that already exist
 
 Deploy never takes over an existing tunnel, virtual network or route. The create fails if the account already has a tunnel or virtual network with the name, a route for the range in the virtual network, or a route for the hostname.
 
 The same error appears when an earlier deploy stopped while it created the resource. See [Recovery](../../core/recovery.md).
+
+Deploy doesn't take over an existing Mesh node or hostname either, but the create might not fail, because Cloudflare doesn't document whether it refuses a second one with the same name. If a deploy stopped while it created one, check the Cloudflare dashboard for a duplicate after the next deploy.
 
 If someone deletes one of these resources outside Notation, the next deploy creates a new one with a new ID. Your credentials file then needs the new tunnel ID.
 
@@ -156,4 +199,19 @@ Every function derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these r
 | `match_type` | `.Exact` for the hostname alone, or `.Suffix` for its subdomains too. Defaults to `.Suffix` |
 | `comment` | Remark of at most 256 characters. Defaults to `""` |
 
-Cloudflare allows 1,000 tunnels, 1,000 virtual networks, and 50,000 routes of both kinds together for an account.
+`tunnel_warp_connector(options: TunnelWarpConnectorOptions) -> TunnelWarpConnector` declares `cloudflare/tunnels/TunnelWarpConnector`. `warp_connector_id()` returns its ID:
+
+| Option | Description |
+| :--- | :--- |
+| `name` | Required name |
+| `ha` | Immutable. Whether several hosts can back each other up. Defaults to `false` |
+
+`tunnel_warp_connector_hostname(options: TunnelWarpConnectorHostnameOptions) -> TunnelWarpConnectorHostname` declares `cloudflare/tunnels/TunnelWarpConnectorHostname`. `warp_connector_hostname_id()` returns its ID:
+
+| Option | Description |
+| :--- | :--- |
+| `tunnel_id` | Required, immutable `notation.Reference` to the Mesh node |
+| `hostname` | Required label of 1 to 63 lowercase letters, digits and inner hyphens |
+| `canonical` | `.Some(true)` makes this the canonical hostname of the node. Leave it out otherwise |
+
+Cloudflare allows 50 Mesh nodes, 1,000 tunnels, 1,000 virtual networks, and 50,000 routes of both kinds together for an account.

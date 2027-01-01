@@ -1,0 +1,11 @@
+{
+  "blueprint": "cloudflare/gateway/pac-file",
+  "level": "untested",
+  "blood": true,
+  "deletes": "PAC file and its URL",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A PAC file can't move to another account. Replacing it would delete its URL. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

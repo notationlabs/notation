@@ -1,0 +1,13 @@
+{
+  "blueprint": "cloudflare/addressing/regional-hostname",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "region_key": {
+      "external": true
+    }
+  }
+}

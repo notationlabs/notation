@@ -1,0 +1,36 @@
+{
+  "blueprint": "cloudflare/email-routing/rule",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "Cloudflare documents that several rules can use the same pattern, and that only the first of them handles the mail. So a create makes another rule, and doesn't return the one that exists. Only the ID that Cloudflare assigns identifies a rule.",
+  "fields": {
+    "source": {
+      "default": "api",
+      "clear": "api"
+    },
+    "owner_worker_tag": {
+      "external": true,
+      "writeOnly": true,
+      "clearByOmission": true
+    },
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A routing rule can't move to another zone. Restore ZoneId, or declare a rule for the other zone as another resource."
+    },
+    "name": {
+      "name": "RuleName",
+      "required": true
+    },
+    "enabled": {
+      "default": true,
+      "clear": true
+    },
+    "priority": {
+      "default": 0,
+      "clear": 0
+    },
+    "actions": {
+      "external": true
+    }
+  }
+}

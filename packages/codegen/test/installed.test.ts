@@ -79,6 +79,10 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // `AccessApplication` names the output `AppId`.
+  "cloudflare/access/application-policy": [
+    "TS2339 Property 'ApplicationId' does not exist",
+  ],
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   // `D1Database` names the output `DatabaseId`.
   "cloudflare/d1/database-tags": ["TS2339 Property 'Uuid' does not exist"],
@@ -117,11 +121,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/tokens/account-token": ["TS2322 Type '(key: "],
   "cloudflare/tokens/user-token": ["TS2322 Type '(key: "],
   "cloudflare/vectorize/index": ["TS2322 Type '{ dimensions?: "],
-  "cloudflare/vectorize/metadata-index": [
-    "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
-    "TS2339 Property 'result' does not exist on type 'ListMetadataIndexesOutput'.",
-    "TS7006 Parameter 'entry' implicitly has an 'any' type.",
-  ],
   "cloudflare/workers-builds/build-token": [
     "TS2307 Cannot find module 'src/api/workers-builds'",
   ],

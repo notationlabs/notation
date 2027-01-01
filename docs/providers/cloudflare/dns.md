@@ -84,6 +84,33 @@ Deploy fails when the zone already has an identical record. Records are identica
 
 Deploy also fails when Cloudflare doesn't allow the record beside another one of the same name, such as an `A` record beside a `CNAME` record.
 
+## Internal view
+
+A view is a named group of internal DNS zones. A resolver policy of Cloudflare Gateway selects a view, and the zones of the view then answer the queries. Internal DNS needs an Enterprise account.
+
+> **This resource is Untested.** Notation's test account doesn't have Internal DNS, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+
+```ts [infra/dns.ts]
+import { deployment } from "@notation/core";
+
+const { app, stage } = deployment();
+
+export const officeView = new dns.DNSInternalView("view:office", {
+  config: {
+    InternalViewName: `${app}--${stage}--office`,
+    Zones: ["<internal zone ID>"],
+  },
+});
+```
+
+A view needs `CLOUDFLARE_ACCOUNT_ID` and the **DNS View Write** permission on the account. `InternalViewName` must be unique in the account. The zones must be internal, and their names must differ from each other. A view can also have no zones, as `[]`.
+
+Deploy changes the name and the zones in place. If Cloudflare returns the zones in another order than your code, every deploy tries to change them back.
+
+> **A delete breaks the Gateway policies that use the view.** Cloudflare allows the delete, and the queries that match these policies then fail with `SERVFAIL`. The zones stay. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete, because a new view gets another ID.
+
+Deploy doesn't take over an existing view. The create fails if the account already has a view with the name.
+
 ## Reference
 
 ### `DNSRecord`
@@ -109,3 +136,12 @@ Cloudflare rewrites some values when it stores them. For example, it stores the 
 `notation plan` finds a record that was changed or deleted outside Notation, and the next deploy restores it. When plan, deploy or destroy fails with `Authentication error`, check that the zone still exists, as well as the token's permission. Cloudflare gives this error for a record of an unknown zone too, so Notation doesn't treat the record as deleted.
 
 Deploy doesn't change a record's tags, or settings such as CNAME flattening, which only some Cloudflare plans have. Set them in the dashboard.
+
+### `DNSInternalView`
+
+`dns.DNSInternalView` (`cloudflare/dns/DNSInternalView`) is **Untested**. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, outputs `InternalViewId`, and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `InternalViewName` | Required name of 1 to 255 characters, unique in the account |
+| `Zones` | Required list of the IDs of internal zones. Can be empty |

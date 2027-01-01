@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/ssl/certificate-pack",
+  "level": "untested",
+  "blood": true,
+  "deletes": "edge certificate",
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A certificate pack can't move to another zone. Declare another one with a new resource ID instead."
+    },
+    "cloudflare_branding": {
+      "default": false,
+      "clear": false
+    }
+  }
+}
