@@ -36,10 +36,19 @@ pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
 }
 
 /// Makes a call of the SDK, and makes it again after an error that its blueprint
-/// lists as temporary. `creates` is whether the call creates the resource. Such a
-/// call isn't made again if it may have made the resource, because the next one
-/// could make another.
-pub fn with_retries<T>(
+/// lists as temporary.
+pub fn with_retries<T>(call: () -> Result<T, blueprints.Error>) -> T needs { Client } fails { blueprints.Error } {
+    repeated(false, call)?
+}
+
+/// Makes the call that creates a resource, as `with_retries` does. Doesn't make it
+/// again if it may have made the resource, because the next call could make
+/// another one.
+pub fn create_with_retries<T>(call: () -> Result<T, blueprints.Error>) -> T needs { Client } fails { blueprints.Error } {
+    repeated(true, call)?
+}
+
+priv fn repeated<T>(
     creates: bool, call: () -> Result<T, blueprints.Error>,
 ) -> T needs { Client } fails { blueprints.Error } {
     let attempts: u64 = 0

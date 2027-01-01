@@ -391,7 +391,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     const request = `${functionOf(sdk, operation).name}(${code})`;
     const made = canRetry(plan, operation)
       ? [
-          `notation.cloudflare.with_retries(creates: ${operation.lifecycle === "create"}) {`,
+          `notation.cloudflare.${operation.lifecycle === "create" ? "create_" : ""}with_retries() {`,
           `    try ${request}`,
           "}",
         ]

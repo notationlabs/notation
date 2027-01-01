@@ -79,7 +79,7 @@ it("makes a call again only if its blueprint lists an error to retry", () => {
   );
   expect(code).toContain(
     [
-      "    let reply = notation.cloudflare.with_retries(creates: true) {",
+      "    let reply = notation.cloudflare.create_with_retries() {",
       "        try blueprints.cloudflare.tunnels.create_route(.{",
       '            account_id: i.text("AccountId"),',
     ].join("\n"),
@@ -88,7 +88,7 @@ it("makes a call again only if its blueprint lists an error to retry", () => {
 
   b.errors!.push({ ...retry, calls: [update!] });
   expect(blood(b, spec)).toContain(
-    "let _ = notation.cloudflare.with_retries(creates: false) {",
+    "let _ = notation.cloudflare.with_retries() {",
   );
 });
 

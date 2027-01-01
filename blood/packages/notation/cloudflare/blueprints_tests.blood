@@ -1,12 +1,12 @@
 namespace notation.cloudflare
 
-// When `with_retries` makes a call of the SDK again.
+// When `with_retries` and `create_with_retries` make a call of the SDK again.
 
 /// An error that the blueprint lists as temporary.
-priv fn temporary(status: u64, code: u64 = 1, may_have_applied: Option<bool> = .None) -> blueprints.Error {
+priv fn temporary(status: u64, code: u64 = 1) -> blueprints.Error {
     blueprints.Error {
         kind: .Retry, message: "Not ready", call: "POST /zones/{zone_id}/things", path: "/zones/z/things",
-        status: .Some(status), code: .Some("$code"), body: error(code, "Not ready"), may_have_applied,
+        status: .Some(status), code: .Some("$code"), body: error(code, "Not ready"),
     }
 }
 
@@ -28,21 +28,32 @@ priv struct Tried {
     priv waited: u64
 }
 
+/// An error that says whether the call changed something.
+priv fn applied(status: u64, may_have_applied: bool) -> blueprints.Error {
+    let problem = temporary(status)
+    problem.may_have_applied = .Some(may_have_applied)
+    problem
+}
+
+priv fn answer_after(failures: u64, mut tries: u64, problem: blueprints.Error) -> Result<u64, blueprints.Error> {
+    tries += 1
+    if tries > failures { .Ok(tries) } else { .Err(problem.clone()) }
+}
+
 /// Makes a call that fails with `problem` for the first `failures` times.
-priv fn trying(problem: blueprints.Error, creates: bool = true, failures: u64 = 1) -> Tried {
+priv fn trying(problem: blueprints.Error, creates: bool, failures: u64 = 1) -> Tried {
     let shared = std.sync.Shared.new_mutex(0u64)
     let tries: u64 = 0
     let result = "ok"
     provide { Client.Waiting(std.sync.Shared.share(shared)) } {
-        let _ = with_retries(creates: creates) {
-            tries += 1
-            if tries > failures { Result<u64, blueprints.Error>.Ok(tries) } else { .Err(problem.clone()) }
-        } catch {
-            last => {
-                let found = fault(last)
-                result = "${fault_name(found)} ${found.message()}"
-                0
-            },
+        let ended = if creates {
+            try create_with_retries() { answer_after(failures, mut tries, problem) }
+        } else {
+            try with_retries() { answer_after(failures, mut tries, problem) }
+        }
+        if ended is .Err(last) {
+            let found = fault(last)
+            result = "${fault_name(found)} ${found.message()}"
         }
     }
     let waited = std.sync.Shared.with_mutex(shared) { mut total => total }
@@ -51,38 +62,40 @@ priv fn trying(problem: blueprints.Error, creates: bool = true, failures: u64 = 
 }
 
 test "a call is made again after an error that its blueprint lists as temporary" {
-    for status in [400u64, 403, 404, 409] {
-        let tried = trying(temporary(status))
-        assert tried.result == "ok" && tried.tries == 2 && tried.waited == RETRY_AFTER_MS
+    for creates in [true, false] {
+        for status in [400u64, 403, 404, 409] {
+            let tried = trying(temporary(status), creates)
+            assert tried.result == "ok" && tried.tries == 2 && tried.waited == RETRY_AFTER_MS
+        }
+        let forever = trying(temporary(409), creates, 1000)
+        assert forever.tries == notation.MAX_OPERATION_ATTEMPTS
+        assert forever.waited == (notation.MAX_OPERATION_ATTEMPTS - 1) * RETRY_AFTER_MS
+        assert forever.result == "Refused POST /zones/z/things: Not ready after 30 attempts (1)"
     }
-    let forever = trying(temporary(409), failures: 1000)
-    assert forever.tries == notation.MAX_OPERATION_ATTEMPTS
-    assert forever.waited == (notation.MAX_OPERATION_ATTEMPTS - 1) * RETRY_AFTER_MS
-    assert forever.result == "Refused POST /zones/z/things: Not ready after 30 attempts (1)"
 }
 
 test "a call isn't made again after another error" {
     for kind in [blueprints.ErrorKind.NotFound, .AlreadyExists, .Refused, .Quota, .InvalidInput, .Permission, .Unknown, .NoAnswer] {
         let problem = temporary(409)
         problem.kind = kind
-        assert trying(problem).tries == 1
+        assert trying(problem, false).tries == 1
     }
 }
 
 test "a create that may have made the resource isn't made again" {
-    let lost = trying(temporary(500))
-    assert lost.tries == 1 && lost.result.starts_with("Unknown")
-    assert trying(temporary(409, may_have_applied: .Some(true))).tries == 1
-    assert trying(temporary(500, may_have_applied: .Some(false))).result == "ok"
-    // The same update or delete can run twice.
-    assert trying(temporary(500), creates: false).result == "ok"
-    assert trying(temporary(409, may_have_applied: .Some(true)), creates: false).result == "ok"
+    for problem in [temporary(500), applied(409, true)] {
+        let lost = trying(problem, true)
+        assert lost.tries == 1 && lost.result.starts_with("Unknown")
+        // The same read, update or delete can run twice.
+        assert trying(problem, false).result == "ok"
+    }
+    assert trying(applied(500, false), true).result == "ok"
 }
 
 test "an error that the client has already sent again isn't sent more often" {
-    assert trying(temporary(429)).tries == 1
-    assert trying(temporary(200, code: 971)).tries == 1
+    assert trying(temporary(429), true).tries == 1
+    assert trying(temporary(200, 971), true).tries == 1
     let read = temporary(503)
     read.call = "GET /zones/{zone_id}/things"
-    assert trying(read, creates: false).tries == 1
+    assert trying(read, false).tries == 1
 }
