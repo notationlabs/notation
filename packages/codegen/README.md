@@ -94,6 +94,10 @@ The refusal names the members to add to `omitFields`. The resource then refuses 
 
 An update sends the object without these members, so it might reset a value that was set outside deploy. Check what the service does, and document that the resource doesn't manage them.
 
+A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take.
+
+An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. If it keeps the old value, write the resource by hand.
+
 ## Waits for AWS resources
 
 Many AWS calls return before the service has finished. If the blueprint gives the state to poll, deploy waits in these places:

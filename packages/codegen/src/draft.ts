@@ -491,7 +491,10 @@ export function generate(
     if (!call) {
       call = withOneEntry(
         index,
-        withoutRepeatedSends(index, index.call(callName)),
+        withWholeObjects(
+          index,
+          withoutRepeatedSends(index, index.call(callName)),
+        ),
       );
       if (blueprint.provider === "AWS") call = withOnePath(call);
     }
@@ -1171,6 +1174,9 @@ function refusedMember(
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
     }
+    if (unsentMembers(index, call, topField(index, member)).includes(member)) {
+      return `${call.name} does not send ${member}`;
+    }
   }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
@@ -1181,6 +1187,66 @@ function refusedMember(
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;
+}
+
+/** Returns the members that a call leaves out of an object that it sends. */
+function unsentMembers(index: FieldIndex, { name }: Call, top: string) {
+  const sent = index
+    .call(name)
+    .sends.filter(isMapped)
+    .map((entry) => entry.field)
+    .filter((path) => topField(index, path) === top);
+  if (!sent.length) return [];
+  return inputsInside(index, top).filter(
+    (member) =>
+      ![member, ...index.ancestors(member)].some((path) =>
+        sent.includes(path),
+      ) && !sent.some((path) => index.ancestors(path).includes(member)),
+  );
+}
+
+/**
+ * Returns whether a request can hold the value of the field. The call takes the
+ * value whole, or an AWS call takes each of its members at another place.
+ */
+function sendsMembers(index: FieldIndex, call: Call, path: string): boolean {
+  const sent = call.sends
+    .filter(isMapped)
+    .filter((entry) => topField(index, entry.field) === path);
+  const members = sent.filter((entry) => entry.field !== path);
+  return (
+    members.length === 0 ||
+    (index.blueprint.provider === "AWS" &&
+      members.length === sent.length &&
+      members.every((entry) =>
+        /^(\[\])?\.[^.[]+$/.test(entry.field.slice(path.length)),
+      ))
+  );
+}
+
+/**
+ * Returns the optional members that an update sends one by one. The update might
+ * keep the old value of one that the request leaves out. A list of values, such
+ * as `SubnetIds[]`, has an entry for each member.
+ */
+function keepableMembers(index: FieldIndex, path: string, { name }: Call) {
+  const call = index.call(name);
+  const sends = withoutRepeatedSends(index, call)
+    .sends.filter(isMapped)
+    .filter((entry) => topField(index, entry.field) === path);
+  if (
+    call.onOmittedFields === "removed" ||
+    sends.some((entry) => entry.field === path)
+  ) {
+    return [];
+  }
+  return inputsInside(index, path).filter(
+    (member) =>
+      !isRequiredBy(index.get(member), name) &&
+      !sends.some(
+        (entry) => entry.field === member && entry.path.endsWith("[]"),
+      ),
+  );
 }
 
 /**
@@ -1436,17 +1502,22 @@ function applyFieldChoices(
         }
       }
       for (const call of [create.call, ...updates.map((op) => op.call)]) {
-        if (
-          call.sends.some(
-            (entry) =>
-              isMapped(entry) &&
-              entry.field !== path &&
-              topField(index, entry.field) === path,
-          )
-        ) {
+        if (!sendsMembers(index, call, path)) {
           unsupported(`${path} must be sent as a whole`);
         }
       }
+    }
+    const kept =
+      update && index.blueprint.provider === "AWS"
+        ? keepableMembers(index, path, update.call)
+        : [];
+    if (kept.length && !choice?.membersEvidence) {
+      unsupported(
+        `${update!.call.name} might keep ${kept.join(", ")} when a request leaves it out. Set membersEvidence in fields.${path} to the evidence that it removes or resets what is left out`,
+      );
+    }
+    if (!kept.length && choice?.membersEvidence) {
+      unsupported(`Leave out membersEvidence for ${path}`);
     }
     if (choice?.external && !hasReference) {
       unsupported(`${path} does not reference another resource`);
@@ -2316,19 +2387,30 @@ function readShape(
 }
 
 // A read can return an object's fields one by one: when it returns
-// `status.ssl` and `status.ownership`, the object is returned at `status`.
+// `status.ssl` and `status.ownership`, the object is returned at `status`. An
+// AWS read can return the entries of a list in the same way.
 function objectReturned(
   index: FieldIndex,
   shape: ReadShape,
   path: string,
 ): string | undefined {
-  if (index.get(path).type !== "object") return undefined;
+  const isAws = index.blueprint.provider === "AWS";
+  const { type } = index.get(path);
+  if (type !== "object" && !(isAws && type === "list<object>")) {
+    return undefined;
+  }
+  const entry = type === "object" ? "" : "[]";
   let parent: string | undefined;
   for (const child of index.children(index.container(path))) {
-    const entry = shape.members.find((entry) => entry.field === child);
-    const name = index.get(child).name;
-    if (!entry?.path.endsWith(`.${name}`)) return undefined;
-    const prefix = entry.path.slice(0, -name.length - 1);
+    const { name, role } = index.get(child);
+    const at =
+      shape.members.find((entry) => entry.field === child)?.path ??
+      (isAws ? objectReturned(index, shape, child) : undefined);
+    // Deploy doesn't compare an output inside an input.
+    if (at === undefined && isAws && role === "output") continue;
+    const suffix = `${entry}.${name}`;
+    if (!at?.endsWith(suffix)) return undefined;
+    const prefix = at.slice(0, -suffix.length);
     if (parent !== undefined && parent !== prefix) return undefined;
     parent = prefix;
   }
@@ -2422,6 +2504,39 @@ function withoutRepeatedSends(index: FieldIndex, call: Call): Call {
     );
   };
   return { ...call, sends: call.sends.filter((entry) => !repeats(entry)) };
+}
+
+/**
+ * Returns an AWS call that sends an object or a list whole if the blueprint maps
+ * every member of it to the same place in the request's value.
+ */
+function withWholeObjects(index: FieldIndex, call: Call): Call {
+  if (index.blueprint.provider !== "AWS") return call;
+  const whole = new Map<string, string>();
+  for (const top of sentFields(index, call)) {
+    const entries = call.sends
+      .filter(isMapped)
+      .filter((entry) => topField(index, entry.field) === top);
+    const [first] = entries;
+    const inside = first!.field.slice(top.length);
+    const path = first!.path.slice(0, -inside.length || undefined);
+    if (
+      path &&
+      inside &&
+      entries.every(
+        (entry) => entry.path === path + entry.field.slice(top.length),
+      ) &&
+      unsentMembers(index, call, top).length === 0
+    ) {
+      whole.set(top, path);
+    }
+  }
+  if (!whole.size) return call;
+  const sends = call.sends.filter(
+    (entry) => !isMapped(entry) || !whole.has(topField(index, entry.field)),
+  );
+  for (const [field, path] of whole) sends.push({ path, field });
+  return { ...call, sends };
 }
 
 /**

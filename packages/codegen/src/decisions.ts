@@ -14,6 +14,7 @@ const field = z.strictObject({
   clearByOmission: z.literal(true).optional(),
   rejectReplace: text.optional(),
   replace: z.literal(true).optional(),
+  membersEvidence: text.optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
