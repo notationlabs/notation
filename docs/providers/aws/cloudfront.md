@@ -1,0 +1,264 @@
+# AWS CloudFront
+
+A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests. Notation manages these smaller resources. It has no resource for the distribution itself yet, so create the distribution with another tool and pass it the IDs.
+
+| Class                                                                   | Manages                                                              | Status       |
+| :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
+| [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
+| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
+| [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
+| [`CloudFrontKeyGroup`](#key-group)                                      | The public keys that signed URLs and cookies are checked with        | **Untested** |
+| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)          | Additional CloudWatch metrics for a distribution                     | **Untested** |
+| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)           | Logs of requests that go to a Kinesis data stream                    | **Untested** |
+| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy) | The share of traffic that goes to a staging distribution             | **Untested** |
+
+> **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
+
+CloudFront is an [optional service](./overview.md#optional-services), so install its package first:
+
+```sh [Terminal]
+@pm.add("@notation/blueprints-aws-cloudfront")
+```
+
+Import the classes from the path of the service, `@notation/aws/resources/cloudfront`.
+
+## Changes and deletes
+
+Deploy changes these resources in place, except for the monitoring subscription and the name of a real-time log configuration. **A change applies to every distribution that uses the resource.**
+
+Each name must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
+
+Deleting one of these resources deletes only settings. CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again.
+
+### Lists in another order
+
+**CloudFront can return the names in a list in another order than your code.** Every deploy then shows a change and sends the same settings again. This affects the lists of headers, cookies and query strings in the two kinds of policies. Run `notation plan` after the first deploy. If it shows a change in the order, try writing the names in the order that CloudFront returned.
+
+`Quantity` must be the number of names in `Items`.
+
+## Cache policy
+
+This policy caches pages for an hour, with a separate copy for each value of the query string `page`:
+
+```ts [infra/cdn.ts]
+import { CloudFrontCachePolicy } from "@notation/aws/resources/cloudfront";
+
+export const pages = new CloudFrontCachePolicy("pages", {
+  config: {
+    Name: "shop-pages",
+    MinTTL: 0,
+    DefaultTTL: 3600,
+    MaxTTL: 86400,
+    ParametersInCacheKeyAndForwardedToOrigin: {
+      EnableAcceptEncodingGzip: true,
+      EnableAcceptEncodingBrotli: true,
+      HeadersConfig: { HeaderBehavior: "none" },
+      CookiesConfig: { CookieBehavior: "none" },
+      QueryStringsConfig: {
+        QueryStringBehavior: "whitelist",
+        QueryStrings: { Quantity: 1, Items: ["page"] },
+      },
+    },
+  },
+});
+```
+
+Use the output `Id` as the `CachePolicyId` of a cache behavior.
+
+| Parameter                                  | Description                                                                            |
+| :----------------------------------------- | :------------------------------------------------------------------------------------- |
+| `Name`                                     | Required. 1 to 128 letters, digits, `-` and `_`. It can't start with `managed`         |
+| `Comment`                                  | At most 128 characters. Defaults to `""`                                               |
+| `MinTTL`, `DefaultTTL`, `MaxTTL`           | Required. Seconds from `0` to `3153600000`, in ascending order                         |
+| `ParametersInCacheKeyAndForwardedToOrigin` | Required. What goes in the cache key. CloudFront also sends these values to the origin |
+
+**Always set `EnableAcceptEncodingBrotli`.** If you leave it out, CloudFront returns `false`, so every deploy shows a change. With a `MaxTTL` of `0`, both encoding flags must be `false` and each behavior `"none"`.
+
+`HeaderBehavior` is `"none"` or `"whitelist"`. `CookieBehavior` and `QueryStringBehavior` can also be `"allExcept"` or `"all"`. Only `"whitelist"` and `"allExcept"` take a list, of up to 10 names.
+
+## Origin request policy
+
+An origin request policy sends values to the origin without adding them to the cache key. This policy sends the country of the viewer:
+
+```ts [infra/cdn.ts]
+import { CloudFrontOriginRequestPolicy } from "@notation/aws/resources/cloudfront";
+
+export const country = new CloudFrontOriginRequestPolicy("country", {
+  config: {
+    Name: "shop-country",
+    HeadersConfig: {
+      HeaderBehavior: "whitelist",
+      Headers: { Quantity: 1, Items: ["CloudFront-Viewer-Country"] },
+    },
+    CookiesConfig: { CookieBehavior: "none" },
+    QueryStringsConfig: { QueryStringBehavior: "all" },
+  },
+});
+```
+
+`Name` and `Comment` follow the same rules as in a cache policy. `HeadersConfig`, `CookiesConfig` and `QueryStringsConfig` are required.
+
+| Behavior                            | What goes to the origin                                               | For                             |
+| :---------------------------------- | :-------------------------------------------------------------------- | :------------------------------ |
+| `"none"`                            | Nothing but the values of the cache policy                            | Headers, cookies, query strings |
+| `"whitelist"`                       | Only the names in the list                                            | Headers, cookies, query strings |
+| `"allExcept"`                       | Everything but the names in the list                                  | Headers, cookies, query strings |
+| `"all"`                             | Everything                                                            | Cookies, query strings          |
+| `"allViewer"`                       | All headers of the viewer                                             | Headers                         |
+| `"allViewerAndWhitelistCloudFront"` | All headers of the viewer, and the `CloudFront-*` headers in the list | Headers                         |
+
+## Origin access control
+
+With an origin access control, CloudFront signs its requests, so that a bucket can refuse requests that don't come through CloudFront:
+
+```ts [infra/cdn.ts]
+import { CloudFrontOriginAccessControl } from "@notation/aws/resources/cloudfront";
+
+export const assetsAccess = new CloudFrontOriginAccessControl("assets-access", {
+  config: {
+    Name: "shop-assets",
+    SigningProtocol: "sigv4",
+    SigningBehavior: "always",
+    OriginAccessControlOriginType: "s3",
+  },
+});
+```
+
+Use the output `Id` as the `OriginAccessControlId` of the distribution's origin. The policy of the bucket must also allow the distribution to read it.
+
+| Parameter                       | Description                                                                                                                                                                     |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Name`                          | Required. 1 to 64 characters                                                                                                                                                    |
+| `Description`                   | At most 256 characters. Defaults to `""`                                                                                                                                        |
+| `SigningProtocol`               | Required. `"sigv4"`, or `"sigv4a"` for the origin types `"s3"` and `"lambda"`                                                                                                   |
+| `SigningBehavior`               | Required. `"always"`, `"never"` or `"no-override"`, which signs only requests without an `Authorization` header from the viewer. `"always-amz-auth"` works only with `"lambda"` |
+| `OriginAccessControlOriginType` | Required. `"s3"`, `"lambda"`, `"mediastore"` or `"mediapackagev2"`                                                                                                              |
+
+CloudFront refuses to change `SigningProtocol` and `OriginAccessControlOriginType` while a distribution uses the origin access control.
+
+## Key group
+
+A key group makes a cache behavior serve only requests whose URL or cookie is signed with one of your private keys. Notation has no resource for the public keys yet, so create them outside Notation:
+
+```ts [infra/downloads.ts]
+import { CloudFrontKeyGroup } from "@notation/aws/resources/cloudfront";
+
+export const downloads = new CloudFrontKeyGroup("downloads", {
+  config: {
+    Name: "shop-downloads",
+    Items: ["K2JCJMDEHXQW5F"], // <- the IDs of public keys
+  },
+});
+```
+
+**When you remove a key from `Items`, CloudFront stops accepting URLs and cookies signed with it.** To rotate a key, add the new one first, and remove the old one after its signatures have expired.
+
+`Name` has 1 to 128 letters, digits, `-` and `_`. `Items` has 1 to 5 IDs by default. Write each ID once, because CloudFront drops repeated IDs and every deploy would then show a change. `Comment` has at most 128 characters.
+
+## Monitoring subscription
+
+A monitoring subscription turns on additional CloudWatch metrics for a distribution. **AWS charges for these metrics.**
+
+```ts [infra/metrics.ts]
+import { CloudFrontMonitoringSubscription } from "@notation/aws/resources/cloudfront";
+
+export const metrics = new CloudFrontMonitoringSubscription("metrics", {
+  config: {
+    DistributionId: "E1PA6795UKMFR9",
+    MonitoringSubscription: {
+      RealtimeMetricsSubscriptionConfig: {
+        RealtimeMetricsSubscriptionStatus: "Enabled",
+      },
+    },
+  },
+});
+```
+
+**Always use `"Enabled"`.** CloudFront accepts `"Disabled"` but stores nothing, so each deploy would create the subscription again. To turn the metrics off, remove the resource from your code.
+
+Both parameters are required, and deploy refuses to change them. Deploy only checks that the subscription exists.
+
+## Real-time log configuration
+
+A real-time log configuration sends a share of the requests to a Kinesis data stream. Create the stream and the role outside Notation:
+
+```ts [infra/logs.ts]
+import { CloudFrontRealtimeLogConfig } from "@notation/aws/resources/cloudfront";
+
+export const requests = new CloudFrontRealtimeLogConfig("requests", {
+  config: {
+    Name: "shop-requests",
+    SamplingRate: 10, // <- percent of requests
+    Fields: ["timestamp", "c-ip", "sc-status", "cs-uri-stem"],
+    EndPoints: [
+      {
+        StreamType: "Kinesis",
+        KinesisStreamConfig: {
+          RoleARN: "arn:aws:iam::123456789012:role/shop-request-logs",
+          StreamARN:
+            "arn:aws:kinesis:us-east-1:123456789012:stream/shop-requests",
+        },
+      },
+    ],
+  },
+});
+```
+
+**CloudFront doesn't check that the stream and the role exist.** Deploy then succeeds. The role must let `cloudfront.amazonaws.com` assume it, and allow `kinesis:DescribeStreamSummary`, `kinesis:DescribeStream`, `kinesis:PutRecord` and `kinesis:PutRecords` on the stream.
+
+| Parameter      | Description                                                                  |
+| :------------- | :--------------------------------------------------------------------------- |
+| `Name`         | Required. 1 to 64 letters, digits and `+=,.@_-`. Deploy refuses to change it |
+| `SamplingRate` | Required. A whole number from `1` to `100`                                   |
+| `Fields`       | Required. At least one field, in CloudFront's order                          |
+| `EndPoints`    | Required. Exactly one stream                                                 |
+
+CloudFront returns `Fields` in its own order, so write them in that order. Otherwise, every deploy shows a change. It is the order of the fields in the type of `Fields`, and `notation plan` also shows it after the first deploy.
+
+## Continuous deployment policy
+
+A continuous deployment policy sends part of the traffic of a primary distribution to a staging distribution. This policy sends 5%:
+
+```ts [infra/staging.ts]
+import { CloudFrontContinuousDeploymentPolicy } from "@notation/aws/resources/cloudfront";
+
+export const canary = new CloudFrontContinuousDeploymentPolicy("canary", {
+  config: {
+    Enabled: true,
+    StagingDistributionDnsNames: {
+      Quantity: 1,
+      Items: ["d111111abcdef8.cloudfront.net"],
+    },
+    TrafficConfig: {
+      Type: "SingleWeight",
+      SingleWeightConfig: { Weight: 0.05 },
+    },
+  },
+});
+```
+
+The staging distribution must be enabled, and no other policy can use it. CloudFront sets the policy on the staging distribution itself. Set the output `Id` as the `ContinuousDeploymentPolicyId` of the primary distribution.
+
+**Set `Enabled: false` in your code when you promote the staging distribution.** CloudFront disables the policy during the promotion. With `Enabled: true` in your code, the next deploy enables it again and sends traffic to the staging distribution.
+
+| Parameter                     | Description                                                                                                                                                                              |
+| :---------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Enabled`                     | Required. Whether CloudFront sends traffic to the staging distribution                                                                                                                   |
+| `StagingDistributionDnsNames` | Required. Exactly one `cloudfront.net` domain name                                                                                                                                       |
+| `TrafficConfig`               | With the type `"SingleWeight"`, a `Weight` from `0` to `0.15` and an optional `SessionStickinessConfig`. With `"SingleHeader"`, a `Header` that starts with `aws-cf-cd-` and its `Value` |
+
+Before you delete the policy, remove it from the primary distribution. CloudFront also refuses the delete while a change of the staging distribution is still deploying, so deploy again after a few minutes.
+
+## AWS permissions
+
+The identity that deploys needs the `cloudfront` actions of each resource that you use:
+
+| Resource                     | Actions                                                                                                                                     |
+| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
+| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
+| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
+| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
+| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
+| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |
+| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy` |

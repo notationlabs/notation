@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/key-group",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetKeyGroup",
+  "fields": { "Comment": { "default": "" }, "Items": { "external": true } }
+}

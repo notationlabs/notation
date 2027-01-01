@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/cloudfront/monitoring-subscription",
+  "level": "untested",
+  "deletes": false,
+  "fields": { "DistributionId": { "external": true } }
+}
