@@ -184,6 +184,12 @@ aws/ec2/vpc read: DescribeVpcs leaves out NextToken, which no field maps. The to
 aws/ec2/vpc read: DescribeVpcs leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
 aws/ec2/vpc read: DescribeVpcs leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
 aws/ec2/vpc delete: DeleteVpc leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ecr/repository-policy create: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
+aws/ecr/repository-policy update: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
+aws/ecr/repository read: DescribeRepositories leaves out repositoryNames, which no field maps. A list of repositories to describe.
+aws/ecr/repository read: DescribeRepositories leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeRepositories request where maxResults was used and the results exceeded the value of that parameter.
+aws/ecr/repository read: DescribeRepositories leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositories in paginated output.
+aws/ecr/repository delete: DeleteRepository leaves out force, which no field maps. If true, deleting the repository force deletes the contents of the repository.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
@@ -247,6 +253,11 @@ aws/scheduler/schedule create: CreateSchedule leaves out ClientToken, which no f
 aws/scheduler/schedule delete: DeleteSchedule leaves out ClientToken, which no field maps. A token that the documentation says makes the request idempotent. The tests saw no such effect.
 aws/scheduler/schedule update: UpdateSchedule leaves out ClientToken, which no field maps. A token that the documentation says makes the request idempotent. The tests saw no such effect.
 aws/sqs/queue read: GetQueueAttributes leaves out AttributeNames, which no field maps. The attributes to return. `All` returns every attribute. Without it, the response has no attributes.
+aws/ssm/maintenance-window create: CreateMaintenanceWindow leaves out ClientToken, which no field maps. User-provided idempotency token.
+aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
+aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Enabled, since the create doesn't send Enabled
+aws/ssm/patch-baseline create: CreatePatchBaseline leaves out ClientToken, which no field maps. User-provided idempotency token.
+aws/ssm/patch-baseline update: UpdatePatchBaseline leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.script_name, which no field maps. The Worker that hosts the namespace. Sent with `class_name` in place of `namespace_id`.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.class_name, which no field maps. The namespace's Durable Object class. Sent with `script_name` in place of `namespace_id`.
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.authorized_keys, since the param is immutable

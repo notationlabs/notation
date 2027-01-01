@@ -38,6 +38,8 @@ const refused: Record<string, string> = {
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
+  "aws/ssm/parameter":
+    "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
@@ -84,6 +86,9 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // `ECRRepository` is always in the registry of the account that deploys.
+  "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [
     "TS2339 Property 'ApplicationId' does not exist",
