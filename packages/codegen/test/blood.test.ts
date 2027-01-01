@@ -62,6 +62,36 @@ it("counts only a 404 that the blueprint doesn't explain as missing", () => {
   );
 });
 
+it("makes a call again only if its blueprint lists an error to retry", () => {
+  const b = structuredClone(route);
+  const retry = { kind: "retry" as const, status: 409, code: "1" };
+  const [create, update] = ["POST ", "PATCH "].map(
+    (method) => b.calls.find((call) => call.name.startsWith(method))!.name,
+  );
+  // The layer that sends the requests handles a 429 of any call.
+  b.errors!.push(
+    { kind: "retry", status: 429 },
+    { ...retry, calls: [create!] },
+  );
+  const code = blood(b, spec);
+  expect(code).toContain(
+    "needs { blueprints.cloudflare.Http, notation.cloudflare.Client }",
+  );
+  expect(code).toContain(
+    [
+      "    let reply = notation.cloudflare.create_with_retries() {",
+      "        try blueprints.cloudflare.tunnels.create_route(.{",
+      '            account_id: i.text("AccountId"),',
+    ].join("\n"),
+  );
+  expect(code.split("with_retries(")).toHaveLength(2);
+
+  b.errors!.push({ ...retry, calls: [update!] });
+  expect(blood(b, spec)).toContain(
+    "let _ = notation.cloudflare.with_retries() {",
+  );
+});
+
 it("keeps the values of an enum that aren't in kebab case", () => {
   const b = structuredClone(route);
   const comment = b.fields.find((field) => field.name === "comment")!;
@@ -130,6 +160,21 @@ it("converts a list of objects before the call, and back after a read", () => {
   );
   expect(code).toContain(
     "notation.value([read_filters(item) for item in value])",
+  );
+});
+
+it("copies an optional member of any JSON type without a check that can fail", () => {
+  const rule = blueprint("page-rules/page-rule");
+  const code = blood(rule, {
+    ...decisions(rule.id, {
+      zone_id: { external: true },
+      actions: { required: true },
+      targets: { required: true },
+    }),
+    updateCall: "PUT /zones/{zone_id}/pagerules/{pagerule_id}",
+  });
+  expect(code).toMatch(
+    /member\(from, "value"\)\) \{ value => value\.clone\(\) \},/,
   );
 });
 

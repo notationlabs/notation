@@ -460,9 +460,14 @@ export class Conversions {
   ): string {
     const lines = members.map(({ path, key, member }) => {
       const given = `notation.cloudflare.nested.member(from, ${text(key)})`;
-      const code = member.optional
-        ? `notation.cloudflare.nested.given(${given}) { value => ${this.input(call, "value", path, member.type)} }?`
-        : this.input(call, given, path, member.type);
+      if (!member.optional) {
+        return `        ${member.field}: ${this.input(call, given, path, member.type)},`;
+      }
+      const converted = this.input(call, "value", path, member.type);
+      // `given` fails only if the closure can. A value of any JSON type is only
+      // copied, and Blood refuses a `?` after code that can't fail.
+      const end = converted.includes("?") ? "?" : "";
+      const code = `notation.cloudflare.nested.given(${given}) { value => ${converted} }${end}`;
       return `        ${member.field}: ${code},`;
     });
     return [

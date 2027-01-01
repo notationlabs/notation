@@ -1,0 +1,101 @@
+namespace notation.cloudflare
+
+// When `with_retries` and `create_with_retries` make a call of the SDK again.
+
+/// An error that the blueprint lists as temporary.
+priv fn temporary(status: u64, code: u64 = 1) -> blueprints.Error {
+    blueprints.Error {
+        kind: .Retry, message: "Not ready", call: "POST /zones/{zone_id}/things", path: "/zones/z/things",
+        status: .Some(status), code: .Some("$code"), body: error(code, "Not ready"),
+    }
+}
+
+/// Adds up the time that `with_retries` waits. It sends no calls.
+priv layer Client.Waiting(move waited: std.sync.Shared<std.sync.Mutex<u64>>): Client {
+    fn send(_call: Call) -> Answer fails { notation.Fault } { fail .Refused("unexpected call") }
+
+    fn wait(milliseconds: u64) {
+        std.sync.Shared.with_mutex(waited) { mut total => total += milliseconds }
+    }
+
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv struct Tried {
+    /// `ok`, or the fault that deploy gets.
+    priv result: str
+    priv tries: u64
+    priv waited: u64
+}
+
+/// An error that says whether the call changed something.
+priv fn applied(status: u64, may_have_applied: bool) -> blueprints.Error {
+    let problem = temporary(status)
+    problem.may_have_applied = .Some(may_have_applied)
+    problem
+}
+
+priv fn answer_after(failures: u64, mut tries: u64, problem: blueprints.Error) -> Result<u64, blueprints.Error> {
+    tries += 1
+    if tries > failures { .Ok(tries) } else { .Err(problem.clone()) }
+}
+
+/// Makes a call that fails with `problem` for the first `failures` times.
+priv fn trying(problem: blueprints.Error, creates: bool, failures: u64 = 1) -> Tried {
+    let shared = std.sync.Shared.new_mutex(0u64)
+    let tries: u64 = 0
+    let result = "ok"
+    provide { Client.Waiting(std.sync.Shared.share(shared)) } {
+        let ended = if creates {
+            try create_with_retries() { answer_after(failures, mut tries, problem) }
+        } else {
+            try with_retries() { answer_after(failures, mut tries, problem) }
+        }
+        if ended is .Err(last) {
+            let found = fault(last)
+            result = "${fault_name(found)} ${found.message()}"
+        }
+    }
+    let waited = std.sync.Shared.with_mutex(shared) { mut total => total }
+    std.sync.Shared.release_mutex(move shared)
+    Tried { result, tries, waited }
+}
+
+test "a call is made again after an error that its blueprint lists as temporary" {
+    for creates in [true, false] {
+        for status in [400u64, 403, 404, 409] {
+            let tried = trying(temporary(status), creates)
+            assert tried.result == "ok" && tried.tries == 2 && tried.waited == RETRY_AFTER_MS
+        }
+        let forever = trying(temporary(409), creates, 1000)
+        assert forever.tries == notation.MAX_OPERATION_ATTEMPTS
+        assert forever.waited == (notation.MAX_OPERATION_ATTEMPTS - 1) * RETRY_AFTER_MS
+        assert forever.result == "Refused POST /zones/z/things: Not ready after 30 attempts (1)"
+    }
+}
+
+test "a call isn't made again after another error" {
+    for kind in [blueprints.ErrorKind.NotFound, .AlreadyExists, .Refused, .Quota, .InvalidInput, .Permission, .Unknown, .NoAnswer] {
+        let problem = temporary(409)
+        problem.kind = kind
+        assert trying(problem, false).tries == 1
+    }
+}
+
+test "a create that may have made the resource isn't made again" {
+    for problem in [temporary(500), applied(409, true)] {
+        let lost = trying(problem, true)
+        assert lost.tries == 1 && lost.result.starts_with("Unknown")
+        // The same read, update or delete can run twice.
+        assert trying(problem, false).result == "ok"
+    }
+    assert trying(applied(500, false), true).result == "ok"
+}
+
+test "an error that the client has already sent again isn't sent more often" {
+    assert trying(temporary(429), true).tries == 1
+    assert trying(temporary(200, 971), true).tries == 1
+    let read = temporary(503)
+    read.call = "GET /zones/{zone_id}/things"
+    assert trying(read, false).tries == 1
+}

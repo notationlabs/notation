@@ -37,6 +37,8 @@ The client checks every error in a failed response for a rate limit. A throttle 
 
 The SDK finds an error's meaning in the blueprint of the call, from its status, code and message. `fault()` in `blood/packages/notation/cloudflare/blueprints.blood` turns it into a `notation.Fault`.
 
+Some blueprints list errors that go away after a while, such as a create that fails until another resource is ready. The generated operation then makes the call through `with_retries()` or `create_with_retries()` in the same file. They wait 10 seconds between attempts and give up after 30, as the TypeScript engine does. A create is made again only if the failed call made nothing. After a server error, that is known only if the blueprint says so, and the create otherwise fails with `.Unknown`. Both functions leave out the errors that `Client.Blueprints` has already repeated, so the two limits don't multiply.
+
 Deploy saves the params as JSON. For a param with a list, a map or an object, such as the `action` of an [AI Gateway policy](../providers/cloudflare/ai-gateway.md#policies), the generated file has functions that convert it to the SDK's types and back. They use `blood/packages/notation/cloudflare/nested.blood`, which refuses a value of the wrong type before the call.
 
 ## Safe named creation
