@@ -11,10 +11,33 @@ on:
 
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
-  cancel-in-progress: true
+  # On the default branch, a run that started finishes, because merges can follow each other faster than the suite runs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Factory brings the default branch into a job's pull request just before the merge. The suite has passed by then, and
+  # the job waits only for merge-check, so the other jobs would only take runners from the next pull request.
+  scope:
+    if: startsWith(github.head_ref, 'factory/')
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: "read"
+
+    outputs:
+      update: ${{ steps.commit.outputs.update }}
+
+    steps:
+      - id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api "$COMMIT" --jq '"update=\((.parents | length) == 2 and (.commit.message | startswith("Merge main into factory/")))"' >> "$GITHUB_OUTPUT"
+
   integration-tests:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -110,10 +133,13 @@ jobs:
   blood-tests:
     # Each part builds its own programs, which takes most of the time.
     name: blood-tests (${{ matrix.part }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        part: [engine, cli]
+        # Factory's jobs don't wait for the CLI's tests, which take 20 minutes. They run on the default branch.
+        part: ${{ fromJSON(startsWith(github.head_ref, 'factory/') && '["engine"]' || '["engine", "cli"]') }}
     runs-on: ubuntu-latest
 
     permissions:

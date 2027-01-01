@@ -425,8 +425,10 @@ Required. Provisions the remote resource and returns `CreateResult<S>` (any comp
 create: (
   params: T["params"],
   context?: ResourceOperationContext,
-) => Promise<T["created"]>;
+) => Promise<T["created"]> | CreateConversation<T["created"]>;
 ```
+
+A `create` that needs a value from a person is an async generator, which returns a `CreateConversation` (see [Creates that ask a person](../authoring/resources.md#creates-that-ask-a-person)).
 
 Throw `ResourceAlreadyExistsError` when a colliding resource already exists at the provider, or `ResourceCreationUnknownError` when creation may have succeeded (such as after a request timeout).
 
