@@ -81,17 +81,25 @@ export function isReadOption(call: Call, path: string): boolean {
 
 /** True if the field holds tags, as a map or as a list of keys and values. */
 export function tagShape(field: Field): TagShape | undefined {
-  if (!TAGS.test(field.name) || field.sensitive) return undefined;
+  if (field.sensitive) return undefined;
+  // Some fields are an object whose only member is the tags, such as
+  // `Tagging.Tags`.
+  if (field.type === "object" && /tag/i.test(field.name)) {
+    return field.fields?.length === 1 ? tagShape(field.fields[0]!) : undefined;
+  }
+  if (!TAGS.test(field.name)) return undefined;
   if (field.type === "map<string, string>") return "map";
   if (field.type !== "list<object>") return undefined;
   const names = field.fields?.map((member) => member.name) ?? [];
   const key = names.find((name) => /^(tag)?key$/i.test(name));
   const value = names.find((name) => /^(tag)?value$/i.test(name));
   // Another input in an entry, such as Auto Scaling's `PropagateAtLaunch`, would
-  // be lost if the resource took its tags as keys and values.
+  // be lost if the resource took its tags as keys and values. An ARN in an
+  // entry is that of the tagged resource.
   const others = field.fields?.some(
     (member) =>
-      member.role !== "output" && member.name !== key && member.name !== value,
+      member.role !== "output" &&
+      ![key, value, "ResourceArn"].includes(member.name),
   );
   return key && value && !others ? { key, value } : undefined;
 }
@@ -270,8 +278,12 @@ function createTags(
   const types: readonly string[] = ("values" in byType && byType.values) || [];
   const resourceType =
     (spec.tags || undefined)?.resourceType ?? kebab(blueprint.name);
-  return types.includes(resourceType)
-    ? { path: "TagSpecifications", shape, resourceType }
+  // Some types lack a dash, such as `natgateway`.
+  const type = types.find(
+    (type) => type.replace(/-/g, "") === resourceType.replace(/-/g, ""),
+  );
+  return type
+    ? { path: "TagSpecifications", shape, resourceType: type }
     : undefined;
 }
 
@@ -348,6 +360,7 @@ function targetOf(
 ): string | undefined {
   const index = new FieldIndex(source);
   const targets = new Set<string>();
+  const options = new Set<string>();
   for (const entry of call.sends) {
     const root = entry.path.split(/[.[]/)[0]!;
     if (root === tags || root === pageOf(call)?.sent) continue;
@@ -355,8 +368,11 @@ function targetOf(
       ? isRequiredBy(index.get(entry.field), call.name)
       : "required" in entry && entry.required;
     if (READ_OPTIONS.test(root) && !(required && entry.path === root)) continue;
-    targets.add(entry.path.replace(/\[\]$/, "[0]"));
+    const path = entry.path.replace(/\[\]$/, "[0]");
+    (isMapped(entry) || required ? targets : options).add(path);
   }
+  // A call can take a list of resources in place of the resource.
+  if (!targets.size) for (const path of options) targets.add(path);
   // `Resources` and `Resources[0]` are the same list.
   for (const path of targets) {
     if (path.endsWith("[0]")) targets.delete(path.slice(0, -3));
