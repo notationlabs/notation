@@ -1060,6 +1060,20 @@ describe("what an AWS service does without a word", () => {
       "Keep the zones.",
     );
 
+    // The update that the resource makes for Config might clear the zones.
+    const zones = named(b, "Zones") as { updatedBy: string[] };
+    const update = called(b, "UpdateGroup") as { onOmittedFields?: string };
+    zones.updatedBy = ["UpdateGroup"];
+    expect(() => choose(b, required)).toThrow(
+      "First check that UpdateGroup keeps Zones when a request leaves it out",
+    );
+    update.onOmittedFields = "removed";
+    expect(() => choose(b, choice({ replace: true }))).toThrow(
+      "UpdateGroup clears Zones",
+    );
+    delete update.onOmittedFields;
+    zones.updatedBy = ["AddZone", "RemoveZone"];
+
     // The decisions could choose this call instead.
     const add = { ...called(b, "UpdateGroup"), name: "AddZone" };
     b.calls.push({ ...add, sends: [...add.sends, send] });
@@ -1092,6 +1106,10 @@ describe("what an AWS service does without a word", () => {
     expect(code).toMatch(
       /Kind: \{[^}]+presence: "required",\s+immutable: true/,
     );
+    const member = { ...kind, name: "Hue", updatedBy: ["UpdateGroup"] };
+    Object.assign(named(b, "Kind"), { type: "object", fields: [member] });
+    expect(() => choose(b, required)).toThrow("how to update Kind");
+    Object.assign(named(b, "Kind"), { type: "string", fields: undefined });
     delete named(b, "Kind").requiredBy;
     expect(() => choose(b, required)).toThrow("how to update Kind");
   });
@@ -1106,7 +1124,9 @@ describe("what an AWS service does without a word", () => {
         ? { path: "Members[].Config", field: "Config" }
         : entry,
     );
-    expect(() => choose(b, required)).toThrow("Read lacks Config");
+    expect(() => choose(b, required)).toThrow(
+      "It returns Config in the entries of a list",
+    );
     const fields = { Config: { required: true, writeOnly: true } };
     expect(choose(b, { fields })).not.toContain("Members");
   });

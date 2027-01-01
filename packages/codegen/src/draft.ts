@@ -331,7 +331,11 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       ...param.todos,
       ...uncheckedRules(index, param.path),
       ...(readValues.missing.has(param.name)
-        ? [`${read.call.name} doesn't return it`]
+        ? [
+            readValues.inEntries.has(param.name)
+              ? `${read.call.name} returns it in the entries of a list`
+              : `${read.call.name} doesn't return it`,
+          ]
         : []),
     ],
   }));
@@ -724,7 +728,12 @@ export function generate(
     }
   }
   if (values.missing.size) {
-    unsupported(`Read lacks ${[...values.missing].join(", ")}`);
+    const listed = [...values.missing].filter((name) =>
+      values.inEntries.has(name),
+    );
+    unsupported(
+      `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+    );
   }
   if (
     spec.deletedWhenSet &&
@@ -902,6 +911,18 @@ function generatedParams(
       field !== tagsField(blueprint) &&
       field.updatedBy?.some(isOwnCall) &&
       !updateCalls.some((call) => sentFields(index, call).includes(path));
+    // A call that the resource makes for other fields might clear this one.
+    const unsure = unsent
+      ? changes.filter(({ call }) => call.onOmittedFields !== "kept")
+      : [];
+    const clearing = unsure.find(
+      ({ call }) => call.onOmittedFields === "removed",
+    );
+    if (clearing) {
+      unsupported(
+        `${clearing.call.name} clears ${path}, because the blueprint doesn't say where the call takes it`,
+      );
+    }
     if (unsent) changes.length = 0;
     const immutable = changes.length === 0;
     if (
@@ -937,7 +958,7 @@ function generatedParams(
     }
     if (others.length && !choice?.replace && !choice?.rejectReplace) {
       unsupported(
-        `Only ${others.map(callRefName).join(" and ")} can change ${path}, so a change would replace the resource. In fields.${path}, set replace to true to accept that, or rejectReplace to a message that refuses the change`,
+        `Only ${others.map(callRefName).join(" and ")} can change ${path}, so a change would replace the resource. In fields.${path}, set replace to true to accept that, or rejectReplace to a message that refuses the change${unsure.length ? `. First check that ${unsure.map(({ call }) => call.name).join(" and ")} keeps ${path} when a request leaves it out` : ""}`,
       );
     }
     if (changes.length > 1) {
@@ -2001,8 +2022,9 @@ function findReadValues(
   index: FieldIndex,
   shape: ReadShape,
   params: Param[],
-): { at: Map<string, string>; missing: Set<string> } {
+): { at: Map<string, string>; missing: Set<string>; inEntries: Set<string> } {
   const at = new Map<string, string>();
+  const inEntries = new Set<string>();
   const missing = new Set<string>();
   for (const param of params) {
     if (param.role || param.field.sensitive) continue;
@@ -2010,11 +2032,15 @@ function findReadValues(
     const path = returned
       ? returned.path
       : objectReturned(index, shape, param.path);
+    if (path && !path.includes("[]")) {
+      at.set(param.name, path);
+      continue;
+    }
+    missing.add(param.name);
     // A path such as `Memberships[].Domain` can have several values.
-    if (path && !path.includes("[]")) at.set(param.name, path);
-    else missing.add(param.name);
+    if (path) inEntries.add(param.name);
   }
-  return { at, missing };
+  return { at, missing, inEntries };
 }
 
 // The keys that refer to a related resource come from a dependency on it, so
@@ -3444,9 +3470,14 @@ function unchangedBy(field: Field, call: Call): boolean {
 function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
   return (
     blueprint.provider === "AWS" &&
-    !field.updatedBy?.length &&
+    !isUpdated(field) &&
     isRequiredBy(field, call.name)
   );
+}
+
+/** Whether a call is known to change the field or one of its members. */
+function isUpdated(field: Field): boolean {
+  return Boolean(field.updatedBy?.length || field.fields?.some(isUpdated));
 }
 
 // The fields that a call sends inside a param's object go in one object, such
