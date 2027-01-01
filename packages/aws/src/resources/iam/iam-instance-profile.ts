@@ -5,6 +5,7 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type ResourceOperationContext,
 } from "@notation/resource";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import type { GetInstanceProfileOutput } from "@notation/blueprints-aws-iam";
@@ -152,12 +153,12 @@ export const IAMInstanceProfile = iamInstanceProfileSchema.defineOperations({
     }
   },
 
-  update: async ({ InstanceProfileName }, patch, params) => {
+  update: async ({ InstanceProfileName }, patch, params, _state, context) => {
     const iam = iamClient();
+    if ("RoleName" in patch) {
+      await changeRole(InstanceProfileName, params.RoleName ?? null, context);
+    }
     try {
-      if ("RoleName" in patch) {
-        await setRole(InstanceProfileName, params.RoleName ?? null);
-      }
       if ("Tags" in patch) {
         const { Tags } = await getProfile(InstanceProfileName);
         await replaceTags(tagsOfList(Tags, "Key", "Value"), params.Tags ?? {}, {
@@ -208,19 +209,29 @@ function roleOf(profile: Profile): string | null {
   return roles?.[0]?.RoleName ?? null;
 }
 
-/** Makes `wanted` the role of the profile. IAM can't swap roles in one call. */
+/**
+ * Makes `wanted` the role of the profile. IAM can't swap roles in one call, so
+ * it calls `onRemoved` with the old role once that one may be gone.
+ */
 async function setRole(
   InstanceProfileName: string,
   wanted: string | null,
+  onRemoved: (role: string) => void = () => {},
 ): Promise<void> {
   const iam = iamClient();
   const current = roleOf(await getProfile(InstanceProfileName));
   if (current === wanted) return;
   if (current !== null) {
-    await iam.removeRoleFromInstanceProfile({
-      InstanceProfileName,
-      RoleName: current,
-    });
+    try {
+      await iam.removeRoleFromInstanceProfile({
+        InstanceProfileName,
+        RoleName: current,
+      });
+    } catch (error) {
+      if (awsCallMayHaveTakenEffect(error)) onRemoved(current);
+      throw error;
+    }
+    onRemoved(current);
   }
   if (wanted !== null) {
     await iam.addRoleToInstanceProfile({
@@ -232,6 +243,79 @@ async function setRole(
 
 /** How often to wait for a new role or profile that IAM doesn't find yet. */
 const MAX_NOT_FOUND = 10;
+
+/**
+ * Changes the role in an update. If the new role can't be added, it adds the
+ * old one again, because running instances depend on it. The context of a
+ * repeated attempt names the old role, which the profile no longer shows.
+ */
+async function changeRole(
+  InstanceProfileName: string,
+  wanted: string | null,
+  context: ResourceOperationContext | undefined,
+): Promise<void> {
+  const attempt = Number(context?.attempt ?? 0) + 1;
+  let removedRole = (context?.removedRole ?? null) as string | null;
+  try {
+    await setRole(InstanceProfileName, wanted, (role) => {
+      removedRole = role;
+    });
+  } catch (error) {
+    if (wanted === null) throw mapToStandardError(error);
+    const kind = matchError(error)?.kind;
+    if (
+      attempt < MAX_NOT_FOUND &&
+      (kind === "retry" ||
+        kind === "not found" ||
+        awsCallMayHaveTakenEffect(error))
+    ) {
+      throw new ResourceOperationPendingError(
+        `Waiting to add the role ${wanted} to the instance profile ${InstanceProfileName}`,
+        {
+          retryAfterMs: 2_000,
+          cause: error,
+          callbackContext: { attempt, removedRole },
+        },
+      );
+    }
+    if (removedRole === null) throw error;
+    throw await restoreRole(InstanceProfileName, wanted, removedRole, error);
+  }
+}
+
+/** Adds the old role again, and returns the error to throw for the update. */
+async function restoreRole(
+  InstanceProfileName: string,
+  wanted: string,
+  removedRole: string,
+  error: unknown,
+): Promise<Error> {
+  const failed = `The role of the instance profile ${InstanceProfileName} could not be changed to ${wanted}: ${messageOf(error)}`;
+  let reason = "";
+  // Without metadata, the run may have lost its hold, as in `newRoleError`.
+  if (errorMetadata(error)) {
+    try {
+      await iamClient().addRoleToInstanceProfile({
+        InstanceProfileName,
+        RoleName: removedRole,
+      });
+      return new Error(
+        `${failed} Notation added the previous role ${removedRole} again.`,
+        { cause: error },
+      );
+    } catch (restoreError) {
+      reason = ` Adding it again failed: ${messageOf(restoreError)}`;
+    }
+  }
+  return new Error(
+    `${failed} The previous role ${removedRole} was removed, so the profile may have no role now, and its instances can lose their AWS permissions. Add a role to the profile, or fix the cause and deploy again.${reason}`,
+    { cause: error },
+  );
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Returns the error to throw when a create made the profile, but couldn't add
@@ -254,7 +338,7 @@ async function newRoleError(
       { retryAfterMs: 2_000, cause: error, callbackContext: { attempt } },
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = messageOf(error);
   // Without metadata, the error isn't an answer of IAM. The run may have lost
   // its hold, so it must not change anything else.
   if (errorMetadata(error)) {

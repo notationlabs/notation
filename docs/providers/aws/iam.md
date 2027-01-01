@@ -160,6 +160,8 @@ export const web = new iam.IAMInstanceProfile("web", {
 
 IAM can't swap roles in one step, so a profile has no role for a moment when `RoleName` changes. Instances can keep the old role for a while. To apply the change, stop and start them.
 
+If IAM doesn't find the new role, deploy tries again for about 20 seconds, and the profile has no role during that time. If IAM still doesn't accept the new role, deploy adds the old one again and fails. This needs `PassRole` for the old role too. If the old role can't be added either, the error says that the profile may have no role. Fix the cause and deploy again, or add a role to the profile yourself.
+
 Deploy never deletes the role. It refuses a change of `Path`, because IAM can't change it. A new `InstanceProfileName` creates the new profile before it deletes the old one.
 
 | Parameter | Description |
@@ -235,7 +237,7 @@ Deploy needs these `iam` actions for each resource that you use:
 | Policy version | `CreatePolicyVersion`, `GetPolicyVersion`, `DeletePolicyVersion` |
 | Group | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup` |
 | Group policy | `PutGroupPolicy`, `GetGroupPolicy`, `DeleteGroupPolicy` |
-| Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role |
+| Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |
 | OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
 | SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
 

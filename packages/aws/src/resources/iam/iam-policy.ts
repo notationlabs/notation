@@ -11,7 +11,10 @@ import type { GetPolicyOutput } from "@notation/blueprints-aws-iam";
 import { tagsValue } from "src/resources/tags";
 import type { PolicyDocument } from "src/resources/templates/iam.policy";
 import { iamClient } from "src/resources/utils/aws-clients";
-import { mapToStandardError } from "src/resources/utils/errors";
+import {
+  awsCallMayHaveTakenEffect,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import {
   replaceTags,
   tagList,
@@ -264,7 +267,11 @@ async function replaceDocument(
     const known = matchError(error);
     if (known?.kind === "not found") return;
     // IAM refuses this while it still sees the version as the default.
-    if (known?.kind === "retry" || known?.kind === "refused") {
+    if (
+      known?.kind === "retry" ||
+      known?.kind === "refused" ||
+      awsCallMayHaveTakenEffect(error)
+    ) {
       throw new ResourceOperationPendingError(
         `Waiting to delete version ${replaced} of ${PolicyArn}`,
         {

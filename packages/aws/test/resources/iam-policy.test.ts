@@ -71,10 +71,13 @@ it("deletes only the version that it replaces", async () => {
   expect(remove.mock.calls).toEqual([[{ PolicyArn: Arn, VersionId: "v1" }]]);
 });
 
-it("makes no second version when only the delete is repeated", async () => {
+it.each([
+  ["IAM refuses the delete", refuse("DeleteConflictException", "refused")],
+  ["IAM fails", refuse("ServiceFailureException", "unknown", 500)],
+])("repeats only the delete when %s", async (_case, fail) => {
   live(allow("s3:PutObject"));
   const create = answer("createPolicyVersion");
-  answer("deletePolicyVersion", refuse("DeleteConflictException", "refused"));
+  answer("deletePolicyVersion", fail);
   const error = await update().catch((error) => error);
   expect(ResourceOperationPendingError.is(error)).toBe(true);
 
