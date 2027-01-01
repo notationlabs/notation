@@ -552,6 +552,24 @@ it("finds an AWS resource by its key in the pages of a list", () => {
   expect(() => generate(b, spec)).toThrow("entries of the read lack Name");
 });
 
+it("takes an AWS resource in a deleted state for missing", () => {
+  const b = structuredClone(scheduleGroup);
+  const state = b.fields.find((field) => field.name === "State")!;
+  state.values = ["ACTIVE", "DELETED"];
+  expect(() => generate(b, groupSpec)).toThrow("Set deletedStates");
+  const chosen = { ...groupSpec, deletedStates: { State: ["DELETED"] } };
+  const deleted = '["DELETED"].includes(String(output.State))';
+  expect(generate(b, chosen).code).toContain(deleted);
+
+  const remove = b.operations.find((op) => op.name === "delete")!;
+  remove.steps[0]!.poll = {
+    call: "GetScheduleGroup",
+    field: "State",
+    succeedsWhen: ["DELETED"],
+  };
+  expect(generate(b, groupSpec).code).toContain(deleted);
+});
+
 it("finds an AWS resource by a key that the request and the list share", () => {
   const b = structuredClone(scheduleGroup);
   const call = (name: string) => b.calls.find((call) => call.name === name)!;
@@ -594,24 +612,6 @@ it("finds an AWS resource by a key that the request and the list share", () => {
   // Entries without any of the key could be anything that the account has.
   list.returns = [{ path: "Groups[].Arn", field: "Arn" }, token];
   expect(() => generate(b, spec)).toThrow("entries of the read lack");
-});
-
-it("takes an AWS resource in a deleted state for missing", () => {
-  const b = structuredClone(scheduleGroup);
-  const state = b.fields.find((field) => field.name === "State")!;
-  state.values = ["ACTIVE", "DELETED"];
-  expect(() => generate(b, groupSpec)).toThrow("Set deletedStates");
-  const chosen = { ...groupSpec, deletedStates: { State: ["DELETED"] } };
-  const deleted = '["DELETED"].includes(String(output.State))';
-  expect(generate(b, chosen).code).toContain(deleted);
-
-  const remove = b.operations.find((op) => op.name === "delete")!;
-  remove.steps[0]!.poll = {
-    call: "GetScheduleGroup",
-    field: "State",
-    succeedsWhen: ["DELETED"],
-  };
-  expect(generate(b, groupSpec).code).toContain(deleted);
 });
 
 it("sends a new idempotency token if an AWS call requires one", () => {
