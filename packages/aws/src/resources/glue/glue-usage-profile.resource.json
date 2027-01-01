@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/glue/usage-profile",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "Description": {
+      "clear": ""
+    }
+  }
+}
