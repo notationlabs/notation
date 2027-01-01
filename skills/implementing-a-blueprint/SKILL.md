@@ -29,6 +29,15 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 
 An issue can list many blueprints of a service. Read their facts together, write all decisions, then generate and check them together. Put them on one service page, with a short section for each. If the generator refuses a blueprint, or it can't be done safely, leave it out. Finish the rest, and name what you left out with the reason in the summary.
 
+## Resolve a conflict with the default branch
+
+When only the default branch moved, other jobs can't merge until you finish, so do just this:
+
+1. Keep both sides of each list, and generate the generated files again.
+2. Run `node packages/codegen/src/cli.ts check` and the typecheck of the package, then commit.
+
+Don't run vitest, a live test or Blood's checks, also not when Blood files conflict. Before the merge, GitHub checks the types in both languages and the generated files. The whole suite runs on the default branch afterwards.
+
 ## Protect data and live resources
 
 - Never adopt someone else's resource. Deploy takes over what `find` returns or what triggers `ResourceAlreadyExistsError`. Refuse conflicts before an overwrite. Map unknown create outcomes with the provider's error mappers.
