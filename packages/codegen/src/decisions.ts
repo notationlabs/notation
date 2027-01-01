@@ -7,6 +7,7 @@ const field = z.strictObject({
   pattern: text.optional(),
   writeOnly: z.literal(true).optional(),
   required: z.literal(true).optional(),
+  text: z.literal(true).optional(),
   external: z.literal(true).optional(),
   default: z.json().optional(),
   clear: z.json().optional(),
@@ -22,6 +23,15 @@ export const decisions = z.strictObject({
   name: name.optional(),
   blood: z.literal(true).optional(),
   newKeyEvidence: text.optional(),
+  tags: z
+    .union([
+      z.literal(false),
+      z.strictObject({
+        resource: text.optional(),
+        resourceType: text.optional(),
+      }),
+    ])
+    .optional(),
   omitRequests: z.array(text).default([]),
   createCall: text.optional(),
   readCall: text.optional(),
