@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { DocsSite } from "@notation/docs";
 
 const root = new URL(".", import.meta.url);
@@ -472,22 +472,47 @@ export const deploy = {
   ],
 } satisfies DocsSite;
 
+// Adds the other providers that have an overview, after the ones above.
+const providers = new URL("providers/", root);
+const categories: { label: string; slug: string; sections: object[] }[] =
+  deploy.categories;
+for (const slug of readdirSync(providers).sort()) {
+  const overview = new URL(`${slug}/overview.md`, providers);
+  if (!existsSync(overview) || categories.some((c) => c.slug === slug)) {
+    continue;
+  }
+  const secrets = categories.findIndex((c) => c.slug === "secret-providers");
+  categories.splice(secrets, 0, {
+    label: titleOf(overview),
+    slug,
+    sections: [
+      {
+        heading: "Getting Started",
+        icon: "rocket",
+        links: [{ label: "Overview", slug: `providers/${slug}/overview` }],
+      },
+    ],
+  });
+}
+
 // Links the service pages that the sections above leave out, by their title. A
 // new service then needs no edit here, where changes that add services at the
 // same time would conflict.
-for (const provider of ["aws", "cloudflare"]) {
+for (const { slug: provider } of categories.filter(({ slug }) =>
+  existsSync(new URL(`${slug}/overview.md`, providers)),
+)) {
   const dir = new URL(`providers/${provider}/`, root);
   const linked = JSON.stringify(deploy);
   const links = readdirSync(dir)
     .filter((file) => file.endsWith(".md"))
     .map((file) => ({
-      label: /^# (.+)$/m.exec(readFileSync(new URL(file, dir), "utf8"))![1]!,
+      label: titleOf(new URL(file, dir)),
       slug: `providers/${provider}/${file.slice(0, -3)}`,
     }))
     .filter(({ slug }) => !linked.includes(`"${slug}"`))
     .sort((a, b) => a.label.localeCompare(b.label));
   if (links.length) {
-    deploy.categories
+    categories
       .find(({ slug }) => slug === provider)!
       .sections.push({
         heading: "Other Services",
@@ -495,4 +520,8 @@ for (const provider of ["aws", "cloudflare"]) {
         links,
       });
   }
+}
+
+function titleOf(page: URL): string {
+  return /^# (.+)$/m.exec(readFileSync(page, "utf8"))![1]!;
 }
