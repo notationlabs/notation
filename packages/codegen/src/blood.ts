@@ -99,7 +99,7 @@ export function bloodResource(plan: Plan, sdk: SdkFunctions): BloodResource {
 }
 
 function checkSupported(plan: Plan) {
-  const { blueprint, index, spec, params } = plan;
+  const { blueprint, spec, params } = plan;
   const refuse = (reason: string): never => {
     throw unsupported(plan, reason);
   };
@@ -114,13 +114,6 @@ function checkSupported(plan: Plan) {
     spec.readLagSeconds ??
     blueprint.operations.find((op) => op.name === "update")?.readLag?.seconds;
   if (plan.operations.update && lag) refuse("a read that lags an update");
-  for (const operation of Object.values(plan.operations)) {
-    if (!operation) continue;
-    const errors = index.errorsOf(operation.call.name);
-    if (errors.some((error) => error.kind === "retry")) {
-      refuse(`an error of ${operation.call.name} that asks for a retry`);
-    }
-  }
   for (const { path, field } of params) {
     checkValue(plan, path);
     const { default: unset, clear } = spec.fields[path] ?? {};
@@ -381,8 +374,13 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     plan.readValues.has(param.name),
   );
 
-  const signature = (operation: string, returns: string) =>
-    `pub fn ${operation}(i: notation.Instance)${returns} needs { blueprints.cloudflare.Http } fails { notation.Fault } {`;
+  const signature = (lifecycle: Lifecycle, returns: string) => {
+    const needs = ["blueprints.cloudflare.Http"];
+    if (canRetry(plan, plan.operations[lifecycle]!)) {
+      needs.push("notation.cloudflare.Client");
+    }
+    return `pub fn ${lifecycle}(i: notation.Instance)${returns} needs { ${needs.join(", ")} } fails { notation.Fault } {`;
+  };
   const notFound = `fail .NotFound(${text(`${plan.name} was not found`)})`;
   const call = (
     operation: DraftOperation,
@@ -390,9 +388,19 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     handlers: string[],
   ) => {
     const { before, code } = input(plan, operation, sdk, conversions);
+    const request = `${functionOf(sdk, operation).name}(${code})`;
+    const made = canRetry(plan, operation)
+      ? [
+          `notation.cloudflare.with_retries(creates: ${operation.lifecycle === "create"}) {`,
+          `    try ${request}`,
+          "}",
+        ]
+          .join("\n")
+          .replaceAll("\n", "\n    ")
+      : request;
     return [
       ...before,
-      `    let ${result} = ${functionOf(sdk, operation).name}(${code}) catch {`,
+      `    let ${result} = ${made} catch {`,
       ...(handlers.length === 1
         ? [`        error => ${handlers[0]},`]
         : [
@@ -484,6 +492,17 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
   ];
   const code = blocks.map((block) => block.join("\n"));
   return `${[...conversions.functions(), ...code].join("\n\n")}\n`;
+}
+
+/**
+ * Returns whether the blueprint lists an error of the call after which the same
+ * call can succeed later. An HTTP 429 doesn't count, because the layer that sends
+ * the SDK's requests already sends a request again after a rate limit.
+ */
+function canRetry(plan: Plan, operation: DraftOperation): boolean {
+  return plan.index
+    .errorsOf(operation.call.name)
+    .some((error) => error.kind === "retry" && error.status !== 429);
 }
 
 function functionOf(sdk: SdkFunctions, { call }: DraftOperation) {

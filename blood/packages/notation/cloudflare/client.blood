@@ -193,13 +193,16 @@ priv fn succeeded(answer: Answer, json: std.json.Value) -> bool {
     answer.status >= 200 && answer.status < 300 && notation.at(json, "success").as_bool() != .Some(false)
 }
 
+/// Whether Cloudflare says that the failed call can succeed later.
+priv fn is_temporary(call: Call, answer: Answer, json: std.json.Value) -> bool {
+    let (code, _) = error_of(json, answer.status)
+    answer.status == 429 || rate_limit(json).is_some() || can_try_later(call, answer.status, code)
+}
+
 /// Waits if Cloudflare says that the failed call can succeed later, and then
 /// returns true. Otherwise, returns false without waiting.
 priv fn waited(call: Call, answer: Answer, json: std.json.Value) -> bool needs { Client } {
-    let (code, _) = error_of(json, answer.status)
-    if answer.status != 429 && rate_limit(json).is_none() && !can_try_later(call, answer.status, code) {
-        return false
-    }
+    if !is_temporary(call, answer, json) { return false }
     let seconds = answer.retry_after ?? 5
     Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
     true
