@@ -43,6 +43,8 @@ const refused: Record<string, string> = {
   "cloudflare/email-sending/message": "The blueprint has no delete operation",
   "cloudflare/email-sending/sending-domain":
     "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
+  "cloudflare/gateway/list":
+    "id is a key that Cloudflare assigns, and only the last field of the key can be",
   "cloudflare/hyperdrive/mtls-certificate-binding":
     "POST /accounts/{account_id}/hyperdrive/mtls/bind sends enabled, which the request can't set",
   "cloudflare/queues/queue-consumer":
