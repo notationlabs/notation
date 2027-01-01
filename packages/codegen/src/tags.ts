@@ -39,9 +39,6 @@ export type TagPlan = {
     tags: string;
     shape: TagShape;
 
-    /** Whether the blueprint has an error of the call for a missing resource. */
-    reportsMissing: boolean;
-
     /** The paths that take and return the token of the next page. */
     page?: { sent: string; returned: string };
   };
@@ -82,8 +79,14 @@ export function tagShape(field: Field): TagShape | undefined {
 /** Returns the field that the tags of an AWS resource are in, if it has tags. */
 export function tagsField(blueprint: Blueprint): Field | undefined {
   if (blueprint.provider !== "AWS") return undefined;
-  return blueprint.fields.find(
+  const fields = blueprint.fields.filter(
     (entry) => entry.role === "input" && tagShape(entry),
+  );
+  // Another field can hold the tags of something that the resource makes, such
+  // as `AllocationResourceTags` of an EC2 IPAM pool.
+  return (
+    fields.find((entry) => /^tag(s|list|set|ging)$/i.test(entry.name)) ??
+    fields[0]
   );
 }
 
@@ -182,9 +185,6 @@ export function tagPlan(
             target,
             tags: tags.path,
             shape: tags.shape,
-            reportsMissing: new FieldIndex(source)
-              .errorsOf(call.name)
-              .some((error) => error.kind === "not found"),
             page,
           };
         },

@@ -751,6 +751,11 @@ function generatedParams(
     ) {
       unsupported(`Cannot determine how to update ${path}`);
     }
+    if (immutable && field === tagsField(blueprint) && !field.createOnly) {
+      unsupported(
+        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+      );
+    }
     params.push({
       path,
       field,
@@ -2932,11 +2937,9 @@ function operationBodies(
               `return await ${tags.list.code};`,
               [
                 `const known = matchError(error, ${client.method(tags.list.call)});`,
-                ...(tags.list.reportsMissing
-                  ? [
-                      `if (known?.kind === "not found") { throw new ResourceNotFoundError("${context.name} was not found", { cause: error }); }`,
-                    ]
-                  : []),
+                // The read has found the resource, so `not found` can come from
+                // a wrong target. Deploy would make the resource again if it
+                // took that for a missing resource.
                 "throw mapToStandardError(error, { known });",
               ],
               "mapToStandardError",
@@ -3044,7 +3047,7 @@ type TagsCode = {
   needsOutput: boolean;
 
   /** The call that reads the tags of the `target`, if the read doesn't. */
-  list?: { call: Call; code: string; reportsMissing: boolean };
+  list?: { call: Call; code: string };
   tag: string;
   untag: string;
 };
@@ -3081,7 +3084,6 @@ function tagsCode(
     const output = tagsIn(access(tags), plan.list.shape);
     list = {
       call: plan.list.call,
-      reportsMissing: plan.list.reportsMissing,
       code: page
         ? `allTags(async (token) => { const output = await ${request(plan.list, [["token", page.sent]])}; return { tags: ${output}, next: output.${page.returned} }; })`
         : `${request(plan.list)}.then((output) => ${output})`,
