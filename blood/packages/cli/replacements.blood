@@ -260,6 +260,7 @@ priv fn check_cascade(
         fail PlanError { message: "Cannot supply credentials when replacing ${record.id}. A new instance issues new values." }
     }
     if options.replaces(record.id) { return }
+    check_untested(record.id, kind)?
     if record.kind == "cloudflare/artifacts/ArtifactsRepository" || !kind.loss.is_empty() {
         fail replacement_loss(record, kind)
     }

@@ -203,6 +203,9 @@ priv fn decide(
     if drift.decision == .Noop {
         return change
     }
+    if drift.decision == .Replace {
+        check_untested(record.id, kind)?
+    }
     drift.decision = if drift.decision == .Replace { .DriftReplace } else { .DriftUpdate }
     if certain && drift.decision == .DriftUpdate {
         // The update leaves the drift to the next deploy.
