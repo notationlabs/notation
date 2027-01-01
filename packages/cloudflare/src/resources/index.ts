@@ -4,6 +4,8 @@ export * as artifacts from "./artifacts";
 export * as containers from "./containers";
 export * as d1 from "./d1";
 export * as dns from "./dns";
+export * as emailRouting from "./email-routing";
+export * as emailSecurity from "./email-security";
 export * as flagship from "./flagship";
 export * as gateway from "./gateway";
 export * as infrastructureTargets from "./infrastructure-targets";

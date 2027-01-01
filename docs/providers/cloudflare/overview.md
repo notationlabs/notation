@@ -254,6 +254,8 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
 | `dns` | `DNSRecord` |
+| `emailRouting` | `EmailRoutingRule` |
+| `emailSecurity` | `EmailSecurityAllowPolicy`, `EmailSecurityBlockedSender`, `EmailSecurityContentPolicy`, `EmailSecurityDomain`, `EmailSecuritySendingDomainRestriction`, `EmailSecurityTrustedDomain`, `EmailSecurityUrlIgnorePattern` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |
 | `infrastructureTargets` | `InfrastructureTarget` |

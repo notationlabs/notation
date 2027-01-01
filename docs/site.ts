@@ -349,6 +349,10 @@ export const deploy = {
           links: [
             { label: "DNS", slug: "providers/cloudflare/dns" },
             {
+              label: "Email Routing",
+              slug: "providers/cloudflare/email-routing",
+            },
+            {
               label: "Magic Transit",
               slug: "providers/cloudflare/magic-transit",
             },
@@ -364,6 +368,10 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            {
+              label: "Email Security",
+              slug: "providers/cloudflare/email-security",
+            },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",

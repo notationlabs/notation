@@ -36,6 +36,7 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
+| Cloud Email Security: Write | [Email Security](./email-security.md) policies |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
 
@@ -227,6 +228,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
 | DNS | `DNSRecord` |
+| [Email Security](./email-security.md) | `EmailSecurityAllowPolicy`, `EmailSecurityBlockedSender`, `EmailSecuritySendingDomainRestriction`, `EmailSecurityTrustedDomain`, `EmailSecurityUrlIgnorePattern` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
