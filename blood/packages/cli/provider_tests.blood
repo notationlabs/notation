@@ -100,8 +100,8 @@ test "a pending update without a saved loss asks the provider once" {
     }
 }
 
-/// Its creates ask two questions first. Logs the state during each question,
-/// and when the create continues.
+/// A cloud whose creates ask two questions before they make the resource. Logs
+/// the state during each question, and each time that the create continues.
 priv layer Cloud.AsksTwice(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, declines: bool): Cloud needs { Cloud, State } {
     fn create(_i: notation.Instance) -> Created fails { notation.Fault } {
         Created { output: Map.new(), question: "1" }
@@ -138,7 +138,7 @@ test "state has no creating record while a create waits for an answer" {
     }
 }
 
-/// Refuses like a run that got a signal after its create started.
+/// A state whose `confirm` fails, as it does after the run gets a signal.
 priv layer State.Stopping: State needs { State } {
     fn confirm() fails { EngineError } { fail EngineError { stop: true, message: "Stopped." } }
     ..
@@ -156,7 +156,7 @@ test "a create that asks after a signal leaves no creating record and no questio
     assert std.sync.Shared.with_mutex(log) { mut now => now.len() } == 0
 }
 
-/// Answers a create with a question, and then with its result.
+/// A provider process whose create asks a question and then returns its result.
 priv layer Provider.AsksOnce(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Provider {
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
         let count = std.sync.Shared.with_mutex(log) { mut now =>

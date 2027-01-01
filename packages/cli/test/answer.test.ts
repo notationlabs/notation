@@ -31,7 +31,7 @@ function terminal(signal?: AbortSignal) {
     vi.waitFor(() =>
       expect(text.split("Paste the value")).toHaveLength(count + 1),
     );
-  // The prompt first ignores the keys that were pressed before it.
+  // Waits until the prompt accepts keys. See `DRAIN_TIME`.
   const type = async (keys: string) => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     input.write(keys);

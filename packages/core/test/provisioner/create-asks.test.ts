@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(directory, { recursive: true }));
 
-/** A token that only a person can create, and a resource that takes it. */
+/** Declares a token that only a person can create, and a worker that uses it. */
 function setup() {
   const received: unknown[] = [];
   const atChange: unknown[] = [];
@@ -211,7 +211,8 @@ it("asks again after a deploy that stopped while it waited", async () => {
     stop.signal,
   );
   await expect(stopped).rejects.toThrow("stopped");
-  // The create asks before it makes anything, so no record says that it may have.
+  // The create has not changed the provider yet, so no "creating" record is
+  // left.
   expect(await records()).toEqual([]);
 
   const asked: unknown[] = [];

@@ -1,12 +1,13 @@
 import { ResourceCreationUnknownError } from "./resource-operation";
 
 /**
- * What a `create` yields when it can't continue without its caller. The
- * caller chooses how to do it, for example with a prompt in a terminal.
+ * What a `create` yields when it needs something from its caller. The caller
+ * decides how to get it, for example with a prompt in a terminal.
  */
 export type CreateRequest = {
   /** Asks a person for a value that they get from a web page. */
   kind: "ask";
+  /** The URL of the web page. */
   page: string;
   /** What to do on the page, as one or more sentences. */
   instructions: string;
@@ -22,7 +23,7 @@ export type CreateAnswer =
   | { kind: "answer"; value: string }
   | {
       kind: "declined";
-      /** Why there is no answer, when nobody was asked. */
+      /** Why there is no answer, if not because the person gave no value. */
       reason?: string;
     };
 
@@ -35,7 +36,7 @@ export type CreateConversation<Created> = AsyncGenerator<
   CreateAnswer
 >;
 
-/** `ask` throws this error when the person gives no value. */
+/** Thrown by `ask` when it gets no value, also when nobody can be asked. */
 export class ResourceDeclinedError extends Error {
   readonly _tag = "ResourceDeclinedError" as const;
 
@@ -59,11 +60,11 @@ export class ResourceDeclinedError extends Error {
  * `const value = yield* ask({ page, instructions })`. To refuse a value, ask
  * again with a `problem`.
  *
- * Call it before `create` changes the provider, as state shows no unfinished
- * create while it waits. The value is not saved. When the deploy stops, or
- * `create` is attempted again, `create` runs from the start and asks again.
- * Once an attempt has set a callback context, the next attempt can't ask, and
- * the outcome of the create is then unknown.
+ * Call it before `create` changes the provider, because state shows no
+ * unfinished create while `ask` waits. The value is not saved. If the deploy
+ * stops, or `create` is attempted again, `create` runs from the start and asks
+ * again. After an attempt that set a callback context, `ask` throws
+ * `ResourceCreationUnknownError`.
  */
 export async function* ask(
   request: Omit<CreateRequest, "kind">,
@@ -75,14 +76,17 @@ export async function* ask(
   );
 }
 
-/** Refuses the questions of a `create` that may have made the resource. */
+/**
+ * Refuses the requests of a `create` that has a callback context. An earlier
+ * attempt has then changed the provider, and may have made the resource.
+ */
 export const tooLateToAsk: AnswerRequest = async () => {
   throw new ResourceCreationUnknownError(
     "The create asked for a value after it changed the provider, so the resource may exist.",
   );
 };
 
-/** The `reason` of an answer when there is no terminal, such as in CI. */
+/** The `reason` of an answer when nobody can be asked, such as in CI. */
 export const NOBODY_TO_ASK =
   "This needs a person, and nobody can be asked here.";
 
@@ -104,7 +108,7 @@ export async function finishCreate<Created>(
     try {
       reply = await answer(next.value);
     } catch (error) {
-      // Lets the generator run its `finally` blocks.
+      // Throws the error inside the generator, so that its `finally` blocks run.
       next = await created.throw(error);
       continue;
     }

@@ -120,8 +120,9 @@ export type PersistState = (
  */
 export type PersistStage =
   | "creating"
-  // `create` asked a question. The record it started from is written back,
-  // and after the answer the "creating" record is written again.
+  // `create` asked a question. `asking` writes back the record that the create
+  // started from. After the answer, `creating` writes the "creating" record
+  // again.
   | `asking:${string}`
   | `creating:${string}`
   | "created"

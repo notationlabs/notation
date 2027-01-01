@@ -5,9 +5,9 @@ namespace notation.cli
 pub struct Created {
     pub output: Map<str, std.json.Value>
     pub problem: str = ""
-    /// Set when the create waits for a person's answer instead of returning a
-    /// result. It has not changed the cloud yet. `ask` gets the answer, and
-    /// `resume_create` continues the create.
+    /// The ID of the question that the create asks a person, or "" when the
+    /// create is done. The create has not changed the cloud yet. `ask` waits
+    /// for the answer, and `resume_create` continues the create.
     pub question: str = ""
 }
 

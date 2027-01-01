@@ -45,7 +45,7 @@ export type RunContext = {
   emit: ReconcilerEventEmitter;
   executionId: string;
   signal: AbortSignal;
-  /** Missing when nobody can answer. */
+  /** Not set when nobody can be asked, as in CI or with JSON output. */
   answer?: ResourceAnswerer;
 };
 

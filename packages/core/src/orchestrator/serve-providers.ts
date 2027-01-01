@@ -112,7 +112,10 @@ export type ProviderRequest =
       op: "resume";
       id: string;
       lost?: string;
-      /** The reply to `ask`: whether this process can use the terminal. */
+      /**
+       * Whether this process can use the terminal to ask a person. Set only in
+       * the first `resume` after an `ask` reply.
+       */
       terminal?: boolean;
     }
   | {
@@ -153,7 +156,7 @@ export function providerSession(
   scope: NameScope,
   mode: "plan" | "apply",
   write?: Channel["write"],
-  /** Asks a person, once Blood has made room in the terminal. */
+  /** Asks a person. Called only after Blood has cleared its view. */
   answerer?: ResourceAnswerer,
 ) {
   const declared = new Map(
@@ -358,7 +361,8 @@ export function providerSession(
         }
       }
     }
-    // A plan has no lock, and creates nothing.
+    // A plan has no lock and creates no resource, so its operations have no
+    // questions for Blood.
     return mode === "plan"
       ? operation(resource, request, notices)
       : ask((answer) => operation(resource, request, notices, answer));
@@ -374,11 +378,16 @@ const ANSWER_LIFETIME = 15_000;
 
 /**
  * Blood has the lock of the deployment, so an operation asks it before each
- * request that changes the provider. Blood also draws on the terminal, so the
- * operation asks for it before `answerer` puts a question to a person. The
- * person's answer never leaves this process. `ask` returns the operation's
- * result, or a question. `resume` answers the question, and returns what
- * comes next.
+ * request that changes the provider. Blood also draws on the terminal, so an
+ * operation asks Blood for the terminal before `answerer` asks a person. The
+ * person's answer is not sent to Blood.
+ *
+ * `ask` returns the operation's result, or a question for Blood. `resume`
+ * takes Blood's reply to the question, and returns the result or the next
+ * question. A question for a person takes two calls of `resume`:
+ * 1. The first says whether the terminal is free. It returns once the person
+ *    has answered.
+ * 2. The second continues the operation with the person's answer.
  */
 function operationQuestions(answerer: ResourceAnswerer | undefined) {
   type Reply = object;
@@ -421,9 +430,11 @@ function operationQuestions(answerer: ResourceAnswerer | undefined) {
             terminal && answerer
               ? answerer(request)
               : Promise.resolve({ kind: "declined", reason: NOBODY_TO_ASK });
-          // The create receives the error, so that it can clean up.
+          // `given` also passes an error to the create, which can then clean
+          // up.
           await given.catch(() => {});
-          // Blood records that the create continues, and then resumes it.
+          // Blood writes its "creating" record before it resumes again, so the
+          // create must not continue until then.
           paused.set(id, () => {
             question = Promise.withResolvers();
             answered(given);

@@ -29,8 +29,8 @@ export type Screen = {
    */
   finish(blocks: Block[], ...lines: string[]): void;
   /**
-   * Clears the live area for a prompt, and keeps what the screen gets until
-   * `resume`. The prompt writes with `write`.
+   * Clears the live area for a prompt, which writes its text with `write`. A
+   * live screen shows other output only after `resume`.
    */
   pause(): { write: (text: string) => void; resume: () => void };
   /** Leaves the last draw on the screen and restores the terminal. */
@@ -80,7 +80,7 @@ export function liveScreen(output: Output = process.stdout): Screen {
   const printed = new Set<string>();
   let open = true;
   let paused = false;
-  // What was printed during a pause.
+  // The lines that were printed during a pause. `resume` writes them.
   const held: string[] = [];
 
   const restoreStreams = capture((text) => print(...text.split("\n")));

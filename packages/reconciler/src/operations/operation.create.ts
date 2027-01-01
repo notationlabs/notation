@@ -806,7 +806,8 @@ type CreateAttemptResult = {
  *
  * Each attempt has its own effect ID, because a pending attempt fails its
  * effect and the next attempt calls create again with a new callback
- * context.
+ * context. An attempt whose create asks questions has another effect after
+ * each answer.
  */
 async function* createAttempt(
   step: StepRunner,
@@ -815,10 +816,6 @@ async function* createAttempt(
   context: ResourceOperationContext | undefined,
 ): AsyncGenerator<unknown, CreateAttemptResult, any> {
   const { resource, resourceParams } = params;
-  // The effect's input names the credential versions that the first delivery
-  // of this attempt sent. A redelivery holds no value for those versions, and
-  // may have rotated to newer ones. With the newer versions in its input, the
-  // effect would refuse to continue the create that the first delivery began.
   const conversation = pausableCreate(
     (answer) =>
       resource.create(
@@ -828,6 +825,10 @@ async function* createAttempt(
       ),
     params.answer && answerFor(resource, params.answer),
   );
+  // The effect's input names the credential versions that the first delivery
+  // of this attempt sent. A redelivery holds no value for those versions, and
+  // may have rotated to newer ones. With the newer versions in its input, the
+  // effect would refuse to continue the create that the first delivery began.
   const firstSent = yield* step.run(`create:remote:sent:${attempt}`, async () =>
     getSentVersions(resourceParams),
   );
@@ -842,7 +843,8 @@ async function* createAttempt(
   // result records that, so that each replay warns the same way.
   let repeated = false;
 
-  // Each question ends an effect, and the answer starts the next one.
+  // An effect ends when `create` asks a question, so that the record can change
+  // while `create` waits. The next effect continues `create` with the answer.
   for (let questions = 0; ; questions += 1) {
     const key = questions ? `${attempt}:${questions}` : `${attempt}`;
     let result: CreateAttemptResult | CreateAsked;
@@ -856,10 +858,10 @@ async function* createAttempt(
       return repeated ? { ...result, repeated: true } : result;
     }
 
-    // `create` asks before it changes the provider, so while it waits the
-    // record is the one that the create started from. A deploy that stops
-    // here then leaves no "creating" record. An earlier perform that was cut
-    // off may have made the resource, so the record stays in that case.
+    // `create` asks before it changes the provider, so the record that it
+    // started from is written back while it waits. A deploy that stops here
+    // then leaves no new "creating" record. If an earlier perform was cut off,
+    // it may have made the resource, so the "creating" record stays.
     const unchanged = !repeated;
     if (unchanged) yield* restoreRecord(params, params.prior, `asking:${key}`);
     yield* step.run(`create:ask:${key}`, conversation.reply);
@@ -933,8 +935,9 @@ const ASKED = Symbol("asked");
 
 /**
  * Runs `create` so that it can wait for an answer between two steps. The
- * running `create` and the answers stay in memory, and are never saved. In a
- * new process, `run` starts `create` again, and it asks again.
+ * running `create` and the answers are only in memory, and are never saved. In
+ * a new process, `run` starts `create` from the beginning, and `create` asks
+ * its questions again.
  */
 function pausableCreate<Created>(
   create: (answer?: AnswerRequest) => Promise<Created>,
@@ -954,7 +957,10 @@ function pausableCreate<Created>(
     });
 
   return {
-    /** Starts or continues `create`, until its result or its next question. */
+    /**
+     * Starts or continues `create`. Returns its result, or `ASKED` when it asks
+     * a question.
+     */
     async run(): Promise<Created | typeof ASKED> {
       asked = Promise.withResolvers();
       if (running && reply) answer?.(reply);
@@ -967,23 +973,27 @@ function pausableCreate<Created>(
      * `run`, after its "creating" record is written again.
      */
     async reply(): Promise<void> {
+      // A new process that replays the effect has no question. The next `run`
+      // then starts `create` from the beginning.
       if (!question || !answerer) return;
       reply = answerer(question);
-      // `create` receives the error, so that it can clean up.
+      // `reply` also passes an error to `create`, which can then clean up.
       await reply.catch(() => {});
     },
   };
 }
 
 /**
- * A shorter answer is a typing mistake. To hide every "e" in the output would
- * make the instructions and the page unreadable.
+ * The length of the shortest answer that is removed from errors. A shorter
+ * answer is probably a typing mistake. If the answer is "e", for example,
+ * removing each "e" would make the instructions in the error unreadable.
  */
 const MIN_SECRET_LENGTH = 8;
 
 /**
- * Returns what passes a request of the resource's `create` to `answer`.
- * Each value is recorded as a secret, so that it's removed from errors.
+ * Returns a function that passes the requests of the resource's `create` to
+ * `answer`. It records each value of at least `MIN_SECRET_LENGTH` characters as
+ * a secret, so that the value is removed from errors.
  */
 export function answerFor(
   resource: BaseResource,

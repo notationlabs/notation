@@ -313,10 +313,12 @@ priv fn create(
         }
         question = result.question.clone()
         if !question.is_empty() {
-            // The create asks before it changes the cloud, so a run that stops
-            // during the question leaves the record as it was.
+            // The create asks before it changes the cloud. The earlier record
+            // is restored while it waits, so that a run that stops during the
+            // question leaves no `Creating` record.
             if attempts == 1 { restore(i.id, prior)? }
-            // No question after Ctrl-C, which `confirm` refuses.
+            // `confirm` fails after Ctrl-C, so a run that is stopping asks no
+            // question.
             State.confirm()?
             Cloud.ask(question) catch { fault => fail failed(i, "create", scrub_fault(fault, sent)) }
             State.write(record)?

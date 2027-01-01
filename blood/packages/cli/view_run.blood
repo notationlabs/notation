@@ -7,7 +7,7 @@ priv struct Running {
     priv explained: bool = false
 }
 
-/// What a resource reported during a pause.
+/// Output that was reported during a pause, and is shown when the pause ends.
 priv enum PendingOutput {
     Line(str),
     Change(Event),

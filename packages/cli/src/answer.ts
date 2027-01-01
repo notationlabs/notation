@@ -5,11 +5,17 @@ import { ReadStream } from "node:tty";
 import type { Screen } from "./render/screen";
 import { styler } from "./style";
 
-/** How long keys are ignored for before the question appears, in ms. */
+/**
+ * How long a new prompt ignores keys, in ms. Keys that were pressed before the
+ * question appeared arrive during this time.
+ */
 const DRAIN_TIME = 50;
 
 type AnswererOptions = {
-  /** Called before each prompt. `input` is stdin, unless it returns another. */
+  /**
+   * Prepares the terminal for a prompt. The prompt reads from `input`, or from
+   * stdin if `input` is not set.
+   */
   pause: () => ReturnType<Screen["pause"]> & { input?: ReadStream };
   /** Ends the question when the run stops. */
   signal?: AbortSignal;
@@ -17,12 +23,16 @@ type AnswererOptions = {
   interrupt?: () => void;
 };
 
-/** Does what the terminal does for Ctrl-C when there is no prompt. */
+/**
+ * Sends SIGINT to the process group, as the terminal does for Ctrl-C when there
+ * is no prompt.
+ */
 const interruptGroup = () => void process.kill(0, "SIGINT");
 
 /**
- * Answers the requests in a process of the Blood CLI, whose stdin and stdout
- * carry the protocol. Blood clears its own view first.
+ * Answers the requests of resources in a process that the Blood CLI started.
+ * Its stdin and stdout carry the protocol, so the prompt opens the terminal
+ * itself. Blood clears its view before the prompt.
  */
 export function answerAtTerminal(): ResourceAnswerer {
   const ended = new AbortController();
@@ -48,8 +58,9 @@ type Question = Parameters<ResourceAnswerer>[0];
 
 /**
  * Answers the requests of resources with a prompt in the terminal. Resources
- * that ask at the same time get their prompts one after the other. Ctrl-C
- * stops the deploy, and declines the current request and every later one.
+ * that ask at the same time get their prompts one after the other. An empty
+ * value declines only its own request. Ctrl-C stops the deploy, and declines
+ * the current request and every later one.
  */
 export function createAnswerer({
   pause,
@@ -101,8 +112,8 @@ function questionText({ resourceId, page, instructions, problem }: Question) {
 }
 
 /**
- * Reads a line, and shows a dot for each of its first characters. Returns
- * undefined on Ctrl-C, when the input ends and when `signal` aborts.
+ * Reads a line, and shows dots instead of its characters. Returns undefined on
+ * Ctrl-C or Ctrl-D, when the input ends and when `signal` aborts.
  */
 async function readSecret(
   input: ReadStream,
@@ -121,7 +132,8 @@ async function readSecret(
   input.off("keypress", ignore);
 
   let value = "";
-  // A long value would wrap, and the line could then not be redrawn.
+  // Draws at most 40 dots. A longer line could wrap, and the escape code clears
+  // only the last row of a wrapped line.
   const draw = () =>
     write(`\r\x1b[2K  > ${"•".repeat(Math.min(value.length, 40))}`);
   try {

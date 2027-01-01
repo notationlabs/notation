@@ -98,7 +98,7 @@
  *   *:create:remote:effect:<n>:<q>   the rest of the attempt after <q>
  *                              questions
  *   *:create:ask:<n>[:<q>]     the wait for the answer to the question that
- *                              ended that effect. Records no answer
+ *                              ended that effect. Does not save the answer
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
  *   *:delete:read:*            the read after an explicit delete refusal

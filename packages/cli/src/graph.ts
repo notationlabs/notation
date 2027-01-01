@@ -19,9 +19,10 @@ import { fromBlood, type Manifest } from "./blood";
 import { redirectStdoutToStderr } from "./stdio";
 
 /**
- * Blood starts a process that applies changes in its own process group, so that
- * the process can use the terminal. Ctrl-C then reaches both. Blood decides
- * when to stop, and ends this process by closing its input.
+ * Ignores Ctrl-C in a process that applies changes for Blood. Blood can start
+ * this process in the same process group as itself, so that a prompt can use the
+ * terminal. Ctrl-C then reaches both processes. Blood decides when to stop, and
+ * ends this process by closing its input.
  */
 function leaveInterruptsToBlood(providers?: "plan" | "apply") {
   if (providers === "apply") process.on("SIGINT", () => {});

@@ -15,7 +15,8 @@ priv struct Resume {
     priv id: str
     @std.Json(omit_empty)
     priv lost: str = ""
-    /// The reply to `ask`: whether the provider process can use the terminal.
+    /// Whether the provider process can use the terminal to ask a person. Set
+    /// only when this resumes a create that asked a question.
     @std.Json(omit_empty)
     priv terminal: Option<bool> = .None
 }
@@ -158,7 +159,8 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
         created(i.id, answer)?
     }
 
-    /// The provider process shows the prompt, and the value stays there.
+    /// The provider process shows the prompt and keeps the value. The value is
+    /// not sent to this process.
     fn ask(question: str) fails { notation.Fault } {
         let terminal = Progress.pause()
         defer { if terminal { Progress.resume() } }

@@ -165,6 +165,7 @@ pub shareable service Progress {
     /// terminal. Waits while another resource asks. Returns false when nobody
     /// can answer.
     fn pause() -> bool { false }
+    /// Ends the pause, and shows what was reported during it.
     fn resume() {}
 }
 
@@ -229,9 +230,9 @@ pub layer Progress.Stdio(stream: bool, reporting: bool, display: Screen, pretty:
 
     fn can_ask() -> bool { !stream && display.interactive }
 
-    /// The mutex is free during the pause, so that other resources can
-    /// continue. What they report is shown after it.
     fn pause() -> bool {
+        // The mutex is not kept during the pause, so that other resources can
+        // continue. `line` and `event` save what they report for `resume`.
         if stream || !display.interactive { return false }
         while true {
             let paused = std.sync.Shared.with_mutex(access) { mut view =>

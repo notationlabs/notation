@@ -250,7 +250,10 @@ export interface BaseResource {
   readonly dependencies: Record<string, BaseResource | void>;
   readonly key: {};
   keyOf(output: {}): {};
-  /** `answer` gets the requests of a `create` that is a generator. */
+  /**
+   * `answer` answers the requests of a `create` that is a generator. Without
+   * it, they are declined.
+   */
   create: (
     params: any,
     context?: ResourceOperationContext,
@@ -1452,8 +1455,8 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
               "A resource that requires a create result cannot use find.",
             );
           }
-          // Shared by the instances, because the Blood engine compares this
-          // function to tell whether an app has changed a class.
+          // All instances share this function, because the Blood engine compares
+          // it to find out whether an app has changed a class.
           async function create(
             this: unknown,
             params: T["params"],

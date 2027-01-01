@@ -37,8 +37,10 @@ priv fn start_program(
 ) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     check_version(executable)?
     let pipes = protocol_pipes()
-    // The system suspends a program that reads the terminal from a group of its
-    // own. In this group it also gets Ctrl-C, which it has to ignore.
+    // The system suspends a program that reads the terminal from a background
+    // process group, so this program runs in the group of the CLI. Ctrl-C then
+    // reaches it too, and it has to ignore that signal. See
+    // `leaveInterruptsToBlood` in packages/cli/src/graph.ts.
     if terminal { pipes.own_group = false }
     let child = std.sys.spawn_io(std.sys.Command {
         program: executable.clone(),
