@@ -86,6 +86,7 @@ const milestone = blueprint({
 
 const team = blueprint({
   id: "linear/teams/team",
+  errors: [{ kind: "not found", calls: ["Query.team", "Mutation.teamDelete"] }],
   provider: "Linear",
   service: "Teams",
   name: "Team",
@@ -174,14 +175,47 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain("teams.getTeam(keyRequest(key))");
     expect(code).toContain("GetTeamOutput");
     expect(code).toContain("TeamId: output.team.id");
+    expect(code).toContain("if (output?.team?.id == null ||");
+    expect(code).toContain("throw mapToCreatedError(");
     expect(code).toMatch(/input: \{\s*name: params\.TeamName/);
   });
 
-  it("refuses a GraphQL upsert", () => {
-    const text = JSON.stringify(team).replaceAll("teamCreate", "teamUpsert");
+  it.each(["teamUpsert", "teamCreateOrUpdate", "createOrUpdateTeam"])(
+    "refuses %s, which can update a resource",
+    (name) => {
+      const text = JSON.stringify(team).replaceAll("teamCreate", name);
+      const source = JSON.parse(text) as Blueprint;
+      expect(() =>
+        generate(source, { blueprint: source.id, deletes: "issues" }),
+      ).toThrow("upsert");
+    },
+  );
+
+  it.each(["createTeam", "createOrganization"])("accepts %s", (name) => {
+    const text = JSON.stringify(team).replaceAll("teamCreate", name);
     const source = JSON.parse(text) as Blueprint;
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: "issues",
+    });
+    expect(code).toContain(`teams.${name}(`);
+  });
+
+  it("refuses a GraphQL read that can't tell a missing resource", () => {
+    const source = { ...team, errors: [] };
     expect(() =>
       generate(source, { blueprint: source.id, deletes: "issues" }),
-    ).toThrow("upsert");
+    ).toThrow('no "not found" error for Query.team');
+  });
+
+  it("takes a key that is the whole answer", () => {
+    const source = withCall(team, "Mutation.teamCreate", {
+      returns: [{ path: "$", field: "id" }],
+    });
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: "issues",
+    });
+    expect(code).toContain("return { TeamId: output }");
   });
 });

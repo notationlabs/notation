@@ -612,7 +612,7 @@ export function generate(
   }
   if (
     outcomes.includes(undefined) &&
-    (!/^(POST |Create[A-Z]|Mutation\.\w*[cC]reate)/.test(create.call.name) ||
+    (!onlyCreates(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
       create.call === remove.call)
   ) {
@@ -640,6 +640,13 @@ export function generate(
     if (problem) unsupported(problem);
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
+  }
+  for (const op of [read, remove]) {
+    if (isGraphql(op.call) && !handlesNotFound(context, op)) {
+      unsupported(
+        `The blueprint has no "not found" error for ${op.call.name}, and a GraphQL answer has no status that says so`,
+      );
+    }
   }
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
@@ -808,6 +815,14 @@ export function generate(
     packageName: paths.packageName,
     path: `src/resources/${paths.folder}/${kebab(name)}.ts`,
   };
+}
+
+/** Whether the call's name says that it creates, and never updates instead. */
+function onlyCreates(name: string): boolean {
+  return (
+    /^(POST |Create[A-Z]|Mutation\.(create[A-Z]|\w+Create$))/.test(name) &&
+    !/^Mutation\..*(Or[A-Z]|[uU]psert)/.test(name)
+  );
 }
 
 function generatedParams(
@@ -1547,6 +1562,10 @@ type ClientWriter = {
   outputType(call: Call): string;
 };
 
+function isGraphql(call: Call): boolean {
+  return /^(Query|Mutation)\./.test(call.name);
+}
+
 // A Blueprints client has a method for each call. The method of a REST call is
 // its `clientFunction`, and a REST call without one has no method. The method of
 // an AWS call is its name in camelCase, such as `createLogGroup`. The method of
@@ -2018,7 +2037,7 @@ function findReadValues(
     const path = returned
       ? returned.path
       : objectReturned(index, shape, param.path);
-    if (path) at.set(param.name, path);
+    if (path !== undefined) at.set(param.name, path);
     else missing.add(param.name);
   }
   return { at, missing };
@@ -3818,6 +3837,11 @@ function updateRequest(updates: DraftOperation[], update: DraftOperation) {
     : "updateRequest";
 }
 
+/** Returns the access to a path in the output, or "" for the whole output. */
+function memberOf(path: string): string {
+  return path && `.${path.replace(/\./g, "?.")}`;
+}
+
 /**
  * Returns the default to use when the provider reads an unset param as null.
  * Otherwise, every plan would show a change from null to the default.
@@ -3860,7 +3884,7 @@ function readParams(
       const value = binaryAs(
         context.index,
         param.path,
-        `output.${readValues.get(param.name)!.replace(/\./g, "?.")}`,
+        `output${memberOf(readValues.get(param.name)!)}`,
         "text",
       );
       const unset = context.spec && valueOfNull(param, context.spec);
@@ -4026,6 +4050,9 @@ function operationBodies(
   const { waits } = shape;
   const keys = params.filter((param) => param.role);
   const mappers = new Set<Mapper>();
+  if (created?.some((line) => line.includes("mapToCreatedError("))) {
+    mappers.add("mapToCreatedError");
+  }
   let matchError = false;
 
   const call = (operation: DraftOperation, request: string) =>
@@ -4496,9 +4523,16 @@ function createdKey(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );
     }
-    const access = path.split(".").map(propertyAccess).join("");
+    const shared = context.layout.errorsModule === "@notation/resource";
+    const access = path && path.split(".").map(propertyAccess).join("");
     const source = `${inList ? "output[0]!" : "output"}${access}`;
-    if (context.spec) {
+    if (context.spec && shared && !inList) {
+      // The call succeeded, so the resource may exist.
+      const optional = `output${path && memberAccess(path, true)}`;
+      guards.push(
+        `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error("Create did not return ${param.name}. Check the provider before retrying.")); }`,
+      );
+    } else if (context.spec) {
       guards.push(
         `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
       );

@@ -4,6 +4,7 @@ import {
   globSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -40,19 +41,34 @@ export async function addProvider(
   };
 
   if (!existsSync(manifestFile) || blueprints) {
-    const range = blueprints ?? (await latestRange(dependency));
-    const manifest = existsSync(manifestFile)
-      ? JSON.parse(readFileSync(manifestFile, "utf8"))
-      : newManifest(id);
+    const range = blueprints
+      ? // pnpm would resolve a relative path from the new package.
+        blueprints.replace(
+          /^file:(.+)/,
+          (_, file) => `file:${path.resolve(file)}`,
+        )
+      : await latestRange(dependency);
+    const before = existsSync(manifestFile)
+      ? readFileSync(manifestFile, "utf8")
+      : undefined;
+    const manifest = before ? JSON.parse(before) : newManifest(id);
     manifest.dependencies[dependency] = range;
     mkdirSync(dir, { recursive: true });
     writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
     written.push(manifestFile);
-    execFileSync(
-      "pnpm",
-      ["install", "--no-frozen-lockfile", "--filter", "!@notation/docs-site"],
-      { stdio: "inherit" },
-    );
+    try {
+      execFileSync(
+        "pnpm",
+        ["install", "--no-frozen-lockfile", "--filter", "!@notation/docs-site"],
+        { stdio: "inherit" },
+      );
+    } catch (error) {
+      // `pnpm exec` checks the dependencies first, so a manifest that can't be
+      // installed would stop every later command, also a retry of this one.
+      if (before) writeFileSync(manifestFile, before);
+      else rmSync(manifestFile);
+      throw error;
+    }
   }
 
   const installed = path.join(dir, "node_modules", dependency);
@@ -101,6 +117,27 @@ export async function addProvider(
     )
   ) {
     written.push("packages/cli/src/render/provider.ts");
+  }
+  // State has the IDs that these lists shorten, so a package is only ever added.
+  // Packages outside this repository also have names such as
+  // `@notation/factory-github`, and their IDs keep the scope.
+  if (
+    register(
+      "packages/resource/src/resource-id.ts",
+      "  switch (name) {\n",
+      `    case "@notation/${id}":\n`,
+    )
+  ) {
+    written.push("packages/resource/src/resource-id.ts");
+  }
+  if (
+    register(
+      "blood/packages/cli/identifiers.blood",
+      "let known: Vec<str> = [",
+      `"${id}", `,
+    )
+  ) {
+    written.push("blood/packages/cli/identifiers.blood");
   }
   return written;
 }

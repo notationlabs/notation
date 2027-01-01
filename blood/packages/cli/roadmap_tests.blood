@@ -14,7 +14,7 @@ test "the provider and product qualify declarations, dependencies and references
     assert zip.refs(false)[0].resource == "aws:sqs-queue:orders"
     assert zip.params.get_cloned("name") == .Some(notation.value("sqs-queue:orders"))
     assert qualified_id("@notation/cloudflare/resources", "cloudflare/kv/KVNamespace", "orders") == "cloudflare:kv-namespace:orders"
-    assert qualified_id("@notation/github/resources", "github/issues/IssuesLabel", "bug") == "github:issues-label:bug"
+    assert qualified_id("@notation/factory-railway", "railway/Service", "hub") == "@notation/factory-railway:service:hub"
     assert qualified_id("@acme/data/v1", "data/HTTPProxy", "svc:v1") == "@acme/data:http-proxy:svc:v1"
 }
 

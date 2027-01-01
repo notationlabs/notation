@@ -60,11 +60,21 @@ const products = new Map<string, Product>([
 ]);
 
 function providerName(provider: string): string {
-  return provider
+  const name = provider
     .split("/")
     .slice(0, provider.startsWith("@") ? 2 : 1)
-    .join("/")
-    .replace(/^@notation\//, "");
+    .join("/");
+  switch (name) {
+    case "@notation/aws":
+    case "@notation/cloudflare":
+    case "@notation/1password":
+    case "@notation/infisical":
+    case "@notation/build":
+    case "@notation/std":
+      return name.slice("@notation/".length);
+    default:
+      return name;
+  }
 }
 
 export function productName({ type }: Identity): string {
