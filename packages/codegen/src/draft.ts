@@ -188,6 +188,7 @@ function layoutOf(provider: string): Layout {
     LAYOUTS[provider] ?? {
       ...LAYOUTS.cloudflare!,
       serviceModule: (service) => `@notation/blueprints-${provider}/${service}`,
+      errorsModule: "@notation/resource",
     }
   );
 }
@@ -1543,7 +1544,9 @@ type ClientWriter = {
 
 // A Blueprints client has a method for each call. The method of a REST call is
 // its `clientFunction`, and a REST call without one has no method. The method of
-// an AWS call is its name in camelCase, such as `createLogGroup`.
+// an AWS call is its name in camelCase, such as `createLogGroup`. The method of
+// a GraphQL call without a `clientFunction` is its root field, such as
+// `teamCreate` for `Mutation.teamCreate`.
 function clientWriter(
   context: Context,
   // The calls that the draft makes.
@@ -1551,7 +1554,7 @@ function clientWriter(
 ): ClientWriter {
   const { blueprint, layout, paths } = context;
   const missing = used.find(
-    (call) => blueprint.provider !== "AWS" && call.clientFunction === undefined,
+    (call) => / /.test(call.name) && call.clientFunction === undefined,
   );
   if (missing) {
     throw new Error(
@@ -1563,7 +1566,9 @@ function clientWriter(
   const className = blueprint.service.replace(/\s+/g, "");
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
-  const name = (call: Call) => call.clientFunction ?? lowerFirst(call.name);
+  const name = (call: Call) =>
+    call.clientFunction ??
+    lowerFirst(call.name.replace(/^(Query|Mutation)\./, ""));
   const type = (call: Call, suffix: string) =>
     `${name(call).charAt(0).toUpperCase()}${name(call).slice(1)}${suffix}`;
 
@@ -1616,13 +1621,23 @@ function sendsOneEntry(blueprint: Blueprint, create: Call): boolean {
  * their methods return only the `result`.
  *
  * The methods of providers other than AWS and Cloudflare return the JSON answer
- * as it is, so `$[].id` is the `id` of an entry of the output.
+ * as it is, so `$[].id` is the `id` of an entry of the output. If the call also
+ * maps a response header, the answer is at `body`, next to the headers.
  */
 function outputPath(blueprint: Blueprint, call: Call) {
   const paged = call.returns.some((entry) => /^result_info\./.test(entry.path));
   if (blueprint.provider === "AWS") return (path: string) => path;
   if (blueprint.provider !== "Cloudflare") {
-    return (path: string) => path.replace(/^\$\.?/, "");
+    const headers = new Set(
+      call.returns
+        .filter((entry) => entry.in === "header")
+        .map((entry) => entry.path),
+    );
+    return (path: string) => {
+      const inBody = path.replace(/^\$\.?/, "");
+      if (!headers.size || headers.has(path)) return inBody;
+      return `body${/^(\[|$)/.test(inBody) ? "" : "."}${inBody}`;
+    };
   }
   return (path: string) => {
     if (path === "$") return "body";
