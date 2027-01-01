@@ -798,6 +798,22 @@ export function generate(
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
+  for (const { call, path, value } of spec.sendValues) {
+    const made = inOrder(operations).find((op) => op.call.name === call);
+    const problem = made
+      ? sentValueProblem(blueprint, made, path, value)
+      : "the resource doesn't make the call";
+    if (problem) {
+      unsupported(
+        `sendValues can't set ${path} of ${call}, because ${problem}`,
+      );
+    }
+    if (spec.omitRequests.includes(path)) {
+      unsupported(
+        `Remove ${path} from omitRequests, because sendValues has it`,
+      );
+    }
+  }
   const delayed = inOrder(operations).find((op) => delayPaths(op.call).length);
   if (delayed && spec.applyImmediately === undefined) {
     unsupported(
@@ -880,9 +896,21 @@ export function generate(
       resourceTodos: [],
     },
   );
-  if (result.omitted.length) {
+  const [left] = result.omitted;
+  if (left) {
+    const entry = index
+      .call(left.call)
+      .sends.find((send) => send.path === left.path);
+    const canSend =
+      blueprint.provider === "AWS" &&
+      entry &&
+      !isMapped(entry) &&
+      "required" in entry &&
+      entry.required &&
+      /^(boolean|enum|list<enum>)$/.test(entry.type) &&
+      !left.path.includes("[");
     unsupported(
-      `Unmapped request field ${result.omitted[0]!.path}. Only optional fields may be listed in omitRequests`,
+      `Unmapped request field ${left.path}. ${canSend ? `${left.call} requires it, so if every resource needs the same value, add it to sendValues` : "Only optional fields may be listed in omitRequests"}`,
     );
   }
   const [assignedPath] = assigned;
@@ -3117,6 +3145,9 @@ function resourceModule(
     ) {
       return false;
     }
+    if (sentValues(context, op).some(([, path]) => path === item.path)) {
+      return false;
+    }
     // `generate` has checked that the decisions say what to send.
     if (delayPaths(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
@@ -3807,6 +3838,70 @@ function tokenReplayProblem(
   }
 }
 
+/**
+ * Returns why the decisions can't give a request entry a fixed value, if so. The
+ * value must not decide which resource a call finds, nor hide a field of the
+ * config.
+ */
+function sentValueProblem(
+  blueprint: Blueprint,
+  operation: DraftOperation,
+  path: string,
+  value: Decisions["sendValues"][number]["value"],
+): string | undefined {
+  const { call, lifecycle } = operation;
+  const entry = call.sends.find((send) => send.path === path);
+  if (blueprint.provider !== "AWS") return "only an AWS call can have one";
+  if (!entry) return "the call doesn't take it";
+  if (isMapped(entry)) return `it sets ${entry.field} of the resource`;
+  if (path.includes("[")) return "it is in an entry of a list";
+  const required = "required" in entry && entry.required;
+  if (
+    isToken(entry) ||
+    delayPaths(call).includes(path) ||
+    /^dry_?run$/i.test(path) ||
+    (lifecycle === "read" && !required && isReadOption(call, path))
+  ) {
+    return "codegen decides what to send for it";
+  }
+  const { type, values } = entry as { type?: string; values?: string[] };
+  const list = /^list<(.*)>$/.exec(type ?? "")?.[1];
+  const entries = Array.isArray(value) ? value : [value];
+  const expected = {
+    boolean: "boolean",
+    integer: "number",
+    long: "number",
+    number: "number",
+    string: "string",
+    enum: "string",
+  }[list ?? type ?? ""];
+  if (
+    Boolean(list) !== Array.isArray(value) ||
+    entries.some(
+      (one) =>
+        typeof one !== expected || (values && !values.includes(String(one))),
+    )
+  ) {
+    return `the value isn't ${values ? `one of ${values.join(", ")}` : `of the type ${type}`}`;
+  }
+  return undefined;
+}
+
+/** Returns the values that the decisions say a request always has. */
+function sentValues(
+  { spec }: CallContext,
+  { call }: DraftOperation,
+): [string, string][] {
+  // A literal type, because the client has one for the values of an enum.
+  const write = (value: unknown): string =>
+    Array.isArray(value)
+      ? `[${value.map(write).join(", ")}]`
+      : `${JSON.stringify(value)}${typeof value === "string" ? " as const" : ""}`;
+  return (spec?.sendValues ?? [])
+    .filter((entry) => entry.call === call.name)
+    .map(({ path, value }) => [write(value), path]);
+}
+
 /** A mapping whose path is in the method's input, with the blueprint's path. */
 type SentMapping = Mapping & { blueprintPath: string };
 
@@ -4223,6 +4318,7 @@ function requestBuilders(
             String(context.spec!.applyImmediately),
             path,
           ]),
+          ...sentValues(context, operation),
         ]
       : [];
   createEntries.push(...tokens(create));
@@ -4245,6 +4341,7 @@ function requestBuilders(
       ([, path]) => !shape.options?.some((option) => option.path === path),
     ),
   );
+  readEntries.push(...sentValues(context, read));
   const deleteEntries = requestEntries(
     context.index,
     operations.delete,

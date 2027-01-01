@@ -40,6 +40,16 @@ export const decisions = z.strictObject({
   keyFields: z.array(text).default([]),
   omitRequests: z.array(text).default([]),
   omitFields: z.array(text).default([]),
+  sendValues: z
+    .array(
+      z.strictObject({
+        call: text,
+        path: text,
+        value: z.union([z.string(), z.number(), z.boolean(), z.array(text)]),
+        evidence: text,
+      }),
+    )
+    .default([]),
   applyImmediately: z.boolean().optional(),
   createCall: text.optional(),
   readCall: text.optional(),

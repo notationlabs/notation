@@ -810,6 +810,37 @@ it("finds an AWS resource by a key that the request and the list share", () => {
   expect(() => generate(b, spec)).toThrow("entries of the read lack");
 });
 
+it("sends a fixed value that the decisions give to an AWS call", () => {
+  const b = structuredClone(scheduleGroup);
+  const call = "DeleteScheduleGroup";
+  const remove = b.calls.find(({ name }) => name === call)!;
+  const force = { path: "Force", type: "boolean", required: true };
+  const modes = { path: "Modes", type: "list<enum>", values: ["ALL"] };
+  remove.sends.push(force as never, modes as never);
+  const omitRequests = ["ClientToken", "Modes"];
+  const send = (path: string, value: unknown, omit = omitRequests) =>
+    generate(b, {
+      ...groupSpec,
+      omitRequests: omit,
+      sendValues: [{ call, path, value, evidence: "It stops only schedules." }],
+    }).code;
+  expect(() => generate(b, { ...groupSpec, omitRequests })).toThrow(
+    "DeleteScheduleGroup requires it, so if every resource needs the same value",
+  );
+  expect(send("Force", true)).toMatch(/deleteRequest = [^;]+Force: true/);
+  expect(send("Force", true)).not.toMatch(/readRequest = [^;]+Force/);
+  expect(() => send("Force", "yes")).toThrow("isn't of the type boolean");
+  expect(() => send("Modes", ["ALL"])).toThrow("from omitRequests");
+  expect(() => send("Modes", ["SOME"], ["ClientToken"])).toThrow("one of ALL");
+  Object.assign(force, { required: false });
+  expect(send("Modes", ["ALL"], ["ClientToken", "Force"])).toContain(
+    'Modes: ["ALL" as const]',
+  );
+  expect(() => send("Name", "default")).toThrow("it sets Name");
+  expect(() => send("ClientToken", "a")).toThrow("codegen decides");
+  expect(() => send("Color", "red")).toThrow("doesn't take it");
+});
+
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;

@@ -30,6 +30,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
+| `sendValues`                                         | For AWS, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                                                |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -78,6 +79,23 @@ An idempotency token that a call requires gets a new random value for each reque
 Some AWS calls need an input that the blueprint's key doesn't contain. `keyFields` adds such an input to the key. The config must then contain it, each call that can take it sends it, and a change replaces the resource.
 
 For example, an ECS service has an ARN, but its calls look for it in the default cluster unless they also get `clusterArn`. Without the cluster, the service could look missing. Codegen asks for a field like this if it refers to another resource, and both the read and the delete take it. It doesn't accept the field in `omitRequests`.
+
+## Fixed values in a request
+
+Some AWS calls have an option that isn't a field of the resource. For example, `DeleteService` refuses an ECS service that still has tasks, unless the request has `force`. `sendValues` gives such an option the same value in every request:
+
+```json
+"sendValues": [
+  {
+    "call": "DeleteService",
+    "path": "force",
+    "value": true,
+    "evidence": "It stops only the tasks of the service."
+  }
+]
+```
+
+`evidence` says why the value affects only this resource. Don't send a value with which a delete also removes something that deploy didn't create, such as `deleteAssociatedResources` of `DeleteOdbNetwork`. Codegen refuses a value of another type, an option that is a field of the resource, and the options that it sets itself, such as `ClientToken`.
 
 ## Several calls for an operation
 
