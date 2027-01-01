@@ -854,12 +854,25 @@ function changesPart(
   const onCreate = pathsIn(create);
   const part = pathsIn(update).find(
     (name) =>
-      /^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
         name[0]!.toLowerCase() + name.slice(1),
-      ) && !onCreate.includes(name),
+      ) ||
+        // Such as `UserIdsToAdd` and `UserIdsToRemove`.
+        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+          name,
+        )) &&
+      !onCreate.includes(name),
   );
   if (part) {
     return `${update.name} changes only a part of ${path}, with ${part}`;
+  }
+  const kept = [path, ...index.paths()].find(
+    (member) =>
+      (member === path || index.ancestors(member).includes(path)) &&
+      index.get(member).onOmittedEntries?.entries === "kept",
+  );
+  if (kept) {
+    return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
   return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
     update.name,

@@ -571,7 +571,23 @@ it("refuses an AWS update that only adds to a value", () => {
   update.sends[1]!.path = "AddMembers";
   expect(() => generate(b, spec)).toThrow("only a part of Members");
 
+  // Both would get the whole value, so the update would remove every member.
+  update.sends[1]!.path = "MembersToAdd";
+  update.sends.push({ path: "MembersToRemove", field: "Members" });
+  expect(() => generate(b, spec)).toThrow("only a part of Members");
+  const addOnly = {
+    ...spec,
+    omitRequests: [...spec.omitRequests, "MembersToRemove"],
+  };
+  expect(() => generate(b, addOnly)).toThrow("only a part of Members");
+  update.sends.pop();
+
   update.sends[1]!.path = "Members";
+  const members = b.fields.at(-1)!;
+  members.onOmittedEntries = { entries: "kept", claims: {} as never };
+  expect(() => generate(b, spec)).toThrow("keeps the entries of Members");
+  delete members.onOmittedEntries;
+
   update.name = step.oneOfCalls[0] = "AddMembers";
   b.fields.at(-1)!.updatedBy = ["AddMembers"];
   expect(() => generate(b, spec)).toThrow("only a part of Members");
