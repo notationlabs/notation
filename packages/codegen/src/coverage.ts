@@ -12,19 +12,29 @@ function sample(blueprint: Blueprint) {
     blueprint: blueprint.id,
     deletes: "unreviewed data",
   });
-  const step = blueprint.operations.find((op) => op.name === "update")
-    ?.steps[0];
-  if (step && step.oneOfCalls.length > 1) {
-    spec.updateCall =
-      step.oneOfCalls.find((name) => name.startsWith("PUT ")) ??
-      step.oneOfCalls[0];
-  }
-  const method = spec.updateCall ?? step?.oneOfCalls[0];
-  const update = blueprint.calls.find((call) => call.name === method);
-  const methodFor = (name: string) => {
-    const step = blueprint.operations.find((op) => op.name === name)?.steps[0];
-    return blueprint.calls.find((call) => call.name === step?.oneOfCalls[0]);
+  const methodFor = (name: "create" | "read" | "update" | "delete") => {
+    const calls =
+      blueprint.operations.find((op) => op.name === name)?.steps[0]
+        ?.oneOfCalls ?? [];
+    const sends = (call: string, path: string) =>
+      index
+        .call(call)
+        .sends.some((entry) => "field" in entry && entry.field === path);
+    // A call for a zone can't address a resource whose key has an account.
+    const scope = blueprint.identity.fields.filter((path) =>
+      ["account_id", "zone_id"].includes(path),
+    );
+    const usable = calls.filter((call) =>
+      scope.every((path) => sends(call, path)),
+    );
+    const chosen =
+      (name === "update" && calls.find((call) => call.startsWith("PUT "))) ||
+      (usable[0] ?? calls[0]);
+    if (!chosen) return;
+    if (calls.length > 1) spec[`${name}Call`] = chosen;
+    return index.call(chosen);
   };
+  const update = methodFor("update");
   const read = methodFor("read");
   const create = methodFor("create");
   for (const path of index.paths()) {
@@ -66,6 +76,25 @@ function sample(blueprint: Blueprint) {
       update.onOmittedFields !== "removed"
     ) {
       spec.fields[top] = { ...spec.fields[top], required: true };
+    }
+  }
+  for (const entry of update?.sends ?? []) {
+    if (!("field" in entry)) continue;
+    const top = index.ancestors(entry.field).at(-1) ?? entry.field;
+    if (
+      index.get(top).role !== "output" &&
+      !blueprint.identity.fields.includes(top) &&
+      update!.onOmittedFields === undefined &&
+      !index
+        .get(entry.field)
+        .requiredBy?.some(({ call }) => call === update!.name) &&
+      !create?.sends.some(
+        (sent) =>
+          "field" in sent &&
+          (index.ancestors(sent.field).at(-1) ?? sent.field) === top,
+      )
+    ) {
+      spec.omitRequests.push(entry.path);
     }
   }
   const optional = new Set([

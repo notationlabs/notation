@@ -1,0 +1,1076 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTableInput,
+  UpdateTableInput,
+  DescribeTableOutput,
+} from "@notation/blueprints-aws-dynamodb";
+import { values } from "@notation/blueprints-aws-dynamodb/table";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { dynamoDBClient } from "src/resources/utils/aws-clients";
+
+export type DynamoDBTableKey = {
+  TableName: string;
+};
+
+export type DynamoDBTableCreateParams = {
+  TableName: string;
+  AttributeDefinitions: v.InferOutput<
+    (typeof dynamoDBTableItems)["AttributeDefinitions"]["value"]
+  >;
+  KeySchema: v.InferOutput<(typeof dynamoDBTableItems)["KeySchema"]["value"]>;
+  BillingMode?: (typeof values)["BillingMode"][number];
+  ProvisionedThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["ProvisionedThroughput"]["value"]
+  >;
+  OnDemandThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["OnDemandThroughput"]["value"]
+  >;
+  WarmThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["WarmThroughput"]["value"]
+  >;
+  LocalSecondaryIndexes?: v.InferOutput<
+    (typeof dynamoDBTableItems)["LocalSecondaryIndexes"]["value"]
+  >;
+  GlobalSecondaryIndexes?: v.InferOutput<
+    (typeof dynamoDBTableItems)["GlobalSecondaryIndexes"]["value"]
+  >;
+  VectorIndexes?: v.InferOutput<
+    (typeof dynamoDBTableItems)["VectorIndexes"]["value"]
+  >;
+  StreamSpecification?: v.InferOutput<
+    (typeof dynamoDBTableItems)["StreamSpecification"]["value"]
+  >;
+  SSESpecification?: v.InferOutput<
+    (typeof dynamoDBTableItems)["SSESpecification"]["value"]
+  >;
+  TableClass?: (typeof values)["TableClass"][number];
+  DeletionProtectionEnabled?: boolean;
+  Tags?: v.InferOutput<(typeof dynamoDBTableItems)["Tags"]["value"]>;
+  ResourcePolicy?: string;
+  GlobalTableSettingsReplicationMode?: (typeof values)["GlobalTableSettingsReplicationMode"][number];
+  GlobalTableSourceArn?: string;
+};
+
+export type DynamoDBTableUpdateParams = {
+  AttributeDefinitions: v.InferOutput<
+    (typeof dynamoDBTableItems)["AttributeDefinitions"]["value"]
+  >;
+  BillingMode?: (typeof values)["BillingMode"][number];
+  ProvisionedThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["ProvisionedThroughput"]["value"]
+  >;
+  OnDemandThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["OnDemandThroughput"]["value"]
+  >;
+  WarmThroughput?: v.InferOutput<
+    (typeof dynamoDBTableItems)["WarmThroughput"]["value"]
+  >;
+  GlobalSecondaryIndexes?: v.InferOutput<
+    (typeof dynamoDBTableItems)["GlobalSecondaryIndexes"]["value"]
+  >;
+  VectorIndexes?: v.InferOutput<
+    (typeof dynamoDBTableItems)["VectorIndexes"]["value"]
+  >;
+  StreamSpecification?: v.InferOutput<
+    (typeof dynamoDBTableItems)["StreamSpecification"]["value"]
+  >;
+  SSESpecification?: v.InferOutput<
+    (typeof dynamoDBTableItems)["SSESpecification"]["value"]
+  >;
+  TableClass?: (typeof values)["TableClass"][number];
+  DeletionProtectionEnabled?: boolean;
+  GlobalTableSettingsReplicationMode?: (typeof values)["GlobalTableSettingsReplicationMode"][number];
+};
+
+export type DynamoDBTableReadResult = {
+  TableArn?: string;
+  TableId?: string;
+  TableStatus?: (typeof values)["TableStatus"][number];
+  CreationDateTime?: Date;
+  LatestStreamArn?: string;
+  LatestStreamLabel?: string;
+  SSEDescription?: v.InferOutput<
+    (typeof dynamoDBTableItems)["SSEDescription"]["value"]
+  >;
+  GlobalTableVersion?: string;
+};
+
+export type DynamoDBTableSchema = {
+  Key: DynamoDBTableKey;
+  CreateParams: DynamoDBTableCreateParams;
+  UpdateParams: DynamoDBTableUpdateParams;
+  ReadResult: DynamoDBTableReadResult;
+};
+
+// TODO: A table name is unique in one account and Region.
+// TODO: Every call that names a table accepts its ARN as `TableName`.
+// TODO: The name is free again as soon as the table is gone.
+// TODO: A table restored from a backup is a new table without the source's
+//   tags, stream, TTL, deletion protection, point-in-time recovery, auto scaling
+//   policies, IAM policies or CloudWatch alarms. Set them again after a restore.
+// TODO: Replicas is not a param, since CreateTable doesn't send it. It is set
+//   by UpdateTable.
+// TODO: MultiRegionConsistency is not a param, since CreateTable doesn't send
+//   it. It is set by UpdateTable.
+// TODO: GlobalTableWitnesses is not a param, since CreateTable doesn't send it.
+//   It is set by UpdateTable.
+// TODO: DisassociationProtectionEnabled is not a param, since CreateTable
+//   doesn't send it. It is set by UpdateTable.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const dynamoDBTable = resource<DynamoDBTableSchema>({
+  type: "aws/dynamodb/DynamoDBTable",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const dynamoDBTableItems = {
+  // TODO: check: 3 to 255 characters of a-z, A-Z, 0-9, _, . and -. A request
+  //   can give the table ARN of the client's Region instead.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: a
+  //   name shorter than 3 characters.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: a
+  //   name longer than 255 characters.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: a
+  //   name with another character, such as a space or #.
+  /**
+   * The name of the table, unique in the account and Region.
+   *
+   * Constraint: 3 to 255 characters of a-z, A-Z, 0-9, _, . and -. A request can give the table ARN of the client's Region instead.
+   */
+  TableName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ARN of the table. */
+  TableArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A table made again with a deleted table's name has a new `TableId`,
+  //   so the ID tells the two apart.
+  /** A unique ID of this table. */
+  TableId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while CREATING or UPDATING or DELETING, blocks UpdateTable,
+  //   DeleteTable.
+  // TODO: A change of settings leaves the table `UPDATING` and it returns to
+  //   `ACTIVE`. Some updates, such as on-demand maximums, leave it `ACTIVE`.
+  // TODO: While a replica is being added and the table is `UPDATING`, tags,
+  //   TTL, point-in-time recovery, the resource policy and Contributor Insights
+  //   can still be changed.
+  /** The state of the table. */
+  TableStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.TableStatus),
+  },
+  /** When the table was created. */
+  CreationDateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: AWS refuses in UpdateTable with ValidationException invalid input:
+  //   another type for an attribute that an index already uses.
+  // TODO: At creation, the definitions must be exactly the attributes that the
+  //   table and index key schemas use.
+  // TODO: AttributeDefinitions[].AttributeName: check: 1 to 255 characters.
+  /** The types of the attributes that the table and index keys use. */
+  AttributeDefinitions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 255 characters. */
+        AttributeName: v.string(),
+        AttributeType: v.picklist(
+          values["AttributeDefinitions[].AttributeType"],
+        ),
+      }),
+    ),
+  },
+  // TODO: check: A HASH element, optionally followed by one RANGE element.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: a
+  //   second HASH element.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: a
+  //   first element that is not HASH.
+  /**
+   * The partition key and optional sort key of the table.
+   *
+   * Constraint: A HASH element, optionally followed by one RANGE element.
+   */
+  KeySchema: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        AttributeName: v.string(),
+        KeyType: v.picklist(values["KeySchema[].KeyType"]),
+      }),
+    ),
+  },
+  // TODO: A table created without `BillingMode` is provisioned, so
+  //   `ProvisionedThroughput` is required then. Reads of such a table leave
+  //   `BillingModeSummary` out.
+  // TODO: DynamoDB accepts the current billing mode as a change.
+  // TODO: A table can switch from provisioned to on-demand up to four times in
+  //   24 hours.
+  // TODO: On an on-demand global table with a global index and no auto scaling,
+  //   a switch to `PROVISIONED` may leave the other replica on `PAY_PER_REQUEST`,
+  //   after which a switch back is refused. Seen once, for at least 8 minutes.
+  /** How read and write capacity is billed. */
+  BillingMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.BillingMode),
+  },
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input:
+  //   any value while the billing mode is PAY_PER_REQUEST.
+  // TODO: required when BillingMode is PROVISIONED, which the schema may not
+  //   check.
+  // TODO: Both capacities must be sent together.
+  // TODO: UpdateTable refuses the current values with `ValidationException`, so
+  //   send the throughput only when it changes.
+  // TODO: Capacity can be decreased four times in a UTC day at any time, and
+  //   after that once each hour. The table and each global index are counted
+  //   separately.
+  // TODO: Application Auto Scaling, a separate service, can change the capacity
+  //   of a provisioned table, so a desired value can drift. UpdateTable still
+  //   accepts a capacity below its minimum. Deleting the table leaves its
+  //   scalable targets, policies and alarms.
+  // TODO: ProvisionedThroughput.ReadCapacityUnits: check: Required with
+  //   WriteCapacityUnits.
+  // TODO: ProvisionedThroughput.WriteCapacityUnits: check: Required with
+  //   ReadCapacityUnits.
+  /** The provisioned read and write capacity of the table. */
+  ProvisionedThroughput: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Constraint: Required with WriteCapacityUnits. */
+      ReadCapacityUnits: v.pipe(v.number(), v.integer()),
+      /** Constraint: Required with ReadCapacityUnits. */
+      WriteCapacityUnits: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: AWS refuses in UpdateTable with ValidationException invalid input: a
+  //   maximum of 0.
+  // TODO: An omitted maximum is kept. `-1` removes a maximum, and reads then
+  //   return `-1` for it until another change.
+  // TODO: Refused while the table is provisioned.
+  // TODO: An empty `OnDemandThroughput` object on UpdateTable returns a 500
+  //   `InternalFailure`.
+  /** Optional maximum capacity of an on-demand table. */
+  OnDemandThroughput: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      MaxReadRequestUnits: v.optional(v.pipe(v.number(), v.integer())),
+      MaxWriteRequestUnits: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Warm throughput can be raised but not lowered.
+  // TODO: CreateTable accepts only one of the two values and uses the default
+  //   for the other.
+  /**
+   * The read and write rate that the table can serve at once.
+   *
+   * Default: chosen by the provider.
+   */
+  WarmThroughput: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      ReadUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+      WriteUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: check: At most 5, and only on a table with a sort key.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input: an
+  //   index on a table without a sort key, or with another partition key.
+  // TODO: Local secondary indexes can only be created with the table.
+  // TODO: LocalSecondaryIndexes[].IndexName: check: 3 to 255 characters, unique
+  //   in the table.
+  // TODO: LocalSecondaryIndexes[].Projection.NonKeyAttributes: check: At most
+  //   20 per index and 100 across all secondary indexes. Only with `INCLUDE`.
+  // TODO: LocalSecondaryIndexes[].IndexArn: an output inside an input value,
+  //   left out.
+  // TODO: LocalSecondaryIndexes[].IndexSizeBytes: an output inside an input
+  //   value, left out.
+  // TODO: LocalSecondaryIndexes[].ItemCount: an output inside an input value,
+  //   left out.
+  /**
+   * Indexes that share the partition key of the table.
+   *
+   * Constraint: At most 5, and only on a table with a sort key.
+   */
+  LocalSecondaryIndexes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 3 to 255 characters, unique in the table. */
+        IndexName: v.string(),
+        /** The key attributes and their roles. */
+        KeySchema: v.array(
+          v.object({
+            AttributeName: v.string(),
+            KeyType: v.picklist(
+              values["LocalSecondaryIndexes[].KeySchema[].KeyType"],
+            ),
+          }),
+        ),
+        /** The attributes copied into the index. */
+        Projection: v.object({
+          ProjectionType: v.optional(
+            v.picklist(
+              values["LocalSecondaryIndexes[].Projection.ProjectionType"],
+            ),
+          ),
+          /** Constraint: At most 20 per index and 100 across all secondary indexes. Only with `INCLUDE`. */
+          NonKeyAttributes: v.optional(v.array(v.string())),
+        }),
+      }),
+    ),
+  },
+  // TODO: check: At most 20, an adjustable quota.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input:
+  //   NonKeyAttributes with a ProjectionType other than INCLUDE, or INCLUDE
+  //   without them.
+  // TODO: AWS refuses in CreateTable with ValidationException invalid input:
+  //   two indexes with the same name.
+  // TODO: UpdateTable creates or deletes one global index in each request.
+  // TODO: An index create or delete runs in the background. The table returns
+  //   to `ACTIVE` while the index is still `CREATING`, so wait for `IndexStatus`
+  //   `ACTIVE`.
+  // TODO: While an index is backfilling, the table takes some other updates,
+  //   but a second index create, the removal of a replica and DeleteTable are
+  //   refused. The building index itself can be deleted.
+  // TODO: While an index is being deleted, a new one with its name is refused
+  //   with `ResourceInUseException`. A delete and a create can't share a request.
+  // TODO: Backfilling can take many minutes. The time depends on the size of
+  //   the table and other factors.
+  // TODO: A new index needs the definitions of its key attributes. DynamoDB
+  //   merges them into the existing list, drops one that no key uses, and removes
+  //   definitions that only a deleted index used.
+  // TODO: Just after a create request, deleting that index is refused with
+  //   `ResourceInUseException` until the backfill starts.
+  // TODO: A switch to `PROVISIONED` needs the capacity of every global index in
+  //   the same request. A switch drops the on-demand maximums of the table and
+  //   its indexes, so set them again after switching back.
+  // TODO: Only the capacity and warm throughput of an existing index can be
+  //   updated. Changing its key or projection needs the index to be deleted and
+  //   created again.
+  // TODO: GlobalSecondaryIndexes[].IndexName: check: 3 to 255 characters,
+  //   unique in the table.
+  // TODO: GlobalSecondaryIndexes[].Projection.NonKeyAttributes: check: At most
+  //   20 per index and 100 across all secondary indexes. Only with `INCLUDE`.
+  // TODO:
+  //   GlobalSecondaryIndexes[].ProvisionedThroughput.NumberOfDecreasesToday: an
+  //   output inside an input value, left out.
+  // TODO: GlobalSecondaryIndexes[].ProvisionedThroughput.LastIncreaseDateTime:
+  //   an output inside an input value, left out.
+  // TODO: GlobalSecondaryIndexes[].ProvisionedThroughput.LastDecreaseDateTime:
+  //   an output inside an input value, left out.
+  // TODO: GlobalSecondaryIndexes[].WarmThroughput.Status: an output inside an
+  //   input value, left out.
+  // TODO: GlobalSecondaryIndexes[].IndexStatus: an output inside an input
+  //   value, left out.
+  // TODO: GlobalSecondaryIndexes[].Backfilling: an output inside an input
+  //   value, left out.
+  // TODO: GlobalSecondaryIndexes[].IndexArn: an output inside an input value,
+  //   left out.
+  // TODO: GlobalSecondaryIndexes[].IndexSizeBytes: an output inside an input
+  //   value, left out.
+  // TODO: GlobalSecondaryIndexes[].ItemCount: an output inside an input value,
+  //   left out.
+  /**
+   * Indexes with their own key and capacity.
+   *
+   * Constraint: At most 20, an adjustable quota.
+   */
+  GlobalSecondaryIndexes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Constraint: 3 to 255 characters, unique in the table. */
+        IndexName: v.string(),
+        /** The key attributes and their roles. */
+        KeySchema: v.array(
+          v.object({
+            AttributeName: v.string(),
+            KeyType: v.picklist(
+              values["GlobalSecondaryIndexes[].KeySchema[].KeyType"],
+            ),
+          }),
+        ),
+        /** The attributes copied into the index. */
+        Projection: v.object({
+          ProjectionType: v.optional(
+            v.picklist(
+              values["GlobalSecondaryIndexes[].Projection.ProjectionType"],
+            ),
+          ),
+          /** Constraint: At most 20 per index and 100 across all secondary indexes. Only with `INCLUDE`. */
+          NonKeyAttributes: v.optional(v.array(v.string())),
+        }),
+        ProvisionedThroughput: v.optional(
+          v.object({
+            ReadCapacityUnits: v.pipe(v.number(), v.integer()),
+            WriteCapacityUnits: v.pipe(v.number(), v.integer()),
+          }),
+        ),
+        OnDemandThroughput: v.optional(
+          v.object({
+            MaxReadRequestUnits: v.optional(v.pipe(v.number(), v.integer())),
+            MaxWriteRequestUnits: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        WarmThroughput: v.optional(
+          v.object({
+            ReadUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+            WriteUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: At most 5 by default.
+  // TODO: A vector index can be added or removed, one in each request, but not
+  //   changed.
+  // TODO: A vector index made with the table is `ACTIVE` with it. One added
+  //   later is `CREATING` and backfills. Until it is done, no other index can be
+  //   created or deleted and the table can't be deleted, but the building index
+  //   can be.
+  // TODO: Vector indexes need an on-demand table, at most 4096 dimensions, and
+  //   definitions for the `SearchSchema` attributes. The same name with another
+  //   definition is refused.
+  // TODO: Vector indexes count towards the quota of global secondary indexes of
+  //   the table, which is 20 by default.
+  // TODO: VectorIndexes[].Projection.NonKeyAttributes: check: At most 20 per
+  //   index and 100 across all secondary indexes. Only with `INCLUDE`.
+  // TODO: VectorIndexes[].Dimensions: check: At most 4096.
+  // TODO: VectorIndexes[].IndexStatus: an output inside an input value, left
+  //   out.
+  // TODO: VectorIndexes[].Backfilling: an output inside an input value, left
+  //   out.
+  // TODO: VectorIndexes[].IndexArn: an output inside an input value, left out.
+  // TODO: VectorIndexes[].IndexSizeBytes: an output inside an input value, left
+  //   out.
+  // TODO: VectorIndexes[].ItemCount: an output inside an input value, left out.
+  /**
+   * Indexes for similarity search on vector attributes.
+   *
+   * Constraint: At most 5 by default.
+   */
+  VectorIndexes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        IndexName: v.string(),
+        VectorAttribute: v.object({
+          AttributeName: v.string(),
+        }),
+        SearchSchema: v.optional(
+          v.array(
+            v.object({
+              AttributeName: v.string(),
+              SearchSchemaElementType: v.picklist(
+                values[
+                  "VectorIndexes[].SearchSchema[].SearchSchemaElementType"
+                ],
+              ),
+            }),
+          ),
+        ),
+        /** The attributes copied into the index. */
+        Projection: v.object({
+          ProjectionType: v.optional(
+            v.picklist(values["VectorIndexes[].Projection.ProjectionType"]),
+          ),
+          /** Constraint: At most 20 per index and 100 across all secondary indexes. Only with `INCLUDE`. */
+          NonKeyAttributes: v.optional(v.array(v.string())),
+        }),
+        /** Constraint: At most 4096. */
+        Dimensions: v.pipe(v.number(), v.integer()),
+        DistanceFunction: v.picklist(
+          values["VectorIndexes[].DistanceFunction"],
+        ),
+      }),
+    ),
+  },
+  // TODO: The view type of an enabled stream can't change. Disable the stream,
+  //   then enable it with the new type, which makes a new stream with a new ARN.
+  // TODO: Enabling needs `StreamViewType`, and disabling refuses it.
+  // TODO: A stream change can't be sent with a billing mode change.
+  /**
+   * Whether changes to items are written to a stream, and what each record holds.
+   *
+   * Default: the read leaves it out.
+   */
+  StreamSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      StreamEnabled: v.boolean(),
+      StreamViewType: v.optional(
+        v.picklist(values["StreamSpecification.StreamViewType"]),
+      ),
+    }),
+  },
+  // TODO: The ARN stays after the stream is disabled.
+  /** The ARN of the newest stream. */
+  LatestStreamArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The label of the newest stream. */
+  LatestStreamLabel: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in UpdateTable with ValidationException invalid input:
+  //   SSEType AES256.
+  // TODO: AWS refuses in UpdateTable with ValidationException invalid input:
+  //   Enabled false on a table that uses the AWS owned key.
+  // TODO: `Enabled: true` without a key uses a KMS key that reads return in
+  //   `SSEDescription`. `Enabled: false` returns to the AWS owned key, and reads
+  //   then leave `SSEDescription` out.
+  // TODO: A key ID, key ARN, alias name or alias ARN is accepted, and
+  //   `KMSMasterKeyArn` returns the key ARN, so compare keys by ARN. Repointing
+  //   an alias leaves the table on its old key until the alias is sent again.
+  // TODO: A missing, disabled or other-Region key returns
+  //   `ValidationException`, and an asymmetric key a 500 `InternalServerError`.
+  //   No table is made.
+  // TODO: A customer managed key needs `kms:Encrypt`, `kms:Decrypt`,
+  //   `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` and
+  //   `kms:CreateGrant` for the caller who selects it.
+  // TODO: When changing keys, keep the old key enabled until
+  //   `SSEDescription.Status` is `ENABLED` and `KMSMasterKeyArn` shows the new
+  //   key. DynamoDB needs the old key to re-encrypt the data.
+  // TODO: While a replica is being added, the encryption key can't be changed,
+  //   even once the new replica reports `ACTIVE`.
+  // TODO: An encryption change must be the only change in the request.
+  // TODO: If the customer managed key of a table is disabled, the table can
+  //   become `INACCESSIBLE_ENCRYPTION_CREDENTIALS`. Which calls fail then, and
+  //   how the table recovers, are not proved.
+  // TODO: DescribeTable doesn't return it.
+  /** Which KMS key encrypts the table. Without it, an AWS owned key does. */
+  SSESpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      Enabled: v.optional(v.boolean()),
+      SSEType: v.optional(v.picklist(values["SSESpecification.SSEType"])),
+      KMSMasterKeyId: v.optional(v.string()),
+    }),
+  },
+  /** The encryption in use. */
+  SSEDescription: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      Status: v.optional(v.picklist(values["SSEDescription.Status"])),
+      SSEType: v.optional(v.picklist(values["SSEDescription.SSEType"])),
+      KMSMasterKeyArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: Reads return the class in `TableClassSummary`, which is left out on a
+  //   table whose class never changed from the default.
+  // TODO: The class can be changed twice in 30 days.
+  // TODO: A class change must be the only change in the request.
+  /** The storage class of the table. */
+  TableClass: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.TableClass),
+  },
+  // TODO: While it is true, DeleteTable is refused. Set it to false first.
+  // TODO: It can't be changed again for 15 seconds after a change.
+  /**
+   * Whether DeleteTable is refused.
+   *
+   * Default: `false`.
+   */
+  DeletionProtectionEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: DescribeTable does not return tags. The tags blueprint reads and
+  //   changes them.
+  // TODO: A tag key can't start with `aws:`.
+  // TODO: DescribeTable doesn't return it.
+  /** Tags set when the table is created. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        Key: v.string(),
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: DescribeTable does not return the policy. The resource-policy
+  //   blueprint reads and changes it.
+  // TODO: A policy set by CreateTable starts the 15-second wait before the
+  //   policy can be changed.
+  // TODO: DescribeTable doesn't return it.
+  /** A resource-based policy attached when the table is created. */
+  ResourcePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A regional table takes `ENABLED` or `DISABLED`, and `DISABLED` reads
+  //   as absent. `ENABLED_WITH_OVERRIDES` is what same-account replicas report.
+  /** Whether settings replicate between the replicas of a global table. */
+  GlobalTableSettingsReplicationMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.GlobalTableSettingsReplicationMode),
+  },
+  // TODO: Used to create a multi-account global table.
+  //   `GlobalTableSettingsReplicationMode` is then required and must be
+  //   `ENABLED`.
+  // TODO: A replica in another account needs a resource policy that allows the
+  //   DynamoDB replication service.
+  // TODO: CreateTable with `GlobalTableSourceArn` is refused without
+  //   `ResourcePolicy`.
+  // TODO: DescribeTable doesn't return it.
+  /** The source table of a replica in another account. */
+  GlobalTableSourceArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The global table version, absent on a regional table. */
+  GlobalTableVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: DynamoDBTableCreateParams,
+): CreateTableInput => ({
+  TableName: params.TableName,
+  AttributeDefinitions: params.AttributeDefinitions,
+  KeySchema: params.KeySchema,
+  LocalSecondaryIndexes: params.LocalSecondaryIndexes,
+  GlobalSecondaryIndexes: params.GlobalSecondaryIndexes,
+  VectorIndexes: params.VectorIndexes,
+  Tags: params.Tags,
+  BillingMode: params.BillingMode,
+  ProvisionedThroughput: params.ProvisionedThroughput && {
+    ReadCapacityUnits: params.ProvisionedThroughput.ReadCapacityUnits,
+    WriteCapacityUnits: params.ProvisionedThroughput.WriteCapacityUnits,
+  },
+  OnDemandThroughput: params.OnDemandThroughput && {
+    MaxReadRequestUnits: params.OnDemandThroughput.MaxReadRequestUnits,
+    MaxWriteRequestUnits: params.OnDemandThroughput.MaxWriteRequestUnits,
+  },
+  WarmThroughput: params.WarmThroughput && {
+    ReadUnitsPerSecond: params.WarmThroughput.ReadUnitsPerSecond,
+    WriteUnitsPerSecond: params.WarmThroughput.WriteUnitsPerSecond,
+  },
+  StreamSpecification: params.StreamSpecification,
+  SSESpecification: params.SSESpecification && {
+    Enabled: params.SSESpecification.Enabled,
+    SSEType: params.SSESpecification.SSEType,
+    KMSMasterKeyId: params.SSESpecification.KMSMasterKeyId,
+  },
+  TableClass: params.TableClass,
+  DeletionProtectionEnabled: params.DeletionProtectionEnabled,
+  ResourcePolicy: params.ResourcePolicy,
+  GlobalTableSourceArn: params.GlobalTableSourceArn,
+  GlobalTableSettingsReplicationMode: params.GlobalTableSettingsReplicationMode,
+});
+
+const updateRequest = (
+  key: DynamoDBTableKey,
+  params: DynamoDBTableUpdateParams,
+): UpdateTableInput => ({
+  TableName: key.TableName,
+  AttributeDefinitions: params.AttributeDefinitions,
+  BillingMode: params.BillingMode,
+  ProvisionedThroughput: params.ProvisionedThroughput && {
+    ReadCapacityUnits: params.ProvisionedThroughput.ReadCapacityUnits,
+    WriteCapacityUnits: params.ProvisionedThroughput.WriteCapacityUnits,
+  },
+  OnDemandThroughput: params.OnDemandThroughput && {
+    MaxReadRequestUnits: params.OnDemandThroughput.MaxReadRequestUnits,
+    MaxWriteRequestUnits: params.OnDemandThroughput.MaxWriteRequestUnits,
+  },
+  WarmThroughput: params.WarmThroughput && {
+    ReadUnitsPerSecond: params.WarmThroughput.ReadUnitsPerSecond,
+    WriteUnitsPerSecond: params.WarmThroughput.WriteUnitsPerSecond,
+  },
+  StreamSpecification: params.StreamSpecification,
+  SSESpecification: params.SSESpecification && {
+    Enabled: params.SSESpecification.Enabled,
+    SSEType: params.SSESpecification.SSEType,
+    KMSMasterKeyId: params.SSESpecification.KMSMasterKeyId,
+  },
+  TableClass: params.TableClass,
+  DeletionProtectionEnabled: params.DeletionProtectionEnabled,
+  GlobalTableSettingsReplicationMode: params.GlobalTableSettingsReplicationMode,
+});
+
+const keyRequest = (key: DynamoDBTableKey) => ({ TableName: key.TableName });
+
+const readParams = (output: DescribeTableOutput) => ({
+  TableArn: output.Table?.TableArn,
+  TableId: output.Table?.TableId,
+  TableStatus: output.Table?.TableStatus,
+  CreationDateTime: output.Table?.CreationDateTime,
+  AttributeDefinitions: output.Table?.AttributeDefinitions,
+  KeySchema: output.Table?.KeySchema,
+  BillingMode: output.Table?.BillingModeSummary?.BillingMode,
+  ProvisionedThroughput: output.Table?.ProvisionedThroughput,
+  OnDemandThroughput: output.Table?.OnDemandThroughput,
+  WarmThroughput: output.Table?.WarmThroughput,
+  LocalSecondaryIndexes: output.Table?.LocalSecondaryIndexes,
+  GlobalSecondaryIndexes: output.Table?.GlobalSecondaryIndexes,
+  VectorIndexes: output.Table?.VectorIndexes,
+  StreamSpecification: output.Table?.StreamSpecification,
+  LatestStreamArn: output.Table?.LatestStreamArn,
+  LatestStreamLabel: output.Table?.LatestStreamLabel,
+  SSEDescription: output.Table?.SSEDescription,
+  TableClass: output.Table?.TableClassSummary?.TableClass,
+  DeletionProtectionEnabled: output.Table?.DeletionProtectionEnabled,
+  GlobalTableSettingsReplicationMode:
+    output.Table?.GlobalTableSettingsReplicationMode,
+  GlobalTableVersion: output.Table?.GlobalTableVersion,
+});
+
+/**
+ * A table in one account and Region, with its keys, capacity, secondary and
+ * vector indexes, stream, encryption, table class, deletion protection and
+ * global table replicas.
+ *
+ * Follows the blueprint `aws/dynamodb/table` at version 1.3.1.
+ */
+export const DynamoDBTable = dynamoDBTable
+  .defineSchema(dynamoDBTableItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceInUseException already exists.
+    // TODO: The reference says that only one table with secondary indexes can
+    //   be `CREATING` at a time, but several created together succeed.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.createTable(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeTableOutput | undefined;
+      const dynamoDB = dynamoDBClient();
+      try {
+        output = await dynamoDB.describeTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dynamoDB.describeTable);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("DynamoDBTable was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Change one kind of setting in each request, and wait for `ACTIVE`
+    //   before the next.
+    // TODO: the request of UpdateTable leaves out GlobalSecondaryIndexUpdates,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Delete, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.IndexName, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.IndexName, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Delete.IndexName, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.KeySchema, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.KeySchema[].AttributeName, which no
+    //   field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.KeySchema[].KeyType, which no field
+    //   maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.Projection, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.Projection.ProjectionType, which no
+    //   field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.Projection.NonKeyAttributes, which
+    //   no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput, which no
+    //   field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput.ReadCapacityUnits,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput.WriteCapacityUnits,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput.MaxWriteRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.WarmThroughput, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.WarmThroughput.ReadUnitsPerSecond,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Create.WarmThroughput.WriteUnitsPerSecond,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput, which no
+    //   field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput.ReadCapacityUnits,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput.WriteCapacityUnits,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput.MaxWriteRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.WarmThroughput, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.WarmThroughput.ReadUnitsPerSecond,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalSecondaryIndexUpdates[].Update.WarmThroughput.WriteUnitsPerSecond,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out VectorIndexUpdates, which no
+    //   field maps.
+    // TODO: the request of UpdateTable leaves out VectorIndexUpdates[].Create,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out VectorIndexUpdates[].Delete,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.IndexName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Delete.IndexName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.VectorAttribute, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.VectorAttribute.AttributeName, which no field
+    //   maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.SearchSchema, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.SearchSchema[].AttributeName, which no field
+    //   maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.SearchSchema[].SearchSchemaElementType, which
+    //   no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.Dimensions, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.DistanceFunction, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.Projection, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.Projection.ProjectionType, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out
+    //   VectorIndexUpdates[].Create.Projection.NonKeyAttributes, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out ReplicaUpdates, which no
+    //   field maps.
+    // TODO: the request of UpdateTable leaves out ReplicaUpdates[].Create,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out ReplicaUpdates[].Update,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out ReplicaUpdates[].Delete,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Disassociate, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.RegionName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.KMSMasterKeyId, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.TableClassOverride, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.ProvisionedThroughputOverride, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.ProvisionedThroughputOverride.ReadCapacityUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.OnDemandThroughputOverride, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.OnDemandThroughputOverride.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes[].IndexName, which no
+    //   field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes[].ProvisionedThroughputOverride,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes[].ProvisionedThroughputOverride.ReadCapacityUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes[].OnDemandThroughputOverride,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Create.GlobalSecondaryIndexes[].OnDemandThroughputOverride.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.RegionName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.KMSMasterKeyId, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.TableClassOverride, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.ProvisionedThroughputOverride, which no field
+    //   maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.ProvisionedThroughputOverride.ReadCapacityUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.OnDemandThroughputOverride, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.OnDemandThroughputOverride.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes[].IndexName, which no
+    //   field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes[].ProvisionedThroughputOverride,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes[].ProvisionedThroughputOverride.ReadCapacityUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes[].OnDemandThroughputOverride,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Update.GlobalSecondaryIndexes[].OnDemandThroughputOverride.MaxReadRequestUnits,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Delete.RegionName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Disassociate.RegionName, which no field maps, though
+    //   UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   ReplicaUpdates[].Disassociate.DisassociationMode, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out GlobalTableWitnessUpdates,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalTableWitnessUpdates[].Create, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalTableWitnessUpdates[].Delete, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalTableWitnessUpdates[].Create.RegionName, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps,
+    //   though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out MultiRegionConsistency, since
+    //   the create doesn't send MultiRegionConsistency.
+    // TODO: the request of UpdateTable leaves out
+    //   DisassociationProtectionEnabled, since the create doesn't send
+    //   DisassociationProtectionEnabled.
+    update: async (key, _patch, params) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.updateTable(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: before DeleteTable, make UpdateTable when deletion protection is
+    //   enabled, or the table was the source of a new replica in the last 24
+    //   hours and still has replicas.
+    delete: async (key) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.deleteTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dynamoDB.deleteTable);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type DynamoDBTableInstance = InstanceType<typeof DynamoDBTable>;

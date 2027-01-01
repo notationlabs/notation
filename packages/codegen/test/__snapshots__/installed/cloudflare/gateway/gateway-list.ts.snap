@@ -1,0 +1,229 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateListInput,
+  ReplaceListInput,
+  GetListOutput,
+} from "@notation/blueprints-cloudflare/gateway";
+import { values } from "@notation/blueprints-cloudflare/gateway/list";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { gateway } from "src/api/gateway";
+
+export type GatewayListKey = {
+  AccountId: string;
+  ListId: string;
+};
+
+export type GatewayListCreateParams = {
+  AccountId: string;
+  Description?: string;
+  Items?: v.InferOutput<(typeof gatewayListItems)["Items"]["value"]>;
+  ListName: string;
+  Type: (typeof values)["type"][number];
+};
+
+export type GatewayListUpdateParams = {
+  Description?: string;
+  Items?: v.InferOutput<(typeof gatewayListItems)["Items"]["value"]>;
+  ListName: string;
+};
+
+export type GatewayListReadResult = {
+  CreatedAt?: string;
+  UpdatedAt?: string;
+  Count?: number;
+};
+
+export type GatewayListSchema = {
+  Key: GatewayListKey;
+  CreateParams: GatewayListCreateParams;
+  UpdateParams: GatewayListUpdateParams;
+  ReadResult: GatewayListReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ListId.
+const gatewayList = resource<GatewayListSchema>({
+  type: "cloudflare/gateway/GatewayList",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const gatewayListItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The ID of the Cloudflare account that owns the resource. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Identify the API resource with a UUID. */
+  ListId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Provide the list description. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Gateway converts internationalized domain and hostname values to
+  //   Punycode. Values that normalize to the same hostname count as duplicates.
+  // TODO: items[].description: check: at least 0.
+  // TODO: items[].created_at: an output inside an input value, left out.
+  /** Add items to the list. */
+  Items: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Provide the list item description (optional).
+         *
+         * Constraint: at least 0
+         */
+        description: v.optional(v.string()),
+        /** Specify the item value. */
+        value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Specify the list name. */
+  ListName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Specify the list type. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicate the number of items in the list. */
+  Count: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+} as const;
+
+const createRequest = (params: GatewayListCreateParams): CreateListInput => ({
+  account_id: params.AccountId,
+  description: params.Description,
+  items: params.Items,
+  name: params.ListName,
+  type: params.Type,
+});
+
+const updateRequest = (
+  key: GatewayListKey,
+  params: GatewayListUpdateParams,
+): ReplaceListInput => ({
+  list_id: key.ListId,
+  account_id: key.AccountId,
+  description: params.Description,
+  items: params.Items,
+  name: params.ListName,
+});
+
+const keyRequest = (key: GatewayListKey) => ({
+  list_id: key.ListId,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetListOutput) => ({
+  Description: output.description,
+  Items: output.items,
+  ListName: output.name,
+  Type: output.type,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+  Count: output.count,
+});
+
+/**
+ * Creates a new Zero Trust list.
+ *
+ * Follows the blueprint `cloudflare/gateway/list` at version 1.0.0.
+ */
+export const GatewayList = gatewayList
+  .defineSchema(gatewayListItems)
+  .defineOperations({
+    // TODO: CSV creation returns an operation ID in result.id. Use it to fetch
+    //   the operation while its status is pending or active. Complete indicates
+    //   success, and failed exposes processing_error.
+    // TODO: CSV upload accepts text/csv or text/plain. Use one entry per line,
+    //   a header row for descriptions, and no trailing whitespace.
+    create: async (params) => {
+      try {
+        const output = await gateway.createList(createRequest(params));
+        return { ListId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GET /accounts/{account_id}/gateway/lists/{list_id}, make GET
+    //   /accounts/{account_id}/gateway/lists/{list_id}/items when The caller
+    //   needs to read the list items separately with pagination.
+    read: async (key) => {
+      let output: GetListOutput | undefined;
+      try {
+        output = await gateway.getList(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GatewayList was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/gateway/lists/{list_id} can make the
+    //   step instead of PUT /accounts/{account_id}/gateway/lists/{list_id}.
+    // TODO: PUT replaces all existing entries when supplied a nonempty items
+    //   array. Omit items to keep the existing entries.
+    // TODO: PATCH appends items through append and removes items by value
+    //   through remove.
+    // TODO: List writes reject duplicate entries, including hostname spellings
+    //   that normalize to the same value.
+    // TODO: List writes reject wildcard entries in hostname lists.
+    update: async (key, _patch, params) => {
+      try {
+        await gateway.replaceList(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await gateway.deleteList(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type GatewayListInstance = InstanceType<typeof GatewayList>;

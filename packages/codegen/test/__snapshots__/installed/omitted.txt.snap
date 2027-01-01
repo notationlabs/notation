@@ -12,6 +12,93 @@ aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out limit, which no
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out nextToken, which no field maps
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupClass, since the request is built from the key
 aws/cloudwatch-logs/log-group update: AssociateKmsKey leaves out resourceIdentifier, which no field maps. Used instead of logGroupName to set the key for query results.
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Delete, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Delete.IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.KeySchema, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.KeySchema[].AttributeName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.KeySchema[].KeyType, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.Projection, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.Projection.ProjectionType, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.Projection.NonKeyAttributes, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput.ReadCapacityUnits, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.ProvisionedThroughput.WriteCapacityUnits, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.OnDemandThroughput.MaxWriteRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.WarmThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.WarmThroughput.ReadUnitsPerSecond, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create.WarmThroughput.WriteUnitsPerSecond, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput.ReadCapacityUnits, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.ProvisionedThroughput.WriteCapacityUnits, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.OnDemandThroughput.MaxWriteRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.WarmThroughput, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.WarmThroughput.ReadUnitsPerSecond, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update.WarmThroughput.WriteUnitsPerSecond, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Delete, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Delete.IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.VectorAttribute, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.VectorAttribute.AttributeName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.SearchSchema, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.SearchSchema[].AttributeName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.SearchSchema[].SearchSchemaElementType, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.Dimensions, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.DistanceFunction, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.Projection, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.Projection.ProjectionType, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out VectorIndexUpdates[].Create.Projection.NonKeyAttributes, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Delete, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Disassociate, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.KMSMasterKeyId, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.TableClassOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.ProvisionedThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.ProvisionedThroughputOverride.ReadCapacityUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.OnDemandThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.OnDemandThroughputOverride.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes[].IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes[].ProvisionedThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes[].ProvisionedThroughputOverride.ReadCapacityUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes[].OnDemandThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Create.GlobalSecondaryIndexes[].OnDemandThroughputOverride.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.KMSMasterKeyId, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.TableClassOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.ProvisionedThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.ProvisionedThroughputOverride.ReadCapacityUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.OnDemandThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.OnDemandThroughputOverride.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes[].IndexName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes[].ProvisionedThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes[].ProvisionedThroughputOverride.ReadCapacityUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes[].OnDemandThroughputOverride, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Update.GlobalSecondaryIndexes[].OnDemandThroughputOverride.MaxReadRequestUnits, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Disassociate.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out ReplicaUpdates[].Disassociate.DisassociationMode, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Create, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete, which no field maps
+aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Create.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
+aws/dynamodb/table update: UpdateTable leaves out MultiRegionConsistency, since the create doesn't send MultiRegionConsistency
+aws/dynamodb/table update: UpdateTable leaves out DisassociationProtectionEnabled, since the create doesn't send DisassociationProtectionEnabled
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps

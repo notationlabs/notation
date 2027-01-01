@@ -25,8 +25,6 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
-  "aws/dynamodb/table":
-    "UpdateTable sends MultiRegionConsistency, which the request can't set",
   "aws/dynamodb/tags":
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
@@ -41,10 +39,6 @@ const refused: Record<string, string> = {
   "cloudflare/dns/dnssec": "The blueprint has no create operation",
   "cloudflare/dns/zone-dns-settings": "The blueprint has no create operation",
   "cloudflare/email-sending/message": "The blueprint has no delete operation",
-  "cloudflare/email-sending/sending-domain":
-    "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
-  "cloudflare/gateway/list":
-    "id is a key that Cloudflare assigns, and only the last field of the key can be",
   "cloudflare/hyperdrive/mtls-certificate-binding":
     "POST /accounts/{account_id}/hyperdrive/mtls/bind sends enabled, which the request can't set",
   "cloudflare/queues/queue-consumer":
@@ -60,7 +54,7 @@ const refused: Record<string, string> = {
   "cloudflare/vectorize/vector":
     "POST /accounts/{account_id}/vectorize/v2/indexes/{index_name}/upsert sends body[].id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "cloudflare/web-analytics/site":
-    "PUT /accounts/{account_id}/rum/site_info/{site_id} sends enabled, which the request can't set",
+    "PUT /accounts/{account_id}/rum/site_info/{site_id} sends zone_tag, which the update can't send, since the param is immutable. The blueprint doesn't record that PUT /accounts/{account_id}/rum/site_info/{site_id} leaves zone_tag unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PUT /accounts/{account_id}/rum/site_info/{site_id} would",
   "cloudflare/workers-builds/build": "The blueprint has no delete operation",
   "cloudflare/workers-builds/preview-build-config":
     "The blueprint has no create operation",
@@ -70,11 +64,7 @@ const refused: Record<string, string> = {
     "PUT /accounts/{account_id}/workers/domains sends hostname, which the update can't send, since the param is immutable. The blueprint doesn't record that PUT /accounts/{account_id}/workers/domains leaves hostname unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PUT /accounts/{account_id}/workers/domains would",
   "cloudflare/workflows/settings": "The blueprint has no create operation",
   "cloudflare/workflows/version": "The blueprint has no create operation",
-  "cloudflare/zones/hold":
-    "DELETE /zones/{zone_id}/hold sends hold_after, which the request can't set",
   "cloudflare/zones/setting": "The blueprint has no create operation",
-  "cloudflare/zones/zone":
-    "PATCH /zones/{zone_id} sends paused, which the request can't set",
 };
 
 /**
@@ -87,6 +77,8 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The provider package exports the client as `dynamoDbClient`.
+  "aws/dynamodb/table": ["TS2724 "],
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   // `D1Database` names the output `DatabaseId`.
   "cloudflare/d1/database-tags": ["TS2339 Property 'Uuid' does not exist"],
