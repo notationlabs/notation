@@ -592,18 +592,20 @@ export function generate(
   const adopts = outcomes.some(
     (answer) => answer === "kept" || answer === "changed",
   );
+  const sent = sentFields(index, create.call);
+  const chosenKey = keys.every((path) => sent.includes(path));
   const upserts =
     outcomes.includes(undefined) &&
     (!/^(POST |Create[A-Z])/.test(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
-      // The sources disagree about a repeated create.
-      [...creation.notes, ...(create.call.notes ?? [])].some(
-        (note) =>
-          note.conflicts?.length &&
-          /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
-      ));
-  const sent = sentFields(index, create.call);
-  const chosenKey = keys.every((path) => sent.includes(path));
+      // The sources disagree about a repeated create. For an assigned key,
+      // newKeyEvidence settles it.
+      (chosenKey &&
+        [...creation.notes, ...(create.call.notes ?? [])].some(
+          (note) =>
+            note.conflicts?.length &&
+            /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
+        )));
   const disputed = Boolean(
     blueprint.identity.conflicts?.length || existing?.conflicts?.length,
   );
