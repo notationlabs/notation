@@ -544,3 +544,34 @@ it("refuses an AWS update that only adds to a value", () => {
   b.fields.at(-1)!.updatedBy = ["AddMembers"];
   expect(() => generate(b, spec)).toThrow("only a part of Members");
 });
+
+it("waits for an AWS resource that changes after a call returns", () => {
+  const b = structuredClone(scheduleGroup);
+  const state = b.fields.find((field) => field.name === "State")!;
+  state.values = ["ACTIVE", "CREATING", "PENDING_ACCEPTANCE", "CREATE_FAILED"];
+  const poll = { call: "GetScheduleGroup", field: "State" };
+  b.operations.find((op) => op.name === "create")!.steps[0]!.poll = {
+    ...poll,
+    succeedsWhen: ["ACTIVE"],
+    failsWhen: ["CREATE_FAILED"],
+  };
+  b.operations.find((op) => op.name === "delete")!.steps[0]!.poll = {
+    ...poll,
+    succeedsWhen: { absent: true },
+  };
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain("read: async (key, context) =>");
+  // A person accepts the other state, which can take any time.
+  expect(code).toContain(
+    'output.State, {"changing":["CREATING"],"failed":["CREATE_FAILED"]}, context',
+  );
+  expect(code).toContain("if (context?.deleting) {");
+
+  delete state.values;
+  expect(() => generate(b, groupSpec)).toThrow("Set waitStates");
+  const choose = (waitStates: object) =>
+    generate(b, { ...groupSpec, waitStates }).code;
+  expect(choose({ State: ["NEW"] })).toContain('"changing":["NEW"]');
+  expect(choose({})).not.toContain("checkState");
+  expect(() => choose({ Other: ["NEW"] })).toThrow("waitStates needs");
+});

@@ -42,6 +42,7 @@ export const decisions = z.strictObject({
   deletionRefused: text.optional(),
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
+  waitStates: z.record(text, z.array(text)).optional(),
   outputs: z.array(text).default([]),
   fields: z.record(text, field).default({}),
   readLagSeconds: z.number().nonnegative().optional(),

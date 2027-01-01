@@ -641,6 +641,9 @@ export function generate(
   ) {
     unsupported(`Read lacks ${tags.target}, which the tag calls take`);
   }
+  if (blueprint.provider === "AWS") {
+    shape.waits = waitsOf(context, spec, shape, operations, unsupported);
+  }
   const client = clientWriter(
     context,
     inOrder(operations).map((op) => op.call),
@@ -1773,6 +1776,8 @@ type ReadShape = {
 
   /** The member whose given values mean that the resource is deleted. */
   deleted?: { path: string; values: string[] };
+
+  waits?: Waits;
 };
 
 // When every member that the read returns is in the entries of one list, the
@@ -1989,6 +1994,112 @@ function awsReadShape(
   return shape;
 }
 
+/** The states in which a resource is still changing, and those of a failure. */
+type StateWait = { path: string; changing: string[]; failed: string[] };
+
+/** What deploy waits for after the calls of an operation. */
+type Waits = {
+  /** The states that a read waits for, so that a new resource is ready. */
+  create?: StateWait;
+  update?: StateWait;
+
+  /** Set if a deleted resource can be read until the service has removed it. */
+  delete?: { failed?: StateWait };
+};
+
+// The name of a state that the service leaves by itself. A state such as
+// `PENDING_ACCEPTANCE` can last until another resource or a person acts.
+function isChanging(state: string): boolean {
+  const words = state
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/);
+  return (
+    words.some((word) =>
+      /ing$|^(pending|progress|queued|requested|submitted|initiated)$/.test(
+        word,
+      ),
+    ) &&
+    !words.some((word) =>
+      /^(running|warning|existing|streaming|routing|billing|accept\w*|valid\w*|verif\w*|confirm\w*|approv\w*|review\w*|auth\w*|attach\w*|associat\w*|user|customer|action|payment|fail\w*|error|complete\w*|success\w*|unsuccessful|not)$/.test(
+        word,
+      ),
+    )
+  );
+}
+
+function waitsOf(
+  { blueprint, index, operations: steps }: Context,
+  spec: Decisions,
+  shape: ReadShape,
+  operations: Operations,
+  unsupported: (reason: string) => never,
+): Waits | undefined {
+  const memberOf = (field: string) =>
+    shape.members.find(
+      (entry) => entry.field === field && !entry.path.includes("["),
+    );
+  const pollOf = (operation: DraftOperation | undefined) =>
+    operation &&
+    steps
+      .get(operation.lifecycle)
+      ?.steps.find((step) => namesCall(step.oneOfCalls, operation.call.name))
+      ?.poll;
+  const chosen = spec.waitStates && Object.entries(spec.waitStates);
+  if (chosen && (chosen.length > 1 || (chosen[0] && !memberOf(chosen[0][0])))) {
+    unsupported("waitStates needs one field that the read returns");
+  }
+
+  const wait = (
+    operation: DraftOperation | undefined,
+  ): StateWait | undefined => {
+    const poll = pollOf(operation);
+    if (chosen) {
+      const [[field, changing] = []] = chosen;
+      if (!operation || !field) return undefined;
+      const failed = (poll?.field === field && poll.failsWhen) || [];
+      return { path: memberOf(field)!.path, changing: changing!, failed };
+    }
+    if (!poll) return undefined;
+    const { call, field, succeedsWhen: ready, failsWhen: failed = [] } = poll;
+    const member = memberOf(field);
+    const values = member && index.get(field).values;
+    if (
+      call !== operations.read.call.name ||
+      !values ||
+      !Array.isArray(ready)
+    ) {
+      return unsupported(
+        `Cannot tell when ${operation!.call.name} has finished. Set waitStates to the values of a state that mean the resource is still changing, or to {}`,
+      );
+    }
+    return {
+      path: member!.path,
+      changing: values.filter(
+        (value) =>
+          isChanging(value) &&
+          !ready.includes(value) &&
+          !failed.includes(value),
+      ),
+      failed,
+    };
+  };
+
+  const removal = pollOf(operations.delete);
+  const state = removal && memberOf(removal.field);
+  const waits: Waits = {
+    create: wait(operations.create),
+    update: wait(operations.update),
+    delete: removal && {
+      failed:
+        state && removal.failsWhen
+          ? { path: state.path, changing: [], failed: removal.failsWhen }
+          : undefined,
+    },
+  };
+  return Object.values(waits).some(Boolean) ? waits : undefined;
+}
+
 /** Returns why a read that lists resources can't find one by its key, if so. */
 function listProblem(
   index: FieldIndex,
@@ -2177,6 +2288,9 @@ function resourceModule(
       mappers: body.mappers,
       makesToken: requests.code.some((code) => code.includes("randomUUID()")),
       leavesOutputs: read.code.includes("withoutOutputs("),
+      waits: ["checkState", "waiting"].filter((name) =>
+        body.code.some((code) => code.includes(`${name}(`)),
+      ),
       findsEntry: Boolean(spec) && shape.list !== undefined,
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
@@ -2260,6 +2374,9 @@ type ImportedNames = {
   /** Whether the read leaves out the outputs inside an input. */
   leavesOutputs: boolean;
 
+  /** The functions of `src/resources/utils/wait`. */
+  waits: string[];
+
   /** Whether the read finds the resource in a list. */
   findsEntry: boolean;
 
@@ -2322,6 +2439,9 @@ function resourceImports(
       : []),
     { from: context.layout.errorsModule, names: [...names.mappers].sort() },
     { from: client.clientModule, names: [client.clientName] },
+    ...(names.waits.length
+      ? [{ from: "src/resources/utils/wait", names: names.waits }]
+      : []),
     ...(names.findsEntry
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
       : []),
@@ -3186,6 +3306,7 @@ function operationBodies(
   const { create, read, update } = operations;
   const remove = operations.delete;
   const { client, spec } = context;
+  const { waits } = shape;
   const mappers = new Set<Mapper>();
   let matchError = false;
 
@@ -3222,7 +3343,8 @@ function operationBodies(
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
-    tags || (spec && (shape.list !== undefined || shape.deleted)),
+    tags ||
+    (spec && (shape.list !== undefined || shape.deleted || shape.waits)),
   );
   const preflight =
     spec && !created
@@ -3301,13 +3423,13 @@ function operationBodies(
       "mapToStandardCreateError",
       !preflight || sharedRead,
     )}\n    },`,
-    `${todoLines(readTodos, "    ")}    read: async (key) => {\n${
+    `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
-    `${todoLines(remove.todos, "    ")}    delete: async (key) => {\n${tryCall(
+    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => {\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
       `await ${call(remove, deleteRequest)};`,
       handler(remove, [
         `if (known?.kind === "not found") return;`,
@@ -3321,12 +3443,30 @@ function operationBodies(
         "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
-    )}\n    },`,
+    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    },`,
   ];
   return { code, helpers, matchError, mappers };
 
+  function checkState(wait: StateWait): string {
+    return `      checkState("${context.name}", output.${wait.path.replace(/\./g, "?.")}, ${JSON.stringify({ changing: wait.changing, failed: wait.failed })}, context);\n`;
+  }
+
+  // The first attempt makes the call, and the later ones check the result.
+  function untilGone(failed: StateWait | undefined): string {
+    return `      if (context?.deleting) {
+        const output = await readOutput(key).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (!output) return;
+${failed ? checkState(failed) : ""}        throw waiting("the service to delete ${context.name}", context);
+      }
+`;
+  }
+
   function updateOperation(): string {
-    const main =
+    const wait = update && waits?.update;
+    const sent =
       update &&
       tryCall(
         `await ${call(update, "updateRequest(key, params)")};`,
@@ -3334,11 +3474,20 @@ function operationBodies(
         "mapToStandardError",
         !tags,
       );
+    const main = wait
+      ? `      if (context?.updated) {
+        const output = await readOutput(key);
+${checkState(wait)}      } else {
+${sent}
+        throw waiting("the service to update ${context.name}", context, { updated: true });
+      }`
+      : sent;
+    const last = wait ? ", _state, context" : "";
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params) => {\n${main}\n    },`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => {\n${main}\n    },`;
     }
     return [
-      "    update: async (key, patch, params) => {",
+      `    update: async (key, patch, params${last}) => {`,
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(main
         ? [
