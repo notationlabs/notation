@@ -350,9 +350,14 @@ export const deploy = {
           links: [
             { label: "DNS", slug: "providers/cloudflare/dns" },
             {
+              label: "Load Balancers",
+              slug: "providers/cloudflare/load-balancers",
+            },
+            {
               label: "Magic Transit",
               slug: "providers/cloudflare/magic-transit",
             },
+            { label: "Page Rules", slug: "providers/cloudflare/page-rules" },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
             {
               label: "Web Analytics",
@@ -366,6 +371,7 @@ export const deploy = {
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
             { label: "Accounts", slug: "providers/cloudflare/accounts" },
+            { label: "Firewall", slug: "providers/cloudflare/firewall" },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",

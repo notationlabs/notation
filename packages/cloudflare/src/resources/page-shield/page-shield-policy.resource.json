@@ -1,0 +1,11 @@
+{
+  "blueprint": "cloudflare/page-shield/policy",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}
