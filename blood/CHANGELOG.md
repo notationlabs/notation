@@ -16,6 +16,10 @@ Declare resources for these Cloudflare services with functions of `notation.clou
 - `vulnerability_scanner_target_environment`, `vulnerability_scanner_credential_set` and `vulnerability_scanner_credential` tell a scan which zone to check and how to sign in. See [Vulnerability Scanner](docs/providers/cloudflare/vulnerability-scanner.md).
 - `web3_content_list_entry` blocks IPFS content. See [Web3](docs/providers/cloudflare/web3.md).
 
+Declare Cloudflare's firewall rules with `firewall_account_access_rule`, `firewall_user_access_rule`, `firewall_user_agent_rule` and `firewall_zone_lockdown`, and its detections with `page_shield_policy` and `leaked_credential_detection`. See [Firewall](docs/providers/cloudflare/firewall.md). Declare a Page Rule with `page_rule`. See [Page Rules](docs/providers/cloudflare/page-rules.md). Declare the health checks of load balancers with `load_balancer_monitor` and `user_load_balancer_monitor`. See [Load Balancers](docs/providers/cloudflare/load-balancers.md). These resources are **Untested**, and deploy refuses to replace them.
+
+Declare Access certificates, identity provider grants and user populations with `access_certificate`, `access_idp_federation_grant` and `access_user_population` of `notation.cloudflare`. See [Access](docs/providers/cloudflare/access.md#other-access-resources). Declare OAuth clients and resource groups of an account with `account_oauth_client` and `account_resource_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are Untested.
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

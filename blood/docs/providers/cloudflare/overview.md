@@ -38,6 +38,9 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Account Filter Lists: Edit | [Lists](./lists.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
+| Account Firewall Access Rules: Write, Firewall Services: Write, Page Shield, Zone WAF: Write | The rules on the page [Firewall](./firewall.md) |
+| Load Balancing: Monitors and Pools: Write | [Load balancer monitors](./load-balancers.md) |
+| Page Rules: Write | [Page Rules](./page-rules.md) |
 
 The quickstart needs Workers Scripts, Workers KV Storage, and Workers R2 Storage edit permissions. Worker routes and DNS records require zone-scoped permissions on the target zone.
 
@@ -221,7 +224,8 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 
 | Service | Resource types |
 | :--- | :--- |
-| Access | `AccessPolicy` |
+| [Access](./access.md) | `AccessPolicy`, `AccessCertificate`, `AccessIdpFederationGrant`, `AccessUserPopulation` |
+| [Accounts](./accounts.md) | `AccountOauthClient`, `AccountResourceGroup` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
 | [API Shield](./api-shield.md) | `ApiShieldTokenRule` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
@@ -229,8 +233,12 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
 | DNS | `DNSRecord` |
+| [Firewall](./firewall.md) | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
+| [Load Balancers](./load-balancers.md) | `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
+| [Page Rules](./page-rules.md) | `PageRule` |
+| [Page Shield](./firewall.md#page-shield-policy) | `PageShieldPolicy` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
@@ -239,6 +247,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | [Vulnerability Scanner](./vulnerability-scanner.md) | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| [WAF detections](./firewall.md#leaked-credentials) | `LeakedCredentialDetection` |
 | [Web3](./web3.md) | `Web3ContentListEntry` |
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
