@@ -435,7 +435,7 @@ Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name
 
 ## Access
 
-Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` (`packages/cloudflare/src/resources/access/access-policy.ts`) handles both, so that a read doesn't differ from the params:
+Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` and `AccessApplicationPolicy` share the code that handles both (`packages/cloudflare/src/resources/access/policy-params.ts`), so that a read doesn't differ from the params:
 
 - `deriveParams` writes an IP address as a range, a country code in capitals and an email domain in lower case, and adds the SSH members that default to `false`.
 - `read` drops each member that config can't set, such as the empty `name` of an `azureAD` rule. It keeps a rule whose kind notation doesn't know, so that deploy notices the rule and removes it.
@@ -449,6 +449,21 @@ Every optional param has a default, and `read` returns the default for a field t
 `update` sends a `PUT`, which removes what the request leaves out. `isolation_required`, `mfa_config` and `policy_resolution_account_id` need features that the test account lacks, so `AccessPolicy` doesn't manage them. `update` reads the policy first and sends these fields again, because a policy without them can protect an application less.
 
 The class has no `find`, because names aren't unique, and a policy with the same name can belong to something else. After a create with an unknown outcome, deploy creates the policy again. The first policy has no effect, because no application uses it.
+
+### Applications
+
+A `PUT` of an application deletes each of its own policies that the request's `policies` leaves out. An entry with only an `id` keeps the policy, but can move it, and a `deny` policy could end up after an `allow` policy. `AccessApplication` (`packages/cloudflare/src/resources/access/access-application.ts`) therefore reads the application before each update:
+
+- It leaves `policies` out while the linked reusable policies match `Policies`. Cloudflare then keeps the whole list.
+- It refuses the update when they differ and the application has its own policies.
+
+Between that read and the `PUT`, something else can still add a policy, which a `PUT` with `policies` then deletes. In a deploy this can't happen, because an `AccessApplicationPolicy` depends on its application.
+
+The update also sends the settings that the class doesn't manage again, such as `mfa_config`. It refuses an application with `scim_config`, because the blueprint doesn't say whether a read returns the SCIM credentials, and a wrong value could stop or change the provisioning of users.
+
+`Domain` and `Destinations` are two views of the same list at Cloudflare. `deriveParams` fills in the one that config leaves out. It also refuses each param that the `Type` doesn't take, because Cloudflare ignores those without an error.
+
+Cloudflare can answer a delete with status 500 and code `10001` when it fails to delete the application's certificate authority. `delete` then tries again.
 
 ## Gateway
 
