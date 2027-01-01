@@ -8,6 +8,10 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare a Cloudflare Realtime SFU app with `realtime_sfu_app` of `notation.cloudflare`. See [Realtime](docs/providers/cloudflare/realtime.md).
+
+Declare an AI Search token, a Stream watermark and a Media over QUIC relay with `ai_search_token`, `stream_watermark` and `moq_relay` of `notation.cloudflare`. These three are **Untested**. See [AI Search](docs/providers/cloudflare/ai-search.md), [Stream](docs/providers/cloudflare/stream.md) and [Media over QUIC](docs/providers/cloudflare/moq.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

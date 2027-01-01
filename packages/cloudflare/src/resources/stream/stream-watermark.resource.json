@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/stream/watermark",
+  "level": "untested",
+  "blood": true,
+  "deletes": "watermark profile ID and image",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A watermark can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "uid": {
+      "name": "WatermarkId"
+    },
+    "name": {
+      "name": "WatermarkName"
+    },
+    "url": {
+      "required": true
+    }
+  }
+}

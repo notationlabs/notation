@@ -37,6 +37,10 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
+| AI Search: Write | [AI Search](./ai-search.md) tokens |
+| Realtime | [Realtime](./realtime.md) SFU apps |
+| MoQ: Write | [Media over QUIC](./moq.md) relays |
+| Stream: Write | [Stream](./stream.md) watermarks |
 | Containers: Edit | Container images, applications, and registries |
 
 The quickstart needs Workers Scripts, Workers KV Storage, and Workers R2 Storage edit permissions. Worker routes and DNS records require zone-scoped permissions on the target zone.
@@ -223,15 +227,19 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | :--- | :--- |
 | Access | `AccessPolicy` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
+| [AI Search](./ai-search.md) | `AiSearchToken` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
 | DNS | `DNSRecord` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
+| [Media over QUIC](./moq.md) | `MoqRelay` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
+| [Realtime](./realtime.md) | `RealtimeSfuApp` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
+| [Stream](./stream.md) | `StreamWatermark` |
 | Tokens | `AccountToken` |
 | [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
