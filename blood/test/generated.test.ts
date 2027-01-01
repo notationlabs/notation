@@ -28,14 +28,12 @@ const blueprints = globSync(
 )
   .filter((path) => !path.endsWith("/package.json"))
   .map((path) => loadBlueprint(join(repo, path)));
-const committed = globSync(
-  "packages/cloudflare/src/resources/**/*.resource.json",
-  { cwd: repo },
-)
-  .map((path) =>
-    decisions.parse(JSON.parse(readFileSync(join(repo, path), "utf8"))),
-  )
-  .filter((spec) => spec.blood);
+const specs = globSync("packages/cloudflare/src/resources/**/*.resource.json", {
+  cwd: repo,
+}).map((path) =>
+  decisions.parse(JSON.parse(readFileSync(join(repo, path), "utf8"))),
+);
+const committed = specs.filter((spec) => spec.blood);
 
 const blueprintOf = (spec: Decisions) =>
   blueprints.find(({ id }) => id === spec.blueprint)!;
@@ -107,16 +105,21 @@ function addInput(
 
 test("the resources that codegen can write compile", async () => {
   const plans = committed.map((spec) => generate(blueprintOf(spec), spec).plan);
-  for (const { result } of coverage()) {
-    if (!result) continue;
+  const others = [
+    ...specs
+      .filter((spec) => !spec.blood)
+      .map((spec) => generate(blueprintOf(spec), spec).plan),
+    ...[...coverage()].flatMap(({ result }) => (result ? [result.plan] : [])),
+  ];
+  for (const plan of others) {
     try {
-      bloodCode([source(result.plan)], blueprints);
-      plans.push(result.plan);
+      bloodCode([source(plan)], blueprints);
+      plans.push(plan);
     } catch {
       // Codegen refuses it.
     }
   }
-  expect(plans.length).toBeGreaterThan(committed.length + 45);
+  expect(plans.length).toBeGreaterThan(committed.length + 50);
   expect(await check(bloodCode(plans.map(source), blueprints))).toBe("");
 });
 
@@ -192,7 +195,7 @@ priv fn calls_of(operation: str) -> u64 fails { notation.Fault } {
     let shared = std.sync.Shared.new_mutex(0u64)
     let params: Map<str, std.json.Value> = Map.new()
     for (name, value) in [("AccountId", "a"), ("Network", "10.0.0.0/8"), ("TunnelId", "t1"), ("VirtualNetworkId", "v1")] {
-        params.insert(name, notation.value(value))
+        params.insert(name.clone(), notation.value(value))
     }
     let outputs: Map<str, std.json.Value> = Map.new()
     outputs.insert("RouteId", notation.value("r1"))

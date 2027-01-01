@@ -76,7 +76,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 
 For a resource marked `untested`, the Blood engine refuses every replacement, as the TypeScript engine does.
 
-`blood/test/generated.test.ts` compiles what the generator writes for every blueprint in the coverage scan that it accepts. A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
+`blood/test/generated.test.ts` compiles what the generator writes for every decisions file, and every blueprint in the coverage scan, that it accepts. A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
 
 Run `blood check blood/packages` and `blood test blood/packages` after you add a resource. Document it in `blood/docs/providers/cloudflare`.
 
