@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-/** The tags of an SNS topic or an S3 bucket, whose rules are the same. */
+/** The tags of SNS, S3 and Systems Manager, whose rules are the same. */
 export const tagsValue = v.pipe(
   v.record(
     v.pipe(

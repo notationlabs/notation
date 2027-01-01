@@ -1,0 +1,373 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateMaintenanceWindowInput,
+  UpdateMaintenanceWindowInput,
+  GetMaintenanceWindowOutput,
+} from "@notation/blueprints-aws-ssm";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { systemsManagerClient } from "src/resources/ssm/client";
+
+const values = (
+  await optionalPackage(
+    "ssm",
+    () => import("@notation/blueprints-aws-ssm/maintenance-window"),
+  )
+).values;
+
+export type SystemsManagerMaintenanceWindowKey = {
+  WindowId: string;
+};
+
+export type SystemsManagerMaintenanceWindowCreateParams = {
+  Name: string;
+  Description?: string;
+  StartDate?: string;
+  EndDate?: string;
+  Schedule: string;
+  ScheduleTimezone?: string;
+  ScheduleOffset?: number;
+  Duration: number;
+  Cutoff: number;
+  AllowUnassociatedTargets: boolean;
+  Tags?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowItems)["Tags"]["value"]
+  >;
+};
+
+export type SystemsManagerMaintenanceWindowUpdateParams = {
+  Name: string;
+  Description?: string;
+  StartDate?: string;
+  EndDate?: string;
+  Schedule: string;
+  ScheduleTimezone?: string;
+  ScheduleOffset?: number;
+  Duration: number;
+  Cutoff: number;
+  AllowUnassociatedTargets: boolean;
+};
+
+export type SystemsManagerMaintenanceWindowReadResult = {
+  NextExecutionTime?: string;
+  CreatedDate?: Date;
+  ModifiedDate?: Date;
+  TagResourceType?: (typeof values)["TagResourceType"][number];
+};
+
+export type SystemsManagerMaintenanceWindowSchema = {
+  Key: SystemsManagerMaintenanceWindowKey;
+  CreateParams: SystemsManagerMaintenanceWindowCreateParams;
+  UpdateParams: SystemsManagerMaintenanceWindowUpdateParams;
+  ReadResult: SystemsManagerMaintenanceWindowReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns WindowId.
+// TODO: Enabled is not a param, since CreateMaintenanceWindow doesn't send it.
+//   It is set by UpdateMaintenanceWindow.
+const systemsManagerMaintenanceWindow =
+  resource<SystemsManagerMaintenanceWindowSchema>({
+    type: "aws/ssm/SystemsManagerMaintenanceWindow",
+    provider: "@notation/aws/resources/ssm",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const systemsManagerMaintenanceWindowItems = {
+  /** The ID of the created maintenance window. */
+  WindowId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$.
+  /**
+   * The name of the maintenance window.
+   *
+   * Constraint: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters.
+  /**
+   * An optional description for the maintenance window.
+   *
+   * Constraint: 1 to 128 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time, in ISO-8601 Extended format, for when you want the maintenance window to become active. */
+  StartDate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time, in ISO-8601 Extended format, for when you want the maintenance window to become inactive. */
+  EndDate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters.
+  /**
+   * The schedule of the maintenance window in the form of a cron or rate expression.
+   *
+   * Constraint: 1 to 256 characters
+   */
+  Schedule: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The time zone that the scheduled maintenance window executions are based on, in Internet Assigned Numbers Authority (IANA) format. */
+  ScheduleTimezone: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 6.
+  // TODO: The offset applies to a cron schedule. If a rate schedule starts at a
+  //   date in the past, AWS uses the current time as the start date.
+  /**
+   * The number of days to wait after the date and time specified by a cron expression before running the maintenance window.
+   *
+   * Constraint: 1 to 6
+   */
+  ScheduleOffset: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 24.
+  /**
+   * The duration of the maintenance window in hours.
+   *
+   * Constraint: 1 to 24
+   */
+  Duration: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 23.
+  /**
+   * The number of hours before the end of the maintenance window that Amazon Web Services Systems Manager stops scheduling new tasks for execution.
+   *
+   * Constraint: 0 to 23
+   */
+  Cutoff: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: If enabled, a task can target unregistered managed nodes by ID.
+  //   Otherwise, select previously registered window targets when registering a
+  //   task.
+  /** Enables a maintenance window task to run on managed nodes, even if you haven't registered those nodes as targets. */
+  AllowUnassociatedTargets: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/ssm/tags,
+  //   RemoveTagsFromResource of aws/ssm/tags, which the update doesn't make.
+  // TODO: check: 0 to 1000 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: GetMaintenanceWindow doesn't return it.
+  /**
+   * Optional metadata that you assign to a resource.
+   *
+   * Constraint: 0 to 1000 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name of the tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The next time the maintenance window will actually run, taking into account any specified times for the maintenance window to become active or inactive. */
+  NextExecutionTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date the maintenance window was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date the maintenance window was last modified. */
+  ModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetMaintenanceWindow doesn't return it.
+  /** Resource type discriminator used by the Systems Manager tagging calls. */
+  TagResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.TagResourceType),
+  },
+} as const;
+
+const createRequest = (
+  params: SystemsManagerMaintenanceWindowCreateParams,
+): CreateMaintenanceWindowInput => ({
+  Name: params.Name,
+  Description: params.Description,
+  StartDate: params.StartDate,
+  EndDate: params.EndDate,
+  Schedule: params.Schedule,
+  ScheduleTimezone: params.ScheduleTimezone,
+  ScheduleOffset: params.ScheduleOffset,
+  Duration: params.Duration,
+  Cutoff: params.Cutoff,
+  AllowUnassociatedTargets: params.AllowUnassociatedTargets,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SystemsManagerMaintenanceWindowKey,
+  params: SystemsManagerMaintenanceWindowUpdateParams,
+): UpdateMaintenanceWindowInput => ({
+  WindowId: key.WindowId,
+  Name: params.Name,
+  Description: params.Description,
+  StartDate: params.StartDate,
+  EndDate: params.EndDate,
+  Schedule: params.Schedule,
+  ScheduleTimezone: params.ScheduleTimezone,
+  ScheduleOffset: params.ScheduleOffset,
+  Duration: params.Duration,
+  Cutoff: params.Cutoff,
+  AllowUnassociatedTargets: params.AllowUnassociatedTargets,
+});
+
+const keyRequest = (key: SystemsManagerMaintenanceWindowKey) => ({
+  WindowId: key.WindowId,
+});
+
+const readParams = (output: GetMaintenanceWindowOutput) => ({
+  Name: output.Name,
+  Description: output.Description,
+  StartDate: output.StartDate,
+  EndDate: output.EndDate,
+  Schedule: output.Schedule,
+  ScheduleTimezone: output.ScheduleTimezone,
+  ScheduleOffset: output.ScheduleOffset,
+  Duration: output.Duration,
+  Cutoff: output.Cutoff,
+  AllowUnassociatedTargets: output.AllowUnassociatedTargets,
+  NextExecutionTime: output.NextExecutionTime,
+  CreatedDate: output.CreatedDate,
+  ModifiedDate: output.ModifiedDate,
+});
+
+/**
+ * Schedules when Systems Manager can run tasks on registered or explicitly
+ * selected targets.
+ *
+ * Follows the blueprint `aws/ssm/maintenance-window` at version 1.0.0.
+ */
+export const SystemsManagerMaintenanceWindow = systemsManagerMaintenanceWindow
+  .defineSchema(systemsManagerMaintenanceWindowItems)
+  .defineOperations({
+    // TODO: Use ClientToken on retries. Reusing a token with different
+    //   parameters returns IdempotentParameterMismatch.
+    // TODO: the request of CreateMaintenanceWindow leaves out ClientToken,
+    //   which no field maps. User-provided idempotency token.
+    create: async (params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        const output = await systemsManager.createMaintenanceWindow(
+          createRequest(params),
+        );
+        return { WindowId: output.WindowId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetMaintenanceWindowOutput | undefined;
+      const systemsManager = systemsManagerClient();
+      try {
+        output = await systemsManager.getMaintenanceWindow(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, systemsManager.getMaintenanceWindow);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SystemsManagerMaintenanceWindow was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateMaintenanceWindow leaves out Replace, which no
+    //   field maps. Replace eligible optional fields that are omitted instead of
+    //   keeping them.
+    // TODO: the request of UpdateMaintenanceWindow leaves out Enabled, since
+    //   the create doesn't send Enabled.
+    update: async (key, _patch, params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.updateMaintenanceWindow(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.deleteMaintenanceWindow(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type SystemsManagerMaintenanceWindowInstance = InstanceType<
+  typeof SystemsManagerMaintenanceWindow
+>;
