@@ -1,0 +1,410 @@
+import {
+  FieldIndex,
+  isMapped,
+  isRequiredBy,
+  namesCall,
+  parseType,
+  type Blueprint,
+  type Call,
+  type CallRef,
+  type Field,
+} from "./blueprint.ts";
+import type { Decisions } from "./decisions.ts";
+
+/**
+ * How a call holds tags: as a map of values by key, or as a list of objects
+ * whose members have the given names, such as `Key` and `Value`.
+ */
+export type TagShape = { key: string; value: string } | "map";
+
+/** A call about tags. `target` is the request path of the tagged resource. */
+type TagCall = { call: Call; target: string };
+
+/**
+ * The calls that read and change the tags of an AWS resource, when the calls
+ * that create, read and update the resource don't do all of that themselves.
+ */
+export type TagPlan = {
+  /** The path of the resource's tags field, such as `Tags`. */
+  path: string;
+
+  /** The field whose value the calls take to find the resource, such as `Arn`. */
+  target: string;
+
+  /** The path of the tags in the create's request. */
+  create: { path: string; shape: TagShape; resourceType?: string };
+
+  /** Undefined if the resource's own read returns the tags. */
+  list?: TagCall & {
+    tags: string;
+    shape: TagShape;
+
+    /** Whether the blueprint has an error of the call for a missing resource. */
+    reportsMissing: boolean;
+
+    /** The paths that take and return the token of the next page. */
+    page?: { sent: string; returned: string };
+  };
+  tag: TagCall & { tags: string; shape: TagShape };
+
+  /** `member` is set if the call takes objects in place of bare keys. */
+  untag: TagCall & { keys: string; member?: string };
+
+  /** The names of these calls. */
+  calls: Set<string>;
+};
+
+const TAGS = /^\w*tags?(list|set)?$/i;
+const KEYS = /^(\w*tag)?keys?(list)?$/i;
+
+// What a call about tags can take besides the tags and the resource. Each has
+// no effect when a request leaves it out.
+const OPTIONAL =
+  /^(max\w*|limit|pagesize|nexttoken|marker|nextmarker|dryrun|filters|locale|acceptlanguage)$/i;
+
+/** True if the field holds tags, as a map or as a list of keys and values. */
+export function tagShape(field: Field): TagShape | undefined {
+  if (!TAGS.test(field.name) || field.sensitive) return undefined;
+  if (field.type === "map<string, string>") return "map";
+  if (field.type !== "list<object>") return undefined;
+  const names = field.fields?.map((member) => member.name) ?? [];
+  const key = names.find((name) => /^(tag)?key$/i.test(name));
+  const value = names.find((name) => /^(tag)?value$/i.test(name));
+  // Another input in an entry, such as Auto Scaling's `PropagateAtLaunch`, would
+  // be lost if the resource took its tags as keys and values.
+  const others = field.fields?.some(
+    (member) =>
+      member.role !== "output" && member.name !== key && member.name !== value,
+  );
+  return key && value && !others ? { key, value } : undefined;
+}
+
+/** Returns the field that the tags of an AWS resource are in, if it has tags. */
+export function tagsField(blueprint: Blueprint): Field | undefined {
+  if (blueprint.provider !== "AWS") return undefined;
+  return blueprint.fields.find(
+    (entry) => entry.role === "input" && tagShape(entry),
+  );
+}
+
+/**
+ * Finds the calls that manage a resource's tags. Returns undefined if the
+ * resource has no tags, if its own update changes them, or if the blueprints
+ * don't record a call that replaces them. Throws if they record the calls but
+ * not how to make them.
+ */
+export function tagPlan(
+  blueprint: Blueprint,
+  related: Map<string, Blueprint>,
+  spec: Decisions,
+  calls: { create: Call; read: Call; update?: Call },
+): TagPlan | undefined {
+  const field = tagsField(blueprint);
+  if (!field || spec.tags === false) return undefined;
+  const fail = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${field.name} ${reason}.`);
+  };
+  const updatedBy = field.updatedBy ?? [];
+  if (calls.update && namesCall(field.updatedBy, calls.update.name)) {
+    return undefined;
+  }
+
+  const sources: Blueprint[] = [blueprint];
+  for (const id of [
+    field.subResource?.blueprintId,
+    ...updatedBy.map((ref) =>
+      typeof ref === "string" ? undefined : ref.blueprintId,
+    ),
+  ]) {
+    const source = id === undefined ? undefined : related.get(id);
+    if (!source || sources.includes(source)) continue;
+    // Each service has its own client, and the module has only one.
+    if (source.service === blueprint.service) sources.push(source);
+  }
+
+  const find = <T>(
+    names: RegExp,
+    refs: CallRef[],
+    parse: (source: Blueprint, call: Call) => T | undefined,
+  ) => {
+    const known = new Set(
+      refs.map((ref) => (typeof ref === "string" ? ref : ref.call)),
+    );
+    for (const source of sources) {
+      const candidates = source.calls
+        .filter((call) => names.test(call.name))
+        .sort((a, b) => Number(known.has(b.name)) - Number(known.has(a.name)));
+      for (const call of candidates) {
+        const parsed = parse(source, call);
+        if (parsed) return { source, ...parsed };
+      }
+    }
+  };
+
+  const tag = find(
+    /^(Tag[A-Z]|AddTags|CreateTags$)/,
+    updatedBy,
+    (source, call) => {
+      const tags = tagsAt(source, call.sends, tagShape(field)!);
+      const target = tags && targetOf(source, call, tags.path);
+      return target && !/[.[]/.test(tags.path)
+        ? { call, target, tags: tags.path, shape: tags.shape }
+        : undefined;
+    },
+  );
+  const untag = find(
+    /^(Untag[A-Z]|RemoveTags|DeleteTags$)/,
+    updatedBy,
+    (source, call) => {
+      const keys = keysAt(call);
+      const target = keys && targetOf(source, call, keys.keys);
+      return target && { call, target, ...keys };
+    },
+  );
+  if (!tag || !untag) return undefined;
+
+  const readReturns = calls.read.returns.some(
+    (entry) => isMapped(entry) && entry.field.split(/[.[]/)[0] === field.name,
+  );
+  const list = readReturns
+    ? undefined
+    : find(
+        /^(List|Get|Describe)\w*Tags/,
+        field.returnedBy ?? [],
+        (source, call) => {
+          const tags = tagsAt(source, call.returns, tagShape(field)!);
+          const target = tags && targetOf(source, call);
+          if (!target) return undefined;
+          const page = pageOf(call);
+          if (page === null) return undefined;
+          return {
+            call,
+            target,
+            tags: tags.path,
+            shape: tags.shape,
+            reportsMissing: new FieldIndex(source)
+              .errorsOf(call.name)
+              .some((error) => error.kind === "not found"),
+            page,
+          };
+        },
+      );
+  if (!readReturns && !list) fail("has no call that reads it");
+
+  const target = targetField(blueprint, field, tag, spec);
+  if (!target) {
+    return fail(
+      `can be changed by ${tag.call.name}, but the blueprint doesn't say which field it takes. Set tags.resource to the field with the ${tag.target} of the resource`,
+    );
+  }
+  const create = createTags(field, calls.create, spec);
+  if (!create) {
+    return fail(
+      calls.create.sends.some((entry) =>
+        entry.path.startsWith("TagSpecifications"),
+      )
+        ? "needs the resource type to set it on create. Set tags.resourceType"
+        : "cannot be set on create",
+    );
+  }
+  return {
+    path: field.name,
+    target,
+    create,
+    list,
+    tag,
+    untag,
+    calls: new Set(
+      [tag, untag, list].flatMap((entry) => (entry ? [entry.call.name] : [])),
+    ),
+  };
+}
+
+function createTags(
+  field: Field,
+  create: Call,
+  spec: Decisions,
+): TagPlan["create"] | undefined {
+  const shape = tagShape(field)!;
+  const sent = create.sends.find(
+    (entry) => isMapped(entry) && entry.field.split(/[.[]/)[0] === field.name,
+  );
+  if (sent) {
+    const path = sent.path.split("[]")[0]!;
+    return path.includes(".") || path.includes("[")
+      ? undefined
+      : { path, shape };
+  }
+  const byType = create.sends.some(
+    (entry) => entry.path === "TagSpecifications[].ResourceType",
+  );
+  const resourceType = (spec.tags || undefined)?.resourceType;
+  return byType && resourceType
+    ? { path: "TagSpecifications", shape, resourceType }
+    : undefined;
+}
+
+// Finds the tags among the paths of a request or a response. The blueprint can
+// map the tags, their members or neither, so the shape comes from whichever
+// field of the blueprint has the tags. A response can have the tags inside an
+// object, as WAF has, or inside the one entry of a list for the one resource of
+// the request, as Elastic Load Balancing has.
+function tagsAt(
+  source: Blueprint,
+  entries: readonly { path: string; type?: string }[],
+  /** The shape in the resource's blueprint, which the same service uses. */
+  fallback: TagShape,
+): { path: string; shape: TagShape } | undefined {
+  const roots = new Set(
+    entries.flatMap(
+      ({ path }) =>
+        /^((?:\w+(?:\[\])?\.)?\w*tags?(?:list|set)?)(?=$|[.[])/i.exec(
+          path,
+        )?.[1] ?? [],
+    ),
+  );
+  const [path] = [...roots];
+  if (roots.size !== 1 || path === undefined) return undefined;
+  const member = (name: RegExp) =>
+    entries
+      .map((entry) => entry.path)
+      .filter((entry) => entry.startsWith(`${path}[].`))
+      .map((entry) => entry.slice(path.length + 3))
+      .find((entry) => name.test(entry));
+  const at = path.replace("[]", "[0]");
+  const key = member(/^(tag)?key$/i);
+  const value = member(/^(tag)?value$/i);
+  if (key && value) return { path: at, shape: { key, value } };
+  // Such as CloudFront's `Tags.Items[].Key`.
+  if (entries.some((entry) => entry.path.startsWith(`${path}.`))) {
+    return undefined;
+  }
+  const index = new FieldIndex(source);
+  for (const entry of entries) {
+    if (entry.path !== path) continue;
+    if ("field" in entry && typeof entry.field === "string") {
+      const shape = index.has(entry.field)
+        ? tagShape(index.get(entry.field))
+        : undefined;
+      if (shape) return { path: at, shape };
+    }
+    if (entry.type === "map<string, string>") return { path: at, shape: "map" };
+  }
+  const shapes = source.fields.flatMap((field) => tagShape(field) ?? []);
+  return { path: at, shape: shapes.length === 1 ? shapes[0]! : fallback };
+}
+
+function keysAt(call: Call): { keys: string; member?: string } | undefined {
+  const paths = call.sends.map((entry) => entry.path);
+  const keys = paths
+    .map((path) => path.replace(/\[\]$/, ""))
+    .find((path) => KEYS.test(path));
+  if (keys) return { keys };
+  for (const path of paths) {
+    const [, root, member] = /^(\w+)\[\]\.((?:Tag)?Key)$/i.exec(path) ?? [];
+    if (root && TAGS.test(root)) return { keys: root, member };
+  }
+}
+
+/**
+ * Returns the one path besides the tags that the call takes, or undefined if
+ * the call takes more, such as a resource type.
+ */
+function targetOf(
+  source: Blueprint,
+  call: Call,
+  tags?: string,
+): string | undefined {
+  const index = new FieldIndex(source);
+  const targets = new Set<string>();
+  for (const entry of call.sends) {
+    const root = entry.path.split(/[.[]/)[0]!;
+    if (root === tags || root === pageOf(call)?.sent) continue;
+    const required = isMapped(entry)
+      ? isRequiredBy(index.get(entry.field), call.name)
+      : "required" in entry && entry.required;
+    if (OPTIONAL.test(root) && !(required && entry.path === root)) continue;
+    targets.add(entry.path.replace(/\[\]$/, "[0]"));
+  }
+  // `Resources` and `Resources[0]` are the same list.
+  for (const path of targets) {
+    if (path.endsWith("[0]")) targets.delete(path.slice(0, -3));
+  }
+  const [target] = targets;
+  return targets.size === 1 && /^\w+(\[0\])?$/.test(target!)
+    ? target
+    : undefined;
+}
+
+/**
+ * Returns the paths of the page token in a call's request and response,
+ * undefined if the call returns its result at once, or null if the blueprint
+ * doesn't say how to get the next page.
+ */
+export function pageOf(
+  call: Call,
+): { sent: string; returned: string } | undefined | null {
+  const returns = call.returns.map((entry) => entry.path);
+  // Some blueprints leave out `pageParameter`, though the call has a token.
+  const sent =
+    call.pageParameter ??
+    call.sends.find(
+      (entry) =>
+        /^nextToken$/i.test(entry.path) && returns.includes(entry.path),
+    )?.path;
+  if (sent === undefined) {
+    return returns.some((path) =>
+      /(^|\.)\w*(next\w*|marker|token)$/i.test(path),
+    )
+      ? null
+      : undefined;
+  }
+  const names = [
+    `next${sent}`,
+    sent,
+    `next${sent.replace(/^starting/i, "")}`,
+  ].map((name) => name.toLowerCase());
+  for (const name of names) {
+    const returned = returns.find((path) => path.toLowerCase() === name);
+    if (returned) return { sent, returned };
+  }
+  return null;
+}
+
+/** Returns the field of the resource whose value the tag calls take. */
+function targetField(
+  blueprint: Blueprint,
+  field: Field,
+  tag: TagCall & { source: Blueprint },
+  spec: Decisions,
+): string | undefined {
+  const exists = (name: string | undefined) =>
+    blueprint.fields.some(
+      (entry) => entry.name === name && entry.type === "string",
+    )
+      ? name
+      : undefined;
+  const chosen = (spec.tags || undefined)?.resource;
+  if (chosen) return exists(chosen);
+
+  const sent = tag.call.sends
+    .filter(isMapped)
+    .find((entry) => entry.path.replace(/\[\]$/, "[0]") === tag.target)?.field;
+  if (tag.source === blueprint && sent) return exists(sent);
+  const linked =
+    field.subResource?.blueprintId === tag.source.id
+      ? field.subResource.mappings.find((entry) => entry.child === sent)
+      : undefined;
+  if (linked && "parent" in linked && linked.parent) {
+    return exists(linked.parent);
+  }
+  // Without such a record, only the resource's own ARN is certain. Another ARN
+  // could be that of a role or a key.
+  if (!/arn(\[0\])?$/i.test(tag.target)) return undefined;
+  const own = ["arn", `${blueprint.name}arn`.toLowerCase()];
+  const arns = blueprint.fields.filter(
+    (entry) =>
+      entry.role === "output" && own.includes(entry.name.toLowerCase()),
+  );
+  return arns.length === 1 ? exists(arns[0]!.name) : undefined;
+}

@@ -252,7 +252,11 @@ export class BlueprintEmitter {
     const { collections, item } = parseType(field.type);
     const entry =
       item === "object"
-        ? this.object(this.index.container(path), field.role === "output")
+        ? this.object(
+            this.index.container(path),
+            field.role === "output",
+            field.exactlyOneMember !== undefined,
+          )
         : this.scalar(path, item);
 
     return wrapCollections(collections, entry, {
@@ -265,7 +269,11 @@ export class BlueprintEmitter {
   // enum, the validator is a `v.variant` on that enum, with a case for each
   // value. An output object can have output fields. An input object can't,
   // because a request would send them.
-  private object(container: string, output: boolean): string {
+  private object(
+    container: string,
+    output: boolean,
+    oneMember: boolean,
+  ): string {
     const members = this.index
       .children(container)
       .filter((path) => !this.excluded(path));
@@ -278,6 +286,16 @@ export class BlueprintEmitter {
         );
       }
       if (field.sensitive) this.sensitive.push(path);
+    }
+
+    // A strict object refuses a second member, which `v.object` would drop.
+    if (oneMember && !output && members.length > 0) {
+      const cases = members.map(
+        (path) => `v.strictObject({\n${this.member(path, true)}\n})`,
+      );
+      return cases.length === 1
+        ? cases[0]!
+        : `v.union([\n${cases.join(",\n")},\n])`;
     }
 
     const { discriminator, cases, unchecked } = objectCases(

@@ -24,6 +24,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists                                    |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource        |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted |
+| `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                          |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                          |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                         |
@@ -38,7 +39,21 @@ For optional inputs, `default` describes the read when unset. Use `null` when th
 
 An update can send a field that the create can't, such as `enabled` of a keyless certificate. The resource has no param for such a field. If the blueprint says that the update keeps the fields a request leaves out, codegen leaves the field out. If the blueprint doesn't say, add the field's request path to `omitRequests`. Then an update might reset a value that was set outside deploy, so document that the resource doesn't manage the field. Codegen refuses the resource if the update requires the field or clears it. To manage the field, write the resource by hand.
 
+An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
+
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+
+## Tags of AWS resources
+
+Most AWS services change tags with separate calls, such as `TagResource` and `UntagResource`, which are often in another blueprint of the service. Codegen finds these calls from the blueprint's `updatedBy` and `subResource`. The config takes the tags as an object with a value for each key, whatever form the service uses.
+
+An update removes the tags that aren't in the config, then adds the new and changed ones. Tags that start with `aws:` are left out of reads and never removed, because only AWS can set them.
+
+Codegen asks for a decision if the blueprint doesn't say how to find the resource's tags:
+
+- `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
+- `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create.
+- `"tags": false` leaves out the tags. Use it if the tags can't be read or set on create, and document that the resource doesn't manage them.
 
 ## Blood resources
 

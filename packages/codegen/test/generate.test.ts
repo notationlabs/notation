@@ -333,3 +333,97 @@ it("makes the call that the decisions choose for each operation", () => {
     "does not address the full key",
   );
 });
+
+const awsInstalled = "packages/aws/node_modules/@notation/blueprints-aws-";
+const scheduleGroup = loadBlueprint(
+  join(repo, `${awsInstalled}scheduler/schedule-group.json`),
+);
+const groupSpec = {
+  blueprint: scheduleGroup.id,
+  deletes: "schedules",
+  omitRequests: ["ClientToken"],
+};
+
+it("changes AWS tags with the separate calls of the blueprint", () => {
+  const { code } = generate(scheduleGroup, groupSpec);
+  expect(code).toContain("Tags?: Record<string, string>");
+  expect(code).toContain('Tags: tagList(params.Tags, "Key", "Value")');
+  // The key is the name, so the read gives the ARN that the tag calls take.
+  expect(code).toContain('tagTarget(output.Arn, "Arn")');
+  expect(code).toContain("untagResource({ ResourceArn: target");
+  expect(code).not.toContain("updateRequest");
+  expect(
+    generate(scheduleGroup, { ...groupSpec, tags: false }).code,
+  ).not.toContain("Tags");
+});
+
+it("finds tag calls in another blueprint of the service, and their target", () => {
+  const calls = ["TagResource", "UntagResource", "ListTagsForResource"];
+  const group = structuredClone(scheduleGroup);
+  const tagging = structuredClone(scheduleGroup);
+  tagging.id = "aws/scheduler/tags";
+  group.calls = group.calls.filter((call) => !calls.includes(call.name));
+  for (const op of group.operations) {
+    op.steps = op.steps.filter(
+      (step) => !calls.includes(step.oneOfCalls[0]!),
+    ) as typeof op.steps;
+  }
+  group.operations = group.operations.filter((op) => op.steps.length);
+  const field = group.fields.find((field) => field.name === "Tags")!;
+  field.updatedBy = [
+    { blueprintId: tagging.id, call: "TagResource" },
+    { blueprintId: tagging.id, call: "UntagResource" },
+  ];
+  const related = new Map([[tagging.id, tagging]]);
+
+  expect(() => generate(group, groupSpec)).toThrow("how to update Tags");
+  expect(generate(group, groupSpec, related).code).toContain(
+    'tagTarget(output.Arn, "Arn")',
+  );
+
+  // Another ARN could belong to something else.
+  const arn = group.fields.find((field) => field.name === "Arn")!;
+  arn.name = "RoleArn";
+  for (const call of group.calls) {
+    for (const entry of [...call.sends, ...call.returns]) {
+      if ("field" in entry && entry.field === "Arn") entry.field = "RoleArn";
+    }
+  }
+  expect(() => generate(group, groupSpec, related)).toThrow(
+    "Set tags.resource",
+  );
+});
+
+it("refuses a second member of an object that takes exactly one", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...member } = structuredClone(name);
+  b.fields.push({
+    ...member,
+    name: "Source",
+    type: "object",
+    exactlyOneMember: { claims: {} as never },
+    fields: [
+      { ...member, name: "A" },
+      { ...member, name: "B" },
+    ],
+  });
+  b.calls
+    .find((call) => call.name === "CreateScheduleGroup")!
+    .sends.push({ path: "Source", field: "Source" });
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain("v.union([");
+  expect(code.match(/v\.strictObject/g)).toHaveLength(2);
+});
+
+it("refuses bytes unless the decisions say that they are text", () => {
+  const b = structuredClone(scheduleGroup);
+  b.fields.find((field) => field.name === "Name")!.type = "binary";
+  expect(() => generate(b, groupSpec)).toThrow("set text");
+  const { code } = generate(b, {
+    ...groupSpec,
+    fields: { Name: { text: true } },
+  });
+  expect(code).toContain("utf8Bytes(params.Name)");
+  expect(code).not.toContain("TODO");
+});
