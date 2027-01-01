@@ -1339,6 +1339,7 @@ describe("what an AWS service does without a word", () => {
       for (const refused of [
         { acceptedBy: ["CreateScheduleGroup"] },
         { neverReturned: { claims: {} }, type: "binary" },
+        { sensitive: true },
       ]) {
         const b = config(refused);
         expect(() => choose(b, required)).toThrow(

@@ -1167,6 +1167,8 @@ function refusedMember(
 ): string | undefined {
   const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
     index.get(member);
+  // The state records an object whole, so it would show the secret.
+  if (sensitive) return `${member} is a secret inside an object`;
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
@@ -1177,7 +1179,7 @@ function refusedMember(
     return `${update.name} does not change ${member}`;
   }
   // Deploy compares the whole object, so it would update it every time.
-  if (neverReturned && !sensitive) {
+  if (neverReturned) {
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;

@@ -49,7 +49,7 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Sensitive keys need custom handling, and so do nested secrets, unless `omitFields` [leaves them out](#objects-with-a-member-that-the-resource-cant-manage) of an AWS resource. The provider checks conditions the generated schema cannot express.
 
 ## Included and optional AWS services
 
@@ -89,6 +89,8 @@ If an update or a delete requires an output of the resource, such as `LockToken`
 ## Objects with a member that the resource can't manage
 
 The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+
+An object with a secret is also refused, such as `AuthenticateOidcConfig.ClientSecret` of a load balancer rule, because deploy records the whole object in its state. If the resource isn't useful without the secret, write it by hand. If the service needs the secret to accept the object around it, leave out that object, such as `Actions[].AuthenticateOidcConfig`.
 
 The refusal names the members to add to `omitFields`. The resource then refuses them in the config and leaves them out of reads. If a call requires the member, or the object has no other member, the refusal names the whole object. Codegen refuses an entry that the resource can manage or that a call requires.
 
