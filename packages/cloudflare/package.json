@@ -2,6 +2,11 @@
   "type": "module",
   "name": "@notation/cloudflare",
   "version": "0.43.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "packages/cloudflare"
+  },
   "sideEffects": false,
   "exports": {
     "./workers": {

@@ -2,7 +2,7 @@
 
 Cloudflare Email Routing receives the mail for a domain in a Cloudflare zone. A routing rule decides what happens to the mail for an address. It can forward the mail to another mailbox, give it to a Worker or drop it.
 
-> **`EmailRoutingRule` is Untested.** Notation hasn't run it against Cloudflare, so it only follows Cloudflare's documentation. Try it with an address that nobody uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a rule, even with `--override-loss-protection`. You can still change a rule in place or destroy it.
+> `EmailRoutingRule` is **Untested**. Notation hasn't run it against Cloudflare, so it only follows Cloudflare's documentation. Try it with an address that nobody uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a rule, even with `--override-loss-protection`. You can still change a rule in place or destroy it.
 
 Deploying a rule requires a `CLOUDFLARE_API_TOKEN` with the **Email Routing Rules Write** permission on the zone (see [Cloudflare Overview](./overview.md)).
 

@@ -368,6 +368,7 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            { label: "Accounts", slug: "providers/cloudflare/accounts" },
             {
               label: "Email Security",
               slug: "providers/cloudflare/email-security",
