@@ -19,9 +19,10 @@ const installed =
 const app = loadBlueprint(join(repo, installed, "flagship/app.json"));
 const spec = { blueprint: app.id, deletes: "flags" };
 
+// Generates every module again, so it takes longer with each new resource.
 it("keeps every checked-in module reproducible", async () => {
   await checkGenerated(repo);
-});
+}, 60_000);
 
 it("derives the key, client, default, update, clear and read from data", () => {
   const blueprint = structuredClone(app);
