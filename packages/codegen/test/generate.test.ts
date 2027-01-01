@@ -937,6 +937,31 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("fails if a call answers with a list of failures", () => {
+    const b = withField({});
+    for (const name of [
+      "CreateScheduleGroup",
+      "UpdateGroup",
+      "DeleteScheduleGroup",
+    ]) {
+      called(b, name).returns.push({ path: "Failures" } as never);
+    }
+    const code = choose(b, required);
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      expect(code).toContain(`checkFailures("${name}", output.Failures);`);
+    }
+    // A failed delete is fine if the resource is already gone.
+    expect(code).toMatch(
+      /checkFailures\("DeleteScheduleGroup", output.Failures\);\s+\} catch \(error\) \{\s+await readOutput\(key\);\s+throw error;[^]+if \(ResourceNotFoundError.is\(error\)\) return;/,
+    );
+
+    const mapped = { path: "Failures", field: "Config" };
+    called(b, "DeleteScheduleGroup").returns = [mapped];
+    expect(choose(b, required)).not.toContain(
+      'checkFailures("DeleteScheduleGroup"',
+    );
+  });
+
   it("asks whether an update finishes later", () => {
     const b = withField({});
     const create = b.operations.find((op) => op.name === "create")!;
