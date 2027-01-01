@@ -71,7 +71,7 @@ A stream without a `Schema` has a single required JSON column, `value`. Send eac
 
 ## Declare a pipeline
 
-> **`PipelinesPipeline` is Untested.** Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a pipeline, even with `--override-loss-protection`. You can still destroy it.
+> `PipelinesPipeline` is **Untested**. Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a pipeline, even with `--override-loss-protection`. You can still destroy it.
 
 A pipeline reads the events of a stream, and writes them to a sink. Declare one with `pipelines.PipelinesPipeline`. Create the sink first. This pipeline writes the orders to the sink `orders_sink`:
 

@@ -2,7 +2,7 @@
 
 Cloudflare Pages hosts websites. Each Pages project has an address on `pages.dev`, and can have custom domains. Notation manages the custom domains, but not the projects.
 
-> **`PagesDomain` is Untested.** It only follows Cloudflare's documentation. Try it on a hostname without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a domain, even with `--override-loss-protection`. You can still destroy it.
+> `PagesDomain` is **Untested**. It only follows Cloudflare's documentation. Try it on a hostname without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a domain, even with `--override-loss-protection`. You can still destroy it.
 
 Deploying a domain requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Pages Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 

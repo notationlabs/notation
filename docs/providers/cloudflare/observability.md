@@ -2,7 +2,7 @@
 
 Workers Observability collects the logs and errors of your Workers. It groups similar errors into an issue. An issue automation sends an issue to a [notification policy](./notifications.md) when the issue meets a condition.
 
-> **`ObservabilityIssueAutomation` is Untested.** It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an automation, even with `--override-loss-protection`. You can still change it in place or destroy it.
+> `ObservabilityIssueAutomation` is **Untested**. It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an automation, even with `--override-loss-protection`. You can still change it in place or destroy it.
 
 Deploying an automation requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Workers Observability Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 

@@ -2,7 +2,7 @@
 
 Workers for Platforms runs code that your customers write. Each customer's code is a Worker of its own, called a user Worker, in a dispatch namespace. It is a paid product.
 
-> **`DispatchNamespace` is Untested.** Notation's test account doesn't have Workers for Platforms, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a namespace, even with `--override-loss-protection`. You can still change it in place or destroy it.
+> `DispatchNamespace` is **Untested**. Notation's test account doesn't have Workers for Platforms, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a namespace, even with `--override-loss-protection`. You can still change it in place or destroy it.
 
 Deploying a namespace requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Workers Scripts Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 

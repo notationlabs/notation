@@ -2,7 +2,7 @@
 
 Cloudflare Images stores images and serves each of them in several sizes. A variant is a named size, such as `thumbnail`, and its name is the last part of an image's URL. Notation manages the variants, but not the images. Storing images is a paid feature.
 
-> **`ImagesVariant` is Untested.** It only follows Cloudflare's documentation. Try it on a variant that no page uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a variant, even with `--override-loss-protection`. You can still change it in place or destroy it.
+> `ImagesVariant` is **Untested**. It only follows Cloudflare's documentation. Try it on a variant that no page uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a variant, even with `--override-loss-protection`. You can still change it in place or destroy it.
 
 Deploying a variant requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Images Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 

@@ -2,7 +2,7 @@
 
 Cloudflare Pipelines moves events into storage. A stream receives the events, a sink describes where to store them, and a pipeline is the SQL that reads from a stream and writes to a sink.
 
-> **`pipelines_pipeline` is Untested.** Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would replace a pipeline. You can still destroy it.
+> `pipelines_pipeline` is **Untested**. Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would replace a pipeline. You can still destroy it.
 
 Deploying a pipeline requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)).
 
