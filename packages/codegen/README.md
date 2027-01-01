@@ -51,6 +51,8 @@ Add `"blood": true` to the decisions of a Cloudflare resource, and run `generate
 | `notation/cloudflare/resources/generated.blood` | The list that finds a generated resource by its type             |
 | `blueprints/`                                   | An SDK with only the calls that the generated resources make     |
 
+If the module name ends in `_test` or `_tests`, the file name also gets `_resource`, because `blood build` leaves out files of tests. The names in the code stay the same.
+
 Every generated Blood resource shares the SDK, so `generate` updates all these files, whichever decisions file you give it. It never overwrites a hand-written file. `notation/cloudflare/blueprints.blood` is hand-written. It sends the SDK's requests, repeats the ones that Cloudflare limits, and turns the SDK's errors into the errors of deploy.
 
 If the blueprint lists an error of a call with the kind `retry`, the operation makes the call again after 10 seconds, up to 30 times in total, as the TypeScript resource does. A create that may already have made the resource isn't made again. Its outcome is unknown, so the deploy stops and asks for a check. HTTP 429 and the other temporary errors that `client.blood` knows are repeated there instead.

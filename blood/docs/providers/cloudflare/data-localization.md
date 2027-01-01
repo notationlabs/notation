@@ -2,7 +2,7 @@
 
 If you bring your own IP addresses to Cloudflare, every Cloudflare data center normally processes their traffic. A prefix binding limits this to the data centers of a region, such as the EU.
 
-> **`data_localization_prefix_binding` is Untested.** Notation's tests don't run it against Cloudflare, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+> `data_localization_prefix_binding` is **Untested**. Notation's tests don't run it against Cloudflare, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
 
 The account needs Regional Services and Regional Services for BYOIP, which Cloudflare's account team turns on.
 

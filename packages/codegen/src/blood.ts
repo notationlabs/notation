@@ -79,6 +79,8 @@ export function bloodResource(plan: Plan, sdk: SdkFunctions): BloodResource {
   checkSupported(plan);
 
   const module = snake(name);
+  // `blood build` leaves out the files of tests, which it knows by their names.
+  const file = /_tests?$/.test(module) ? `${module}_resource` : module;
   const type = `${provider}/${service}/${name}`;
   const origin = `// TypeScript: packages/${provider}/src/resources/${service}/${kebab(name)}.ts`;
   return {
@@ -87,11 +89,11 @@ export function bloodResource(plan: Plan, sdk: SdkFunctions): BloodResource {
     updates: plan.operations.update !== undefined,
     files: new Map([
       [
-        `${provider}/${service.replace(/-/g, "_")}/${module}.blood`,
+        `${provider}/${service.replace(/-/g, "_")}/${file}.blood`,
         `namespace ${NAMESPACE}\n\n${origin}\n\n${declaration(plan, type)}`,
       ],
       [
-        `${provider}/resources/${module}.blood`,
+        `${provider}/resources/${file}.blood`,
         `namespace ${NAMESPACE}.${module}\n\n${origin}\n\n${kind(plan)}\n\n${operations(plan, sdk)}`,
       ],
     ]),

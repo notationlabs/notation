@@ -1,8 +1,20 @@
 # Access
 
-Cloudflare Access puts a login in front of your applications. An Access policy has the rules that decide who gets in. Notation manages reusable policies, which several applications can use. It has no resource for the applications themselves.
+Cloudflare Access puts a login in front of your applications. An Access policy has the rules that decide who gets in. Notation manages reusable policies, which several applications can use, and some of the things that policies and applications refer to. It has no resource for the applications themselves.
 
-Deploying a policy requires a `CLOUDFLARE_API_TOKEN` with the **Access: Policies Write** permission on the account (see [Cloudflare Overview](./overview.md)).
+Deploying these resources requires a `CLOUDFLARE_API_TOKEN` with a permission for each on the account (see [Cloudflare Overview](./overview.md)):
+
+| Class | Manages | Permission |
+| :--- | :--- | :--- |
+| [`AccessPolicy`](#declare-a-policy) | The rules that decide who gets in | **Access: Policies Write** |
+| [`AccessGroup`](#groups) | A set of rules that several policies share | **Access: Groups Write** |
+| [`AccessTag`](#tags), **Untested** | A label for applications | **Access: Tags Write** |
+| [`AccessCertificate`](#certificates), **Untested** | A CA that verifies client certificates | **Access: Mutual TLS Certificates Write** |
+| [`AccessApplicationCa`](#application-cas), **Untested** | The key pair that signs SSH certificates for an application | **Access: Apps Write** |
+| [`AccessIdpFederationGrant`](#identity-provider-grants), **Untested** | The sharing of an identity provider with other accounts | **Access: Identity Providers Write** |
+| [`AccessUserPopulation`](#user-populations), **Untested** | A named set of SCIM users | **Access: Organizations Write** |
+
+> **Some of these resources are Untested.** They only follow Cloudflare's documentation, so try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. To make such a change, remove the resource from your code and deploy, then declare it again.
 
 ## Declare a policy
 
@@ -48,7 +60,7 @@ A rule is an object with one member, which names the kind of the rule. The names
 | `{ email: { email } }` | One email address |
 | `{ email_domain: { domain } }` | The email addresses of a domain, such as `example.com` |
 | `{ email_list: { id } }` | A Gateway list of email addresses |
-| `{ group: { id } }` | An Access group |
+| `{ group: { id } }` | An [Access group](#groups) |
 | `{ ip: { ip } }` | An IP address, or a range such as `192.0.2.0/24` |
 | `{ ip_list: { id } }` | A Gateway list of IP addresses |
 | `{ geo: { country_code } }` | A country, such as `GB` |
@@ -123,6 +135,118 @@ Two policies can have the same name, so deploy doesn't look for an existing one.
 
 When a deploy stops while it creates a policy, the next deploy creates the policy again, and prints a warning. The account can then have two policies with the name. The extra one has no effect, because no application uses it. Delete it in the dashboard.
 
+## Groups
+
+A group is a set of rules with a name. Several policies can use it, so you change the rules in a single place. Declare one with `access.AccessGroup`, and name its ID in a policy:
+
+```ts [infra/access.ts]
+export const engineers = new access.AccessGroup("group:engineers", {
+  config: {
+    GroupName: `${app}--${stage}--engineers`,
+    Include: [{ email_domain: { domain: "example.com" } }],
+    Require: [{ geo: { country_code: "GB" } }],
+  },
+});
+
+export const wiki = new access.AccessPolicy("policy:wiki", {
+  config: {
+    PolicyName: `${app}--${stage}--wiki`,
+    Decision: "allow",
+    Include: [{ group: { id: engineers.outputRef("GroupId") } }],
+  },
+});
+```
+
+A group takes the same [rules](#rules) as a policy. Deploy changes the name and the rules in place, and restores them if someone changes them outside Notation. Every policy that uses the group then follows the new rules.
+
+**Write each rule in the form that Cloudflare stores.** For example, write `192.0.2.1/32` and not `192.0.2.1`, and a country code in capitals. `AccessGroup` doesn't convert them as `AccessPolicy` does, so for another form each deploy updates the group again.
+
+`IsDefault` makes the group the default group of the account. Deploy can't read this setting, so it doesn't notice when someone changes it outside Notation. Cloudflare doesn't document what happens to the setting when an update leaves it out. If the group is the default one, set `IsDefault: true` in your code.
+
+Policies use the ID of a group, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve a delete. Cloudflare refuses to delete a group while a reusable policy uses it.
+
+Cloudflare doesn't document whether two groups can have the same name. When a deploy stops while it creates a group, check the dashboard for an extra group.
+
+## Tags
+
+A tag is a label for applications. Users filter the App Launcher by it. `access.AccessTag` is **Untested**:
+
+```ts [infra/access.ts]
+export const finance = new access.AccessTag("tag:finance", {
+  config: { TagName: "Finance" },
+});
+```
+
+Add the tag to your applications by its name, in the dashboard or with Cloudflare's API. An application can have 25 tags.
+
+**When you delete a tag, Cloudflare removes it from every application that has it.** Deploy asks you to approve the delete. Notation can't rename a tag, so deploy refuses a new `TagName`. Declare a second tag, move your applications to it, and then remove the first one.
+
+Deploy refuses to take over a tag that already exists.
+
+## Certificates
+
+Access can ask visitors for a client certificate (mTLS). `access.AccessCertificate` is **Untested**. It uploads the root CA that must have signed the client certificates:
+
+```ts [infra/access.ts]
+export const devices = new access.AccessCertificate("certificate:devices", {
+  config: {
+    CertificateName: `${app}--${stage}--devices`,
+    Certificate: devicesCaPem, // ← the CA in PEM format, without its private key
+    AssociatedHostnames: ["shop.example.com"],
+  },
+});
+```
+
+The application also needs a policy with a `certificate` or `common_name` rule. Access mTLS needs an Enterprise or pay-as-you-go Zero Trust plan, and an account can have 50 certificates. It doesn't work for a Pages site or a public R2 bucket on a custom domain.
+
+Deploy changes the name and the hostnames in place. Cloudflare can't change the certificate itself, so deploy refuses a new `Certificate`. To renew a CA, declare a second certificate before you remove the first one. Cloudflare doesn't return the certificate, so deploy can't compare it with your code.
+
+## Application CAs
+
+Access can sign short-lived SSH certificates for the visitors of an application. `access.AccessApplicationCa` is **Untested**. It creates the key pair that signs them:
+
+```ts [infra/access.ts]
+export const sshCa = new access.AccessApplicationCa("ca:ssh", {
+  config: { AppId: "<application ID>" },
+});
+```
+
+Copy the public key from the dashboard to the `TrustedUserCAKeys` of your SSH servers. Notation doesn't output it.
+
+**When you delete a CA, you lose its key pair.** A new CA has another key, so your servers must trust the new one. Deploy asks you to approve the delete. Cloudflare sometimes answers a delete with error 500 and code 12055 and keeps the CA. Run the command again. Deleting the application also deletes its CA.
+
+An application has at most one CA. Deploy refuses to take over one that already exists.
+
+## Identity provider grants
+
+The accounts of a Cloudflare Organization can share an identity provider. `access.AccessIdpFederationGrant` is **Untested**. It allows the sharing of an identity provider of this account:
+
+```ts [infra/access.ts]
+export const sharedLogin = new access.AccessIdpFederationGrant("grant:login", {
+  config: { IdpId: "<identity provider ID>" },
+});
+```
+
+The other accounts get the identity provider only after you also share the grant with them through Cloudflare's resource sharing. You can't share a one-time PIN or an identity provider that Cloudflare manages.
+
+**Deleting a grant immediately removes the identity provider from all the other accounts**, and their policies that name it no longer match. Deploy asks you to approve the delete.
+
+Check that the identity provider has no grant before you declare one. Cloudflare doesn't document what a second create does. If it returned the existing grant, deploy would manage it, and `notation destroy` would delete it.
+
+## User populations
+
+A user population is a named set of SCIM users. `access.AccessUserPopulation` is **Untested**:
+
+```ts [infra/access.ts]
+export const suppliers = new access.AccessUserPopulation("users:suppliers", {
+  config: { UserPopulationName: "Suppliers" },
+});
+```
+
+Notation manages the population, but not its users. Deploy changes the name in place. A name can't start or end with a space, because Cloudflare removes it and each deploy would then update the name again.
+
+**When you delete a population, you lose its list of users.** Deploy asks you to approve the delete. Cloudflare refuses it while the population belongs to an application.
+
 ## Reference
 
 ### `AccessPolicy`
@@ -160,3 +284,16 @@ It outputs `PolicyId`.
 `AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Deploy doesn't notice when they change outside Notation, and keeps them when it updates the policy.
 
 Cloudflare rewrites some values when it stores them. For example, it stores the address `192.0.2.1` as `192.0.2.1/32`. Deploy makes the same change before it compares a policy with your code, so a rule in the plan can look different from your code.
+
+### Other Access resources
+
+Each of these classes of `access` derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and deploy refuses to move one to another account.
+
+| Class | Parameters | Output |
+| :--- | :--- | :--- |
+| `AccessGroup` | `GroupName` and `Include` are required. `Exclude` and `Require` default to `[]`. `IsDefault` is optional | `GroupId` |
+| `AccessTag` | `TagName` is required and immutable | |
+| `AccessCertificate` | `CertificateName`, `AssociatedHostnames` and `Certificate` are required. `Certificate` is immutable | `CertificateId` |
+| `AccessApplicationCa` | `AppId` is required and immutable | |
+| `AccessIdpFederationGrant` | `IdpId` is required and immutable | `IdpFederationGrantId` |
+| `AccessUserPopulation` | `UserPopulationName` is required, at most 128 bytes in UTF-8 | `UserPopulationId` |

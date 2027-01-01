@@ -1,0 +1,19 @@
+name: Publish
+
+# `pok publish` moves the release branch, which starts this workflow. npm trusts
+# the workflow by its file name.
+on:
+  push:
+    branches: [release]
+  # A manual run is a dry run.
+  workflow_dispatch:
+
+jobs:
+  publish:
+    uses: notationlabs/actions/.github/workflows/publish.yml@1f0dfdc5148db46d5256c69875437ad402fdef15
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+      install: pnpm install --frozen-lockfile --filter '!@notation/docs-site'

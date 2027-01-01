@@ -14,6 +14,8 @@ Declare the tests and rules of Cloudflare's Digital Experience Monitoring with `
 
 Keep the traffic of your own IP addresses in a region with `data_localization_prefix_binding` of `notation.cloudflare`. It is untested, so deploy refuses to replace it. See [Data Localization](docs/providers/cloudflare/data-localization.md).
 
+Declare Access certificates, identity provider grants and user populations with `access_certificate`, `access_idp_federation_grant` and `access_user_population` of `notation.cloudflare`. See [Access](docs/providers/cloudflare/access.md#other-access-resources). Declare OAuth clients and resource groups of an account with `account_oauth_client` and `account_resource_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are Untested.
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

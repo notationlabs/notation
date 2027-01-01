@@ -2,6 +2,11 @@
   "type": "module",
   "name": "@notation/1password",
   "version": "0.43.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "packages/1password"
+  },
   "sideEffects": false,
   "exports": {
     "./resources": {
