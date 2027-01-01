@@ -29,6 +29,7 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
