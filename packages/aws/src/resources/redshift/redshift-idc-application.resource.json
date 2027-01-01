@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/redshift/redshift-idc-application",
+  "level": "untested",
+  "deletes": false,
+  "tags": { "resource": "RedshiftIdcApplicationArn" },
+  "fields": {
+    "IdcInstanceArn": { "external": true },
+    "IamRoleArn": { "external": true },
+    "IdentityNamespace": { "required": true },
+    "AuthorizedTokenIssuerList": { "required": true },
+    "ServiceIntegrations": { "required": true }
+  },
+  "name": "RedshiftIdcApplication"
+}
