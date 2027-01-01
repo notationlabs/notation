@@ -19,10 +19,16 @@ priv fn providers_in(wanted: notation.Manifest, workflow: str) -> Vec<str> {
     for resource in wanted.resources {
         let package = if resource.provider.is_empty() {
             "@notation/${resource.kind.split("/")[0]}/resources"
-        } else { resource.provider.clone() }
+        } else { login_package(resource.provider) }
         if !providers.contains(package) { providers.push(move package) }
     }
     providers
+}
+
+/// The package that checks the login of a provider. An optional AWS service has
+/// the login of `@notation/aws`.
+priv fn login_package(provider: str) -> str {
+    if is_aws_package(provider) { AWS.clone() } else { provider.clone() }
 }
 
 /// The AWS account that the run has checked, or empty text.
@@ -66,8 +72,9 @@ priv fn check_saved_accounts(wanted: notation.Manifest, workflow: str, records: 
     let checked = providers_in(wanted, workflow)
     let remaining: Vec<str> = []
     for record in records {
-        if record.category != "credential-source" && !checked.contains(record.provider) && !remaining.contains(record.provider) {
-            remaining.push(record.provider.clone())
+        let package = login_package(record.provider)
+        if record.category != "credential-source" && !checked.contains(package) && !remaining.contains(package) {
+            remaining.push(move package)
         }
     }
     let accounts: Vec<Account> = []

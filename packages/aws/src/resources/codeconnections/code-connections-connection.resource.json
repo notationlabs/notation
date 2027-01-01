@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/codeconnections/connection",
+  "level": "untested",
+  "deletes": "authorization to the source provider",
+  "fields": {
+    "HostArn": { "external": true }
+  },
+  "outputs": ["ConnectionStatus"]
+}

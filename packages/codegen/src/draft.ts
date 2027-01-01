@@ -33,6 +33,11 @@ import {
   wrap,
 } from "./code.ts";
 import {
+  awsBlueprints,
+  awsClientName,
+  serviceNames,
+} from "./services.ts";
+import {
   isReadOption,
   pageOf,
   tagPlan,
@@ -48,6 +53,9 @@ export type DraftOptions = {
 
   /** Returns whether the provider package has a file, by its path in it. */
   exists: (path: string) => boolean;
+
+  /** Whether the service is optional, as `isOptionalService` says. */
+  optional?: boolean;
 };
 
 export type Draft = {
@@ -87,10 +95,13 @@ type DraftPaths = ReturnType<typeof draftPaths>;
  */
 export function draftPaths(blueprint: Blueprint) {
   const [packageName, service] = idParts(blueprint);
+  const { folder, type } = serviceNames(packageName, service);
   return {
     packageName,
     service,
-    resource: `src/resources/${service}/${kebab(resourceName(blueprint))}.ts`,
+    folder,
+    type,
+    resource: `src/resources/${folder}/${kebab(resourceName(blueprint))}.ts`,
   };
 }
 
@@ -135,6 +146,12 @@ type Layout = {
 
   /** The value of a `timestamp` field, as the service's client types it. */
   timestamp: Timestamp;
+
+  /**
+   * Set for a service whose Blueprints package the user installs. Its classes
+   * are in a subpath of the provider package, and load the package themselves.
+   */
+  optional?: true;
 };
 
 // Cloudflare has one Blueprints package with a module for each service. Each
@@ -152,18 +169,24 @@ const LAYOUTS: Record<string, Layout> = {
     timestamp: { validator: "v.string()", type: "string" },
   },
   aws: {
-    serviceModule: (service) => `@notation/blueprints-aws-${service}`,
+    serviceModule: awsBlueprints,
     clientModule: () => "src/resources/utils/aws-clients",
     // Constructing an AWS client reads the AWS config, so the package
     // exports a function that constructs the client on its first call.
     client: (_, className) => ({
-      name: `${camel(className)}Client`,
+      name: awsClientName(className),
       local: camel(className),
     }),
     errorsModule: "src/resources/utils/errors",
     // The AWS SDK parses a timestamp into a Date.
     timestamp: { validator: "v.date()", type: "Date" },
   },
+};
+
+const OPTIONAL_AWS: Layout = {
+  ...LAYOUTS.aws!,
+  clientModule: (service) => `src/resources/${service}/client`,
+  optional: true,
 };
 
 function resourceName(blueprint: Blueprint): string {
@@ -279,7 +302,7 @@ type WithTodos<T> = { value: T; todos: string[] };
  * handle, it throws what the provider package's error mappers return.
  */
 export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
-  const context = draftContext(blueprint);
+  const context = draftContext(blueprint, options.optional);
   const { index, paths } = context;
   context.keys = assignedLast(
     context.keys,
@@ -392,11 +415,12 @@ export function generate(
   choices: unknown,
   /** The blueprints of the service by ID, which can have the tag calls. */
   related = new Map<string, Blueprint>(),
+  optional = false,
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
   const blueprint = withoutFields(source, spec.omitFields);
-  const context = draftContext(blueprint);
+  const context = draftContext(blueprint, optional);
   const { index, paths, keys } = context;
   const name = spec.name ?? context.name;
   const unsupported = (reason: string): never => {
@@ -767,7 +791,7 @@ export function generate(
         returned && outputPath(blueprint, create.call)(returned.path),
     },
     packageName: paths.packageName,
-    path: `src/resources/${paths.service}/${kebab(name)}.ts`,
+    path: `src/resources/${paths.folder}/${kebab(name)}.ts`,
   };
 }
 
@@ -1374,13 +1398,13 @@ function applyFieldChoices(
   }
 }
 
-function draftContext(blueprint: Blueprint): Context {
+function draftContext(blueprint: Blueprint, optional = false): Context {
   const paths = draftPaths(blueprint);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
   }
 
-  const layout = LAYOUTS[paths.packageName];
+  const layout = optional ? OPTIONAL_AWS : LAYOUTS[paths.packageName];
   if (!layout) {
     throw new Error(
       `No Blueprints package has the clients of ${paths.packageName}`,
@@ -2854,10 +2878,11 @@ function resourceModule(
       );
     }
   }
+  const usesValues = schema.usesValues || uses.values;
   const code = [
     resourceImports(context, input, {
       types: [...requests.types, read.type],
-      usesValues: schema.usesValues || uses.values,
+      usesValues,
       matchError: body.matchError,
       mappers: body.mappers,
       makesToken: requests.code.some((code) => code.includes("randomUUID()")),
@@ -2870,6 +2895,10 @@ function resourceModule(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
     }).join("\n"),
+    // Not destructured, because the build can't write types for that.
+    usesValues && context.layout.optional
+      ? `const values = (await optionalPackage(${JSON.stringify(context.paths.service)}, () => import(${JSON.stringify(context.client.blueprintModule)}))).values;`
+      : "",
     ...types,
     dependencies.length > 0
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
@@ -3014,7 +3043,14 @@ function resourceImports(
       : []),
     { from: client.serviceModule, types: names.types },
     ...(names.usesValues
-      ? [{ from: client.blueprintModule, names: ["values"] }]
+      ? [
+          context.layout.optional
+            ? {
+                from: "src/resources/utils/optional-package",
+                names: ["optionalPackage"],
+              }
+            : { from: client.blueprintModule, names: ["values"] },
+        ]
       : []),
     { from: context.layout.errorsModule, names: [...names.mappers].sort() },
     { from: client.clientModule, names: [client.clientName] },
@@ -4468,11 +4504,11 @@ function resourceMeta(
   dependencies: Dependency[],
   create: Call,
 ): string[] {
-  const { paths, name, spec } = context;
+  const { layout, paths, name, spec } = context;
   const blocks = dependencies.filter((dependency) => dependency.blocksDelete);
   const meta = [
-    `  type: ${JSON.stringify(`${paths.packageName}/${paths.service}/${name}`)},`,
-    `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources`)},`,
+    `  type: ${JSON.stringify(`${paths.packageName}/${paths.type}/${name}`)},`,
+    `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources${layout.optional ? `/${paths.service}` : ""}`)},`,
   ];
   if (spec) {
     meta.push(`  deletes: ${JSON.stringify(spec.deletes)},`);

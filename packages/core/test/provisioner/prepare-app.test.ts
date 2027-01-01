@@ -87,6 +87,10 @@ beforeEach(() => {
       checkCredentials: check,
     }),
   );
+  vi.spyOn(registry, "projectAwsSession").mockResolvedValue({
+    region: () => "eu-west-2",
+    accountId: async () => "123456789012",
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -114,6 +118,23 @@ it.each(["plan", "deploy", "destroy"] as const)(
     expect(check).toHaveBeenCalledExactlyOnceWith(aws);
   },
 );
+
+it("checks the login of an optional service once, with its package", async () => {
+  const Connection = resource({
+    type: "test/extra/Connection",
+    provider: `${aws}/extra`,
+    deletes: false,
+  })
+    .defineSchema({})
+    .defineOperations({ create: async () => {}, delete: async () => {} });
+  const declare = async () => {
+    new Queue("a");
+    new Connection("b");
+  };
+  const prepared = await prepareApp({ ...deployment, declare }, "deploy");
+  expect(prepared.accounts).toEqual([identity]);
+  expect(check).toHaveBeenCalledExactlyOnceWith(aws);
+});
 
 it("reuses the stateless resources after checking the login", async () => {
   const declare = vi.fn(async () => {

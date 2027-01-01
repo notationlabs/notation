@@ -592,6 +592,21 @@ it("resolves a package two levels down the project's dependency tree, as pnpm in
   expect(failures).toEqual([]);
 });
 
+it("loads the classes of an optional service from the subpath in its records", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+  const name = "@notation/aws/resources/codeconnections";
+  const type = "aws/codeconnections/CodeConnectionsConnection";
+  const { registry, failures } = await loadProviderRegistry([name], repoRoot);
+  expect(failures).toEqual([]);
+  expect(registry.get(type)?.provider).toBe(name);
+
+  const included = await loadProviderRegistry(
+    ["@notation/aws/resources"],
+    repoRoot,
+  );
+  expect(included.registry.has(type)).toBe(false);
+});
+
 it("resolves the workspace's own provider packages from the repository root", async () => {
   const repoRoot = path.resolve(import.meta.dirname, "../../../..");
   const { registry } = await loadProviderRegistry(
