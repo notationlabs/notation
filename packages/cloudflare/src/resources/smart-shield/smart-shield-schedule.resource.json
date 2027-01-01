@@ -1,0 +1,13 @@
+{
+  "blueprint": "cloudflare/smart-shield/schedule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "region": {
+      "required": true
+    }
+  }
+}

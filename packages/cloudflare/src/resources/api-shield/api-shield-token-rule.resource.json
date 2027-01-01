@@ -1,0 +1,36 @@
+{
+  "blueprint": "cloudflare/api-shield/token-rule",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "omitRequests": [
+    "position",
+    "position.index",
+    "position.before",
+    "position.after"
+  ],
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "selector": {
+      "required": true,
+      "external": true
+    },
+    "action": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    },
+    "enabled": {
+      "required": true
+    },
+    "expression": {
+      "required": true
+    },
+    "title": {
+      "required": true
+    }
+  }
+}

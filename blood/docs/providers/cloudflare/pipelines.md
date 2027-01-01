@@ -6,7 +6,7 @@ Cloudflare Pipelines moves events into storage. A stream receives the events, a 
 
 Deploying a pipeline requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)).
 
-**Blood has no function for streams and sinks yet.** Create them with [Cloudflare's API](https://developers.cloudflare.com/api/), or the stream with the [TypeScript resource](../../../../docs/providers/cloudflare/pipelines.md), before you deploy the pipeline.
+**Blood has no function for streams and sinks yet.** Create them with [Cloudflare's API](https://developers.cloudflare.com/api/), or with the [TypeScript resources](../../../../docs/providers/cloudflare/pipelines.md), before you deploy the pipeline.
 
 ## Declare a pipeline
 

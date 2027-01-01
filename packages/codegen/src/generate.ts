@@ -24,6 +24,20 @@ function readDecisions(file: string) {
   return decisions.parse(JSON.parse(readFileSync(file, "utf8")));
 }
 
+/**
+ * Returns all the blueprints of a service by ID, because a blueprint can name a
+ * call or an error of another one.
+ */
+function serviceBlueprints(serviceDir: string): [string, Blueprint][] {
+  return globSync("*.json", { cwd: serviceDir })
+    .filter((name) => name !== "package.json")
+    .sort()
+    .map((name) => {
+      const blueprint = loadBlueprint(join(serviceDir, name));
+      return [blueprint.id, blueprint];
+    });
+}
+
 /** Generates the resource of a decisions file, without writing any files. */
 function load(repo: string, file: string, spec = readDecisions(file)) {
   const [provider, service, name] = spec.blueprint.split("/");
@@ -34,7 +48,10 @@ function load(repo: string, file: string, spec = readDecisions(file)) {
       : `blueprints-${provider}/${service}`;
   const serviceDir = join(packageDir, "node_modules/@notation", module);
   const blueprint = loadBlueprint(join(serviceDir, `${name}.json`));
-  const result = generate(blueprint, spec);
+  const related = new Map(
+    provider === "aws" ? serviceBlueprints(serviceDir) : [],
+  );
+  const result = generate(blueprint, spec, related);
   return { spec, blueprint, packageDir, serviceDir, result };
 }
 

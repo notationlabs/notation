@@ -1,0 +1,19 @@
+{
+  "blueprint": "cloudflare/firewall/user-agent-rule",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "description": {
+      "required": true,
+      "pattern": "^[^<>]{0,1024}$"
+    },
+    "paused": {
+      "default": false,
+      "clear": false
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "blueprint": "cloudflare/email-security/content-policy",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "POST /accounts/{account_id}/email-security/settings/content_policies",
+  "updateCall": "PATCH /accounts/{account_id}/email-security/settings/content_policies/{policy_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/email-security/settings/content_policies/{policy_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A content policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": {
+      "name": "PolicyName"
+    },
+    "notes": {
+      "required": true
+    }
+  }
+}

@@ -248,30 +248,49 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 
 | Namespace | Resources |
 | :--- | :--- |
-| `access` | `AccessApplicationCa`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
+| `access` | `AccessApplication`, `AccessApplicationCa`, `AccessApplicationPolicy`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
 | `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
+| `addressing` | `AddressingRegionalHostname`, `AddressingServiceBinding` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
+| `apiShield` | `ApiShieldTokenRule` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
+| `cloudforceOne` | `CloudforceOneSkill` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
+| `customPages` | `CustomPagesAccountAsset`, `CustomPagesZoneAsset` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
-| `dns` | `DNSRecord` |
+| `devices` | `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesPostureRule`, `DevicesTunnelHostname`, `DevicesWarpSubnet` |
+| `dns` | `DNSInternalView`, `DNSRecord` |
+| `dnsFirewall` | `DnsFirewallCluster` |
+| `emailRouting` | `EmailRoutingRule` |
+| `emailSecurity` | `EmailSecurityAllowPolicy`, `EmailSecurityBlockedSender`, `EmailSecurityContentPolicy`, `EmailSecurityDomain`, `EmailSecuritySendingDomainRestriction`, `EmailSecurityTrustedDomain`, `EmailSecurityUrlIgnorePattern` |
+| `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
-| `gateway` | `GatewayList` |
+| `gateway` | `GatewayList`, `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
 | `images` | `ImagesVariant` |
 | `infrastructureTargets` | `InfrastructureTarget` |
+| `intel` | `IntelSinkholeIngress` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
-| `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
+| `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
+| `magicTransit` | `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site`, `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix`, `MagicTransitTcpProtectionPrefix` |
 | `observability` | `ObservabilityIssueAutomation` |
-| `pages` | `PagesDomain` |
-| `pipelines` | `PipelinesPipeline`, `PipelinesStream` |
+| `pageRules` | `PageRule` |
+| `pageShield` | `PageShieldPolicy` |
+| `pages` | `PagesDomain`, `PagesProject` |
+| `pipelines` | `PipelinesPipeline`, `PipelinesSink`, `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
+| `secondaryDns` | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
+| `smartShield` | `SmartShieldSchedule` |
 | `tokens` | `AccountToken` |
-| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | `turnstile` | `TurnstileWidget` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| `vulnerabilityScanner` | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| `wafDetections` | `LeakedCredentialDetection` |
+| `waitingRooms` | `WaitingRoom`, `WaitingRoomEvent` |
+| `web3` | `Web3ContentListEntry` |
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersForPlatforms` | `DispatchNamespace` |

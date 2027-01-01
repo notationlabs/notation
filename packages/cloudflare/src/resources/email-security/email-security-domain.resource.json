@@ -1,0 +1,36 @@
+{
+  "blueprint": "cloudflare/email-security/domain",
+  "level": "untested",
+  "deletes": "email protection",
+  "createCall": "POST /accounts/{account_id}/email-security/settings/domains",
+  "updateCall": "PUT /accounts/{account_id}/email-security/settings/domains/{domain_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/email-security/settings/domains/{domain_id}",
+  "rejectReplacement": "Replacing this domain would stop Email Security from processing its mail, and a deleted domain can't be restored.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A protected domain can't move to another account. Replacing it would stop Email Security from processing its mail. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "domain": {
+      "name": "DomainName",
+      "rejectReplace": "Email Security can't rename a domain. Replacing it would stop Email Security from processing the mail of the old one. Restore DomainName, or declare the new domain as another resource."
+    },
+    "folder": {
+      "clearByOmission": true
+    },
+    "integration_id": {
+      "clearByOmission": true
+    },
+    "lookback_hops": {
+      "clearByOmission": true
+    },
+    "transport": {
+      "clearByOmission": true
+    },
+    "require_tls_inbound": {
+      "required": true
+    },
+    "require_tls_outbound": {
+      "required": true
+    }
+  }
+}

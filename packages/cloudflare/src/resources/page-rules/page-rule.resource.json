@@ -1,0 +1,13 @@
+{
+  "blueprint": "cloudflare/page-rules/page-rule",
+  "level": "untested",
+  "blood": true,
+  "name": "PageRule",
+  "deletes": false,
+  "updateCall": "PUT /zones/{zone_id}/pagerules/{pagerule_id}",
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/devices/warp-subnet",
+  "level": "untested",
+  "blood": true,
+  "deletes": "subnet ID",
+  "deletedWhenSet": "deleted_at",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A subnet can't move to another account. Replacing it would delete its ID. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "comment": {
+      "required": true
+    },
+    "is_default_network": {
+      "required": true
+    }
+  }
+}

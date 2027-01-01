@@ -35,10 +35,22 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Access Policies: Write | Access policies |
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
+| Cloudflare One Connectors: Write | [Mesh nodes](./tunnels.md#mesh-node) and their hostnames |
+| DNS View: Write | [Internal DNS views](./dns.md#internal-view) |
+| Magic Transit: Write | [BGP filter profiles](./magic-transit.md#bgp-filter-profile) |
+| DDoS Protection: Write | [Protected prefixes](./magic-transit.md#protected-prefix) |
+| Account Settings: Write | [Secondary DNS](./secondary-dns.md) |
+| IP Prefixes: Write | [Service bindings](./addressing.md) |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
+| Cloud Email Security: Write | [Email Security](./email-security.md) policies |
+| Cloudflare One Networks: Write | The subnets of [Devices](./devices.md) |
+| Zero Trust: Write | [Devices](./devices.md) and [Gateway](./gateway.md) |
 | Pipelines: Write and Workers R2 Storage: Write | [Pipelines](./pipelines.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
+| Account Firewall Access Rules: Write, Firewall Services: Write, Page Shield, Zone WAF: Write | The rules on the page [Firewall](./firewall.md) |
+| Load Balancing: Monitors and Pools: Write | [Load balancer monitors](./load-balancers.md) |
+| Page Rules: Write | [Page Rules](./page-rules.md) |
 
 The quickstart needs Workers Scripts, Workers KV Storage, and Workers R2 Storage edit permissions. Worker routes and DNS records require zone-scoped permissions on the target zone.
 
@@ -224,20 +236,36 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | :--- | :--- |
 | [Access](./access.md) | `AccessPolicy`, `AccessCertificate`, `AccessIdpFederationGrant`, `AccessUserPopulation` |
 | [Accounts](./accounts.md) | `AccountOauthClient`, `AccountResourceGroup` |
+| [Addressing](./addressing.md) | `AddressingServiceBinding` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
+| [API Shield](./api-shield.md) | `ApiShieldTokenRule` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
+| [Cloudforce One](./cloudforce-one.md) | `CloudforceOneSkill` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
-| DNS | `DNSRecord` |
+| [Devices](./devices.md) | `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesTunnelHostname`, `DevicesWarpSubnet` |
+| [DNS](./dns.md) | `DNSInternalView`, `DNSRecord` |
+| [Email Security](./email-security.md) | `EmailSecurityAllowPolicy`, `EmailSecurityBlockedSender`, `EmailSecuritySendingDomainRestriction`, `EmailSecurityTrustedDomain`, `EmailSecurityUrlIgnorePattern` |
+| [Firewall](./firewall.md) | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
+| [Gateway](./gateway.md) | `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
+| [Load Balancers](./load-balancers.md) | `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
+| [Magic Transit](./magic-transit.md) | `MagicTransitBgpFilterProfile`, `MagicTransitTcpProtectionPrefix` |
+| [Page Rules](./page-rules.md) | `PageRule` |
+| [Page Shield](./firewall.md#page-shield-policy) | `PageShieldPolicy` |
 | [Pipelines](./pipelines.md) | `PipelinesPipeline` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
+| [Secondary DNS](./secondary-dns.md) | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
+| [Threat Intelligence](./intel.md) | `IntelSinkholeIngress` |
 | Tokens | `AccountToken` |
-| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | Vectorize | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| [Vulnerability Scanner](./vulnerability-scanner.md) | `VulnerabilityScannerCredential`, `VulnerabilityScannerCredentialSet`, `VulnerabilityScannerTargetEnvironment` |
+| [WAF detections](./firewall.md#leaked-credentials) | `LeakedCredentialDetection` |
+| [Web3](./web3.md) | `Web3ContentListEntry` |
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
 | Workflows | `Workflow`, `WorkflowsScriptTriggers` |

@@ -2,7 +2,7 @@ namespace notation.cli
 
 /// The version of this command. `pok version` sets it (commands/_lib/blood-version.ts),
 /// together with the version of the @notation packages.
-const VERSION: str = "0.43.1"
+const VERSION: str = "0.44.0"
 
 const INSTALLER: str = "https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh"
 

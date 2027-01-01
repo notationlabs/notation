@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/load-balancers/user-monitor",
+  "level": "untested",
+  "blood": true,
+  "name": "UserLoadBalancerMonitor",
+  "deletes": "monitor ID, which pools use",
+  "updateCall": "PUT /user/load_balancers/monitors/{monitor_id}",
+  "fields": {
+    "probe_zone": {
+      "external": true
+    },
+    "type": {
+      "name": "MonitorType"
+    }
+  }
+}
