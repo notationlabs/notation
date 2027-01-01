@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/firewall/zone-lockdown",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "description": {
+      "pattern": "^[^<>]{0,1024}$"
+    }
+  }
+}

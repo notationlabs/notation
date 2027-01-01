@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/utils",
-  "version": "0.43.1",
+  "version": "0.44.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/notationlabs/notation.git",

@@ -1,0 +1,87 @@
+{
+  "blueprint": "cloudflare/load-balancers/load-balancer",
+  "level": "untested",
+  "name": "LoadBalancer",
+  "deletes": false,
+  "updateCall": "PATCH /zones/{zone_id}/load_balancers/{load_balancer_id}",
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "adaptive_routing": {
+      "clear": {
+        "failover_across_pools": false
+      }
+    },
+    "country_pools": {
+      "external": true,
+      "clear": {}
+    },
+    "default_pools": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "enabled": {
+      "clear": true
+    },
+    "fallback_pool": {
+      "external": true
+    },
+    "location_strategy": {
+      "clear": {
+        "mode": "pop",
+        "prefer_ecs": "proximity"
+      }
+    },
+    "networks": {
+      "required": true
+    },
+    "pool_sets": {
+      "external": true,
+      "clear": []
+    },
+    "pop_pools": {
+      "external": true,
+      "clear": {}
+    },
+    "proxied": {
+      "clear": false
+    },
+    "random_steering": {
+      "clear": {
+        "default_weight": 1
+      }
+    },
+    "region_pools": {
+      "external": true,
+      "clear": {}
+    },
+    "rules": {
+      "external": true,
+      "clear": []
+    },
+    "session_affinity": {
+      "clear": "none"
+    },
+    "session_affinity_attributes": {
+      "clear": {
+        "headers": [],
+        "require_all_headers": false,
+        "samesite": "Auto",
+        "secure": "Auto",
+        "zero_downtime_failover": "none"
+      }
+    },
+    "session_affinity_ttl": {
+      "required": true
+    },
+    "steering_policy": {
+      "clear": ""
+    },
+    "ttl": {
+      "required": true
+    }
+  }
+}
