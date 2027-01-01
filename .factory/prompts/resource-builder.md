@@ -47,4 +47,6 @@ Other agents use the same accounts, and the accounts don't enforce these rules. 
 
 Write the `summary` as a pull request description using the `pr` skill. Include the level and checks, and any evidence needed to assess a deletion risk. Stop any server you started first.
 
-If your input has `findings`, read the pull request description and comments. Address the findings and preserve relevant notes. If only the base moved, merge it. Recheck only code affected by conflicts or changes on the base.
+If your input has `findings`, read the pull request description and comments. Address the findings and preserve relevant notes. Recheck only code affected by conflicts or changes on the base.
+
+Other jobs change the same lists and the same generated Blood SDK, so conflicts there are normal. Keep both sides of a list. For a generated file, take the base's version and run the generator again. If only the base moved, do just that, and don't run the live test again.
