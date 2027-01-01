@@ -423,6 +423,14 @@ The schema refuses uppercase letters in the host name of `Pattern`. Cloudflare r
 
 Cloudflare deletes a Worker's routes with the Worker. Deploy moves a route to another Worker before its cleanup deletes the old one, so the route keeps its ID. `WorkersRoute` also declares `blocksDeleteOf: [WorkerScript.type]`. This has no effect on a replace of a Worker today, because deploy creates the new Worker before it deletes the old one.
 
+## Workers custom domains
+
+`WorkersCustomDomain` (`packages/cloudflare/src/resources/workers-routing/workers-custom-domain.ts`) is hand-written, because a single `PUT` both creates and updates a custom domain.
+
+- For a host name that the same Worker already has, the `PUT` changes the existing custom domain and returns its ID. `create` therefore looks for the host name first, and fails if it is attached. There is no `find`, because deploy would take over what it returns. Another program can still attach the host name to the same Worker between the two calls.
+- `update` sends `override_existing_origin`, because Cloudflare otherwise refuses to move a host name to another Worker. `create` never sends it, and neither sends `override_existing_dns_record`.
+- The ID depends on the host name. If someone detaches a custom domain and attaches it to another Worker, it has the ID in state. `delete` therefore reads the custom domain, and leaves it if its Worker isn't the one in state. If an update stopped before deploy saved the new Worker, this can leave a custom domain behind until that Worker is deleted.
+
 ## DNS
 
 Cloudflare rewrites the name and the value of a record when it stores them, and returns them in the new form. `DNSRecord` (`packages/cloudflare/src/resources/dns/dns-record.ts`) makes the same changes in `deriveParams`, with the functions in `stored-form.ts`. Otherwise a read would differ from the params, and every deploy would update the record. `deriveParams` also converts the target of HTTPS, SVCB and NAPTR records to lower case and Punycode, which Cloudflare doesn't do. `read` rounds the altitude of a `LOC` record, because Cloudflare returns 10.1 as 10.10000000000582. `deriveParams` also checks that the params fit the record's `Type`, so a param that doesn't fit fails the plan.
@@ -478,6 +486,14 @@ The class has no `find`, because a list with the same name can belong to somethi
 - Two sites can have the same host. Cloudflare gives each of them its own site tag, so `create` doesn't look for the host.
 - `read` leaves out `ZoneTag`, which can't be updated, so drift in it can't start a replace. It also leaves out `Host`, because the blueprint says that Cloudflare never returns it.
 - `update` sends the host or the zone with each request, because the blueprint doesn't say whether a `PUT` keeps a field that it leaves out. For the same reason, an update can change `enabled` and `lite`, which the class doesn't manage.
+
+## Notifications
+
+`NotificationsWebhook` (`packages/cloudflare/src/resources/notifications/notifications-webhook.ts`) is hand-written, because a header can be secret and the generator can't handle a secret inside a list.
+
+- `readHeaders` returns the config if Cloudflare has the same headers, ignoring their order and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
+- `update` sends the headers only when they changed, because Cloudflare accepts them only for a generic webhook. Without them, the `PUT` keeps the live ones.
+- `read` leaves out `Url`, which can't be updated, so drift in it can't start a replace.
 
 ## Tunnels
 
