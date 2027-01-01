@@ -726,20 +726,14 @@ export function generate(
   if (values.missing.size) {
     unsupported(`Read lacks ${[...values.missing].join(", ")}`);
   }
-  // A create that returns a key must not throw, and no later deploy would see
-  // that the service didn't apply one of these inputs.
+  // Deploy would lose the resource if the create threw, and would report an input
+  // that the service didn't apply as made if it didn't.
   const [failures] = assigned.length
     ? failurePaths(blueprint, create, read)
     : [];
-  const unseen = params.filter(
-    (param) =>
-      !param.role &&
-      param.propertyType === "param" &&
-      (param.immutable || spec.fields[param.path]?.writeOnly),
-  );
-  if (failures && unseen.length) {
+  if (failures) {
     unsupported(
-      `${create.call.name} can make the resource and list what it failed for in ${failures}, but deploy can't see whether ${unseen.map((param) => param.path).join(" and ")} failed`,
+      `${create.call.name} can make the resource and list what it failed for in ${failures}`,
     );
   }
   if (
@@ -2878,7 +2872,7 @@ function resourceModule(
     tagsCode(context, operations.read, params, shape),
     shape,
     params,
-    createdKey(context, operations.create, params, operations.read),
+    createdKey(context, operations.create, params),
   );
 
   if (spec) {
@@ -4521,7 +4515,6 @@ function createdKey(
   context: CallContext,
   create: DraftOperation,
   params: Param[],
-  read: DraftOperation,
 ): string[] | undefined {
   const { blueprint } = context;
   const assigned = params.filter(
@@ -4533,9 +4526,6 @@ function createdKey(
   // blueprint doesn't record that the answer has an entry for each entry of
   // the request, so the create checks that it has one.
   const oneEntry = sendsOneEntry(blueprint, create.call);
-  // An answer with the key and failures is for a resource that exists. Deploy
-  // would lose it if the create failed.
-  const checks = failureChecks(context, create, read);
   let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
@@ -4561,7 +4551,7 @@ function createdKey(
     const source = `${inList ? "output[0]!" : "output"}${access}`;
     if (context.spec) {
       guards.push(
-        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { ${checks.map((check) => `${check} `).join("")}throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
+        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
       );
     }
     return `${param.name}: ${source}`;

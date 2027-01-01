@@ -980,34 +980,20 @@ describe("what an AWS service does without a word", () => {
     expect(choose(b, required)).toContain(check);
   });
 
-  it("keeps a resource whose create answers with its ID and failures", () => {
-    const b = withField({});
+  it("refuses a create that can answer with a new ID and failures", () => {
+    const b = structuredClone(scheduleGroup);
     b.identity.fields = ["Arn"];
     delete b.identity.lookups;
-    for (const name of [
-      "GetScheduleGroup",
-      "UpdateGroup",
-      "DeleteScheduleGroup",
-    ]) {
-      const call = called(b, name);
-      call.sends = call.sends.map((entry) =>
-        entry.path === "Name" ? { path: "Name", field: "Arn" } : entry,
-      );
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
     }
     const create = called(b, "CreateScheduleGroup");
-    create.returns = [
-      { path: "Arn", field: "Arn" },
-      { path: "FailedItems[]" } as never,
-    ];
-    const choice = { ...required, newKeyEvidence: "A conflict is an error." };
-    // The read can't show whether the fixed name was applied.
+    create.returns = [{ path: "Arn", field: "Arn" }];
+    const choice = { newKeyEvidence: "A conflict is an error." };
+    expect(choose(b, choice)).toContain("Create did not return Arn");
+    create.returns.push({ path: "FailedItems[]" } as never);
     expect(() => choose(b, choice)).toThrow(
-      "list what it failed for in FailedItems, but deploy can't see whether Name failed",
-    );
-    create.sends = create.sends.filter((entry) => entry.path !== "Name");
-    b.fields = b.fields.filter((field) => field.name !== "Name");
-    expect(choose(b, choice)).toMatch(
-      /output = await eventBridgeScheduler.createScheduleGroup\([^;]+;\s+if \(output == null \|\| output.Arn == null[^{]+\{\s+checkFailures\("CreateScheduleGroup", output.FailedItems\);/,
+      "can make the resource and list what it failed for in FailedItems",
     );
   });
 
