@@ -176,7 +176,11 @@ priv fn check_type(resource: notation.Resource, record: Record) needs { Cloud } 
     }
 }
 
-priv fn replacement_loss(record: Record) -> PlanError {
+priv fn replacement_loss(record: Record, kind: notation.Kind) -> PlanError {
+    let allow = "To allow this, pass --replace ${record.id} and --override-loss-protection ${record.id}."
+    if !kind.loss.is_empty() {
+        return PlanError { message: "${record.id}: ${kind.loss} $allow" }
+    }
     let loss = match record.kind {
         "cloudflare/vectorize/VectorizeIndex" => "deletes its vectors",
         "cloudflare/vectorize/VectorizeMetadataIndex" => "removes its indexed values until you upsert the vectors again",
@@ -185,7 +189,7 @@ priv fn replacement_loss(record: Record) -> PlanError {
         "cloudflare/artifacts/ArtifactsNamespace" => "requires an empty namespace and deletes it first",
         _ => "deletes its data",
     }
-    PlanError { message: "Replacing ${record.id} $loss. To allow this, pass --replace ${record.id} and --override-loss-protection ${record.id}." }
+    PlanError { message: "Replacing ${record.id} $loss. $allow" }
 }
 
 /// Refuses a replacement that would lose data.
@@ -204,6 +208,11 @@ pub fn check_change(
         let fields = std.text.join(fixed, ", ")
         fail PlanError {
             message: "${resource.id} would be replaced because $fields changed. $reason",
+        }
+    }
+    for field in fixed {
+        if kind.keeps.get_view(field) is .Some(reason) {
+            fail PlanError { message: "${resource.id}: $reason" }
         }
     }
     let replace = change.decision.replaces()
@@ -229,7 +238,7 @@ pub fn check_change(
         return
     }
     if replace && kind.protect && !fixed.is_empty() {
-        fail replacement_loss(record)
+        fail replacement_loss(record, kind)
     }
     check_namespace_loss(record, if replace { Map.new() } else { params.clone() }, options.replaces(resource.id))?
 }

@@ -80,7 +80,11 @@ const turnstileWidgetItems = {
     primaryKey: true,
     value: v.string(),
   },
-  /** Whether to issue more computationally expensive challenges in response to malicious bots. */
+  /**
+   * Whether to issue more computationally expensive challenges in response to malicious bots.
+   *
+   * Default: `false`.
+   */
   BotFightMode: {
     propertyType: "param",
     presence: "optional",
@@ -104,7 +108,11 @@ const turnstileWidgetItems = {
     presence: "required",
     value: v.array(v.string()),
   },
-  /** Whether Siteverify returns an ephemeral device identifier. */
+  /**
+   * Whether Siteverify returns an ephemeral device identifier.
+   *
+   * Default: `false`.
+   */
   EphemeralId: {
     propertyType: "param",
     presence: "optional",
@@ -127,7 +135,11 @@ const turnstileWidgetItems = {
     presence: "required",
     value: v.string(),
   },
-  /** Whether to remove Cloudflare branding from the widget. */
+  /**
+   * Whether to remove Cloudflare branding from the widget.
+   *
+   * Default: `false`.
+   */
   Offlabel: {
     propertyType: "param",
     presence: "optional",

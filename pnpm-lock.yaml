@@ -430,8 +430,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.23.0
-        version: 0.23.0
+        specifier: ^0.25.0
+        version: 0.25.0
       '@notation/blueprints-core':
         specifier: ^0.2.2
         version: 0.2.2
@@ -478,6 +478,9 @@ importers:
 
   packages/codegen:
     dependencies:
+      '@notation/blueprints-blood':
+        specifier: ^0.1.0
+        version: 0.1.0
       '@notation/blueprints-schema':
         specifier: ^3.2.0
         version: 3.2.0
@@ -2032,8 +2035,11 @@ packages:
   '@notation/blueprints-aws-sqs@0.6.0':
     resolution: {integrity: sha512-QfRO35CWa+3pFdRwntrDUn+tp2FpFHPBemcSf0HmnZnJvDCOw1cKt2iOjZENR6n4uGyHQnJ/6hSZAEpGmO+Hfw==}
 
-  '@notation/blueprints-cloudflare@0.23.0':
-    resolution: {integrity: sha512-0jPnciOtMhtyhn+2eRN1fsx1iu6dwVs+1qo9s1OfauAsidv6js+qU7/eOXHCUxQoxApEmx9fpDx2cCg2pwid8Q==}
+  '@notation/blueprints-blood@0.1.0':
+    resolution: {integrity: sha512-mL2DZQyFg3/JnnmgMnuAqdCeZK/7Pa0c+zrGmjsHyf54U2GpvzJEe2Zh0pRbRQbGtps5+OjY+7Ij66FCBm2pxQ==}
+
+  '@notation/blueprints-cloudflare@0.25.0':
+    resolution: {integrity: sha512-n7TBl8ooNdX/o7AQGf+fZK9QAEKojqZMKjxxAyXT0yLwZwJ/BFdGD3ZmvBoBlyUS7wjHIrk1qYwf6YxuOPUeaQ==}
 
   '@notation/blueprints-core@0.2.2':
     resolution: {integrity: sha512-sRPnqMeti0tEIwCknbjpbdmZAkG6X6smic254snGiqdRAAZsBk7yeJSusrkHJyECW0WgdyN4Uq4v3msQ3NjMMw==}
@@ -6995,7 +7001,11 @@ snapshots:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-cloudflare@0.23.0':
+  '@notation/blueprints-blood@0.1.0':
+    dependencies:
+      '@notation/blueprints-schema': 3.2.0
+
+  '@notation/blueprints-cloudflare@0.25.0':
     dependencies:
       '@notation/blueprints-core': 0.2.2
 

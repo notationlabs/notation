@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { globSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { copySdk, lockPackages } from "./helpers/sdk";
 
 const packages = join(import.meta.dirname, "../packages");
 
@@ -57,23 +58,15 @@ test("the compiler refuses to print or encode a secret", async () => {
   try {
     await writeFile(
       join(dir, "workspace.blood"),
-      'Workspace {\n    members: ["leak", "notation"]\n}\n',
+      'Workspace {\n    members: ["leak", "sdk", "blueprints"]\n}\n',
     );
-    // Without its tests, the SDK needs no other package.
-    await cp(join(packages, "notation"), join(dir, "notation"), {
-      recursive: true,
-      filter: (file) => !file.endsWith("_tests.blood"),
-    });
-    await writeFile(
-      join(dir, "notation/package.blood"),
-      'Package {\n    name: "notation"\n}\n',
-    );
+    await copySdk(dir);
     await mkdir(join(dir, "leak"));
     await writeFile(
       join(dir, "leak/package.blood"),
       `Package {
     name: "leak"
-    deps: [Dep { name: "notation", source: .Path { path: "../notation" } }]
+    deps: [Dep { name: "notation", source: .Path { path: "../sdk" } }]
 }
 `,
     );
@@ -89,6 +82,7 @@ test("the compiler refuses to print or encode a secret", async () => {
         ...functions,
       ].join("\n\n") + "\n",
     );
+    lockPackages(dir);
     const output = await new Promise<string>((resolve) => {
       execFile(
         "blood",

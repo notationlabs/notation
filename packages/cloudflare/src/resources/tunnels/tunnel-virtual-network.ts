@@ -139,7 +139,7 @@ const readParams = (output: NonNullable<GetVirtualNetworkOutput>) => ({
  * Isolates private IP routing within an account so that the same CIDR can be
  * used in separate networks.
  *
- * Follows the blueprint `cloudflare/tunnels/virtual-network` at version 1.0.0.
+ * Follows the blueprint `cloudflare/tunnels/virtual-network` at version 2.2.0.
  */
 export const TunnelVirtualNetwork = tunnelVirtualNetwork
   .defineSchema(tunnelVirtualNetworkItems)
@@ -167,11 +167,7 @@ export const TunnelVirtualNetwork = tunnelVirtualNetwork
       try {
         output = await tunnels.getVirtualNetwork(readRequest(key));
       } catch (error) {
-        const known =
-          matchError(error, tunnels.getVirtualNetwork) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
+        const known = matchError(error, tunnels.getVirtualNetwork);
         if (known?.kind !== "not found") {
           throw mapToStandardError(error, { known });
         }

@@ -90,6 +90,8 @@ priv fn deletion_loss(
         if deletes == notation.value(false) { "" } else {
             deletes.as_str() ?? fail PlanError { message: "Invalid deletes for $kind" }
         }
+    } else if !info.deletes.is_empty() {
+        info.deletes.clone()
     } else {
         builtin_loss(kind, params)
     }

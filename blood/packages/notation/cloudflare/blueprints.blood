@@ -1,0 +1,90 @@
+namespace notation.cloudflare
+
+// Helpers for the generated resources, which call Cloudflare with the Blood SDK
+// in blood/packages/blueprints.
+// TypeScript: packages/cloudflare/src/api/errors.ts and
+// packages/resource/src/standard-errors.ts
+
+/// Sends the SDK's requests with `Client`. The SDK doesn't retry, so this layer
+/// sends a request again if Cloudflare says that it can succeed later.
+pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
+    fn send(request: blueprints.cloudflare.Request) -> blueprints.cloudflare.Answer fails { blueprints.NoAnswer } {
+        let call = Call {
+            method: request.method.clone(),
+            path: request.path.clone(),
+            headers: ["${header.0}: ${header.1}" for header in request.headers],
+            body: request.body.clone() ?? "",
+        }
+        let tries: u64 = 1
+        while true {
+            let answer = Client.send(call) catch {
+                fault => fail blueprints.NoAnswer {
+                    message: fault.message(),
+                    may_have_applied: !(fault is .Refused(_)),
+                },
+            }
+            let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
+            if succeeded(answer, json) || tries == TRIES || !waited(call, answer, json) {
+                return blueprints.cloudflare.Answer { status: answer.status, body: answer.body.clone() }
+            }
+            tries += 1
+        }
+        fail blueprints.NoAnswer { message: "Cloudflare gave no answer" }
+    }
+}
+
+/// Converts an error of the SDK to the fault that deploy handles.
+pub fn fault(error: blueprints.Error) -> notation.Fault {
+    if error.kind == .NoAnswer {
+        return if error.may_have_applied == .Some(false) { .Refused(error.message.clone()) } else { .Unknown(error.message.clone()) }
+    }
+    let method = error.call.split(" ")[0].clone()
+    let end = if error.code is .Some(code) { " ($code)" } else { "" }
+    let message = "$method ${error.path}: ${error.message}$end"
+    // Comes before the check for 403, because Cloudflare answers 403 for some
+    // resources that are gone.
+    if error.kind == .NotFound { return .NotFound(message) }
+    let status = error.status ?? 0
+    let code = error.code ?? ""
+    let limit = rate_limit((try std.json.Value.parse(error.body)).ok() ?? .Null)
+    if status == 429 || limit.is_some() {
+        return rate_limited(method, error.path, limit)
+    }
+    if status == 401 || status == 403 {
+        return no_access(method, error.path, status, code, error.message)
+    }
+    let unclear = status >= 500 && (error.kind == .Unknown || error.kind == .Retry)
+    if error.may_have_applied ?? unclear { .Unknown(message) } else { .Refused(message) }
+}
+
+/// Returns the output of a create, with the ID that Cloudflare chose. Fails with
+/// `.Unknown` without an ID, because Cloudflare may have made the resource.
+pub fn created(name: str, id: Option<str>) -> Map<str, std.json.Value> fails { notation.Fault } {
+    let text = id ?? ""
+    if text.is_empty() {
+        fail .Unknown("Create did not return $name. Check Cloudflare before retrying.")
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert(name.clone(), notation.value(text))
+    out
+}
+
+/// Returns the resource from the answer to a read. Fails with `.NotFound` if the
+/// result is null or missing, and with `.Unknown` if the answer can't be read,
+/// because the resource may still exist.
+pub fn found<T: std.Clone>(reply: blueprints.Reply<T>, name: str) -> T fails { notation.Fault } {
+    if reply.output is .Some(output) { return output.clone() }
+    let json = (try std.json.Value.parse(reply.body)).ok() ?? .Null
+    if json.is_object() && notation.at(json, "result").is_null() {
+        fail .NotFound("$name was not found")
+    }
+    fail .Unknown("Cloudflare gave an answer for $name that can't be read")
+}
+
+/// Whether the text matches a pattern from a decisions file. The generator has
+/// already rewritten the pattern from JavaScript's syntax.
+pub fn matches(pattern: str, text: str) -> bool {
+    // The generator writes only patterns that compile.
+    let matcher = regex.compile_pcre(pattern) catch { regex.Refused { .. } => assert false }
+    matcher.try_is_match(text) catch { regex.MatchLimitExceeded {} => false }
+}

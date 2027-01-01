@@ -26,13 +26,13 @@ let packageDir: string;
 if (action === "generate") {
   const result = await generateFile(repoDir, file!, false);
   packageDir = result.packageDir;
-  if (result.versionOnly) {
+  for (const path of result.blood) console.log(`updated ${path}`);
+  if (result.versionOnly && !result.blood.length) {
     console.log("Only the followed blueprint version changed.");
     process.exit(0);
   }
-  console.log(
-    result.changed ? `wrote ${result.target}` : "Already up to date.",
-  );
+  if (result.changed) console.log(`wrote ${result.target}`);
+  else if (!result.blood.length) console.log("Already up to date.");
 } else {
   const result = writeDraft(action, repoDir);
   packageDir = result.packageDir;

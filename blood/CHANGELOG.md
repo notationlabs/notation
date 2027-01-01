@@ -1,5 +1,11 @@
 # Blood release notes
 
+## Unreleased
+
+Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).
+
+`notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
+
 ## v0.42.0
 
 **If you use a Cloudflare state store and come from v0.40.0 or earlier, upgrade to v0.41.0 first**, with the steps [below](#upgrading-from-v0400). Run `notation plan --live` for every stage that shares the store, then upgrade to this version. This version can't open a store that v0.40.0 or earlier used last. The store then stops with an error and its data stays as it was. To go on, deploy the store with v0.41.0.

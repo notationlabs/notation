@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/tunnels/route",
   "level": "standard",
+  "blood": true,
   "name": "TunnelRoute",
   "deletes": false,
   "deletedWhenSet": "deleted_at",

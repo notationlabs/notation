@@ -169,7 +169,7 @@ function paramName(blueprint: Blueprint, fieldName: string): string {
   return pascal(fieldName);
 }
 
-type Lifecycle = "create" | "read" | "update" | "delete";
+export type Lifecycle = "create" | "read" | "update" | "delete";
 
 type BlueprintOperation = Blueprint["operations"][number] & {
   name: Lifecycle;
@@ -215,13 +215,13 @@ type CallContext = Context & { client: ClientWriter; spec?: Decisions };
 type Mapper =
   "mapToStandardError" | "mapToStandardCreateError" | "mapToCreatedError";
 
-type DraftOperation = {
+export type DraftOperation = {
   lifecycle: Lifecycle;
   call: Call;
   todos: string[];
 };
 
-type Param = {
+export type Param = {
   name: string;
   path: string;
   field: Field;
@@ -340,11 +340,34 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   };
 }
 
+/** What the TypeScript and the Blood generator both need to write a resource. */
+export type Plan = {
+  blueprint: Blueprint;
+  index: FieldIndex;
+  spec: Decisions;
+
+  /** The resource's class name, such as `TunnelRoute`. */
+  name: string;
+
+  /** The keys come first, the primary key last of them. */
+  params: Param[];
+  operations: Operations;
+
+  /** The path of each param in the read's output, keyed by the param's name. */
+  readValues: Map<string, string>;
+
+  /**
+   * The path in the create's output of the key that the provider assigns.
+   * Undefined if the app chooses the whole key.
+   */
+  assignedKey?: string;
+};
+
 /** Generates only single-call CRUD resources with a direct read by key. */
 export function generate(
   blueprint: Blueprint,
   source: unknown,
-): Draft & { name: string } {
+): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(source);
   if (spec.blueprint !== blueprint.id) throw new Error("Blueprint ID mismatch");
   const context = draftContext(blueprint);
@@ -529,9 +552,24 @@ export function generate(
       `Unmapped request field ${result.omitted[0]!.path}. Only optional fields may be listed in omitRequests`,
     );
   }
+  const [assignedPath] = assigned;
+  const returned = create.call.returns
+    .filter(isMapped)
+    .find((entry) => entry.field === assignedPath);
   return {
     ...result,
     name,
+    plan: {
+      blueprint,
+      index,
+      spec,
+      name,
+      params,
+      operations,
+      readValues: values.at,
+      assignedKey:
+        returned && outputPath(blueprint, create.call)(returned.path),
+    },
     packageName: paths.packageName,
     path: `src/resources/${paths.service}/${kebab(name)}.ts`,
   };
@@ -1536,7 +1574,7 @@ function objectReturned(
   return parent;
 }
 
-type Operations = {
+export type Operations = {
   create: DraftOperation;
   read: DraftOperation;
   update: DraftOperation | undefined;
@@ -1556,10 +1594,13 @@ function inOrder(operations: Operations): DraftOperation[] {
  * Returns whether the operation handles the call's `not found` error itself:
  * a read finds no resource, and a delete has nothing to delete.
  */
-function handlesNotFound(context: Context, operation: DraftOperation) {
+export function handlesNotFound(
+  { index }: { index: FieldIndex },
+  operation: DraftOperation,
+) {
   return (
     (operation.lifecycle === "read" || operation.lifecycle === "delete") &&
-    context.index
+    index
       .errorsOf(operation.call.name)
       .some((error) => error.kind === "not found")
   );
@@ -1689,10 +1730,7 @@ function resourceModule(
         `    deriveParams: () => ({ ${account.name}: accountId() }),`,
       );
     }
-    const rejection =
-      spec.rejectReplacement ??
-      (spec.deletes &&
-        `Replacing this ${name} would delete its ${spec.deletes}.`);
+    const rejection = replacementRejection(name, spec);
     if (rejection) {
       body.code.push(
         `    rejectChange: (_previous, _desired, { replace }) => replace ? ${JSON.stringify(rejection)} : undefined,`,
@@ -1720,6 +1758,14 @@ function resourceModule(
   ].filter(Boolean);
 
   return { code: `${code.join("\n\n")}\n`, omitted };
+}
+
+/** Returns why deploy refuses to replace the resource, or undefined if it doesn't. */
+export function replacementRejection(name: string, spec: Decisions) {
+  return (
+    spec.rejectReplacement ??
+    (spec.deletes && `Replacing this ${name} would delete its ${spec.deletes}.`)
+  );
 }
 
 // An operation says, in a TODO, each path that its call can send and its
@@ -1872,10 +1918,20 @@ function schemaItems(
       reject ? `rejectReplace: () => ${JSON.stringify(reject)}` : "",
       `value: ${value}`,
     ].filter(Boolean);
-    return `${todoLines(param.todos, "  ")}${jsDocOf(param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
+    return `${todoLines(param.todos, "  ")}${jsDocOf(context.spec ? documented(param, choice?.default) : param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
   });
 
   return { items, todos: emitter.report, usesValues: emitter.usesValues };
+}
+
+// Returns the field with the default to document. The default in the decisions
+// replaces the blueprint's `readWhenNeverSet`. A required field has no default.
+function documented({ field, required }: Param, unset: unknown): Field {
+  if (required) return { ...field, readWhenNeverSet: undefined };
+  if (unset === undefined) return field;
+  const value =
+    typeof unset === "string" && unset ? unset : JSON.stringify(unset);
+  return { ...field, readWhenNeverSet: { value } };
 }
 
 // An object's type comes from its validator, so the two can't disagree.
@@ -1925,7 +1981,7 @@ function paramTypes(
 // A request built from the key leaves out a field that the call accepts
 // without, such as a filter of a read that lists the resources. An update
 // leaves out an immutable param when it sends only fields inside the param.
-function requestEntries(
+export function requestEntries(
   index: FieldIndex,
   operation: DraftOperation,
   params: Param[],
@@ -2377,6 +2433,17 @@ function requestBuilders(
   return { code, types, sameKey, keySent: readEntries.length > 0, omitted };
 }
 
+/**
+ * Returns the default to use when the provider reads an unset param as null.
+ * Otherwise, every plan would show a change from null to the default.
+ */
+export function valueOfNull(param: Param, spec: Decisions) {
+  const value = spec.fields[param.path]?.default;
+  return param.field.readWhenNeverSet?.value === "null" && value !== null
+    ? value
+    : undefined;
+}
+
 function readParams(
   context: CallContext,
   read: DraftOperation,
@@ -2387,10 +2454,16 @@ function readParams(
   const type = context.client.outputType(read.call);
   const entries = params
     .filter((param) => readValues.has(param.name))
-    .map(
-      (param) =>
-        `  ${param.name}: ${binaryAs(context.index, param.path, `output.${readValues.get(param.name)!.replace(/\./g, "?.")}`, "text")},`,
-    );
+    .map((param) => {
+      const value = binaryAs(
+        context.index,
+        param.path,
+        `output.${readValues.get(param.name)!.replace(/\./g, "?.")}`,
+        "text",
+      );
+      const unset = context.spec && valueOfNull(param, context.spec);
+      return `  ${param.name}: ${value}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
+    });
 
   return {
     code: `const readParams = (output: ${context.spec ? `NonNullable<${type}>` : shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
