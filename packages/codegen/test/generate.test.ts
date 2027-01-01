@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
 import { checkGenerated, generateFile } from "../src/generate.ts";
@@ -605,4 +605,109 @@ it("refuses an AWS update that only adds to a value", () => {
   update.name = step.oneOfCalls[0] = "AddMembers";
   b.fields.at(-1)!.updatedBy = ["AddMembers"];
   expect(() => generate(b, spec)).toThrow("only a part of Members");
+});
+
+describe("the states of an AWS resource that changes", () => {
+  const poll = { call: "GetScheduleGroup", field: "State" };
+
+  /** Gives the group these states, and a field that an update changes. */
+  function group(values: [string, ...string[]], createPoll?: object) {
+    const b = structuredClone(scheduleGroup);
+    b.fields.find((field) => field.name === "State")!.values = values;
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, createOnly: __, ...field } = structuredClone(name);
+    b.fields.push({ ...field, name: "Color", updatedBy: ["UpdateColor"] });
+    const send = { path: "Color", field: "Color" };
+    const get = b.calls.find((c) => c.name === "GetScheduleGroup")!;
+    get.returns.push(send);
+    b.calls.find((c) => c.name === "CreateScheduleGroup")!.sends.push(send);
+    b.calls.push({
+      ...structuredClone(get),
+      name: "UpdateColor",
+      sends: [{ path: "Name", field: "Name" }, send],
+    });
+    b.operations
+      .find((op) => op.name === "update")!
+      .steps.push({ oneOfCalls: ["UpdateColor"] });
+    b.operations.find((op) => op.name === "create")!.steps[0]!.poll =
+      createPoll as never;
+    return b;
+  }
+  const spec = { ...groupSpec, fields: { Color: { required: true } } };
+  const ready = { ...poll, succeedsWhen: ["ACTIVE"] };
+  const readStates = (b: typeof scheduleGroup, choice: object = {}) =>
+    /checkState\([^]+?(\{"changing.+?\}), context/.exec(
+      generate(b, { ...spec, ...choice }).code,
+    )![1];
+
+  it("waits only in a state that the service ends", () => {
+    const own = ["VALIDATING", "ASSOCIATING", "failing"];
+    const others = ["AWAITING_APP_CNAME", "PENDING_VALIDATION", "STOPPED"];
+    expect(readStates(group(["ACTIVE", ...own, ...others], ready))).toBe(
+      JSON.stringify({ changing: own, failed: [] }),
+    );
+    const b = group(["ACTIVE", "INITIALIZED"], ready);
+    expect(() => generate(b, spec)).toThrow("the state INITIALIZED by itself");
+    const waitStates = { State: ["INITIALIZED"] };
+    expect(readStates(b, { waitStates })).toContain("INITIALIZED");
+  });
+
+  it("fails in a state of a failure that the blueprint only lists", () => {
+    const failed = ["CREATE_FAILED", "ERROR", "INVALID_SUBNET_ID"];
+    const others = ["RESTORE_FAILED", "UPDATE_FAILED"];
+    const b = group(["ACTIVE", ...failed, ...others], ready);
+    expect(readStates(b)).toBe(JSON.stringify({ changing: [], failed }));
+    const waitStates = { State: ["NEW"] };
+    expect(readStates(b, { waitStates })).toBe(
+      JSON.stringify({ changing: ["NEW"], failed }),
+    );
+  });
+
+  it("waits for an update if only the create says how to poll", () => {
+    const b = group(["ACTIVE", "UPDATING", "UPDATE_FAILED"], ready);
+    const { code } = generate(b, spec);
+    expect(code).toMatch(/update: async \([^)]+\) =>\s+keepContext\(context,/);
+    expect(code).toContain(
+      '{"changing":["UPDATING"],"failed":["UPDATE_FAILED"]}',
+    );
+  });
+
+  it("asks when the blueprint doesn't say how to poll a create", () => {
+    const b = group(["ACTIVE", "CREATING"]);
+    expect(() => generate(b, spec)).toThrow("Set waitStates to the values of");
+    expect(generate(b, { ...spec, waitStates: {} }).code).not.toContain(
+      "checkState",
+    );
+  });
+});
+
+it("waits for an AWS resource that changes after a call returns", () => {
+  const b = structuredClone(scheduleGroup);
+  const state = b.fields.find((field) => field.name === "State")!;
+  state.values = ["ACTIVE", "CREATING", "PENDING_ACCEPTANCE", "CREATE_FAILED"];
+  const poll = { call: "GetScheduleGroup", field: "State" };
+  b.operations.find((op) => op.name === "create")!.steps[0]!.poll = {
+    ...poll,
+    succeedsWhen: ["ACTIVE"],
+    failsWhen: ["CREATE_FAILED"],
+  };
+  b.operations.find((op) => op.name === "delete")!.steps[0]!.poll = {
+    ...poll,
+    succeedsWhen: { absent: true },
+  };
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain("read: async (key, context) =>");
+  // A person accepts the other state, which can take any time.
+  expect(code).toContain(
+    'output.State, {"changing":["CREATING"],"failed":["CREATE_FAILED"]}, context',
+  );
+  expect(code).toContain("if (context?.deleting) {");
+
+  delete state.values;
+  expect(() => generate(b, groupSpec)).toThrow("Set waitStates");
+  const choose = (waitStates: object) =>
+    generate(b, { ...groupSpec, waitStates }).code;
+  expect(choose({ State: ["NEW"] })).toContain('"changing":["NEW"]');
+  expect(choose({})).not.toContain("checkState");
+  expect(() => choose({ Other: ["NEW"] })).toThrow("waitStates needs");
 });

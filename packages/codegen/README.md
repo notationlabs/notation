@@ -30,6 +30,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                         |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                          |
 | `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource      |
+| `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                          |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                  |
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                               |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                       |
@@ -53,6 +54,18 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
+
+## Waits for AWS resources
+
+Many AWS calls return before the service has finished. If the blueprint gives the state to poll, deploy waits in these places:
+
+- A read waits while the state is a value such as `CREATING`. Deploy reads a new resource after it has recorded it, so a slow create can't leave a resource that deploy doesn't know. The read fails in a state such as `CREATE_FAILED`.
+- An update makes its call, and then waits until the state settles. It fails in a state such as `UPDATE_FAILED`, and the next deploy makes the update again.
+- A delete waits until the resource can no longer be read.
+
+Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
+
+If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does.
 
 ## Tags of AWS resources
 
