@@ -40,6 +40,32 @@ function blood(blueprint: Blueprint, decisions: Decisions) {
   return [...files.values()].join("\n");
 }
 
+it("doesn't give a resource the file name of a test, which Blood leaves out of a build", () => {
+  const paths = (name: string) => {
+    const { plan } = generate(route, { ...spec, name });
+    const calls = { "cloudflare/tunnels": callsOf(plan) };
+    const sdk = bloodSdk({ blueprints: [route], calls });
+    const { files, module } = bloodResource(
+      plan,
+      sdk.functions.get("cloudflare/tunnels")!,
+    );
+    return { module, files: [...files.keys()] };
+  };
+  expect(paths("RouteTest")).toEqual({
+    module: "route_test",
+    files: [
+      "cloudflare/tunnels/route_test_resource.blood",
+      "cloudflare/resources/route_test_resource.blood",
+    ],
+  });
+  expect(paths("RouteTests").files[0]).toBe(
+    "cloudflare/tunnels/route_tests_resource.blood",
+  );
+  expect(paths("RouteTester").files[0]).toBe(
+    "cloudflare/tunnels/route_tester.blood",
+  );
+});
+
 it("sends the value that clears an option, and reads null as its default", () => {
   const code = blood(
     blueprint("tunnels/hostname-route"),

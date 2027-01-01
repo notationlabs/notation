@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/intel/sinkhole-ingress",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "sinkhole_id": {
+      "external": true
+    }
+  }
+}

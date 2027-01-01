@@ -1,0 +1,17 @@
+{
+  "blueprint": "cloudflare/data-localization/prefix-binding",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A prefix binding can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "prefix_id": {
+      "external": true
+    },
+    "region_key": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "blueprint": "cloudflare/access/tag",
+  "level": "untested",
+  "deletes": "label on every application that has it",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A tag can't move to another account. Replacing it would remove it from every application that has it. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  },
+  "rejectReplacement": "Replacing this tag would remove it from every application that has it."
+}

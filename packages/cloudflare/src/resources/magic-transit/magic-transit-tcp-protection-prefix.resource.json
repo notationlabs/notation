@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/magic-transit/tcp-protection-prefix",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "createCall": "POST /accounts/{account_id}/magic/advanced_tcp_protection/configs/prefixes",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A protected prefix can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

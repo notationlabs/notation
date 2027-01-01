@@ -1,0 +1,35 @@
+{
+  "blueprint": "cloudflare/dns-firewall/cluster",
+  "level": "untested",
+  "deletes": "assigned IP addresses",
+  "rejectReplacement": "Replacing this cluster would delete its IP addresses, which your nameserver records point to.",
+  "outputs": ["dns_firewall_ips"],
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A cluster can't move to another account. Replacing it would delete its IP addresses. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "attack_mitigation": {
+      "clear": {
+        "enabled": false
+      }
+    },
+    "deprecate_any_requests": {
+      "clear": false
+    },
+    "ecs_fallback": {
+      "clear": false
+    },
+    "maximum_cache_ttl": {
+      "clear": 900
+    },
+    "minimum_cache_ttl": {
+      "clear": 60
+    },
+    "negative_cache_ttl": {
+      "clear": 30
+    },
+    "retries": {
+      "clear": 2
+    }
+  }
+}

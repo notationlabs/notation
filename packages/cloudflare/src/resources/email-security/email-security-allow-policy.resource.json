@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/email-security/allow-policy",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "createCall": "POST /accounts/{account_id}/email-security/settings/allow_policies",
+  "updateCall": "PUT /accounts/{account_id}/email-security/settings/allow_policies/{policy_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/email-security/settings/allow_policies/{policy_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An allow policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

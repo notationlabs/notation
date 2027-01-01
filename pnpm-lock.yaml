@@ -37,11 +37,11 @@ importers:
         specifier: workspace:*
         version: link:packages/std
       '@pokit/core':
-        specifier: ^1.0.3
-        version: 1.0.3
+        specifier: ^1.0.4
+        version: 1.0.4
       '@pokit/terminal':
-        specifier: ^1.0.3
-        version: 1.0.3(@pokit/core@1.0.3)
+        specifier: ^1.0.4
+        version: 1.0.4(@pokit/core@1.0.4)
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
@@ -50,10 +50,10 @@ importers:
         version: 9.6.1
       pok-plugins:
         specifier: github:djgrant/pok-plugins
-        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/ae0b971afc8a43c43f994ccb172c2181c6c0c601(@pokit/core@1.0.3)
+        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/8397bd4fc790a1924fa5e9030b7a8a777471ad8a(@pokit/core@1.0.4)
       pokit:
-        specifier: ^0.5.3
-        version: 0.5.3
+        specifier: ^0.5.4
+        version: 0.5.4
       prettier:
         specifier: ^3.9.10
         version: 3.9.10
@@ -196,8 +196,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@notation/durable':
-        specifier: 0.16.0
-        version: 0.16.0
+        specifier: 0.16.1
+        version: 0.16.1
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../../packages/reconciler
@@ -461,8 +461,8 @@ importers:
         specifier: workspace:*
         version: link:../cli
       '@notation/durable':
-        specifier: 0.16.0
-        version: 0.16.0
+        specifier: 0.16.1
+        version: 0.16.1
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -498,8 +498,8 @@ importers:
   packages/core:
     dependencies:
       '@notation/durable':
-        specifier: 0.16.0
-        version: 0.16.0
+        specifier: 0.16.1
+        version: 0.16.1
       '@notation/reconciler':
         specifier: workspace:*
         version: link:../reconciler
@@ -643,8 +643,8 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2
       '@notation/durable':
-        specifier: 0.16.0
-        version: 0.16.0
+        specifier: 0.16.1
+        version: 0.16.1
       '@notation/resource':
         specifier: workspace:*
         version: link:../resource
@@ -2064,8 +2064,8 @@ packages:
       react-dom: ^19.3.0
       vite: '*'
 
-  '@notation/durable@0.16.0':
-    resolution: {integrity: sha512-twa0wLGUprVaSoAaHyaY77NV30HfcBu1TAaBdRmfSuse67p+TnaoXBlq1x0I5yjlpQN69WChCmUHBuc0SPCIiA==}
+  '@notation/durable@0.16.1':
+    resolution: {integrity: sha512-4umfGZcbWPJSkj92ymbodqUEXf8vt7FnIOuwm5sKkEsQ8gQvEuifNdSL2X4W/E5gjtR1aYwibC7jLmC/2Z0ihg==}
 
   '@oozcitak/dom@2.0.2':
     resolution: {integrity: sha512-GjpKhkSYC3Mj4+lfwEyI1dqnsKTgwGy48ytZEhm4A/xnH/8z9M3ZVXKr/YGQi3uCLs1AEBS+x5T2JPiueEDW8w==}
@@ -2092,15 +2092,15 @@ packages:
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
-  '@pokit/core@1.0.3':
-    resolution: {integrity: sha512-yiWEgI6iVEtgC38/xpWL5NVsZ6cwhDbTgOMFlOMsg9wF6/bp6tbxnGkN1DQ6ZyraDEFH/fnx+sYaa2TJoNwvdg==}
+  '@pokit/core@1.0.4':
+    resolution: {integrity: sha512-qT4eku7n1w9dyK+6OtVUraK0vn0QodqFIPL6xzSqn3v6mhpNS3FV9nzmHu6ub3KLUWxXFUyGBeONAgcF/+uxGg==}
     engines: {bun: '>=1.0.0', node: '>=22.17.0'}
 
-  '@pokit/terminal@1.0.3':
-    resolution: {integrity: sha512-Qux6zvzb072km4QRKMRxmc24LC/ikQXIY1oMPSBQ3oRGvrV4qLNs8liVNLhw3ZeYc+KL0aZOdRZxRFd2viW08A==}
+  '@pokit/terminal@1.0.4':
+    resolution: {integrity: sha512-YRn0ui2FFv1wWOEy/IPUgoDFod/qbuWqovrk2euG+QtI+ycvDlxx9teWceNdJLLm9gkjlajObPfagNhrp+3xoA==}
     engines: {bun: '>=1.0.0'}
     peerDependencies:
-      '@pokit/core': 1.0.3
+      '@pokit/core': 1.0.4
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -4585,14 +4585,14 @@ packages:
   pkg-types@2.4.0:
     resolution: {integrity: sha512-07Fys7iVx0X6TcviMOgogM1Lk33ZyqOezMnU79S+kffWqwolG/5W9V8EgQSeYCIfFTYVgssRbnH630Oa2+soBA==}
 
-  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/ae0b971afc8a43c43f994ccb172c2181c6c0c601:
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/djgrant/pok-plugins/tar.gz/ae0b971afc8a43c43f994ccb172c2181c6c0c601}
+  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/8397bd4fc790a1924fa5e9030b7a8a777471ad8a:
+    resolution: {gitHosted: true, integrity: sha512-h81WErWO3JgujtDp9hksgfzg1/n6sfgK8r1V9FRmzxX1N2xRKa7g1goNl9JGPYIz0CMdFztal4ZhWij796mCzA==, tarball: https://codeload.github.com/djgrant/pok-plugins/tar.gz/8397bd4fc790a1924fa5e9030b7a8a777471ad8a}
     version: 0.1.0
     peerDependencies:
       '@pokit/core': '>=0.13.0'
 
-  pokit@0.5.3:
-    resolution: {integrity: sha512-04e299IBf98IGQavmnF7cxJhJWqwjZ1acbzuWwIlzLD7EQir+8zNGBURRqPds8jVKv62QloxZJkp6XtMp81NJw==}
+  pokit@0.5.4:
+    resolution: {integrity: sha512-B/yLdzEibw08STOI3Dg4JPbKA/ngXvDkxhw6MLPGD5ZEnj8MCH71s5uwN/Iafhm8r5A5HDPjFykJKbpqukHfSg==}
     engines: {bun: '>=1.0.0'}
     hasBin: true
 
@@ -7085,7 +7085,7 @@ snapshots:
       - vitest
       - webpack
 
-  '@notation/durable@0.16.0':
+  '@notation/durable@0.16.1':
     dependencies:
       '@standard-schema/spec': 1.1.0
       pino: 9.14.0
@@ -7114,13 +7114,13 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@pokit/core@1.0.3':
+  '@pokit/core@1.0.4':
     dependencies:
       picomatch: 4.0.7
 
-  '@pokit/terminal@1.0.3(@pokit/core@1.0.3)':
+  '@pokit/terminal@1.0.4(@pokit/core@1.0.4)':
     dependencies:
-      '@pokit/core': 1.0.3
+      '@pokit/core': 1.0.4
       marked: 15.0.12
       picocolors: 1.1.1
 
@@ -9273,15 +9273,15 @@ snapshots:
       exsolve: 1.2.0
       pathe: 2.0.3
 
-  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/ae0b971afc8a43c43f994ccb172c2181c6c0c601(@pokit/core@1.0.3):
+  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/8397bd4fc790a1924fa5e9030b7a8a777471ad8a(@pokit/core@1.0.4):
     dependencies:
-      '@pokit/core': 1.0.3
+      '@pokit/core': 1.0.4
       bumpp: 10.4.1
       zod: 4.6.7
     transitivePeerDependencies:
       - magicast
 
-  pokit@0.5.3: {}
+  pokit@0.5.4: {}
 
   postcss-selector-parser@6.1.5:
     dependencies:

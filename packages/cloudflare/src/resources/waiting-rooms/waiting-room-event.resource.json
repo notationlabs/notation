@@ -1,0 +1,55 @@
+{
+  "blueprint": "cloudflare/waiting-rooms/event",
+  "level": "untested",
+  "deletes": false,
+  "name": "WaitingRoomEvent",
+  "newKeyEvidence": "Cloudflare documents that POST schedules an event and returns the ID that it assigns. The name must be unique in the room, and events can't overlap, so the blueprint describes no create that returns an existing event.",
+  "updateCall": "PATCH /zones/{zone_id}/waiting_rooms/{waiting_room_id}/events/{event_id}",
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "waiting_room_id": {
+      "external": true
+    },
+    "name": {
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "description": {
+      "clear": ""
+    },
+    "shuffle_at_event_start": {
+      "clear": false
+    },
+    "suspended": {
+      "clear": false
+    },
+    "custom_page_html": {
+      "default": null
+    },
+    "disable_session_renewal": {
+      "default": null
+    },
+    "new_users_per_minute": {
+      "default": null
+    },
+    "prequeue_start_time": {
+      "default": null
+    },
+    "queueing_method": {
+      "default": null
+    },
+    "session_duration": {
+      "default": null
+    },
+    "total_active_users": {
+      "default": null
+    },
+    "turnstile_action": {
+      "default": null
+    },
+    "turnstile_mode": {
+      "default": null
+    }
+  }
+}

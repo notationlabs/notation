@@ -1,6 +1,11 @@
 {
   "name": "@notation/dashboard",
-  "version": "0.43.1",
+  "version": "0.44.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "packages/dashboard"
+  },
   "type": "module",
   "main": "dist/server.js",
   "scripts": {
