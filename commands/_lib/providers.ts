@@ -62,7 +62,7 @@ export async function addProvider(
 
   await write(
     path.join(dir, "tsconfig.json"),
-    `{ "extends": "tsconfig/base.json", "compilerOptions": { "paths": { "src/*": ["./src/*"] } } }`,
+    `{ "extends": "tsconfig/base.json", "compilerOptions": { "types": ["node"], "paths": { "src/*": ["./src/*"] } } }`,
   );
   await write(path.join(dir, "tsdown.config.ts"), buildConfig);
   await write(path.join(dir, "turbo.json"), turboConfig(id, provider));
@@ -97,7 +97,7 @@ export async function addProvider(
     register(
       "packages/cli/src/render/provider.ts",
       "const names: Record<string, string> = {\n",
-      `  ${JSON.stringify(id)}: ${JSON.stringify(provider.name)},\n`,
+      `  ${/^[a-z]+$/.test(id) ? id : JSON.stringify(id)}: ${JSON.stringify(provider.name)},\n`,
     )
   ) {
     written.push("packages/cli/src/render/provider.ts");
@@ -199,6 +199,10 @@ const buildConfig = `
 const variables = ({ credentials }: Provider) =>
   Object.values(credentials).map(({ env }) => env);
 
+/** A provider that accepts one of several credentials marks each as optional. */
+const allOptional = ({ credentials }: Provider) =>
+  Object.values(credentials).every(({ optional }) => optional);
+
 const accountVariable = (id: string) =>
   `NOTATION_E2E_${id.toUpperCase().replace(/-/g, "_")}_ACCOUNT`;
 
@@ -214,9 +218,9 @@ const turboConfig = (id: string, provider: Provider) =>
   });
 
 function testHelpers(id: string, { name, credentials }: Provider): string {
-  const required = Object.values(credentials)
-    .filter(({ optional }) => !optional)
-    .map(({ env }) => env);
+  const all = Object.values(credentials);
+  const required = all.filter(({ optional }) => !optional);
+  const names = (list: typeof all) => JSON.stringify(list.map((c) => c.env));
   const account = accountVariable(id);
   return `
     import { randomBytes } from "node:crypto";
@@ -229,11 +233,12 @@ function testHelpers(id: string, { name, credentials }: Provider): string {
      */
     export const account = process.env.${account}!;
 
-    const required = ${JSON.stringify([account, ...required])};
+    const isSet = (name: string) => Boolean(process.env[name]);
+    const hasCredentials = ${names(required.length ? required : all)}.${required.length ? "every" : "some"}(isSet);
 
-    /** A \`describe\` that is skipped when a variable of the tests is not set. */
+    /** A \`describe\` that is skipped without the account or its credentials. */
     export function describeE2e(name: string, tests: () => void): void {
-      describe.skipIf(required.some((name) => !process.env[name]))(name, tests);
+      describe.skipIf(!account || !hasCredentials)(name, tests);
     }
 
     /**
@@ -254,9 +259,16 @@ npm install @notation/${id}
 
 ## Credentials
 
-Deploy reads these environment variables:
+${
+  allOptional(provider)
+    ? "Set one of these environment variables:"
+    : "Deploy reads these environment variables:"
+}
 
 ${Object.values(provider.credentials)
-  .map(({ env, optional }) => `- \`${env}\`${optional ? " (optional)" : ""}`)
+  .map(
+    ({ env, optional }) =>
+      `- \`${env}\`${optional && !allOptional(provider) ? " (optional)" : ""}`,
+  )
   .join("\n")}
 `;
