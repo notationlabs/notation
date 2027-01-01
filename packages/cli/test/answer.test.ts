@@ -17,8 +17,10 @@ function terminal(signal?: AbortSignal) {
   });
   let text = "";
   const resume = vi.fn();
+  const interrupt = vi.fn();
   const answer = createAnswerer({
     signal,
+    interrupt,
     pause: () => ({
       input: input as unknown as ReadStream,
       write: (part) => void (text += part),
@@ -34,7 +36,7 @@ function terminal(signal?: AbortSignal) {
     await new Promise((resolve) => setTimeout(resolve, 80));
     input.write(keys);
   };
-  return { input, answer, prompts, type, resume, text: () => text };
+  return { input, answer, interrupt, prompts, type, resume, text: () => text };
 }
 
 it("returns the pasted value and never shows it", async () => {
@@ -62,8 +64,8 @@ it("asks for one value at a time, and an empty one declines only its own", async
   expect(await replies[1]).toEqual({ kind: "answer", value: "two" });
 });
 
-it("declines the later questions after Ctrl-C", async () => {
-  const { answer, prompts, type, text } = terminal();
+it("stops the deploy on Ctrl-C, and declines the later questions", async () => {
+  const { answer, interrupt, prompts, type, text } = terminal();
   const replies = [answer(question), answer(question)];
   await prompts(1);
   await type("half\x03");
@@ -71,6 +73,7 @@ it("declines the later questions after Ctrl-C", async () => {
     { kind: "declined", reason: "The deploy was stopped." },
     { kind: "declined", reason: "The deploy was stopped." },
   ]);
+  expect(interrupt).toHaveBeenCalledOnce();
   expect(text().split("Paste the value")).toHaveLength(2);
 });
 

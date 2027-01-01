@@ -858,10 +858,9 @@ async function* createAttempt(
 
     // `create` asks before it changes the provider, so while it waits the
     // record is the one that the create started from. A deploy that stops
-    // here then leaves no "creating" record. An earlier attempt may have
-    // made the resource if it set a context or was cut off, so the
-    // "creating" record stays in that case.
-    const unchanged = !repeated && !context;
+    // here then leaves no "creating" record. An earlier perform that was cut
+    // off may have made the resource, so the record stays in that case.
+    const unchanged = !repeated;
     if (unchanged) yield* restoreRecord(params, params.prior, `asking:${key}`);
     yield* step.run(`create:ask:${key}`, conversation.reply);
     if (unchanged) {

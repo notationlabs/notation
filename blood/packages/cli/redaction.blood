@@ -39,6 +39,7 @@ pub layer Progress.Redacted: Progress needs { Progress, Credentials } {
     fn tick() { Progress.tick() }
     fn shown() -> bool { Progress.shown() }
     fn close_view() { Progress.close_view() }
+    fn can_ask() -> bool { Progress.can_ask() }
     fn pause() -> bool { Progress.pause() }
     fn resume() { Progress.resume() }
 }

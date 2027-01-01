@@ -5,6 +5,7 @@ import {
   ask,
   beforeChange,
   resource,
+  ResourceCreationUnknownError,
   ResourceDeclinedError,
   type CreateAnswer,
 } from "@notation/resource";
@@ -308,6 +309,18 @@ it("asks for Blood's terminal, then confirms the lock before a change", async ()
     message: expect.stringContaining("nobody can be asked here"),
   });
   expect(asked).toHaveLength(1);
+});
+
+it("can't ask once an earlier attempt may have made the resource", async () => {
+  const { token } = setup();
+  const asked: unknown[] = [];
+  await expect(
+    token.create({ Name: "ci" }, { started: true }, async (request) => {
+      asked.push(request);
+      return { kind: "answer", value: SECRET };
+    }),
+  ).rejects.toSatisfy(ResourceCreationUnknownError.is);
+  expect(asked).toEqual([]);
 });
 
 it("runs the clean-up of a create whose caller fails", async () => {

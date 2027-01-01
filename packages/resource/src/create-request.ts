@@ -1,3 +1,5 @@
+import { ResourceCreationUnknownError } from "./resource-operation";
+
 /**
  * What a `create` yields when it can't continue without its caller. The
  * caller chooses how to do it, for example with a prompt in a terminal.
@@ -53,13 +55,15 @@ export class ResourceDeclinedError extends Error {
 }
 
 /**
- * Asks a person for a value from inside a `create`, as
+ * Asks a person for a value of one line from inside a `create`, as
  * `const value = yield* ask({ page, instructions })`. To refuse a value, ask
  * again with a `problem`.
  *
- * Call it before `create` changes the provider. When the person declines, or
- * the deploy stops while it waits, the next deploy runs `create` from the
- * start.
+ * Call it before `create` changes the provider, as state shows no unfinished
+ * create while it waits. The value is not saved. When the deploy stops, or
+ * `create` is attempted again, `create` runs from the start and asks again.
+ * Once an attempt has set a callback context, the next attempt can't ask, and
+ * the outcome of the create is then unknown.
  */
 export async function* ask(
   request: Omit<CreateRequest, "kind">,
@@ -70,6 +74,13 @@ export async function* ask(
     `${answer.reason ?? "No value was given."} ${request.instructions} ${request.page}`,
   );
 }
+
+/** Refuses the questions of a `create` that may have made the resource. */
+export const tooLateToAsk: AnswerRequest = async () => {
+  throw new ResourceCreationUnknownError(
+    "The create asked for a value after it changed the provider, so the resource may exist.",
+  );
+};
 
 /** The `reason` of an answer when there is no terminal, such as in CI. */
 export const NOBODY_TO_ASK =

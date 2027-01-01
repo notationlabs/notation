@@ -315,6 +315,7 @@ priv fn create(
         if !question.is_empty() {
             // The create asks before it changes the cloud, so a run that stops
             // during the question leaves the record as it was.
+            State.confirm()?
             if attempts == 1 { restore(i.id, prior)? }
             Cloud.ask(question) catch { fault => fail failed(i, "create", scrub_fault(fault, sent)) }
             State.write(record)?

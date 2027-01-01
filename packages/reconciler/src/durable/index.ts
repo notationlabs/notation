@@ -181,10 +181,10 @@
  *
  * Effect IDs are persisted in the same way. A create attempt's effect ID is
  * notation:create:<execution id>:<resource id>:<n>, with both IDs
- * URI-encoded. After question <q> of the attempt, it ends with :<q>. A create that follows a takeover in the same execution adds
- * /taken-over to the execution ID of the create that took the resource over,
- * so a create after a second takeover uses
- * <execution id>/taken-over/taken-over.
+ * URI-encoded. After question <q> of the attempt, it ends with :<q>. A create
+ * that follows a takeover in the same execution adds /taken-over to the
+ * execution ID of the create that took the resource over, so a create after a
+ * second takeover uses <execution id>/taken-over/taken-over.
  *
  * An <id> inside a scope is URI-encoded, so the `:` delimiter is unambiguous.
  * The state: keys are store-handle keys and so are not scope-prefixed: a

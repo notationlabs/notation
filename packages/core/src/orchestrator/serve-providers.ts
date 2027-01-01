@@ -376,8 +376,9 @@ const ANSWER_LIFETIME = 15_000;
  * Blood has the lock of the deployment, so an operation asks it before each
  * request that changes the provider. Blood also draws on the terminal, so the
  * operation asks for it before `answerer` puts a question to a person. The
- * person's answer never leaves this process. `ask` returns the operation's result, or a question.
- * `resume` answers the question, and returns what comes next.
+ * person's answer never leaves this process. `ask` returns the operation's
+ * result, or a question. `resume` answers the question, and returns what
+ * comes next.
  */
 function operationQuestions(answerer: ResourceAnswerer | undefined) {
   type Reply = object;

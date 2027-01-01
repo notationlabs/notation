@@ -13,7 +13,12 @@ type AnswererOptions = {
   pause: () => ReturnType<Screen["pause"]> & { input?: ReadStream };
   /** Ends the question when the run stops. */
   signal?: AbortSignal;
+  /** Called on Ctrl-C, which the terminal sends as a key during a prompt. */
+  interrupt?: () => void;
 };
+
+/** Does what the terminal does for Ctrl-C when there is no prompt. */
+const interruptGroup = () => void process.kill(0, "SIGINT");
 
 /**
  * Answers the requests in a process of the Blood CLI, whose stdin and stdout
@@ -44,12 +49,12 @@ type Question = Parameters<ResourceAnswerer>[0];
 /**
  * Answers the requests of resources with a prompt in the terminal. Resources
  * that ask at the same time get their prompts one after the other. Ctrl-C
- * declines the current request and every later one, and the deploy then
- * records what it knows before it fails.
+ * stops the deploy, and declines the current request and every later one.
  */
 export function createAnswerer({
   pause,
   signal,
+  interrupt = interruptGroup,
 }: AnswererOptions): ResourceAnswerer {
   let previous: Promise<unknown> = Promise.resolve();
   let stopped = false;
@@ -61,7 +66,7 @@ export function createAnswerer({
       const { input = process.stdin, write, resume } = pause();
       try {
         write(questionText(question));
-        const value = await readSecret(input, write, signal);
+        const value = await readSecret(input, write, interrupt, signal);
         if (value === undefined) {
           stopped = true;
           return {
@@ -102,6 +107,7 @@ function questionText({ resourceId, page, instructions, problem }: Question) {
 async function readSecret(
   input: ReadStream,
   write: (text: string) => void,
+  interrupt: () => void,
   signal: AbortSignal | undefined,
 ): Promise<string | undefined> {
   const wasRaw = input.isRaw;
@@ -129,7 +135,10 @@ async function readSecret(
       };
       const onEnd = () => finish(undefined);
       const onKey = (text: string | undefined, key: Key) => {
-        if (key.ctrl && (key.name === "c" || key.name === "d")) return onEnd();
+        if (key.ctrl && (key.name === "c" || key.name === "d")) {
+          interrupt();
+          return onEnd();
+        }
         if (key.name === "return" || key.name === "enter") {
           return finish(value.trim());
         }

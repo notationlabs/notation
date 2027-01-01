@@ -29,6 +29,7 @@ import type {
 } from "./resource-operation";
 import {
   finishCreate,
+  tooLateToAsk,
   type AnswerRequest,
   type CreateConversation,
 } from "./create-request";
@@ -1461,7 +1462,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
           ): Promise<T["created"]> {
             return finishCreate<T["created"]>(
               opts.create.call(this, params, context),
-              answer,
+              context ? tooLateToAsk : answer,
             );
           }
           class SimpleResource<
