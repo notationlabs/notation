@@ -147,6 +147,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     level: "standard",
     deletes: false,
     omitRequests: [],
+    omitFields: [],
     outputs: [],
     fields,
   };

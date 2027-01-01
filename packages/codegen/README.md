@@ -15,28 +15,31 @@ node packages/codegen/src/cli.ts check
 
 Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. Use the blueprint ID's service and the kebab-case class name. The [schema](src/decisions.ts) rejects unknown keys. Use JSON values throughout.
 
-| Key                                                  | Meaning                                                                                                                                                                                     |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `blueprint`                                          | Required installed ID, such as `cloudflare/flagship/app`                                                                                                                                    |
-| `deletes`                                            | Required. Name the data lost on delete, or use `false` for no loss                                                                                                                          |
-| `level`                                              | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                                                             |
-| `name`                                               | Class name, by default the service and blueprint name together                                                                                                                              |
-| `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists                                    |
-| `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource        |
-| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                 |
-| `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted |
-| `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                |
-| `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                          |
-| `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                          |
-| `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                         |
-| `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                          |
-| `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource      |
-| `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                          |
-| `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                  |
-| `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                               |
-| `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                       |
+| Key                                                  | Meaning                                                                                                                                                                                                                            |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blueprint`                                          | Required installed ID, such as `cloudflare/flagship/app`                                                                                                                                                                           |
+| `deletes`                                            | Required. Name the data lost on delete, or use `false` for no loss                                                                                                                                                                 |
+| `level`                                              | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                                                                                                    |
+| `name`                                               | Class name, by default the service and blueprint name together                                                                                                                                                                     |
+| `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID. Codegen asks for it when the blueprint doesn't say what a conflict does, and a unique alternate lookup or uncertain create note exists, or an AWS create takes a name |
+| `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                               |
+| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                        |
+| `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                        |
+| `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                 |
+| `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                              |
+| `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                       |
+| `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                 |
+| `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                 |
+| `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                |
+| `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                 |
+| `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource                                             |
+| `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                 |
+| `waitForDelete`                                      | For AWS, whether deploy waits after a delete until a read no longer finds the resource, if the blueprint doesn't say. See [waits](#waits-for-aws-resources)                                                                        |
+| `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                                                         |
+| `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                                                                      |
+| `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                                                              |
 
-A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
+A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If only a call of another blueprint can change a field, a change replaces the resource. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
 For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
 
@@ -66,9 +69,15 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 
-The create and the update get the same object, so codegen also refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
-
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
+
+## Objects with a member that the resource can't manage
+
+The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+
+The refusal names the members to add to `omitFields`. The resource then refuses them in the config and leaves them out of reads. If a call requires the member, or the object has no other member, the refusal names the whole object. Codegen refuses an entry that the resource can manage or that a call requires.
+
+An update sends the object without these members, so it might reset a value that was set outside deploy. Check what the service does, and document that the resource doesn't manage them.
 
 ## Waits for AWS resources
 
@@ -80,7 +89,9 @@ Many AWS calls return before the service has finished. If the blueprint gives th
 
 Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
 
-If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does.
+If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does. If the create has no such fact either, and the read can return a state such as `UPDATING`, codegen asks for `waitStates` too.
+
+If the blueprint doesn't say how to poll a delete, but a state such as `DELETING` or a note shows that the service deletes the resource later, codegen asks for `waitForDelete`. Use `false` only if the resource is gone when the call returns, or if deploy shouldn't wait, such as for a deletion that is scheduled for a later day.
 
 ## Tags of AWS resources
 
