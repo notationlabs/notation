@@ -12,6 +12,16 @@ Declare resources for these Cloudflare services with functions of `notation.clou
 
 Declare Cloudflare's firewall rules with `firewall_account_access_rule`, `firewall_user_access_rule`, `firewall_user_agent_rule` and `firewall_zone_lockdown`, and its detections with `page_shield_policy` and `leaked_credential_detection`. See [Firewall](docs/providers/cloudflare/firewall.md). Declare a Page Rule with `page_rule`. See [Page Rules](docs/providers/cloudflare/page-rules.md). Declare the health checks of load balancers with `load_balancer_monitor` and `user_load_balancer_monitor`. See [Load Balancers](docs/providers/cloudflare/load-balancers.md). These resources are **Untested**, and deploy refuses to replace them.
 
+Declare more Cloudflare network resources with `notation.cloudflare`. All of them are **Untested**, so deploy refuses to replace them:
+
+- `addressing_service_binding`. See [Addressing](docs/providers/cloudflare/addressing.md).
+- `dns_internal_view`. See [DNS](docs/providers/cloudflare/dns.md#internal-view).
+- `magic_transit_bgp_filter_profile` and `magic_transit_tcp_protection_prefix`. See [Magic Transit](docs/providers/cloudflare/magic-transit.md).
+- `secondary_dns_acl` and `secondary_dns_tsig`. See [Secondary DNS](docs/providers/cloudflare/secondary-dns.md).
+- `tunnel_warp_connector` and `tunnel_warp_connector_hostname`. See [Tunnels](docs/providers/cloudflare/tunnels.md#mesh-node).
+
+Declare the allow policies, blocked senders, trusted domains, TLS restrictions and URL ignore patterns of Cloudflare Email Security with `email_security_allow_policy`, `email_security_blocked_sender`, `email_security_trusted_domain`, `email_security_sending_domain_restriction` and `email_security_url_ignore_pattern` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Email Security](docs/providers/cloudflare/email-security.md).
+
 ## v0.44.0
 
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).

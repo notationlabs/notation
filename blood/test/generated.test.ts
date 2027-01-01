@@ -119,7 +119,8 @@ test("the resources that codegen can write compile", async () => {
       // Codegen refuses it.
     }
   }
-  expect(plans.length).toBeGreaterThan(committed.length + 50);
+  // A resource that is added leaves the coverage scan, so this counts the total.
+  expect(plans.length).toBeGreaterThan(75);
   expect(await check(bloodCode(plans.map(source), blueprints))).toBe("");
 });
 

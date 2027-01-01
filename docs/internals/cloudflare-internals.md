@@ -394,6 +394,17 @@ The schema also refuses a `Key` that contains `__proto__` in any case. Cloudflar
 
 `deriveParams` also checks that `DefaultVariation` and each `serve_variation` name a variation, because the validator of a param sees only that param.
 
+## Pages
+
+`PagesProject` (`packages/cloudflare/src/resources/pages/pages-project.ts`) has a name that the user chooses, so `create` reads the name first and fails when the project exists. `requireCreateResult` stops deploy from taking over a project after an interrupted create.
+
+Cloudflare merges a `PATCH` into `deployment_configs`, and keeps the variables and secrets that it leaves out. This has two results:
+
+- `update` can send only the config's settings, without deleting a secret that was set outside deploy. It leaves out a credential that the project already has, because deploy may no longer hold its value.
+- A removed setting would stay in the project, so `rejectChange` refuses to remove one. `findRemoved` compares each level of the config and names the setting.
+
+`read` returns only the settings that the config has, because Cloudflare adds defaults. It returns the configured value for a secret, which Cloudflare reads back as an empty string. When Cloudflare builds a project on a newer image than the retired one that it is set to, `read` returns the version that it is set to.
+
 ## Pipelines
 
 `PipelinesStream` (`packages/cloudflare/src/resources/pipelines/pipelines-stream.ts`) can be updated, but not its name, jurisdiction or schema. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow, and `read` leaves out the three params.
@@ -412,6 +423,12 @@ While HTTP is disabled, Cloudflare returns `false` for the authentication and no
 `Schema` is a union by `type`, in `stream-schema.ts`. Its objects are strict, because Cloudflare accepts a property that it doesn't know, such as a misspelled `required`. The schema leaves out `metadata_key` and `inferred`, whose effect isn't known, and `sql_name`, which Cloudflare doesn't use to read events or to name columns. The resource has no param for the stream's `format`, because its only type is `json`, and the effect of its other properties on delivery isn't known.
 
 `delete` turns the `1010` error of a stream that a pipeline uses into a `ResourceDeletionRefusedError`.
+
+`PipelinesSink` (`packages/cloudflare/src/resources/pipelines/pipelines-sink.ts`) has the checking level `untested`, because Cloudflare creates sinks only on the Workers Paid plan. It looks for its name as the stream does, and `read` leaves out the params that can't change and the token.
+
+- An `r2` sink takes S3 credentials, which `credentialsRequest` makes from an API token. The access key ID is the token's ID, and the secret is the SHA-256 of its value.
+- `tokenLagError` returns a pending error when Cloudflare refuses the token, because a new token can take up to a minute to have its permissions. A refused call changes nothing, so the next attempt sends it again.
+- `update` sends `null` for each setting of `RollingPolicy` that the config doesn't have, because the `PATCH` keeps a setting that it leaves out. It sends the token only when it changed.
 
 ## Workers routes
 
