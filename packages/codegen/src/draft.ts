@@ -863,6 +863,22 @@ function generatedParams(
         `${changes.map((op) => op.call.name).join(" and ")} both change ${path}`,
       );
     }
+    // A call can change only some members of an object.
+    const unchanged =
+      changes[0] &&
+      blueprint.provider === "AWS" &&
+      index.paths().find((member) => {
+        const { role, updatedBy } = index.get(member);
+        return (
+          index.ancestors(member).includes(path) &&
+          role === "input" &&
+          updatedBy?.length &&
+          !namesCall(updatedBy, changes[0]!.call.name)
+        );
+      });
+    if (unchanged) {
+      unsupported(`${changes[0]!.call.name} does not change ${unchanged}`);
+    }
     const partial =
       changes[0] && changesPart(index, path, create.call, changes[0].call);
     if (partial) unsupported(partial);

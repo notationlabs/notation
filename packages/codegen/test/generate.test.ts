@@ -641,6 +641,13 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, { ...spec, updateCalls })).toThrow(
       "both change Size",
     );
+
+    const color = b.fields.find((field) => field.name === "Color")!;
+    color.type = "object";
+    color.fields = [{ ...b.fields.at(-1)!, name: "Hue", updatedBy: ["Other"] }];
+    expect(() => generate(b, { ...spec, updateCalls })).toThrow(
+      "UpdateColor does not change Color.Hue",
+    );
   });
 
   it("leaves out only a conditional step of a delete", () => {
