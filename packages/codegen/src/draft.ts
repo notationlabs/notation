@@ -3038,6 +3038,11 @@ function resourceModule(
       return false;
     }
     if (newTokens(context, op).includes(item.path)) return false;
+    if (
+      includedParts(context, op, params).some(([, path]) => path === item.path)
+    ) {
+      return false;
+    }
     // `generate` has checked that the decisions say what to send.
     if (delayPaths(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
@@ -3656,6 +3661,38 @@ function newTokens(context: CallContext, operation: DraftOperation): string[] {
   );
 }
 
+/**
+ * Returns the options with which a read asks for parts of the resource that AWS
+ * leaves out by default, such as `include: ["TAGS"]` of an ECS service. Without
+ * them, deploy would take the tags for missing and never remove one.
+ */
+function includedParts(
+  context: CallContext,
+  { lifecycle, call }: DraftOperation,
+  params: Param[],
+): [string, string][] {
+  const { blueprint, spec } = context;
+  if (!spec || blueprint.provider !== "AWS" || lifecycle !== "read") return [];
+  return call.sends.flatMap((entry): [string, string][] => {
+    if (isMapped(entry) || !("type" in entry)) return [];
+    const { path, type } = entry;
+    if (/^include$/i.test(path) && type === "list<enum>" && entry.values) {
+      const values = entry.values.map(
+        (value) => `${JSON.stringify(value)} as const`,
+      );
+      return [[`[${values.join(", ")}]`, path]];
+    }
+    const part = /^(?:include|show)(\w+)$/i.exec(path)?.[1]?.toLowerCase();
+    return type === "boolean" &&
+      params.some(
+        (param) =>
+          param.propertyType === "param" && param.path.toLowerCase() === part,
+      )
+      ? [["true", path]]
+      : [];
+  });
+}
+
 /** Whether a request entry is an idempotency token without a field. */
 function isToken(entry: Call["sends"][number]): boolean {
   return (
@@ -4129,6 +4166,11 @@ function requestBuilders(
       path,
     ]);
   }
+  readEntries.push(
+    ...includedParts(context, read, params).filter(
+      ([, path]) => !shape.options?.some((option) => option.path === path),
+    ),
+  );
   const deleteEntries = requestEntries(
     context.index,
     operations.delete,

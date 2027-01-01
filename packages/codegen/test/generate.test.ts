@@ -665,6 +665,24 @@ it("gives AWS JSON inside an object a type that the client accepts", () => {
   expect(code).not.toContain("v.unknown()");
 });
 
+it("asks an AWS read for the parts that it leaves out by default", () => {
+  const b = structuredClone(scheduleGroup);
+  const read = b.calls.find((call) => call.name === "GetScheduleGroup")!;
+  const values = ["SETTINGS", "TAGS"];
+  read.sends.push(
+    { path: "include", type: "list<enum>", values } as never,
+    { path: "IncludeTags", type: "boolean" } as never,
+    { path: "IncludeDeleted", type: "boolean" } as never,
+  );
+  expect(() => generate(b, groupSpec)).toThrow("request field IncludeDeleted");
+  const omitRequests = ["ClientToken", "IncludeDeleted"];
+  const { code } = generate(b, { ...groupSpec, omitRequests });
+  expect(code).toMatch(
+    /readRequest = [^;]+include: \["SETTINGS" as const, "TAGS" as const\], IncludeTags: true/,
+  );
+  expect(code).not.toMatch(/deleteRequest = [^;]+include/);
+});
+
 it("takes an AWS resource in a deleted state for missing", () => {
   const b = structuredClone(scheduleGroup);
   const state = b.fields.find((field) => field.name === "State")!;
