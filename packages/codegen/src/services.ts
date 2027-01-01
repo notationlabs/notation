@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Blueprint } from "./blueprint.ts";
-import { camel } from "./code.ts";
+import { camel, lowerFirst, pascal } from "./code.ts";
 
 /** The Blueprints package of an AWS service, such as `ecr`. */
 export function awsBlueprints(service: string): string {
@@ -70,4 +70,22 @@ export function isOptionalService(
   throw new Error(
     `${name} isn't in ${file}. Add the service with: pok aws add ${service}`,
   );
+}
+
+/** Returns the code of a service's client module in a provider package. */
+export function providerClient(
+  provider: string,
+  service: string,
+  blueprint: Pick<Blueprint, "service">,
+): string {
+  const className = blueprint.service.replace(/\s+/g, "");
+  return `import { ${className} } from "@notation/blueprints-${provider}/${service}";
+
+export const ${clientName(service)} = new ${className}();
+`;
+}
+
+/** The name of a service's client, such as `secretsStore` for `secrets-store`. */
+export function clientName(service: string): string {
+  return lowerFirst(pascal(service));
 }

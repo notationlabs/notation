@@ -1,0 +1,262 @@
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { format } from "prettier";
+import { providerClient } from "../../packages/codegen/src/services.ts";
+
+/** The parts of a Blueprints package's `provider.json` that notation reads. */
+type Provider = {
+  name: string;
+  credentials: Record<string, { env: string; optional?: true }>;
+};
+
+/**
+ * Writes the files of a provider package that don't exist yet, and registers
+ * the package for releases. Resource jobs then only add files of their own
+ * services. Returns the files that it wrote.
+ */
+export async function addProvider(
+  id: string,
+  blueprints?: string,
+): Promise<string[]> {
+  if (id === "aws" || id === "cloudflare") {
+    throw new Error(`@notation/${id} is maintained by hand.`);
+  }
+  const dir = path.join("packages", id);
+  const manifestFile = path.join(dir, "package.json");
+  const dependency = `@notation/blueprints-${id}`;
+  const written: string[] = [];
+  const write = async (file: string, source: string) => {
+    if (existsSync(file)) return;
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, await format(source, { filepath: file }));
+    written.push(file);
+  };
+
+  if (!existsSync(manifestFile) || blueprints) {
+    const range = blueprints ?? (await latestRange(dependency));
+    const manifest = existsSync(manifestFile)
+      ? JSON.parse(readFileSync(manifestFile, "utf8"))
+      : newManifest(id);
+    manifest.dependencies[dependency] = range;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+    written.push(manifestFile);
+    execFileSync(
+      "pnpm",
+      ["install", "--no-frozen-lockfile", "--filter", "!@notation/docs-site"],
+      { stdio: "inherit" },
+    );
+  }
+
+  const installed = path.join(dir, "node_modules", dependency);
+  const provider: Provider = JSON.parse(
+    readFileSync(path.join(installed, "provider.json"), "utf8"),
+  );
+
+  await write(
+    path.join(dir, "tsconfig.json"),
+    `{ "extends": "tsconfig/base.json", "compilerOptions": { "paths": { "src/*": ["./src/*"] } } }`,
+  );
+  await write(path.join(dir, "tsdown.config.ts"), buildConfig);
+  await write(path.join(dir, "turbo.json"), turboConfig(id, provider));
+  await write(path.join(dir, "src/resources/index.ts"), "export {};");
+  await write(path.join(dir, "test/e2e.ts"), testHelpers(id, provider));
+  await write(`docs/providers/${id}/overview.md`, overview(id, provider));
+  for (const service of servicesOf(installed)) {
+    await write(
+      path.join(dir, "src/api", `${service.id}.ts`),
+      providerClient(id, service.id, service),
+    );
+  }
+  if (
+    register(
+      "release.config.ts",
+      "const framework: ReleasePackage[] = [\n",
+      `  { file: "packages/${id}/package.json", build },\n`,
+    )
+  ) {
+    written.push("release.config.ts");
+  }
+  if (
+    register(
+      "pnpm-workspace.yaml",
+      "minimumReleaseAgeExclude:\n",
+      `  - '${dependency}'\n`,
+    )
+  ) {
+    written.push("pnpm-workspace.yaml");
+  }
+  if (
+    register(
+      "packages/cli/src/render/provider.ts",
+      "const names: Record<string, string> = {\n",
+      `  ${JSON.stringify(id)}: ${JSON.stringify(provider.name)},\n`,
+    )
+  ) {
+    written.push("packages/cli/src/render/provider.ts");
+  }
+  return written;
+}
+
+/** Inserts an entry at the start of a list, unless the file has it. */
+function register(file: string, start: string, entry: string): boolean {
+  const source = readFileSync(file, "utf8");
+  if (source.includes(entry.trim())) return false;
+  if (!source.includes(start)) {
+    throw new Error(`${file} has no line ${start.trim()}`);
+  }
+  writeFileSync(
+    file,
+    source.replace(start, () => start + entry),
+  );
+  return true;
+}
+
+/** Every blueprint of a service names the same client class. */
+function servicesOf(installed: string): { id: string; service: string }[] {
+  const services = new Map<string, string>();
+  for (const file of globSync("*/*.json", { cwd: installed }).sort()) {
+    const { id, service } = JSON.parse(
+      readFileSync(path.join(installed, file), "utf8"),
+    );
+    if (id) services.set(path.dirname(file), service);
+  }
+  return [...services].map(([id, service]) => ({ id, service }));
+}
+
+async function latestRange(name: string): Promise<string> {
+  const response = await fetch(`https://registry.npmjs.org/${name}/latest`);
+  if (!response.ok) {
+    throw new Error(`npm answered ${response.status} for ${name}`);
+  }
+  return `^${(await response.json()).version}`;
+}
+
+function newManifest(id: string) {
+  const { version } = JSON.parse(
+    readFileSync("packages/resource/package.json", "utf8"),
+  );
+  const core = JSON.parse(
+    readFileSync("packages/cloudflare/package.json", "utf8"),
+  ).dependencies;
+  const e2e = "vitest run --root ../.. --config vitest.e2e.config.ts";
+  return {
+    type: "module",
+    name: `@notation/${id}`,
+    version,
+    repository: {
+      type: "git",
+      url: "git+https://github.com/notationlabs/notation.git",
+      directory: `packages/${id}`,
+    },
+    sideEffects: false,
+    exports: {
+      "./resources": {
+        types: "./dist/resources/index.d.ts",
+        default: "./dist/resources/index.js",
+      },
+    },
+    files: ["dist"],
+    scripts: {
+      build: "tsdown",
+      dev: "tsdown --watch",
+      typecheck: "tsc --noEmit",
+      "test:e2e": `${e2e} --passWithNoTests --dir .`,
+    },
+    dependencies: {
+      "@notation/blueprints-core": core["@notation/blueprints-core"],
+      "@notation/core": "workspace:*",
+      "@notation/resource": "workspace:*",
+      valibot: core.valibot,
+    } as Record<string, string>,
+    devDependencies: {
+      "@notation/reconciler": "workspace:*",
+      "@types/node": "^22.20.5",
+    },
+  };
+}
+
+const buildConfig = `
+  import { defineConfig } from "tsdown";
+
+  export default defineConfig({
+    entry: { "resources/index": "src/resources/index.ts" },
+    format: "esm",
+    platform: "node",
+    dts: { sourcemap: false },
+    sourcemap: false,
+    fixedExtension: false,
+  });
+`;
+
+const variables = ({ credentials }: Provider) =>
+  Object.values(credentials).map(({ env }) => env);
+
+const accountVariable = (id: string) =>
+  `NOTATION_E2E_${id.toUpperCase().replace(/-/g, "_")}_ACCOUNT`;
+
+const turboConfig = (id: string, provider: Provider) =>
+  JSON.stringify({
+    extends: ["//"],
+    tasks: {
+      "test:e2e": {
+        env: [accountVariable(id)],
+        passThroughEnv: variables(provider),
+      },
+    },
+  });
+
+function testHelpers(id: string, { name, credentials }: Provider): string {
+  const required = Object.values(credentials)
+    .filter(({ optional }) => !optional)
+    .map(({ env }) => env);
+  const account = accountVariable(id);
+  return `
+    import { randomBytes } from "node:crypto";
+    import { describe } from "vitest";
+
+    /**
+     * The ${name} account that the tests can change. It has a variable of its own,
+     * so that a token in the shell alone never runs the tests against the account
+     * of whoever has that token.
+     */
+    export const account = process.env.${account}!;
+
+    const required = ${JSON.stringify([account, ...required])};
+
+    /** A \`describe\` that is skipped when a variable of the tests is not set. */
+    export function describeE2e(name: string, tests: () => void): void {
+      describe.skipIf(required.some((name) => !process.env[name]))(name, tests);
+    }
+
+    /**
+     * Starts the name of everything that a test file creates, so that leftovers
+     * can be found and two runs don't collide.
+     */
+    export const runPrefix = \`ne2e-\${randomBytes(3).toString("hex")}\`;
+  `;
+}
+
+const overview = (id: string, provider: Provider) => `# ${provider.name}
+
+Install \`@notation/${id}\` to manage ${provider.name} resources.
+
+\`\`\`sh
+npm install @notation/${id}
+\`\`\`
+
+## Credentials
+
+Deploy reads these environment variables:
+
+${Object.values(provider.credentials)
+  .map(({ env, optional }) => `- \`${env}\`${optional ? " (optional)" : ""}`)
+  .join("\n")}
+`;

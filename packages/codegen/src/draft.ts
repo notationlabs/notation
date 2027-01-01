@@ -32,7 +32,12 @@ import {
   pascal,
   wrap,
 } from "./code.ts";
-import { awsBlueprints, awsClientName, serviceNames } from "./services.ts";
+import {
+  awsBlueprints,
+  awsClientName,
+  clientName,
+  serviceNames,
+} from "./services.ts";
 import {
   isReadOption,
   pageOf,
@@ -157,8 +162,7 @@ const LAYOUTS: Record<string, Layout> = {
   cloudflare: {
     serviceModule: (service) => `@notation/blueprints-cloudflare/${service}`,
     clientModule: (service) => `src/api/${service}`,
-    // The client of the service `secrets-store` is `secretsStore`.
-    client: (service) => ({ name: lowerFirst(pascal(service)) }),
+    client: (service) => ({ name: clientName(service) }),
     errorsModule: "src/api/errors",
     // The client returns the JSON of Cloudflare's API, which gives a
     // timestamp as an ISO 8601 string.
