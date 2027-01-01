@@ -1,0 +1,300 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateTargetInput,
+  UpdateTargetInput,
+  GetTargetOutput,
+} from "@notation/blueprints-cloudflare/infrastructure-targets";
+import { values } from "@notation/blueprints-cloudflare/infrastructure-targets/target";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { infrastructureTargets } from "src/api/infrastructure-targets";
+
+export type InfrastructureTargetsTargetKey = {
+  AccountId: string;
+  TargetId: string;
+};
+
+export type InfrastructureTargetsTargetCreateParams = {
+  AccountId: string;
+  Hostname: string;
+  Ip?: v.InferOutput<(typeof infrastructureTargetsTargetItems)["Ip"]["value"]>;
+  Tags?: Record<string, string>;
+  TargetType?: (typeof values)["target_type"][number];
+};
+
+export type InfrastructureTargetsTargetUpdateParams = {
+  Hostname: string;
+  Ip?: v.InferOutput<(typeof infrastructureTargetsTargetItems)["Ip"]["value"]>;
+  Tags?: Record<string, string>;
+};
+
+export type InfrastructureTargetsTargetReadResult = {
+  CreatedAt?: string;
+  ModifiedAt?: string;
+};
+
+export type InfrastructureTargetsTargetSchema = {
+  Key: InfrastructureTargetsTargetKey;
+  CreateParams: InfrastructureTargetsTargetCreateParams;
+  UpdateParams: InfrastructureTargetsTargetUpdateParams;
+  ReadResult: InfrastructureTargetsTargetReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns TargetId.
+// TODO: depend on cloudflare/tunnels/virtual-network, which has no resource in
+//   the package yet.
+const infrastructureTargetsTarget = resource<InfrastructureTargetsTargetSchema>(
+  {
+    type: "cloudflare/infrastructure-targets/InfrastructureTargetsTarget",
+    provider: "@notation/cloudflare/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const infrastructureTargetsTargetItems = {
+  // TODO: check: at most 32 characters.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /**
+   * Account identifier
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Target identifier */
+  TargetId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: IP target: letters, digits, `-` and `.`, starting and ending
+  //   with a letter or digit, case insensitive, at most 253 or 255 characters.
+  //   Hostname target: standard form, at most 255 characters.
+  // TODO: Renaming a target doesn't update the target criteria of Access
+  //   applications. An application that matched the old hostname stops matching
+  //   the target until its criteria include the new one. Routes don't change.
+  // TODO: A hostname target's name that isn't in standard form is rejected, and
+  //   the error includes the canonical form.
+  /**
+   * For an IP target, a label that applications use to select it, which needn't be unique and isn't used for DNS. For a hostname target, the hostname that users connect to.
+   *
+   * Constraint: IP target: letters, digits, `-` and `.`, starting and ending with a letter or digit, case insensitive, at most 253 or 255 characters. Hostname target: standard form, at most 255 characters
+   */
+  Hostname: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: required when target_type is unset, which the schema may not check.
+  // TODO: accepted only when target_type is unset.
+  // TODO: An IP target needs an IPv4 address, an IPv6 address or both.
+  // TODO: Each IP address and virtual network pair can belong to only one
+  //   target.
+  // TODO: A target creates no route. Users reach an IP target through a CIDR
+  //   route that covers its address.
+  /** Where an IP target is reached: an IPv4 address, an IPv6 address or both, each in a virtual network. A hostname target has none. */
+  Ip: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The target's IPv4 address */
+      ipv4: v.optional(
+        v.object({
+          /** IP address of the target */
+          ip_addr: v.optional(v.string()),
+          /**
+           * The virtual network of the address. The account's default virtual network when omitted.
+           *
+           * Default: chosen by the provider.
+           */
+          virtual_network_id: v.optional(v.string()),
+        }),
+      ),
+      /** The target's IPv6 address */
+      ipv6: v.optional(
+        v.object({
+          /** IP address of the target */
+          ip_addr: v.optional(v.string()),
+          /**
+           * The virtual network of the address. The account's default virtual network when omitted.
+           *
+           * Default: chosen by the provider.
+           */
+          virtual_network_id: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Tags can also be managed through the Resource Tagging API, where the
+  //   resource type is infrastructure_target. A consumer that manages a target's
+  //   tags there too can overwrite them by updating the target.
+  /**
+   * Key-value tags, one value for each key, that applications can select targets by.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: PUT /accounts/{account_id}/infrastructure/targets/{target_id} sends
+  //   it, and the update leaves it out, since PUT
+  //   /accounts/{account_id}/infrastructure/targets/{target_id} doesn't change
+  //   it.
+  // TODO: An update of a hostname target sends target_type `hostname` and its
+  //   hostname, and no ip.
+  /**
+   * The type of target. `ip` (the default) targets a server by its IP addresses and requires `ip`. `hostname` targets a server by its fully qualified domain name, which a Cloudflare Tunnel hostname route makes reachable, and must not include `ip`.
+   *
+   * Default: `ip`.
+   */
+  TargetType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.target_type),
+  },
+  /** Date and time at which the target was created */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Date and time at which the target was modified */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: InfrastructureTargetsTargetCreateParams,
+): CreateTargetInput => ({
+  account_id: params.AccountId,
+  hostname: params.Hostname,
+  ip: params.Ip,
+  tags: params.Tags,
+  target_type: params.TargetType,
+});
+
+const updateRequest = (
+  key: InfrastructureTargetsTargetKey,
+  params: InfrastructureTargetsTargetUpdateParams,
+): UpdateTargetInput => ({
+  account_id: key.AccountId,
+  target_id: key.TargetId,
+  hostname: params.Hostname,
+  ip: params.Ip,
+  tags: params.Tags,
+});
+
+const keyRequest = (key: InfrastructureTargetsTargetKey) => ({
+  account_id: key.AccountId,
+  target_id: key.TargetId,
+});
+
+const readParams = (output: GetTargetOutput) => ({
+  Hostname: output.hostname,
+  Ip: output.ip,
+  Tags: output.tags,
+  TargetType: output.target_type,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+});
+
+/**
+ * A server that users reach through Access for Infrastructure, named by its IP
+ * addresses or its hostname. Infrastructure applications select targets by
+ * hostname or tag to decide who can connect.
+ *
+ * Follows the blueprint `cloudflare/infrastructure-targets/target` at version 1.0.0.
+ */
+export const InfrastructureTargetsTarget = infrastructureTargetsTarget
+  .defineSchema(infrastructureTargetsTargetItems)
+  .defineOperations({
+    // TODO: PUT /accounts/{account_id}/infrastructure/targets/batch can make
+    //   the step instead of POST /accounts/{account_id}/infrastructure/targets.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "unknown".
+    // TODO: A hostname target that no hostname route covers is saved, and
+    //   applications can select it, but users can't reach it until a route
+    //   exists.
+    // TODO: Access applies a hostname target only to connections made by its
+    //   exact hostname. A connection to the server's IP address never matches it.
+    create: async (params) => {
+      try {
+        const output = await infrastructureTargets.createTarget(
+          createRequest(params),
+        );
+        return { TargetId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetTargetOutput | undefined;
+      try {
+        output = await infrastructureTargets.getTarget(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "InfrastructureTargetsTarget was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: POST /accounts/{account_id}/infrastructure/targets/batch_tags can
+    //   make the step instead of PUT
+    //   /accounts/{account_id}/infrastructure/targets/{target_id}.
+    // TODO: Changes to a target apply to new connections only. Existing
+    //   connections continue until they close.
+    // TODO: the request of PUT
+    //   /accounts/{account_id}/infrastructure/targets/{target_id} leaves out
+    //   target_type, since the param is immutable, and PUT
+    //   /accounts/{account_id}/infrastructure/targets/{target_id} doesn't change
+    //   it.
+    update: async (key, _patch, params) => {
+      try {
+        await infrastructureTargets.updateTarget(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: POST /accounts/{account_id}/infrastructure/targets/batch_delete can
+    //   make the step instead of DELETE
+    //   /accounts/{account_id}/infrastructure/targets/{target_id}.
+    // TODO: Deleting a target doesn't delete or change routes, because one
+    //   route can serve several targets.
+    // TODO: Deletion applies to new connections only. Existing connections
+    //   continue until they close.
+    delete: async (key) => {
+      try {
+        await infrastructureTargets.deleteTarget(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type InfrastructureTargetsTargetInstance = InstanceType<
+  typeof InfrastructureTargetsTarget
+>;

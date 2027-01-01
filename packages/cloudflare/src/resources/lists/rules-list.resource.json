@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/lists/list",
+  "level": "standard",
+  "blood": true,
+  "name": "RulesList",
+  "deletes": "list items",
+  "rejectReplacement": "Replacing this list would delete its items, and rules find the list by its name.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A list can't move to another account. Replacing it would delete its items. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "description": { "required": true },
+    "name": { "pattern": "^[a-z0-9_]{1,50}$" }
+  }
+}
