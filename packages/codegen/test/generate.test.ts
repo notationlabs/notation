@@ -1139,6 +1139,34 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("requires evidence that a create with another verb makes a new resource", () => {
+    const withVerb = (verb: string) => {
+      const b = structuredClone(scheduleGroup);
+      const create = b.operations.find((op) => op.name === "create")!;
+      delete create.onCreateIfExists;
+      b.identity.fields = ["Arn"];
+      delete b.identity.lookups;
+      for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+        called(b, name).sends = [{ path: "Name", field: "Arn" }];
+      }
+      const call = called(b, "CreateScheduleGroup");
+      call.returns = [{ path: "Arn", field: "Arn" }];
+      call.name = `${verb}ScheduleGroup`;
+      create.steps[0]!.oneOfCalls = [call.name];
+      return b;
+    };
+    const newKeyEvidence = "Each call makes a group.";
+    expect(() => choose(withVerb("Allocate"))).toThrow(
+      "AllocateScheduleGroup might return or change an existing resource. Set newKeyEvidence",
+    );
+    expect(choose(withVerb("Allocate"), { newKeyEvidence })).toContain(
+      "Create did not return Arn",
+    );
+    expect(() => choose(withVerb("Put"), { newKeyEvidence })).toThrow(
+      "Cannot establish ownership with an upsert.",
+    );
+  });
+
   it("requires evidence that a create with an assigned key never returns an existing resource", () => {
     const b = structuredClone(scheduleGroup);
     const create = b.operations.find((op) => op.name === "create")!;
