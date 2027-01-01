@@ -1,5 +1,17 @@
 # @notation/cloudflare
 
+## 0.43.1
+
+### Patch Changes
+
+- 1cf1b76: Use version 0.16.0 of `@notation/durable`. If your project also depends on `@notation/durable`, update it to the same version, because TypeScript doesn't accept a mix of the two.
+- Updated dependencies [1cf1b76]
+  - @notation/core@0.43.1
+  - @notation/build@0.43.1
+  - @notation/std@0.43.1
+  - @notation/resource@0.43.1
+  - @notation/utils@0.43.1
+
 ## 0.43.0
 
 ### Minor Changes

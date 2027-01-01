@@ -1,5 +1,14 @@
 # @notation/reconciler
 
+## 0.43.1
+
+### Patch Changes
+
+- 1cf1b76: Use version 0.16.0 of `@notation/durable`. If your project also depends on `@notation/durable`, update it to the same version, because TypeScript doesn't accept a mix of the two.
+  - @notation/resource@0.43.1
+  - @notation/state@0.43.1
+  - @notation/utils@0.43.1
+
 ## 0.43.0
 
 ### Patch Changes
