@@ -159,6 +159,13 @@ test("a package with blueprints of its own is checked like the other providers",
   assert.deepEqual([...checks.typecheck], ["github"]);
 });
 
+test("decisions are checked in a package that lacks its blueprints", () => {
+  const github = module.replace("cloudflare", "github");
+  const spec = decisions.replace("cloudflare", "github");
+  const files = { [github]: resource, [spec]: "{}" };
+  assert.equal(select(files).failures.length, 1);
+});
+
 test("resources of a package without blueprints aren't checked", () => {
   const std = module.replace("cloudflare", "std");
   const files = { [std]: resource, "packages/std/package.json": "{}" };

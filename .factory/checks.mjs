@@ -12,8 +12,12 @@ export function versionOnly(before, after) {
 }
 
 // Other providers than these depend on a Blueprints package with their name. Packages such as std have resources without a blueprint.
-const isProvider = (name, read) =>
+const isProvider = (name, paths, read) =>
   ["aws", "cloudflare"].includes(name) ||
+  paths.some(
+    (path) =>
+      path.startsWith(`packages/${name}/`) && path.endsWith(".resource.json"),
+  ) ||
   Boolean(
     read(`packages/${name}/package.json`)?.includes(
       `"@notation/blueprints-${name}"`,
@@ -23,7 +27,9 @@ const isProvider = (name, read) =>
 // The check runs from the base checkout. The builder records the issue's
 // level beside the resource so the check can handle mixed-service changes.
 export function selectChecks({ paths: changed, added, read, base, glob }) {
-  const paths = changed.filter((path) => isProvider(path.split("/")[1], read));
+  const paths = changed.filter((path) =>
+    isProvider(path.split("/")[1], changed, read),
+  );
   const live = new Set(paths.filter((path) => path.endsWith(".e2e.test.ts")));
   const lifecycle = new Set();
   const excluded = new Set();
