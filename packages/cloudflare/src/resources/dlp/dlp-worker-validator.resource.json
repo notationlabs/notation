@@ -1,0 +1,19 @@
+{
+  "blueprint": "cloudflare/dlp/worker-validator",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A validator can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "default": {
+      "required": true
+    },
+    "name": {
+      "name": "ValidatorName"
+    },
+    "script_tag": {
+      "external": true
+    }
+  }
+}

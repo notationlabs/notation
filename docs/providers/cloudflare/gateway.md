@@ -1,8 +1,19 @@
 # Gateway
 
-Cloudflare Gateway filters the DNS queries and web traffic of your organization's devices. A Gateway list is a set of values, such as hostnames or email addresses, that several policies can share. Notation manages the lists. It has no resource for the Gateway policies themselves.
+Cloudflare Gateway filters the DNS queries and web traffic of your organization's devices. Notation manages the parts that policies and devices share. It has no resource for the Gateway policies themselves, or for DNS locations.
 
-Deploying a list requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Zero Trust Write** permission on the account (see [Cloudflare Overview](./overview.md)).
+Create DNS locations in the Cloudflare dashboard. Cloudflare reports a deleted location as an invalid request instead of a missing resource, and returns some settings in another form than it received them. Deploy can't yet handle either.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`GatewayList`](#declare-a-list) | A set of values, such as hostnames or email addresses | |
+| [`GatewayTrafficProfile`](#traffic-profile) | An expression that several policies use | **Untested** |
+| [`GatewayProxyEndpoint`](#proxy-endpoint) | An address that browsers use as their proxy | **Untested** |
+| [`GatewayPacFile`](#pac-file) | A file that tells browsers which proxy to use | **Untested** |
+
+> **Untested resources only follow Cloudflare's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+
+Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Zero Trust Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 
 ## Declare a list
 
@@ -83,6 +94,67 @@ Deploy doesn't look for an existing list with the same name, and never takes one
 
 When a deploy stops while it creates a list, the next deploy creates the list again and prints a warning. The account can then have a list that Notation doesn't manage. Delete the one whose ID isn't the `ListId` of your deployment.
 
+## Traffic profile
+
+**Untested.** A traffic profile is a named expression. When you change it, every policy that uses the profile changes too:
+
+```ts [infra/profiles.ts]
+import { deployment } from "@notation/core";
+import { gateway } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
+
+export const games = new gateway.GatewayTrafficProfile("profile:games", {
+  config: {
+    TrafficProfileName: `${app}--${stage}--games`,
+    Expression: 'any(dns.domains[*] == "games.example.com")',
+  },
+});
+```
+
+The name must be unique in the account, and capitals don't make a difference. Cloudflare refuses a new expression that would break a policy that uses the profile. It also refuses to delete a profile that a policy uses, so remove it from your policies first.
+
+## Proxy endpoint
+
+**Untested.** A proxy endpoint lets browsers send their traffic to Gateway without a client on the device. Only the source addresses in `Ips` can use this one:
+
+```ts [infra/proxy.ts]
+export const officeProxy = new gateway.GatewayProxyEndpoint("proxy:office", {
+  config: {
+    ProxyEndpointName: `${app}--${stage}--office`,
+    Kind: "ip",
+    Ips: ["203.0.113.0/24"],
+  },
+});
+```
+
+Cloudflare gives the endpoint a subdomain. Copy it from the dashboard, because Notation has no output for it. Browsers connect to `<subdomain>.proxy.cloudflare-gateway.com`.
+
+**Use only `Kind: "ip"`, with at least one range.** An endpoint of the kind `"identity"` must have no `Ips`, and Notation always sends them. Cloudflare also doesn't document what an empty list allows.
+
+A delete loses the subdomain. A new endpoint gets another one, and you have to change every browser that used the old one. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
+## PAC file
+
+**Untested.** A PAC file is a JavaScript file that a browser downloads to find out which proxy to use. Cloudflare hosts it for you:
+
+```ts [infra/proxy.ts]
+export const officePac = new gateway.GatewayPacFile("pac:office", {
+  config: {
+    PacFileName: `${app}--${stage}--office`,
+    Description: "Sends the office's traffic through Gateway",
+    Slug: `${app}-${stage}-office`, // ← the end of the URL
+    Contents: `function FindProxyForURL(url, host) {
+  return "HTTPS <subdomain>.proxy.cloudflare-gateway.com:443";
+}`,
+  },
+});
+```
+
+The URL is `https://pac.cloudflare-gateway.com/<account ID>/<slug>`. Set `Slug`, so that you know the URL and a new file can have the same one. Without it, Cloudflare chooses the slug and you have to copy the URL from the dashboard.
+
+Deploy refuses a new `Slug`, and doesn't notice if the live one differs from your code. Browsers can take some minutes to use new `Contents`, or longer if they keep a copy. While the file is deleted, browsers can't download it, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
 ## Reference
 
 `gateway.GatewayList` (`cloudflare/gateway/GatewayList`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
@@ -97,3 +169,30 @@ When a deploy stops while it creates a list, the next deploy creates the list ag
 The output `ListId` is the ID of the list.
 
 Cloudflare allows 100 lists for an account by default. A list can have 1,000 items on a Standard account and 5,000 on an Enterprise account.
+
+`gateway.GatewayTrafficProfile`, `gateway.GatewayProxyEndpoint` and `gateway.GatewayPacFile` also derive `AccountId`, and can't move to another account. Deploy never looks for an existing one. If it stops while it creates one, the next deploy creates it again and prints a warning. Delete the extra one in the dashboard. See [Unfinished creates](../../core/recovery.md#unfinished-creates).
+
+`gateway.GatewayTrafficProfile` outputs `TrafficProfileId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `TrafficProfileName` | Required name of 1 to 200 characters |
+| `Expression` | Required expression of at most 4,096 bytes. It can't use another profile |
+| `Description` | What the profile is for. Deploy clears it when you remove it |
+
+`gateway.GatewayProxyEndpoint` outputs `ProxyEndpointId`. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `ProxyEndpointName` | Name |
+| `Kind` | Immutable. `"ip"` |
+| `Ips` | List of ranges that can connect, at most 2,000. The shortest prefix is `/8` for IPv4 and `/32` for IPv6 |
+
+`gateway.GatewayPacFile` outputs `PacFileId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `PacFileName` | Required name |
+| `Description` | Required description |
+| `Contents` | Required JavaScript of at most 256 KB |
+| `Slug` | Immutable end of the URL |

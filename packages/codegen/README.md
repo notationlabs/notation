@@ -23,11 +23,15 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `name`                                               | Class name, by default the service and blueprint name together                                                                                                                              |
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists                                    |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource        |
+| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted |
+| `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                          |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                          |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                         |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                          |
+| `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource      |
+| `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                          |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                  |
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                               |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                       |
@@ -38,7 +42,57 @@ For optional inputs, `default` describes the read when unset. Use `null` when th
 
 An update can send a field that the create can't, such as `enabled` of a keyless certificate. The resource has no param for such a field. If the blueprint says that the update keeps the fields a request leaves out, codegen leaves the field out. If the blueprint doesn't say, add the field's request path to `omitRequests`. Then an update might reset a value that was set outside deploy, so document that the resource doesn't manage the field. Codegen refuses the resource if the update requires the field or clears it. To manage the field, write the resource by hand.
 
+An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
+
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+
+## Reads of AWS resources
+
+Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+
+Codegen refuses a list whose entries lack the key, or whose next page it can't find. Options of a read that don't decide which resource it finds, such as `MaxResults` and `Filters`, need no entry in `omitRequests`. If a request can send a field at two paths, `omitRequests` can name all but one of them.
+
+An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
+
+An idempotency token that a call requires gets a new random value for each request.
+
+## Several calls for an operation
+
+The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
+
+- `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if a field of the config is changed only by a call that isn't in it.
+- `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
+- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
+
+Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
+
+The create and the update get the same object, so codegen also refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+
+If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
+
+## Waits for AWS resources
+
+Many AWS calls return before the service has finished. If the blueprint gives the state to poll, deploy waits in these places:
+
+- A read waits while the state is a value such as `CREATING`. Deploy reads a new resource after it has recorded it, so a slow create can't leave a resource that deploy doesn't know. The read fails in a state such as `CREATE_FAILED`.
+- An update makes its call, and then waits until the state settles. It fails in a state such as `UPDATE_FAILED`, and the next deploy makes the update again.
+- A delete waits until the resource can no longer be read.
+
+Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
+
+If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does.
+
+## Tags of AWS resources
+
+Most AWS services change tags with separate calls, such as `TagResource` and `UntagResource`, which are often in another blueprint of the service. Codegen finds these calls from the blueprint's `updatedBy` and `subResource`. The config takes the tags as an object with a value for each key, whatever form the service uses.
+
+An update removes the tags that aren't in the config, then adds the new and changed ones. Tags that start with `aws:` are left out of reads and never removed, because only AWS can set them.
+
+Codegen asks for a decision if the blueprint doesn't say how to find the resource's tags:
+
+- `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
+- `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create, if it isn't the name of the blueprint.
+- `"tags": false` leaves out the tags. Use it if the tags can't be read, changed or set on create, and document that the resource doesn't manage them.
 
 ## Blood resources
 
@@ -50,6 +104,8 @@ Add `"blood": true` to the decisions of a Cloudflare resource, and run `generate
 | `notation/cloudflare/resources/<module>.blood`  | The operations that deploy calls                                 |
 | `notation/cloudflare/resources/generated.blood` | The list that finds a generated resource by its type             |
 | `blueprints/`                                   | An SDK with only the calls that the generated resources make     |
+
+If the module name ends in `_test` or `_tests`, the file name also gets `_resource`, because `blood build` leaves out files of tests. The names in the code stay the same.
 
 Every generated Blood resource shares the SDK, so `generate` updates all these files, whichever decisions file you give it. It never overwrites a hand-written file. `notation/cloudflare/blueprints.blood` is hand-written. It sends the SDK's requests, repeats the ones that Cloudflare limits, and turns the SDK's errors into the errors of deploy.
 
@@ -84,7 +140,7 @@ Run `blood check blood/packages` and `blood test blood/packages` after you add a
 
 ## Ownership and changes
 
-Generation requires a direct read and delete by the full key. When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+Generation requires a direct read and delete by the full key. For AWS, a read can also [find the key in a list](#reads-of-aws-resources). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
 
 - For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
 - For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
@@ -124,6 +180,6 @@ Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare 
 
 ## When to write by hand
 
-Keep multi-step operations, discovery by list, queued writes and custom value conversions hand-written.
+Keep creates with several required calls, discovery by anything except the key, queued writes and custom value conversions hand-written.
 
 For a custom resource, `node packages/codegen/src/cli.ts <installed-blueprint.json>` writes a draft if the module does not exist. To take over a generated module, remove its JSON and generated headers from the module and live test. Record the checking level in the module. The generator refuses to overwrite a hand-written file.

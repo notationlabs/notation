@@ -69,7 +69,6 @@ describeE2e("AccessPolicy", () => {
         { ip: { ip: "2001:DB8:0:0:0:0:0:1" } },
         { ip: { ip: "2001:db8:ffff::1/33" } },
         { ip: { ip: "::/0" } },
-        { any_valid_service_token: {} },
         { certificate: {} },
         { common_name: { common_name: "Device.example" } },
         { email_list: { id: nobody } },
@@ -101,6 +100,8 @@ describeE2e("AccessPolicy", () => {
       ],
       ConnectionRules: { ssh: { allow_email_alias: true }, rdp: {} },
     },
+    // An account with strict service token authentication refuses a service
+    // token rule in an allow policy.
     services: {
       Decision: "non_identity",
       Include: [

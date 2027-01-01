@@ -1,0 +1,13 @@
+{
+  "blueprint": "cloudflare/custom-pages/zone-asset",
+  "level": "untested",
+  "deletes": "stored copy of the page",
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "name": {
+      "pattern": "^[A-Za-z0-9_]{1,200}$"
+    }
+  }
+}

@@ -2,7 +2,37 @@
 
 ## Unreleased
 
+Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
+
+- `api_shield_token_rule` checks the tokens of API requests. See [API Shield](docs/providers/cloudflare/api-shield.md).
+- `cloudforce_one_skill` runs a prompt on threat articles. See [Cloudforce One](docs/providers/cloudflare/cloudforce-one.md).
+- `intel_sinkhole_ingress` sends traffic to a sinkhole. See [Threat Intelligence](docs/providers/cloudflare/intel.md).
+- `vulnerability_scanner_target_environment`, `vulnerability_scanner_credential_set` and `vulnerability_scanner_credential` tell a scan which zone to check and how to sign in. See [Vulnerability Scanner](docs/providers/cloudflare/vulnerability-scanner.md).
+- `web3_content_list_entry` blocks IPFS content. See [Web3](docs/providers/cloudflare/web3.md).
+
 Declare Cloudflare's firewall rules with `firewall_account_access_rule`, `firewall_user_access_rule`, `firewall_user_agent_rule` and `firewall_zone_lockdown`, and its detections with `page_shield_policy` and `leaked_credential_detection`. See [Firewall](docs/providers/cloudflare/firewall.md). Declare a Page Rule with `page_rule`. See [Page Rules](docs/providers/cloudflare/page-rules.md). Declare the health checks of load balancers with `load_balancer_monitor` and `user_load_balancer_monitor`. See [Load Balancers](docs/providers/cloudflare/load-balancers.md). These resources are **Untested**, and deploy refuses to replace them.
+
+Declare more Cloudflare network resources with `notation.cloudflare`. All of them are **Untested**, so deploy refuses to replace them:
+
+- `addressing_service_binding`. See [Addressing](docs/providers/cloudflare/addressing.md).
+- `dns_internal_view`. See [DNS](docs/providers/cloudflare/dns.md#internal-view).
+- `magic_transit_bgp_filter_profile` and `magic_transit_tcp_protection_prefix`. See [Magic Transit](docs/providers/cloudflare/magic-transit.md).
+- `secondary_dns_acl` and `secondary_dns_tsig`. See [Secondary DNS](docs/providers/cloudflare/secondary-dns.md).
+- `tunnel_warp_connector` and `tunnel_warp_connector_hostname`. See [Tunnels](docs/providers/cloudflare/tunnels.md#mesh-node).
+
+Declare the allow policies, blocked senders, trusted domains, TLS restrictions and URL ignore patterns of Cloudflare Email Security with `email_security_allow_policy`, `email_security_blocked_sender`, `email_security_trusted_domain`, `email_security_sending_domain_restriction` and `email_security_url_ignore_pattern` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Email Security](docs/providers/cloudflare/email-security.md).
+
+Declare the settings of devices that run the Cloudflare One Client with `devices_deployment_group`, `devices_ip_profile`, `devices_managed_network`, `devices_tunnel_hostname` and `devices_warp_subnet` of `notation.cloudflare`. These resources are untested. See [Devices](docs/providers/cloudflare/devices.md).
+
+Declare the traffic profiles, proxy endpoints and PAC files of Cloudflare Gateway with `gateway_traffic_profile`, `gateway_proxy_endpoint` and `gateway_pac_file` of `notation.cloudflare`. These resources are untested. See [Gateway](docs/providers/cloudflare/gateway.md).
+
+Declare Cloudflare Data Loss Prevention resources with `dlp_custom_prompt_topic`, `dlp_data_class`, `dlp_data_tag`, `dlp_email_rule`, `dlp_proximity_word_validator` and `dlp_sensitivity_level` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Data Loss Prevention](docs/providers/cloudflare/dlp.md).
+
+Declare the tests and rules of Cloudflare's Digital Experience Monitoring with `digital_experience_test` and `digital_experience_rule` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Digital Experience Monitoring](docs/providers/cloudflare/digital-experience.md).
+
+Keep the traffic of your own IP addresses in a region with `data_localization_prefix_binding` of `notation.cloudflare`. It is untested, so deploy refuses to replace it. See [Data Localization](docs/providers/cloudflare/data-localization.md).
+
+Declare SSL certificates of a Cloudflare zone with `ssl_certificate_pack`, `ssl_keyless_certificate`, `ssl_origin_pull_certificate`, `ssl_hostname_origin_pull_certificate` and `ssl_origin_trust_store_certificate` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [SSL](docs/providers/cloudflare/ssl.md).
 
 Declare a Cloudflare Realtime SFU app with `realtime_sfu_app` of `notation.cloudflare`. See [Realtime](docs/providers/cloudflare/realtime.md).
 

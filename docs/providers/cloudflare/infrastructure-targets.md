@@ -1,6 +1,6 @@
 # Infrastructure Targets
 
-Access for Infrastructure lets people connect to private servers, for example with SSH, after they log in to Cloudflare Access. An infrastructure target tells Access about a server, by its IP addresses or by its hostname. Notation manages the targets. It has no resource for the Access applications that select them.
+Access for Infrastructure lets people connect to private servers, for example with SSH, after they log in to Cloudflare Access. An infrastructure target tells Access about a server, by its IP addresses or by its hostname. Notation manages the targets, and the [Access applications](./access.md#a-policy-for-one-application) that select them.
 
 Deploying a target requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Zero Trust Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 
@@ -43,7 +43,7 @@ export const database = new infrastructureTargets.InfrastructureTarget(
 Before users can connect, you also need:
 
 - **A route to the server.** A target doesn't make one. Declare a [`TunnelRoute`](./tunnels.md#route) whose range has the address.
-- **An infrastructure application in Access.** Create it in the Cloudflare dashboard, and select the target by its `Hostname` or its `Tags`. An [`AccessPolicy`](./access.md) with `ConnectionRules` can decide who gets in.
+- **An infrastructure application in Access.** Declare an [`AccessApplication`](./access.md#a-policy-for-one-application) that selects the target by its `Hostname` or its `Tags`. An `AccessApplicationPolicy` with `ConnectionRules` decides who gets in.
 
 ## Use a hostname instead of an address
 

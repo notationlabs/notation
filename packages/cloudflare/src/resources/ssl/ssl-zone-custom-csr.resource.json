@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/ssl/zone-custom-csr",
+  "level": "untested",
+  "deletes": "private key, which only Cloudflare has",
+  "outputs": ["csr"],
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A CSR can't move to another zone. Declare another one with a new resource ID instead."
+    }
+  }
+}
