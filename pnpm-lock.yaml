@@ -362,7 +362,22 @@ importers:
       '@aws-sdk/client-lambda':
         specifier: ^3.1164.0
         version: 3.1164.0
+      '@notation/blueprints-aws-cloudfront':
+        specifier: ^0.4.0
+        version: 0.4.0
       '@notation/blueprints-aws-codedeploy':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@notation/blueprints-aws-ec2':
+        specifier: ^0.4.0
+        version: 0.4.0
+      '@notation/blueprints-aws-ecr':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@notation/blueprints-aws-iot':
+        specifier: ^0.1.0
+        version: 0.1.0
+      '@notation/blueprints-aws-ssm':
         specifier: ^0.1.0
         version: 0.1.0
       '@notation/reconciler':
@@ -745,6 +760,10 @@ packages:
     resolution: {integrity: sha512-VspF+ZzArRC6haDYKO8Lm+b73jbcds6RNbJy+7QWTcR2/J4W27NzQfvdw0ICYd5bXN3uW40pfuG6f112BO9zRw==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/client-cloudfront@3.1200.0':
+    resolution: {integrity: sha512-3YuI2WHsZtBEXbvbrtM/+GFl5T8ONBGbm3OI02NNFwJoOzMw4ieIacByAAxGVbvw5/ntiUXW9ScqYZyl1fstwA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-cloudwatch-logs@3.1199.0':
     resolution: {integrity: sha512-sbw0zBin2l8CoG4mOQ8bQkiOjvq1/S4y7rPbvnFGzk0tyMldZl2SrQ4DGEj2zcVUT50KP5lLNIZBDPQblEdURg==}
     engines: {node: '>=20.0.0'}
@@ -757,8 +776,16 @@ packages:
     resolution: {integrity: sha512-se2cf2YtXlRVqGFEApwUnkIgbdm9SMdQ7YSjIw2QQh1ti5Mf1+2eHIGUEJ8mbevnzfmzydXBkPSQOQlo0R8ltQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/client-ec2@3.1197.0':
+    resolution: {integrity: sha512-PPyrn/XoTGWcOUWXii9+XwstCwaRaZbKw3levrSAfn6c0yGrenZk1Lxz4UrkAwmy5NZSbHyEiGWxnykstG/Atw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-ecr@3.1168.0':
     resolution: {integrity: sha512-7FxcWJ8YU7LosEgiP6in5WNhb/+7FqO8m0IN08PY0mvzsNr6G5KMtQUJ/QWp4eN97rbPduConrEkhF6VlwI6wg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-ecr@3.1200.0':
+    resolution: {integrity: sha512-GRyEDr7SUdbjWGY63zQAQ7amxs1weJdd/FHYUuRtShy9E7K146imhoGJvKN8N4s08ZiWUqcQozPv0LqHRgnRYQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-eventbridge@3.1164.0':
@@ -775,6 +802,10 @@ packages:
 
   '@aws-sdk/client-iam@3.1197.0':
     resolution: {integrity: sha512-U9Vhl6UpJYIZ+Qjcke7UxqbS8zhZolWwo74KO1sTf9ABh7D8LsJqNfA4F6c+mzZDtXRpPINGzfEj6rGEHa2zuQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-iot@3.1200.0':
+    resolution: {integrity: sha512-yvZI+ewVTZux1/KddhBBxxOUtYvHB6NmkukSIGmYIrdSLkhLw3b/Szfx9zbQCcQSKTiuDezCqw7lDBCYBPuDUw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-lambda@3.1164.0':
@@ -799,6 +830,10 @@ packages:
 
   '@aws-sdk/client-sqs@3.1187.0':
     resolution: {integrity: sha512-+aLADf0nGDlZ3O7q2ZQUzIiANDB5WYyj3RxOSgAF2VlXht4QpbhC5zo2YiHRHBs36HXqgLqiHTF5+DeirV7h6w==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-ssm@3.1200.0':
+    resolution: {integrity: sha512-aDYkP+NxxF3/6tss7EbrtJCpQcuOe6xvuQHFPymuOQGOVSlIsVRDn9ZZp8jHXLRL2wNFV/C0Zji6HQxuv3ywuQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sts@3.1164.0':
@@ -995,6 +1030,10 @@ packages:
 
   '@aws-sdk/middleware-endpoint-discovery@3.972.44':
     resolution: {integrity: sha512-6rw7NnXFi9tbAGwXkzbF/ujYzCgvsm1Gyj280zI7sKgMkrFPO2KcAetIkc98kKDKUeDYKFjChpohuWR88QPPxQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/middleware-sdk-ec2@3.972.82':
+    resolution: {integrity: sha512-KagX0uN+EnlTmzGvujiagiAxc7cZnPGwE3qWJ6vMzMRKGBSvrQX6r/ynzAmZrfaWf8vPw62b19eJ9gJ7u0gJCg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-sdk-s3@3.972.101':
@@ -2059,6 +2098,9 @@ packages:
   '@notation/blueprints-aws-apigatewayv2@0.6.0':
     resolution: {integrity: sha512-S0a/M7uMipNkK9YD9OWgNL+qK10D7YdGgz+i8JrX+roFP1rJej1Q4yVLV0QZL8CCYYz5FV0ycMQfb6cL6Cmj2A==}
 
+  '@notation/blueprints-aws-cloudfront@0.4.0':
+    resolution: {integrity: sha512-MbswmKV8PzPosKW9OYh7onqIdPFO8Xh26Zg4jOd566lVKvxaw1kGgw+wdvjgXK0DkepGYFqUsteIcJmgxRnxXQ==}
+
   '@notation/blueprints-aws-cloudwatch-logs@0.5.0':
     resolution: {integrity: sha512-ywcpuoXOh52CM4OMaU/K8ycARMUpKMXK1BT09Jow2qVyjj1X3j4hsTyr+2cAgLe601UcWHJ1ki3FT4jmAlCbAg==}
 
@@ -2068,11 +2110,20 @@ packages:
   '@notation/blueprints-aws-dynamodb@0.1.1':
     resolution: {integrity: sha512-e50r0dF0yq6F8CDWkDtQgKutwR+WH0pFCDHkVXOyRUEv7Bl93jXSk0t5HFtRQQZGUCuxLl5kN+tDdZtVaZiBJA==}
 
+  '@notation/blueprints-aws-ec2@0.4.0':
+    resolution: {integrity: sha512-Iwg8Wg+X7oCYWK0GYHgW/Mhvoyh23tqs0H1nTo7of8SHBVy0v08EXBYwobNeF8VAHCc5OddzvvywyUtjkFzo6w==}
+
+  '@notation/blueprints-aws-ecr@0.1.0':
+    resolution: {integrity: sha512-dj83D50kGYP/HWUEPtJWWGE6SePdoDj2yMDlHRBOG5JzcCXdv+Nr8xnTVcsmf+qTjsUy6lCAGqxBsIrwj7CPVQ==}
+
   '@notation/blueprints-aws-eventbridge@0.7.0':
     resolution: {integrity: sha512-NmNMmaE7Y4uIiLBvfC3WKd/PIM58KzBHKwe1sAyDOn9iygVs8WEqBg1D+iuQFazpDGFuwwy+l0eQHysMzIGz2w==}
 
   '@notation/blueprints-aws-iam@0.4.0':
     resolution: {integrity: sha512-IL1ZbzjtoQ7tbWG+oWoqA4M3OWqifjfKHiFw69TgS+7em58nkHiKoLS6PVa6qklGPIaJdYiItDYFAtUQAUyFIw==}
+
+  '@notation/blueprints-aws-iot@0.1.0':
+    resolution: {integrity: sha512-tJ4SlayzUBOOKTCTAiODeRpGNWWFwrHyXoZPVbIJW2fXBco/7m+K7p9Zr2SkKafRHw0FPCtogvYCVgIIkYdksw==}
 
   '@notation/blueprints-aws-lambda@0.8.0':
     resolution: {integrity: sha512-1xrTrIcgJsuAWo9AdtJ45PG/OMJwvyWEiGEHm/6sZHzwo4G9cfX3JLZO/PHgzyamSyWuVrjdM97HAIcC54l9tQ==}
@@ -2088,6 +2139,9 @@ packages:
 
   '@notation/blueprints-aws-sqs@0.6.0':
     resolution: {integrity: sha512-QfRO35CWa+3pFdRwntrDUn+tp2FpFHPBemcSf0HmnZnJvDCOw1cKt2iOjZENR6n4uGyHQnJ/6hSZAEpGmO+Hfw==}
+
+  '@notation/blueprints-aws-ssm@0.1.0':
+    resolution: {integrity: sha512-asJoHsRdMDTr3rfNGCnE69kp72I6WhW1M/g6j2lLbeJwz6TEq8vTw6Zr/Nl9LhAKvuhbWUOdbqRNzZndAZnMHg==}
 
   '@notation/blueprints-blood@0.1.0':
     resolution: {integrity: sha512-mL2DZQyFg3/JnnmgMnuAqdCeZK/7Pa0c+zrGmjsHyf54U2GpvzJEe2Zh0pRbRQbGtps5+OjY+7Ij66FCBm2pxQ==}
@@ -5449,6 +5503,17 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-cloudfront@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-cloudwatch-logs@3.1199.0':
     dependencies:
       '@aws-sdk/core': 3.982.4
@@ -5484,6 +5549,18 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-ec2@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/middleware-sdk-ec2': 3.972.82
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-ecr@3.1168.0':
     dependencies:
       '@aws-sdk/core': 3.981.0
@@ -5493,6 +5570,17 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-ecr@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/client-eventbridge@3.1164.0':
@@ -5539,6 +5627,17 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-iot@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/client-lambda@3.1164.0':
@@ -5609,6 +5708,17 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-ssm@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/client-sts@3.1164.0':
@@ -6117,6 +6227,15 @@ snapshots:
       '@aws-sdk/endpoint-cache': 3.972.11
       '@aws-sdk/types': 3.975.3
       '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
+  '@aws-sdk/middleware-sdk-ec2@3.972.82':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/signature-v4': 5.8.0
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
@@ -7138,6 +7257,11 @@ snapshots:
       '@aws-sdk/client-apigatewayv2': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
+  '@notation/blueprints-aws-cloudfront@0.4.0':
+    dependencies:
+      '@aws-sdk/client-cloudfront': 3.1200.0
+      '@notation/blueprints-core': 0.2.2
+
   '@notation/blueprints-aws-cloudwatch-logs@0.5.0':
     dependencies:
       '@aws-sdk/client-cloudwatch-logs': 3.1199.0
@@ -7153,6 +7277,16 @@ snapshots:
       '@aws-sdk/client-dynamodb': 3.1199.0
       '@notation/blueprints-core': 0.2.2
 
+  '@notation/blueprints-aws-ec2@0.4.0':
+    dependencies:
+      '@aws-sdk/client-ec2': 3.1197.0
+      '@notation/blueprints-core': 0.2.2
+
+  '@notation/blueprints-aws-ecr@0.1.0':
+    dependencies:
+      '@aws-sdk/client-ecr': 3.1200.0
+      '@notation/blueprints-core': 0.2.2
+
   '@notation/blueprints-aws-eventbridge@0.7.0':
     dependencies:
       '@aws-sdk/client-eventbridge': 3.1187.0
@@ -7161,6 +7295,11 @@ snapshots:
   '@notation/blueprints-aws-iam@0.4.0':
     dependencies:
       '@aws-sdk/client-iam': 3.1197.0
+      '@notation/blueprints-core': 0.2.2
+
+  '@notation/blueprints-aws-iot@0.1.0':
+    dependencies:
+      '@aws-sdk/client-iot': 3.1200.0
       '@notation/blueprints-core': 0.2.2
 
   '@notation/blueprints-aws-lambda@0.8.0':
@@ -7186,6 +7325,11 @@ snapshots:
   '@notation/blueprints-aws-sqs@0.6.0':
     dependencies:
       '@aws-sdk/client-sqs': 3.1187.0
+      '@notation/blueprints-core': 0.2.2
+
+  '@notation/blueprints-aws-ssm@0.1.0':
+    dependencies:
+      '@aws-sdk/client-ssm': 3.1200.0
       '@notation/blueprints-core': 0.2.2
 
   '@notation/blueprints-blood@0.1.0':
