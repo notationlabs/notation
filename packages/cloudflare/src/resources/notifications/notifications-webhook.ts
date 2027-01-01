@@ -13,7 +13,7 @@ import {
   readHeaders,
   updateHeaders,
   type WebhookHeader,
-} from "./webhook-headers";
+} from "../webhook-headers";
 
 export type { WebhookHeader };
 

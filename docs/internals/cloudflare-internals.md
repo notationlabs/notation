@@ -491,9 +491,10 @@ The class has no `find`, because a list with the same name can belong to somethi
 
 `NotificationsWebhook` (`packages/cloudflare/src/resources/notifications/notifications-webhook.ts`) is hand-written, because a header can be secret and the generator can't handle a secret inside a list.
 
-- `readHeaders` returns the config if Cloudflare has the same headers, ignoring their order and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
+- `readHeaders` (`packages/cloudflare/src/resources/webhook-headers.ts`) returns the config if Cloudflare has the same headers, ignoring their order and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
 - `update` sends the headers only when they changed, because Cloudflare accepts them only for a generic webhook. Without them, the `PUT` keeps the live ones.
 - `read` leaves out `Url`, which can't be updated, so drift in it can't start a replace.
+- `Url` and `Secret` are immutable, so the planner refuses a credential in them (`assertNoReplaceOnlyCredential`). State keeps their plain values.
 
 ## Tunnels
 

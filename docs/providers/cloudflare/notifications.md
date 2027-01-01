@@ -6,7 +6,7 @@ Deploying a webhook requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN
 
 ## Declare a webhook
 
-Declare a webhook with `notifications.NotificationsWebhook` from `@notation/cloudflare/resources`. This one sends alerts to a server of your own:
+Set the environment variable `ALERTS_TOKEN` to a secret that your server knows. Then declare a webhook with `notifications.NotificationsWebhook` from `@notation/cloudflare/resources`. This one sends alerts to a server of your own, which checks the header `X-Alerts-Token`:
 
 ```ts [infra/alerts.ts]
 import { deployment } from "@notation/core";
@@ -15,16 +15,18 @@ import { sources } from "@notation/std/resources";
 
 const { app, stage } = deployment();
 
-const alertsSecret = new sources.Env("alerts-secret", {
-  config: { key: "ALERTS_SECRET" },
+const alertsToken = new sources.Env("alerts-token", {
+  config: { key: "ALERTS_TOKEN" },
 });
 
 export const alerts = new notifications.NotificationsWebhook("webhook:alerts", {
   config: {
     WebhookName: `${app}--${stage}--alerts`,
     Url: "https://alerts.example.com/cloudflare",
-    Secret: alertsSecret.credentials.value, // ← sent as cf-webhook-auth
-    Headers: [{ name: "X-Stage", value: stage }],
+    Headers: [
+      { name: "X-Stage", value: stage },
+      { name: "X-Alerts-Token", value: alertsToken.credentials.value, secret: true },
+    ],
   },
 });
 ```
@@ -33,7 +35,25 @@ export const alerts = new notifications.NotificationsWebhook("webhook:alerts", {
 
 Then pick the webhook in a notification policy in the dashboard. The output `WebhookId` is its ID for [Cloudflare's API](https://developers.cloudflare.com/api/resources/alerting/).
 
-The URL of a service such as Slack or Discord contains a credential. Read such a URL from a source too, as the example does for the secret. Plans hide `Url`, `Secret` and the values of `Headers`.
+## Keep secrets out of state
+
+Plans hide `Url`, `Secret` and the values of `Headers`, but state handles them differently:
+
+- **A header value from a [source](../../core/secrets.md)** isn't saved in state, and deploy can change it in place. Use this for a server of your own, as the example does.
+- **`Url` and `Secret`** can't take a credential from a source, because Cloudflare can't change them on an existing webhook. Plan and deploy refuse it. **Notation saves both in state as plain text**, and a header value that you write as a plain string too.
+
+The URL of a service such as Slack or Discord contains a credential. Read it from the environment to keep it out of your code, and limit who can read your deployment state:
+
+```ts [infra/alerts.ts]
+export const slackAlerts = new notifications.NotificationsWebhook("webhook:slack", {
+  config: {
+    WebhookName: `${app}--${stage}--slack`,
+    Url: process.env.SLACK_WEBHOOK_URL!, // ← saved in state
+  },
+});
+```
+
+Set the variable wherever you run `plan` or `deploy`. Pass `Secret` in the same way for a service that needs it, such as Datadog. If its variable isn't set, deploy creates the webhook without a secret and reports no error.
 
 ## Change a webhook
 
@@ -56,8 +76,8 @@ Names don't have to be unique, so deploy doesn't look for an existing webhook. I
 | Parameter | Description |
 | :--- | :--- |
 | `WebhookName` | Required name |
-| `Url` | Immutable. Required URL. For a server of your own, it needs a public address and port 80 or 443 |
-| `Secret` | Immutable. Sent in the header `cf-webhook-auth`, or in the form that the service expects. Datadog and Splunk need it |
+| `Url` | Immutable. Required URL, saved in state. For a server of your own, it needs a public address and port 80 or 443 |
+| `Secret` | Immutable. Saved in state. Sent in the header `cf-webhook-auth`, or in the form that the service expects. Datadog and Splunk need it |
 | `Headers` | At most 10 headers as `{ name, value, secret? }`, for a server of your own. Cloudflare then treats a redirect as a failed delivery |
 
 Set `secret: true` for a header whose value Cloudflare should hide, and for each value that comes from a source. Cloudflare requires it for `Authorization` and `CF-Access-Client-Secret`. It refuses some names, such as `Host`, `User-Agent` and most that start with `cf-`. The names and values can have 8 KiB in total.

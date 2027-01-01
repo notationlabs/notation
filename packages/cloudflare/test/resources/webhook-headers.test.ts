@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   readHeaders,
   updateHeaders,
-} from "src/resources/notifications/webhook-headers";
+} from "src/resources/webhook-headers";
 
 const stage = { name: "X-Stage", value: "dev" };
 const auth = { name: "Authorization", value: "Bearer a", secret: true };
