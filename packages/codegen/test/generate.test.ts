@@ -991,7 +991,12 @@ describe("what an AWS service does without a word", () => {
   it("reads the key before a create that overwrites or returns an existing resource", () => {
     const b = structuredClone(scheduleGroup);
     const create = b.operations.find((op) => op.name === "create")!;
-    const race = { acceptCreateRace: "The name is the whole key." };
+    const race = {
+      acceptCreateRace: {
+        createEvidence: "The name is the whole key.",
+        readEvidence: "Both calls accept only a name.",
+      },
+    };
     create.onCreateIfExists = {
       sameInput: "refused",
       differentInput: "refused",
@@ -1014,6 +1019,10 @@ describe("what an AWS service does without a word", () => {
     expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
       "created in the last 45 seconds",
     );
+
+    expect(
+      choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
+    ).toContain("created in the last 60 seconds");
 
     // The read can't find a resource with another key.
     const lookup = { fields: ["State"], unique: true };
