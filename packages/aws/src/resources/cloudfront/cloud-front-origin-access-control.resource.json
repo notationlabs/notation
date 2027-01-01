@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/origin-access-control",
+  "level": "standard",
+  "deletes": false,
+  "readCall": "GetOriginAccessControl",
+  "fields": { "Description": { "default": "" } }
+}

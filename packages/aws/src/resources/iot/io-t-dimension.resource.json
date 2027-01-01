@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/iot/dimension",
+  "level": "untested",
+  "deletes": false
+}

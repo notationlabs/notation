@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/iot/custom-metric",
+  "level": "untested",
+  "deletes": false
+}

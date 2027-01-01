@@ -112,6 +112,62 @@ describe("a create with a second call", () => {
   });
 });
 
+describe("a new subnet that gives its instances IPv6 addresses", () => {
+  const params = {
+    VpcId: "vpc-1",
+    CidrBlock: "10.0.1.0/24",
+    Ipv6CidrBlock: "2001:db8::/64",
+    AssignIpv6AddressOnCreation: true,
+  };
+  const subnet = new EC2Subnet("subnet", { config: params });
+  const missing = failure("InvalidSubnetID.NotFound", "not found");
+  const reads: [string, () => unknown][] = [
+    ["reports it as not found", fails(missing)],
+    ["returns an empty list", () => ({ Subnets: [] })],
+  ];
+
+  beforeEach(() => {
+    answers.createSubnet = () => ({ Subnet: { SubnetId: "subnet-1" } });
+  });
+
+  it.each(reads)("waits for it when EC2 %s", async (_, read) => {
+    answers.describeSubnets = read;
+    const pending = await subnet.create(params).catch((caught) => caught);
+    expect(ResourceOperationPendingError.is(pending)).toBe(true);
+    expect(pending.callbackContext).toMatchObject({ id: "subnet-1" });
+    expect(names()).toEqual(["createSubnet", "describeSubnets"]);
+
+    answers.describeSubnets = () => ({
+      Subnets: [
+        {
+          Ipv6CidrBlockAssociationSet: [
+            { Ipv6CidrBlockState: { State: "associated" } },
+          ],
+        },
+      ],
+    });
+    await expect(
+      subnet.create(params, pending.callbackContext),
+    ).resolves.toEqual({ SubnetId: "subnet-1" });
+    expect(names().filter((name) => name === "createSubnet")).toHaveLength(1);
+    expect(names()).not.toContain("deleteSubnet");
+  });
+
+  it.each(reads)("deletes it when EC2 still %s", async (_, read) => {
+    answers.describeSubnets = read;
+    const last = { id: "subnet-1", waits: 5 };
+    await expect(subnet.create(params, last)).rejects.toThrow(
+      "The subnet was not found",
+    );
+    expect(calls.at(-1)).toEqual(["deleteSubnet", { SubnetId: "subnet-1" }]);
+
+    answers.deleteSubnet = fails(missing);
+    await expect(subnet.create(params, last)).rejects.toThrow(
+      /created subnet-1.*delete it yourself/,
+    );
+  });
+});
+
 it("turns DNS hostnames off before DNS support", async () => {
   const patch = { EnableDnsSupport: false, EnableDnsHostnames: false };
   await vpc.update!({ VpcId: "vpc-1" }, patch, patch, {} as any);

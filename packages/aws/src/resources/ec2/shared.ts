@@ -95,7 +95,10 @@ export async function setTags(
 const canAppear = (
   error: unknown,
   context: ResourceOperationContext | undefined,
-) => matchError(error)?.kind === "not found" && Number(context?.waits ?? 0) < 5;
+) =>
+  (ResourceNotFoundError.is(error) ||
+    matchError(error)?.kind === "not found") &&
+  Number(context?.waits ?? 0) < 5;
 
 /**
  * Returns the error to throw for an error of the call that creates a resource.
@@ -116,7 +119,8 @@ export function createError(
 /**
  * Configures a resource that the create has just made. EC2 assigned its ID, so
  * a later deploy couldn't find it. The next attempt therefore gets the ID in
- * its context, and a refusal deletes the new resource.
+ * its context. A refusal deletes the new resource, and so does a read that
+ * still can't find it after the last wait.
  */
 export async function configureNew(
   id: string,
@@ -138,12 +142,12 @@ export async function configureNew(
       throw waiting(`EC2 to configure ${id}`, context, { id });
     }
     // Not a refusal by EC2, such as a run that lost its hold on the deployment.
-    if (!errorMetadata(error)) throw error;
+    if (!errorMetadata(error) && !ResourceNotFoundError.is(error)) throw error;
     try {
       await calls.delete();
     } catch {
       throw new Error(
-        `EC2 created ${id}, but refused to configure it: ${(error as Error).message}. Notation couldn't delete it either, so delete it yourself before you deploy again.`,
+        `EC2 created ${id}, but Notation couldn't configure it: ${(error as Error).message}. It couldn't delete it either, so delete it yourself before you deploy again.`,
         { cause: error },
       );
     }
