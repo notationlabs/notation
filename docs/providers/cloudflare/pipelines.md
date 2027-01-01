@@ -1,8 +1,8 @@
 # Pipelines
 
-Cloudflare Pipelines moves events into storage. A stream receives the events, a sink describes where to store them, and a pipeline is the SQL statement that reads from a stream and writes to a sink. Notation manages streams and sinks. It can't create pipelines yet, so create them with [Cloudflare's API](https://developers.cloudflare.com/api/).
+Cloudflare Pipelines moves events into storage. A stream receives the events, a sink describes where to store them, and a pipeline is the SQL statement that reads from a stream and writes to a sink. Notation manages all three.
 
-Deploying a stream or a sink requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)). Cloudflare refuses the calls of a token that has only one of them. Cloudflare documents Pipelines as available on the Workers Paid plan.
+Deploying them requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)). Cloudflare refuses the calls of a token that has only one of them. Cloudflare documents Pipelines as available on the Workers Paid plan.
 
 ## Declare a stream
 
@@ -129,6 +129,35 @@ Cloudflare can't change the other parameters. Declare another sink with a new ID
 
 Cloudflare refuses to delete a sink that a pipeline uses. Delete the pipeline first. The files and the Iceberg table stay in the bucket.
 
+## Declare a pipeline
+
+> `PipelinesPipeline` is **Untested**. Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a pipeline, even with `--override-loss-protection`. You can still destroy it.
+
+A pipeline reads the events of a stream, and writes them to a sink. Declare one with `pipelines.PipelinesPipeline`. This pipeline writes the orders of the stream to the sink `ordersSink`:
+
+```ts [infra/orders.ts]
+import { ordersSink } from "./orders-sink";
+
+export const ordersPipeline = new pipelines.PipelinesPipeline(
+  "pipeline:orders",
+  {
+    dependencies: { orders, ordersSink }, // ← creates both before the pipeline
+    config: {
+      PipelineName: `${app}_${stage}_orders`.replaceAll("-", "_"),
+      Sql: `INSERT INTO ${sinkName} SELECT id, total FROM ${streamName}`,
+    },
+  },
+);
+```
+
+`streamName` is the `StreamName` of the stream, and `sinkName` is the `SinkName` of the sink. Always list the stream and the sink in `dependencies`, because Notation doesn't read the SQL. Deploy then creates them before the pipeline, and deletes them after the pipeline.
+
+`Sql` has one or more `INSERT INTO sink SELECT ... FROM stream` statements, separated by semicolons. It can filter and change events, but can't join or aggregate them. Cloudflare refuses wrong SQL with the message `Internal Server Error`. To see what is wrong, send the SQL to `validate_sql` of Cloudflare's API.
+
+**Cloudflare can't change a pipeline**, so deploy refuses a new `PipelineName` or `Sql`. To change one, remove the pipeline and deploy, then declare it again. The stream and the sink stay. Notation also doesn't move a pipeline to a new version of its sink. Call `update_tables` of Cloudflare's API after you change the credentials of a sink.
+
+> **Deleting a pipeline can lose events.** Events that the pipeline has read but not written yet are lost, and a new pipeline doesn't read them again. Stop sending events and wait until the sink has written its files. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
 ## Change a stream
 
 Deploy changes the HTTP settings and `WorkerBindingEnabled` in place. A change can take a few minutes to reach the endpoint and the Workers.
@@ -202,3 +231,14 @@ Read the outputs with `.outputRef(...)`:
 | `Schema` | The columns of the events, in the same form as a stream's |
 
 The output `SinkId` is the ID that Cloudflare gives the sink.
+
+### `PipelinesPipeline`
+
+`pipelines.PipelinesPipeline` (`cloudflare/pipelines/PipelinesPipeline`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `PipelineName` | Required, immutable name of 1 to 128 letters (`a-z`, `A-Z`), digits and `_`, unique in the account |
+| `Sql` | Required, immutable SQL statements |
+
+The output `PipelineId` is the ID that Cloudflare gives the pipeline. An account can have 20 pipelines.

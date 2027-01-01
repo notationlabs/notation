@@ -1,8 +1,8 @@
 # Pages
 
-Cloudflare Pages hosts static sites, and can run server code with Pages Functions. Notation manages a Pages project, which has the build settings, variables and bindings of a site. It doesn't upload the site. Upload it with [Wrangler](https://developers.cloudflare.com/workers/wrangler/), or let Cloudflare build it from a Git repository.
+Cloudflare Pages hosts static sites, and can run server code with Pages Functions. Notation manages a Pages project, which has the build settings, variables and bindings of a site, and its custom domains. It doesn't upload the site. Upload it with [Wrangler](https://developers.cloudflare.com/workers/wrangler/), or let Cloudflare build it from a Git repository.
 
-Deploying a project requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Pages Write** permission on the account (see [Cloudflare Overview](./overview.md)). Cloudflare can refuse a new project during the first 48 hours that an account uses Pages.
+Deploying a project or a domain requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Pages Write** permission on the account (see [Cloudflare Overview](./overview.md)). Cloudflare can refuse a new project during the first 48 hours that an account uses Pages.
 
 ## Declare a project
 
@@ -78,7 +78,34 @@ A replace deletes the deployments too, so `--replace` fails unless you also pass
 
 If a deploy stops while it creates a project, the next deploy can fail because the project exists. Check that the interrupted deploy made the project and that it has no deployments that you need. Then delete it and deploy again.
 
+## Add a custom domain
+
+> `PagesDomain` is **Untested**. It only follows Cloudflare's documentation. Try it on a hostname without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a domain, even with `--override-loss-protection`. You can still destroy it.
+
+Declare a domain with `pages.PagesDomain` from `@notation/cloudflare/resources`. This one attaches `www.example.com` to the project `shop-site` from above:
+
+```ts [infra/site.ts]
+export const shopDomain = new pages.PagesDomain("domain:shop", {
+  dependencies: { site }, // ← creates the project before the domain
+  config: { ProjectName: "shop-site", DomainName: "www.example.com" },
+});
+```
+
+**The domain also needs a DNS record**, which Cloudflare doesn't create. Point a `CNAME` record at the project's `pages.dev` address, for example with a [`DNSRecord`](./dns.md). An apex domain such as `example.com` needs a zone in the same Cloudflare account.
+
+Cloudflare then checks the domain and issues a certificate. **Deploy doesn't wait for that**, so look at the status in the Cloudflare dashboard before you send visitors to the domain.
+
+### Change or delete a domain
+
+Cloudflare can't change a domain, so deploy refuses a new `ProjectName` or `DomainName`. Remove the domain and deploy, then declare it again with the new values. The website isn't available at the domain in between.
+
+Deploy deletes a domain without asking when you remove it from your code. The website stays available at its other addresses. Remove the `CNAME` record too.
+
+Deploy never takes over an existing domain. If a deploy stops while it attaches one, the next deploy can't tell who attached it and refuses too. Check the domain in Cloudflare, and remove it there only if it is yours.
+
 ## Reference
+
+### `PagesProject`
 
 `pages.PagesProject` (`cloudflare/pages/PagesProject`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
 
@@ -115,3 +142,12 @@ Read the outputs with `.outputRef(...)`:
 | :--- | :--- |
 | `ProjectId` | The ID that Cloudflare gives the project |
 | `Subdomain` | The project's hostname, such as `shop-site.pages.dev` |
+
+### `PagesDomain`
+
+`pages.PagesDomain` (`cloudflare/pages/PagesDomain`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `ProjectName` | Required, immutable name of the Pages project |
+| `DomainName` | Required, immutable hostname, such as `www.example.com` |

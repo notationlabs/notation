@@ -46,6 +46,7 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Cloud Email Security: Write | [Email Security](./email-security.md) policies |
 | Cloudflare One Networks: Write | The subnets of [Devices](./devices.md) |
 | Zero Trust: Write | [Data Loss Prevention](./dlp.md), [Devices](./devices.md) and [Gateway](./gateway.md) |
+| Pipelines: Write and Workers R2 Storage: Write | [Pipelines](./pipelines.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | AI Search: Write | [AI Search](./ai-search.md) tokens |
 | Realtime | [Realtime](./realtime.md) SFU apps |
@@ -265,6 +266,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | [Media over QUIC](./moq.md) | `MoqRelay` |
 | [Page Rules](./page-rules.md) | `PageRule` |
 | [Page Shield](./firewall.md#page-shield-policy) | `PageShieldPolicy` |
+| [Pipelines](./pipelines.md) | `PipelinesPipeline` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
 | [Realtime](./realtime.md) | `RealtimeSfuApp` |

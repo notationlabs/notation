@@ -91,9 +91,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
-  "cloudflare/hyperdrive/config": [
-    "TS2307 Cannot find module 'src/api/hyperdrive'",
-  ],
   "cloudflare/r2/event-notification": [
     "TS2339 Property 'ruleId' does not exist",
   ],
