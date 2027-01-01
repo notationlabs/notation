@@ -165,13 +165,13 @@ it("converts a list of objects before the call, and back after a read", () => {
 
 it("copies an optional member of any JSON type without a check that can fail", () => {
   const rule = blueprint("page-rules/page-rule");
-  const code = blood(
-    rule,
-    decisions(rule.id, {
+  const code = blood(rule, {
+    ...decisions(rule.id, {
       actions: { required: true },
       targets: { required: true },
     }),
-  );
+    updateCall: "PUT /zones/{zone_id}/pagerules/{pagerule_id}",
+  });
   expect(code).toMatch(
     /member\(from, "value"\)\) \{ value => value\.clone\(\) \},/,
   );
