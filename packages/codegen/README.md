@@ -27,6 +27,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                                      |
 | `readList`                                           | For AWS, the list that has the resource, such as `MetricAlarms`, if the read returns several kinds of resources in separate lists. See [reads](#reads-of-aws-resources)                                                                                                                   |
 | `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                               |
+| `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
@@ -71,6 +72,12 @@ Some reads return the tags or other parts of the resource only on request, such 
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
+
+## Calls that need more than the key
+
+Some AWS calls need an input that the blueprint's key doesn't contain. `keyFields` adds such an input to the key. The config must then contain it, each call that can take it sends it, and a change replaces the resource.
+
+For example, an ECS service has an ARN, but its calls look for it in the default cluster unless they also get `clusterArn`. Without the cluster, the service could look missing. Codegen asks for a field like this if it refers to another resource, and both the read and the delete take it. It doesn't accept the field in `omitRequests`.
 
 ## Several calls for an operation
 

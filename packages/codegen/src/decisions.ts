@@ -37,6 +37,7 @@ export const decisions = z.strictObject({
       }),
     ])
     .optional(),
+  keyFields: z.array(text).default([]),
   omitRequests: z.array(text).default([]),
   omitFields: z.array(text).default([]),
   applyImmediately: z.boolean().optional(),

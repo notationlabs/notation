@@ -146,6 +146,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     blueprint: id,
     level: "standard",
     deletes: false,
+    keyFields: [],
     omitRequests: [],
     omitFields: [],
     outputs: [],

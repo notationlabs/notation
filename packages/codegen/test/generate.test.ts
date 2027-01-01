@@ -1125,6 +1125,62 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
+describe("an AWS resource whose calls need more than its key", () => {
+  /** Gives the group an assigned ID as its key. */
+  function byArn() {
+    const b = structuredClone(scheduleGroup);
+    b.identity.fields = ["Arn"];
+    return b;
+  }
+  const spec = { ...groupSpec, newKeyEvidence: "A repeated name fails." };
+  const calls = ["CreateScheduleGroup", "GetScheduleGroup"];
+  calls.push("DeleteScheduleGroup");
+
+  it("sends the parent in every call, and doesn't find the resource by it", () => {
+    const b = byArn();
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, ...rest } = structuredClone(name);
+    const references = { resource: "aws/ecs/cluster", field: "clusterArn" };
+    b.fields.push({ ...rest, name: "Cluster", references } as never);
+    for (const call of b.calls.filter(({ name }) => calls.includes(name))) {
+      if (call.name !== calls[0]) call.sends = [{ path: "Arn", field: "Arn" }];
+      call.sends.push({ path: "Cluster", field: "Cluster" });
+    }
+    // Without the cluster, each call would use the default one.
+    for (const omitRequests of [["ClientToken"], ["ClientToken", "Cluster"]]) {
+      const choices = { ...spec, omitRequests, fields: {} };
+      expect(() => generate(b, choices)).toThrow("Add Cluster to keyFields");
+    }
+    const fields = { Cluster: { external: true } };
+    const keyFields = ["Cluster"];
+    const { code } = generate(b, { ...spec, fields, keyFields });
+    expect(code).toMatch(/Key = \{\s+Cluster: string;\s+Arn: string;/);
+    expect(code).toContain("Arn: key.Arn, Cluster: key.Cluster");
+    expect(code).toContain("Cluster: params.Cluster");
+
+    // A list can return the cluster's ARN for a cluster that the config names.
+    const read = b.operations.find((op) => op.name === "read")!;
+    read.steps[0]!.oneOfCalls = ["ListScheduleGroups"];
+    const list = b.calls.find((call) => call.name === "ListScheduleGroups")!;
+    list.sends.push({ path: "Cluster", field: "Cluster" });
+    list.returns.push({ path: "ScheduleGroups[].Cluster", field: "Cluster" });
+    const omitRequests = ["ClientToken", "NamePrefix"];
+    const listed = { ...spec, omitRequests };
+    expect(() => generate(b, listed)).toThrow("Add Cluster to keyFields");
+    expect(generate(b, { ...listed, fields, keyFields }).code).toContain(
+      "(entry) => [entry.Arn], [key.Arn]",
+    );
+  });
+
+  it("accepts only a fixed input that a later call sends", () => {
+    const b = byArn();
+    const choose = (...keyFields: string[]) =>
+      generate(b, { ...spec, keyFields });
+    expect(() => choose("Color")).toThrow("Unknown top-level field Color");
+    expect(() => choose("State")).toThrow("Remove State from keyFields");
+  });
+});
+
 describe("what an AWS service does without a word", () => {
   const choose = (b: typeof scheduleGroup, choice: object = {}) =>
     generate(b, { ...groupSpec, ...choice }).code;

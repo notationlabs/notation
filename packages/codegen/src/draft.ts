@@ -426,7 +426,12 @@ export function generate(
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
   const blueprint = withoutFields(source, spec.omitFields);
   const context = draftContext(blueprint, optional);
-  const { index, paths, keys } = context;
+  const { index, paths } = context;
+  // The fields that identify the resource. The decisions can add others that the
+  // calls need, which then become a part of the key.
+  const identity = context.keys;
+  const keys = [...spec.keyFields, ...identity];
+  context.keys = keys;
   const name = spec.name ?? context.name;
   const unsupported = (reason: string): never => {
     throw new Error(`${blueprint.id}: ${reason}.`);
@@ -593,6 +598,12 @@ export function generate(
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
   const sent = sentFields(index, create.call);
+  const problem = keyFieldsProblem(context, spec, identity, create.call, [
+    read.call,
+    ...updates.map((op) => op.call),
+    remove.call,
+  ]);
+  if (problem) unsupported(problem);
   const chosenKey = keys.every((path) => sent.includes(path));
   const { replayToken } = spec;
   if (replayToken && chosenKey) {
@@ -674,8 +685,8 @@ export function generate(
     const other = blueprint.identity.lookups?.find(
       (lookup) =>
         (lookup.unique || lookup.conflicts?.length) &&
-        (lookup.fields.some((path) => !keys.includes(path)) ||
-          keys.some((path) => !lookup.fields.includes(path))),
+        (lookup.fields.some((path) => !identity.includes(path)) ||
+          identity.some((path) => !lookup.fields.includes(path))),
     );
     if (other) {
       unsupported(
@@ -701,7 +712,7 @@ export function generate(
     unsupported("The client does not expose a typed result");
   }
   if (blueprint.provider === "AWS" && shape.list !== undefined) {
-    const problem = listProblem(index, keys, read.call, shape);
+    const problem = listProblem(index, identity, read.call, shape);
     if (problem) unsupported(problem);
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
@@ -709,7 +720,7 @@ export function generate(
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
-    if (!keys.length || keys.some((key) => !sent.includes(key))) {
+    if (!identity.length || identity.some((key) => !sent.includes(key))) {
       unsupported(`${op.lifecycle} does not address the full key`);
     }
   }
@@ -719,9 +730,9 @@ export function generate(
   const assigned = keys.filter((path) => !inputs.includes(path));
   if (
     (outcomes.includes(undefined) &&
-      keys.every((key) => key === "account_id" || key === "zone_id")) ||
+      identity.every((key) => key === "account_id" || key === "zone_id")) ||
     (spec.acceptCreateRace &&
-      keys.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
+      identity.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
@@ -895,6 +906,69 @@ export function generate(
     packageName: paths.packageName,
     path: `src/resources/${paths.folder}/${kebab(name)}.ts`,
   };
+}
+
+/** Returns why the decisions' `keyFields` are wrong or incomplete, if so. */
+function keyFieldsProblem(
+  { blueprint, index }: Context,
+  spec: Decisions,
+  identity: string[],
+  create: Call,
+  /** The calls that read, update and delete the resource. */
+  later: Call[],
+): string | undefined {
+  const created = sentFields(index, create);
+  const isFixed = (path: string) =>
+    created.includes(path) &&
+    index.get(path).role === "input" &&
+    !index.get(path).updatedBy?.length;
+  for (const path of spec.keyFields) {
+    if (blueprint.provider !== "AWS") return "keyFields is only for AWS";
+    if (!index.has(path) || index.ancestors(path).length) {
+      return `Unknown top-level field ${path} in keyFields`;
+    }
+    const { role, sensitive, type } = index.get(path);
+    if (
+      identity.includes(path) ||
+      role !== "input" ||
+      !created.includes(path) ||
+      !later.some((call) => sentFields(index, call).includes(path))
+    ) {
+      return `Remove ${path} from keyFields, which needs an input outside the key that the create and a later call send`;
+    }
+    if (sensitive || !/^(string|enum|integer)$/.test(type)) {
+      return `${path} can't be a part of the key`;
+    }
+  }
+  if (blueprint.provider !== "AWS") return undefined;
+  const [read, remove] = [later[0]!, later.at(-1)!];
+  const deletes = sentFields(index, remove);
+  // Such a call finds the resource by other fields, not inside a parent.
+  if (identity.some((path) => !deletes.includes(path))) return undefined;
+  for (const path of created) {
+    if ([...identity, ...spec.keyFields].includes(path)) continue;
+    const takers = later.filter((call) =>
+      sentFields(index, call).includes(path),
+    );
+    const requiring = [read, remove].find(
+      (call) =>
+        takers.includes(call) && isRequiredBy(index.get(path), call.name),
+    );
+    if (requiring && isFixed(path)) {
+      return `${requiring.name} requires ${path}, which the key lacks. Add ${path} to keyFields`;
+    }
+    // Without the parent, such as the cluster of an ECS service, the calls look
+    // in a default one, and could find another resource or none.
+    if (
+      index.get(path).references &&
+      isFixed(path) &&
+      takers.includes(read) &&
+      takers.includes(remove)
+    ) {
+      return `${read.name} and ${remove.name} might look for the resource in another place without ${path}. Add ${path} to keyFields`;
+    }
+  }
+  return undefined;
 }
 
 function generatedParams(
@@ -4557,7 +4631,7 @@ function operationBodies(
     : client.outputType(read.call);
   const readOutput = `      let output: ${outputType} | undefined;\n${tryCall(
     inList
-      ? `output = await ${findInList(client, read.call, readRequest, shape, keys)};`
+      ? `output = await ${findInList(client, read.call, readRequest, shape, keys, spec?.keyFields)};`
       : `output = await ${call(read, readRequest)};`,
     handler(read, [
       `if (known?.kind !== "not found") {`,
@@ -4785,12 +4859,17 @@ function findInList(
   request: string,
   { list, others, members, deleted }: ReadShape,
   keys: Param[],
+  /** The fields that the decisions add to the key. */
+  added: string[] = [],
 ): string {
   const page = pageOf(call);
   const at = (list: string) =>
     `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
   const entries = at(list!);
   const own = keys.flatMap((param) => {
+    // The entry can have such a field in another form, such as the ARN of a
+    // cluster that the config gives by name.
+    if (added.includes(param.path)) return [];
     const member = members.find((entry) => entry.field === param.path);
     return member && !member.path.includes("[")
       ? [
