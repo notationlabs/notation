@@ -122,6 +122,23 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/route53/health-check update: UpdateHealthCheck leaves out ResetElements, which no field maps
+aws/route53/health-check update: UpdateHealthCheck leaves out HealthCheckVersion, since HealthCheckVersion is an output, which the params don't have
+aws/route53/health-check update: UpdateHealthCheck leaves out IPAddress, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out Port, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out ResourcePath, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out FullyQualifiedDomainName, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out SearchString, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out FailureThreshold, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out Inverted, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out Disabled, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out HealthThreshold, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out ChildHealthChecks, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out EnableSNI, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out Regions, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out AlarmIdentifier, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out InsufficientDataHealthStatus, since the param is immutable
+aws/route53/health-check update: UpdateHealthCheck leaves out HealthCheckSourceId, since the param is immutable
 aws/s3/encryption create: PutBucketEncryption leaves out ExpectedBucketOwner, which no field maps. The account ID that must own the bucket.
 aws/s3/encryption create: PutBucketEncryption leaves out ContentMD5, which no field maps. The MD5 digest of the body. The SDK computes a checksum itself.
 aws/s3/encryption create: PutBucketEncryption leaves out ChecksumAlgorithm, which no field maps. The checksum that the SDK computes for the body.
