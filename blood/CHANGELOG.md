@@ -6,6 +6,8 @@ Declare Cloudflare tunnels, and the private addresses and hostnames that they se
 
 Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_policy` and `ai_gateway_dataset` of `notation.cloudflare`. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
 
+Declare the SQL of a Cloudflare pipeline, which moves events from a stream to a sink, with `pipelines_pipeline` of `notation.cloudflare`. It is untested. See [Pipelines](docs/providers/cloudflare/pipelines.md).
+
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.

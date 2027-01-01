@@ -36,6 +36,7 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
+| Pipelines: Write and Workers R2 Storage: Write | [Pipelines](./pipelines.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
 
@@ -229,6 +230,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | DNS | `DNSRecord` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
+| [Pipelines](./pipelines.md) | `PipelinesPipeline` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |

@@ -328,6 +328,19 @@ export const deploy = {
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
             { label: "Flagship", slug: "providers/cloudflare/flagship" },
             { label: "AI Gateway", slug: "providers/cloudflare/ai-gateway" },
+            {
+              label: "Observability",
+              slug: "providers/cloudflare/observability",
+            },
+            {
+              label: "Notifications",
+              slug: "providers/cloudflare/notifications",
+            },
+            { label: "Pages", slug: "providers/cloudflare/pages" },
+            {
+              label: "Workers for Platforms",
+              slug: "providers/cloudflare/workers-for-platforms",
+            },
           ],
         },
         {
@@ -336,6 +349,7 @@ export const deploy = {
           links: [
             { label: "Artifacts", slug: "providers/cloudflare/artifacts" },
             { label: "D1", slug: "providers/cloudflare/d1" },
+            { label: "Images", slug: "providers/cloudflare/images" },
             { label: "KV", slug: "providers/cloudflare/kv" },
             { label: "Pipelines", slug: "providers/cloudflare/pipelines" },
             { label: "Queues", slug: "providers/cloudflare/queues" },

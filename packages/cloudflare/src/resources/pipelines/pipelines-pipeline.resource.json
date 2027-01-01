@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/pipelines/pipeline",
+  "level": "untested",
+  "blood": true,
+  "deletes": "unwritten events",
+  "rejectReplacement": "Replacing this pipeline would lose the events that it has read but not written yet.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A pipeline can't move to another account. Replacing it could lose events. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": {
+      "pattern": "^[a-zA-Z0-9_]{1,128}$"
+    }
+  }
+}

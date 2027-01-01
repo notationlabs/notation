@@ -1,0 +1,28 @@
+{
+  "blueprint": "cloudflare/notifications/policy",
+  "level": "standard",
+  "deletes": false,
+  "readLagsCreate": true,
+  "fields": {
+    "account_id": {
+      "external": true,
+      "rejectReplace": "A notification policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": {
+      "name": "PolicyName"
+    },
+    "alert_interval": {
+      "clear": ""
+    },
+    "description": {
+      "clear": ""
+    },
+    "filters": {
+      "external": true,
+      "clear": {}
+    },
+    "mechanisms": {
+      "external": true
+    }
+  }
+}
