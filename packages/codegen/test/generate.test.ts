@@ -597,7 +597,7 @@ describe("the states of an AWS resource that changes", () => {
   const poll = { call: "GetScheduleGroup", field: "State" };
 
   /** Gives the group these states, and a field that an update changes. */
-  function group(values: string[], createPoll?: object) {
+  function group(values: [string, ...string[]], createPoll?: object) {
     const b = structuredClone(scheduleGroup);
     b.fields.find((field) => field.name === "State")!.values = values;
     const name = b.fields.find((field) => field.name === "Name")!;
@@ -621,7 +621,7 @@ describe("the states of an AWS resource that changes", () => {
   }
   const spec = { ...groupSpec, fields: { Color: { required: true } } };
   const ready = { ...poll, succeedsWhen: ["ACTIVE"] };
-  const readStates = (b: Blueprint, choice: object = {}) =>
+  const readStates = (b: typeof scheduleGroup, choice: object = {}) =>
     /checkState\([^]+?(\{"changing.+?\}), context/.exec(
       generate(b, { ...spec, ...choice }).code,
     )![1];
