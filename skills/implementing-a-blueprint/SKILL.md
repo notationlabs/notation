@@ -33,6 +33,28 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 
 5. Run the selected checks. A hand-written resource adds its blueprint to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` for it and check the diff. If the blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
 
+## Included and optional AWS services
+
+`@notation/aws` installs the blueprint packages of the main services. All other services are optional, and users install the package themselves. A new service is optional unless the issue says that it is included. `packages/aws/package.json` shows the kind. The package of an included service is in `dependencies`, and that of an optional one in `peerDependencies`. The generator reads it there and writes the matching code.
+
+For an optional service:
+
+- Export the resource only from `packages/aws/src/resources/<service>/index.ts`, and create this file if it is missing. Don't add the service to `resources/index.ts` or to the tables in `overview.md`. Its page names the package to install and the import path, as [CodeConnections](../../docs/providers/aws/codeconnections.md) does.
+- In a hand-written module, set `provider` to `@notation/aws/resources/<service>`. Import only types from the blueprint package. Load its values with `optionalPackage`, as the [generated connection](../../packages/aws/src/resources/codeconnections/code-connections-connection.ts) does.
+- Don't change `package.json`, the lockfile or `client.ts`. If the generator says that the service is missing, report it instead of adding it in a resource job.
+
+To prepare a batch of optional services before the resource jobs start, run this and commit the result:
+
+```sh
+pnpm exec pok aws add ecr kms route53
+```
+
+Use the names of the blueprint packages without `@notation/blueprints-aws-`. The command adds the packages to `package.json` and the lockfile, and writes the `client.ts` of each service. The exports and the build find a service by its directory.
+
+To update the blueprint package of an optional service, set the same version range in `peerDependencies` and `devDependencies`.
+
+To add an included service on purpose, add its package to `dependencies`, its client to `utils/aws-clients.ts` and its namespace to `resources/index.ts`.
+
 ## Implement several blueprints together
 
 An issue can list many blueprints of a service. Read their facts together, write all decisions, then generate and check them together. Put them on one service page, with a short section for each. If the generator refuses a blueprint, or it can't be done safely, leave it out. Finish the rest, and name what you left out with the reason in the summary.

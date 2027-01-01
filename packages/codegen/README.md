@@ -46,6 +46,10 @@ An AWS field can hold bytes, such as a certificate. Set `text: true` if its valu
 
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
 
+## Included and optional AWS services
+
+The `package.json` of `@notation/aws` decides whether a service is included or [optional](../../docs/providers/aws/overview.md#optional-services), and the decisions don't repeat it. For an optional service, codegen uses the client in `src/resources/<service>/client.ts`, sets `provider` to `@notation/aws/resources/<service>`, and loads the values of the blueprint package with `optionalPackage`. Add a new service with `pok aws add <service>` before you generate its resources.
+
 ## Reads of AWS resources
 
 Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
