@@ -3351,10 +3351,23 @@ function schemaItems(
       .ancestors(path)
       .some((ancestor) => index.get(ancestor).role !== "output");
   };
+  // An update that takes the members of an object one by one also needs those
+  // that only it requires.
+  const updateRequires = (path: string) => {
+    const top = topField(index, path);
+    const call = params.find((param) => param.path === top)?.update?.call;
+    return Boolean(
+      context.spec &&
+      index.blueprint.provider === "AWS" &&
+      call?.sends.some((entry) => isMapped(entry) && entry.field === path) &&
+      isRequiredBy(index.get(path), call.name),
+    );
+  };
   const emitter = new BlueprintEmitter(
     index,
     excluded,
-    (path) => isRequiredBy(index.get(path), create.call.name),
+    (path) =>
+      isRequiredBy(index.get(path), create.call.name) || updateRequires(path),
     context.layout.timestamp,
     context.spec?.omitFields,
   );

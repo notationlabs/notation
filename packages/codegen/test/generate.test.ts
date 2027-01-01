@@ -1403,6 +1403,15 @@ describe("what an AWS service does without a word", () => {
       }
       expect(choose(patch, required)).toContain("New: params.Config,");
 
+      // The config can't leave out a member that only the update requires.
+      sends(patch, "UpdateGroup", { ".Port": "NewPort", ".Path": "NewPath" });
+      const [port, path] = named(patch, "Config").fields!;
+      port!.requiredBy = [{ call: "UpdateGroup" }] as never;
+      delete path!.requiredBy;
+      const code = choose(patch, proof);
+      expect(code).toMatch(/Port: v\.string/);
+      expect(code).toMatch(/Path: v\.optional/);
+
       const mixed = config({});
       called(mixed, create).sends.push({ path: "Port", field: "Config.Port" });
       expect(() => choose(mixed, required)).toThrow("sent as a whole");
