@@ -457,6 +457,7 @@ export function generate(
     const canLeaveOut =
       blueprint.provider === "AWS" &&
       (lifecycle === "read" || others.every((other) => other.when));
+    const isAlternative = lifecycle === "create" && createsAnotherWay(op);
     if (
       !op ||
       !step ||
@@ -464,11 +465,11 @@ export function generate(
       (selected
         ? !step.oneOfCalls.includes(selected)
         : step.oneOfCalls.length !== 1) ||
-      (step.when && lifecycle !== "update")
+      (step.when && lifecycle !== "update" && !isAlternative)
     ) {
       const required = op?.steps.filter((step) => !step.when) ?? [];
       const calls =
-        lifecycle === "read"
+        lifecycle === "read" || isAlternative
           ? op?.steps.flatMap((step) => step.oneOfCalls)
           : required.length === 1 && lifecycle !== "update"
             ? required[0]!.oneOfCalls
@@ -621,6 +622,15 @@ export function generate(
   if (mayBeNew && !spec.newKeyEvidence) {
     unsupported(
       `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
+    );
+  }
+  if (
+    !chosenKey &&
+    createsAnotherWay(context.operations.get("create")) &&
+    !spec.newKeyEvidence
+  ) {
+    unsupported(
+      `The service creates this resource in several ways. Set newKeyEvidence to the evidence that ${create.call.name} always makes a new resource and changes no other one`,
     );
   }
   const disputed = Boolean(
@@ -1248,6 +1258,16 @@ function checkOmittedFields(
   }
   const empty = emptiedObject(index, omitted);
   if (empty) unsupported(`omitFields leaves no member in ${empty}`);
+}
+
+/**
+ * Whether each step of a create is for another kind of resource, such as
+ * `CreateKey` for a new KMS key and `ReplicateKey` for a replica.
+ */
+function createsAnotherWay(create: { steps: Step[] } | undefined): boolean {
+  return Boolean(
+    create?.steps.every((step) => step.when) && create.steps.length > 1,
+  );
 }
 
 function isOwnCall(ref: CallRef): boolean {

@@ -1176,6 +1176,56 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("makes one of the creates that are for different kinds of a resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const call = called(b, "CreateScheduleGroup");
+    const copy = { path: "Source", field: "Source" };
+    b.calls.push({
+      ...structuredClone(call),
+      name: "CopyScheduleGroup",
+      sends: [...call.sends, copy],
+    });
+    b.fields.push({ ...named(b, "State"), name: "Source", role: "input" });
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.steps = [
+      { oneOfCalls: ["CreateScheduleGroup"], when: "the group is empty" },
+      { oneOfCalls: ["CopyScheduleGroup"], when: "the group is a copy" },
+    ];
+    expect(() => choose(b)).toThrow(
+      "set createCall to CreateScheduleGroup or CopyScheduleGroup",
+    );
+    const createCall = "CreateScheduleGroup";
+    const code = choose(b, { createCall });
+    expect(code).toContain(".createScheduleGroup(createRequest(params))");
+    // The config can't contain what only the other create takes.
+    expect(code).not.toContain("Source");
+
+    // The name of the call doesn't say that it changes no other resource.
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    call.returns = [{ path: "Arn", field: "Arn" }];
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, { createCall })).toThrow(
+      "creates this resource in several ways. Set newKeyEvidence",
+    );
+    const newKeyEvidence = "Each call makes a group.";
+    expect(choose(b, { createCall, newKeyEvidence })).toContain(
+      "Create did not return Arn",
+    );
+
+    // A create with a single step has a condition that the config might not meet.
+    create.steps = [create.steps[0]!];
+    expect(() => choose(b, { createCall, newKeyEvidence })).toThrow(
+      "Expected a single create call.",
+    );
+  });
+
   it("requires evidence that a create with an assigned key never returns an existing resource", () => {
     const b = structuredClone(scheduleGroup);
     const create = b.operations.find((op) => op.name === "create")!;
