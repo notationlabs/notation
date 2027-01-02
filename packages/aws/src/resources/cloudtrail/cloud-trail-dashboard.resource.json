@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/cloudtrail/dashboard",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "newKeyEvidence": "The blueprint says that the name of a dashboard must be unique in the account and is a part of its ARN. CreateDashboard has no idempotency token, and no documented create returns or changes an existing dashboard.",
+  "fields": {
+    "RefreshSchedule": {
+      "rejectClear": "AWS doesn't document how an update removes the refresh schedule. Set another value instead."
+    },
+    "Widgets": {
+      "rejectClear": "AWS doesn't document how an update removes the widgets. Set another value instead."
+    },
+    "TerminationProtectionEnabled": {
+      "required": true
+    },
+    "Name": {
+      "pattern": "^(?!AWSCloudTrail-Highlights$)"
+    }
+  },
+  "waitForDelete": true
+}

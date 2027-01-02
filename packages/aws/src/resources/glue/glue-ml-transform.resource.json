@@ -15,7 +15,8 @@
       "required": true
     },
     "MaxCapacity": {
-      "clearByOmission": true
+      "clearByOmission": true,
+      "notSentBack": "AWS refuses it together with WorkerType and NumberOfWorkers, which the config always has."
     },
     "WorkerType": {
       "required": true

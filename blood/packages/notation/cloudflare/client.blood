@@ -139,6 +139,8 @@ priv fn is_missing(path: str, code: str) -> bool {
     if parts.len() < 5 { return false }
     let api = parts[3]
     let resource = parts[4]
+    // The code for an identity provider that isn't there is unknown.
+    if api == "access" && resource == "identity_providers" && parts.len() == 6 { return true }
     match code {
         "10009" => api == "storage" && resource == "kv" && parts.len() == 9 && parts[7] == "values",
         "10013" => api == "storage" && resource == "kv" && parts.len() >= 7 && parts[5] == "namespaces",

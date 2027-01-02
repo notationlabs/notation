@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/s3files/mount-target",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "status": ["deleted"]
+  },
+  "newKeyEvidence": "The blueprint says that a file system can have only one mount target in an Availability Zone, and lists ConflictException with status 409 for CreateMountTarget as a refusal.",
+  "fields": {
+    "fileSystemId": {
+      "external": true,
+      "pattern": "^fs-[0-9a-f]{17,40}$"
+    },
+    "subnetId": {
+      "external": true
+    },
+    "securityGroups": {
+      "external": true
+    }
+  }
+}

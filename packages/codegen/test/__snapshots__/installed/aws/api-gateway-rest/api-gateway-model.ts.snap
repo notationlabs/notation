@@ -1,0 +1,211 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateModelInput,
+  UpdateModelInput,
+  GetModelOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+export type APIGatewayModelKey = {
+  RestApiId: string;
+  ModelName: string;
+};
+
+export type APIGatewayModelCreateParams = {
+  RestApiId: string;
+  ModelName: string;
+  Description?: string;
+  Schema?: string;
+  ContentType: string;
+};
+
+export type APIGatewayModelUpdateParams = {
+  Description?: string;
+  Schema?: string;
+};
+
+export type APIGatewayModelReadResult = {
+  ModelId?: string;
+};
+
+export type APIGatewayModelSchema = {
+  Key: APIGatewayModelKey;
+  CreateParams: APIGatewayModelCreateParams;
+  UpdateParams: APIGatewayModelUpdateParams;
+  ReadResult: APIGatewayModelReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayModelDependencies = {
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const apiGatewayModel = resource<APIGatewayModelSchema>({
+  type: "aws/apiGatewayRest/APIGatewayModel",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayModelItems = {
+  /** The RestApi identifier under which the Model will be created. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Model names must be alphanumeric.
+  /** The name of the model. */
+  ModelName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The description of the model. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: For application/json models, supply JSON Schema draft 4 encoded as a
+  //   string.
+  /** The schema for the model. */
+  Schema: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The content-type for the model. */
+  ContentType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The identifier for the model resource. */
+  ModelId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayModelCreateParams,
+): CreateModelInput => ({
+  restApiId: params.RestApiId,
+  name: params.ModelName,
+  description: params.Description,
+  schema: params.Schema,
+  contentType: params.ContentType,
+});
+
+const updateRequest = (
+  key: APIGatewayModelKey,
+  params: APIGatewayModelUpdateParams,
+): UpdateModelInput => ({ restApiId: key.RestApiId, modelName: key.ModelName });
+
+const keyRequest = (key: APIGatewayModelKey) => ({
+  restApiId: key.RestApiId,
+  modelName: key.ModelName,
+});
+
+const readParams = (output: GetModelOutput) => ({
+  Description: output.description,
+  Schema: output.schema,
+  ContentType: output.contentType,
+  ModelId: output.id,
+});
+
+/**
+ * A named JSON schema that describes a REST API request or response payload.
+ *
+ * Follows the blueprint `aws/api-gateway/model` at version 1.0.0.
+ */
+export const APIGatewayModel = apiGatewayModel
+  .defineSchema(apiGatewayModelItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.createModel(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetModel leaves out flatten, which no field maps. A
+    //   query parameter of a Boolean value to resolve (true) all external model
+    //   references and returns a flattened model schema or not (false) The
+    //   default is false.
+    read: async (key) => {
+      let output: GetModelOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getModel(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getModel);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayModel was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateModel leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateModel leaves out patchOperations[].op, which
+    //   no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateModel leaves out patchOperations[].path, which
+    //   no field maps. The op operation's target, as identified by a JSON Pointer
+    //   value that references a location within the targeted resource.
+    // TODO: the request of UpdateModel leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateModel leaves out patchOperations[].from, which
+    //   no field maps. The copy update operation's source as identified by a
+    //   JSON-Pointer value referencing the location within the targeted resource
+    //   to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateModel(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteModel(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteModel);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayModelDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.restApi.output.RestApiId,
+  }));
+
+export type APIGatewayModelInstance = InstanceType<typeof APIGatewayModel>;

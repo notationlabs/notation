@@ -15,10 +15,17 @@
     },
     "SecurityConfiguration": {
       "external": true
+    },
+    "AllocatedCapacity": {
+      "notSentBack": "AWS has deprecated it. MaxCapacity has the same meaning and is sent back."
     }
   },
   "secrets": {
     "SourceControlDetails.AuthToken": true
   },
-  "omitFields": ["SourceControlDetails.AuthToken"]
+  "omitFields": ["SourceControlDetails.AuthToken"],
+  "exclusive": [
+    ["WorkerType", "MaxCapacity"],
+    ["NumberOfWorkers", "MaxCapacity"]
+  ]
 }

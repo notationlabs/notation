@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/vpc-lattice/resource-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateResourceConfiguration makes a new resource configuration with an ID from AWS. The documented answer for a conflict is ConflictException. Names are unique within the account.",
+  "outputs": ["arn"],
+  "fields": {
+    "resourceGatewayId": {
+      "external": true
+    },
+    "resourceConfigurationGroupId": {
+      "external": true
+    },
+    "domainVerificationId": {
+      "external": true
+    },
+    "portRanges": {
+      "rejectClear": "AWS doesn't say how an update removes PortRanges. Set it to another value instead."
+    },
+    "resourceConfigurationDefinition": {
+      "rejectClear": "AWS doesn't say how an update removes ResourceConfigurationDefinition. Set it to another value instead."
+    },
+    "allowAssociationToShareableServiceNetwork": {
+      "rejectClear": "AWS doesn't say how an update removes AllowAssociationToShareableServiceNetwork. Set it to another value instead."
+    }
+  }
+}

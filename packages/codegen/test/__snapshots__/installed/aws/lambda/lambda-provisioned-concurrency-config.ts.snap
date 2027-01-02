@@ -1,0 +1,252 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutProvisionedConcurrencyConfigInput,
+  GetProvisionedConcurrencyConfigOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/provisioned-concurrency-config";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaProvisionedConcurrencyConfigKey = {
+  FunctionName: string;
+  Qualifier: string;
+};
+
+export type LambdaProvisionedConcurrencyConfigCreateParams = {
+  FunctionName: string;
+  Qualifier: string;
+  ProvisionedConcurrentExecutions: number;
+};
+
+export type LambdaProvisionedConcurrencyConfigUpdateParams = {
+  ProvisionedConcurrentExecutions: number;
+};
+
+export type LambdaProvisionedConcurrencyConfigReadResult = {
+  AllocatedProvisionedConcurrentExecutions?: number;
+  AvailableProvisionedConcurrentExecutions?: number;
+  Status?: (typeof values)["Status"][number];
+  StatusReason?: string;
+  LastModified?: string;
+  FunctionArn?: string;
+};
+
+export type LambdaProvisionedConcurrencyConfigSchema = {
+  Key: LambdaProvisionedConcurrencyConfigKey;
+  CreateParams: LambdaProvisionedConcurrencyConfigCreateParams;
+  UpdateParams: LambdaProvisionedConcurrencyConfigUpdateParams;
+  ReadResult: LambdaProvisionedConcurrencyConfigReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+const lambdaProvisionedConcurrencyConfig =
+  resource<LambdaProvisionedConcurrencyConfigSchema>({
+    type: "aws/lambda/LambdaProvisionedConcurrencyConfig",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const lambdaProvisionedConcurrencyConfigItems = {
+  // TODO: check: 1 to 140 characters, matching
+  //   ^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_]+)(:(\$LATEST|[a-zA-Z0-9-_]+))?$.
+  // TODO: derive FunctionName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the Lambda function.
+   *
+   * Constraint: 1 to 140 characters, matching ^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_]+)(:(\$LATEST|[a-zA-Z0-9-_]+))?$
+   */
+  FunctionName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^(|[a-zA-Z0-9$_-]+)$.
+  // TODO: Provisioned concurrency requires a published version or alias.
+  //   $LATEST cannot use provisioned concurrency.
+  // TODO: A function version with SnapStart enabled does not support
+  //   provisioned concurrency.
+  /**
+   * The version number or alias name.
+   *
+   * Constraint: 1 to 128 characters, matching ^(|[a-zA-Z0-9$_-]+)$
+   */
+  Qualifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 1.
+  // TODO: Put requests a new allocation for the qualifier. With a weighted
+  //   alias, the allocated count can fluctuate as Lambda shifts traffic between
+  //   versions.
+  /**
+   * The amount of provisioned concurrency to allocate for the version or alias.
+   *
+   * Constraint: at least 1
+   */
+  ProvisionedConcurrentExecutions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The amount of provisioned concurrency allocated. */
+  AllocatedProvisionedConcurrentExecutions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The amount of provisioned concurrency available. */
+  AvailableProvisionedConcurrentExecutions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The status of the allocation process. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** For failed allocations, the reason that provisioned concurrency could not be allocated. */
+  StatusReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that a user last updated the configuration, in ISO 8601 format. */
+  LastModified: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetProvisionedConcurrencyConfig doesn't return it.
+  /** The Amazon Resource Name (ARN) of the alias or version. */
+  FunctionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaProvisionedConcurrencyConfigCreateParams,
+): PutProvisionedConcurrencyConfigInput => ({
+  FunctionName: params.FunctionName,
+  Qualifier: params.Qualifier,
+  ProvisionedConcurrentExecutions: params.ProvisionedConcurrentExecutions,
+});
+
+const updateRequest = (
+  key: LambdaProvisionedConcurrencyConfigKey,
+  params: LambdaProvisionedConcurrencyConfigUpdateParams,
+): PutProvisionedConcurrencyConfigInput => ({
+  FunctionName: key.FunctionName,
+  Qualifier: key.Qualifier,
+  ProvisionedConcurrentExecutions: params.ProvisionedConcurrentExecutions,
+});
+
+const keyRequest = (key: LambdaProvisionedConcurrencyConfigKey) => ({
+  FunctionName: key.FunctionName,
+  Qualifier: key.Qualifier,
+});
+
+const readParams = (output: GetProvisionedConcurrencyConfigOutput) => ({
+  ProvisionedConcurrentExecutions:
+    output.RequestedProvisionedConcurrentExecutions,
+  AllocatedProvisionedConcurrentExecutions:
+    output.AllocatedProvisionedConcurrentExecutions,
+  AvailableProvisionedConcurrentExecutions:
+    output.AvailableProvisionedConcurrentExecutions,
+  Status: output.Status,
+  StatusReason: output.StatusReason,
+  LastModified: output.LastModified,
+});
+
+/**
+ * Allocates pre-initialized execution environments to an Event Function version
+ * or alias.
+ *
+ * Follows the blueprint `aws/lambda/provisioned-concurrency-config` at version 1.0.0.
+ */
+export const LambdaProvisionedConcurrencyConfig =
+  lambdaProvisionedConcurrencyConfig
+    .defineSchema(lambdaProvisionedConcurrencyConfigItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "kept" and one with other input with "changed".
+      create: async (params) => {
+        const lambda = lambdaClient();
+        try {
+          await lambda.putProvisionedConcurrencyConfig(createRequest(params));
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetProvisionedConcurrencyConfigOutput | undefined;
+        const lambda = lambdaClient();
+        try {
+          output = await lambda.getProvisionedConcurrencyConfig(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            lambda.getProvisionedConcurrencyConfig,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "LambdaProvisionedConcurrencyConfig was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const lambda = lambdaClient();
+        try {
+          await lambda.putProvisionedConcurrencyConfig(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: A successful delete removes the allocation and returns HTTP 204.
+      delete: async (key) => {
+        const lambda = lambdaClient();
+        try {
+          await lambda.deleteProvisionedConcurrencyConfig(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            lambda.deleteProvisionedConcurrencyConfig,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type LambdaProvisionedConcurrencyConfigInstance = InstanceType<
+  typeof LambdaProvisionedConcurrencyConfig
+>;

@@ -10,6 +10,10 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/waiting-rooms/waiting-room";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { waitingRooms } from "src/api/waiting-rooms";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type WaitingRoomKey = {
   ZoneId: string;
@@ -449,6 +453,26 @@ const readParams = (output: NonNullable<GetWaitingRoomOutput>) => ({
   TurnstileMode: output.turnstile_mode,
 });
 
+const readOutput = async (key: WaitingRoomKey) => {
+  let output: GetWaitingRoomOutput | undefined;
+  try {
+    output = await waitingRooms.getWaitingRoom(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, waitingRooms.getWaitingRoom) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("WaitingRoom was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configure how a Cloudflare zone queues
  * traffic for a hostname and path.
@@ -477,30 +501,22 @@ export const WaitingRoom = waitingRoom
     },
 
     read: async (key) => {
-      let output: GetWaitingRoomOutput | undefined;
-      try {
-        output = await waitingRooms.getWaitingRoom(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, waitingRooms.getWaitingRoom) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("WaitingRoom was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "AdditionalRoutes",
+        "CookieAttributes",
+      ]);
       try {
-        await waitingRooms.replaceWaitingRoom(updateRequest(key, params));
+        await waitingRooms.replaceWaitingRoom(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

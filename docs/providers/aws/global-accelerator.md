@@ -10,6 +10,8 @@ Global Accelerator gives an application fixed IP addresses and sends its traffic
 | [`GlobalAcceleratorEndpointGroup`](#listener-and-endpoint-group) | The endpoints of a listener in a Region                        | **Untested** |
 | [`GlobalAcceleratorCustomRoutingListener`](#custom-routing)      | The ports of a custom routing accelerator                      | **Untested** |
 | [`GlobalAcceleratorCustomRoutingEndpointGroup`](#custom-routing) | The destination ports of a custom routing listener in a Region | **Untested** |
+| [`GlobalAcceleratorAccelerator`](#accelerator)                   | A standard accelerator with its fixed IP addresses             | **Untested** |
+| [`GlobalAcceleratorCustomRoutingAccelerator`](#accelerator)      | A custom routing accelerator                                   | **Untested** |
 
 AWS Global Accelerator is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -19,7 +21,31 @@ AWS Global Accelerator is an [optional service](./overview.md#optional-services)
 
 Import the classes from the path of the service, `@notation/aws/resources/global-accelerator`.
 
-Notation doesn't manage the accelerators, so create them outside Notation and use their ARNs in your code. The API of Global Accelerator is in `us-west-2`, whichever Regions your endpoints are in, so deploy these resources with that Region.
+The API of Global Accelerator is in `us-west-2`, whichever Regions your endpoints are in, so deploy these resources with that Region.
+
+## Accelerator
+
+```ts [infra/accelerator.ts]
+import { GlobalAcceleratorAccelerator } from "@notation/aws/resources/global-accelerator";
+
+export const accelerator = new GlobalAcceleratorAccelerator("shop", {
+  config: { Name: "shop", IpAddressType: "IPV4" },
+});
+```
+
+The output `DnsName` is the name to point your domain at. A standard accelerator with `"DUAL_STACK"` also has `DualStackDnsName`. For custom routing, use `GlobalAcceleratorCustomRoutingAccelerator` with the same parameters.
+
+| Parameter       | Description                                                                                                 |
+| :-------------- | :---------------------------------------------------------------------------------------------------------- |
+| `Name`          | Required. Up to 64 letters, digits and `-`                                                                  |
+| `Enabled`       | Whether it accepts traffic. `true` by default                                                               |
+| `IpAddressType` | `"IPV4"` or `"DUAL_STACK"`. Custom routing only has `"IPV4"`                                                |
+| `IpAddresses`   | IPv4 addresses of your own that you have brought to AWS. Deploy can't see a change of them outside Notation |
+| `Tags`          | An object, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code                         |
+
+Deploy refuses to remove `IpAddresses` or the `IpAddressType` of a standard accelerator once it is set, because AWS doesn't document how. Notation doesn't manage flow logs. AWS charges for an accelerator until you delete it, even while it is disabled.
+
+**Destroying an accelerator gives up its IP addresses.** AWS deletes only a disabled accelerator without listeners. To delete one, set `Enabled` to `false` and deploy, which stops its traffic. Then remove it from your code and deploy again. Destroy fails if you skip the first step.
 
 ## Listener and endpoint group
 
@@ -33,8 +59,7 @@ import {
 
 export const https = new GlobalAcceleratorListener("shop:https", {
   config: {
-    AcceleratorArn:
-      "arn:aws:globalaccelerator::123456789012:accelerator/1234abcd-abcd-1234-abcd-1234abcdefgh",
+    AcceleratorArn: accelerator.outputRef("AcceleratorArn"),
     Protocol: "TCP",
     PortRanges: [{ FromPort: 443, ToPort: 443 }],
   },
@@ -108,4 +133,4 @@ Nothing of a custom routing endpoint group can change. Notation doesn't manage i
 
 ## Permissions
 
-Deploy needs the `globalaccelerator` permissions to create, describe, update and delete each resource that you declare, such as `CreateListener`, `DescribeListener`, `UpdateListener` and `DeleteListener`. A custom routing endpoint group needs no update permission.
+Deploy needs the `globalaccelerator` permissions to create, describe, update and delete each resource that you declare, such as `CreateListener`, `DescribeListener`, `UpdateListener` and `DeleteListener`. A custom routing endpoint group needs no update permission. An accelerator also needs `ListTagsForResource`, `TagResource` and `UntagResource`.

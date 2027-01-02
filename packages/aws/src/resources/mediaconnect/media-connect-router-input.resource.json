@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/mediaconnect/router-input",
+  "level": "untested",
+  "deletes": false,
+  "beforeDelete": false,
+  "updateCalls": ["UpdateRouterInput"],
+  "newKeyEvidence": "The blueprint says that AWS assigns Arn to identify the resource for its lifetime. Its only documented link to an earlier request is ClientToken: \"Reuse the same client token to retry the original request idempotently.\" The resource never repeats a token, and the blueprint lists ConflictException, with the kind refused, for CreateRouterInput.",
+  "fields": {
+    "Configuration": {
+      "external": true
+    },
+    "TransitEncryption": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes TransitEncryption. Set the value that you want instead."
+    },
+    "MaintenanceConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes MaintenanceConfiguration. Set the value that you want instead."
+    },
+    "ContentQualityAnalysisConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes ContentQualityAnalysisConfiguration. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "deleteCall": "DeleteRouterInput",
+  "secrets": {
+    "Configuration.Standard.ProtocolConfiguration.RtmpPush.NamingConfiguration.Manual.StreamName": true,
+    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual.StreamName": true,
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId": true,
+    "Configuration.Failover.ProtocolConfigurations[].SrtCaller.StreamId": true,
+    "Configuration.Merge.ProtocolConfigurations[].SrtCaller.StreamId": true
+  },
+  "omitFields": [
+    "Configuration.Standard.ProtocolConfiguration.RtmpPush.NamingConfiguration.Manual",
+    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual",
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId",
+    "Configuration.Failover.ProtocolConfigurations[].SrtCaller.StreamId",
+    "Configuration.Merge.ProtocolConfigurations[].SrtCaller.StreamId"
+  ]
+}

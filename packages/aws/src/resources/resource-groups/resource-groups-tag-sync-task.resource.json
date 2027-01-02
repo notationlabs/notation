@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/resource-groups/tag-sync-task",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [],
+  "newKeyEvidence": "The blueprint says that AWS assigns the ARN of the new task, and rejects the create if the application already has a task for the same tag key and value. The resource requires both, and the blueprint calls ResourceQuery an alternative to them.",
+  "fields": {
+    "GroupArn": {
+      "external": true,
+      "pattern": "^arn:"
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "TagKey": {
+      "required": true
+    },
+    "TagValue": {
+      "required": true
+    }
+  },
+  "omitFields": []
+}

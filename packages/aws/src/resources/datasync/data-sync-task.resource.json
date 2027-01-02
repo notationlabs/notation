@@ -1,0 +1,44 @@
+{
+  "blueprint": "aws/datasync/task",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {
+    "Status": [
+      "CREATING"
+    ]
+  },
+  "newKeyEvidence": "The blueprint says that AWS assigns TaskArn when CreateTask succeeds. It lists no unique name, and the request has no idempotency token.",
+  "fields": {
+    "SourceLocationArn": {
+      "external": true
+    },
+    "DestinationLocationArn": {
+      "external": true
+    },
+    "CloudWatchLogGroupArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove CloudWatchLogGroupArn. Set it to another value instead."
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't say how to remove Name. Set it to another value instead."
+    },
+    "Options": {
+      "rejectClear": "AWS doesn't say how to remove Options. Set it to another value instead."
+    },
+    "Excludes": {
+      "rejectClear": "AWS doesn't say how to remove Excludes. Set it to another value instead."
+    },
+    "Schedule": {
+      "rejectClear": "AWS doesn't say how to remove Schedule. Set it to another value instead."
+    },
+    "Includes": {
+      "rejectClear": "AWS doesn't say how to remove Includes. Set it to another value instead."
+    },
+    "ManifestConfig": {
+      "external": true
+    },
+    "TaskReportConfig": {
+      "external": true
+    }
+  }
+}

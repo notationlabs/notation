@@ -20,6 +20,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type NetworkManagerGlobalNetworkKey = {
   GlobalNetworkId: string;
@@ -203,12 +207,16 @@ export const NetworkManagerGlobalNetwork = networkManagerGlobalNetwork
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+            ]);
             try {
               await networkManager.updateGlobalNetwork(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update NetworkManagerGlobalNetwork",

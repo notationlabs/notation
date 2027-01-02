@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/connect/phone-number",
+  "level": "untested",
+  "deletes": "phone number, which nobody can claim again for up to 180 days",
+  "createCall": "ClaimPhoneNumber",
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from ClaimPhoneNumber to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint says that the create claims a number from the available inventory, and lists IdempotencyException, with the kind refused, for ClaimPhoneNumber.",
+  "omitRequests": ["ClientToken"],
+  "updateCalls": ["UpdatePhoneNumber", "UpdatePhoneNumberMetadata"],
+  "outputs": ["PhoneNumberArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true,
+      "required": true
+    },
+    "TargetArn": {
+      "rejectClear": "Connect might keep the old target. Set another one instead."
+    },
+    "PhoneNumberDescription": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

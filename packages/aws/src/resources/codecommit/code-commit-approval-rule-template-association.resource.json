@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/codecommit/approval-rule-template-association",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "AssociateApprovalRuleTemplateWithRepository",
+  "deleteCall": "DisassociateApprovalRuleTemplateFromRepository",
+  "acceptCreateRace": {
+    "createEvidence": "The request has only the name of the template and the name of the repository. They are the whole key, so a repeated create can only affect the same association.",
+    "readEvidence": "The blueprint says that ListAssociatedApprovalRuleTemplatesForRepository returns the names of all the templates of the repository, page by page, and that the association exists if the name is present. Both calls take the same names."
+  },
+  "fields": {
+    "approvalRuleTemplateName": {
+      "external": true
+    },
+    "repositoryName": {
+      "external": true
+    }
+  }
+}

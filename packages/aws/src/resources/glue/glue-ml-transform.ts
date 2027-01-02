@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -337,7 +341,9 @@ const readOutput = async (key: GlueMLTransformKey) => {
 
 /**
  * Untested. Replacement is disabled. A Glue machine learning transform
- * definition and its training configuration.
+ * definition and its training configuration. An update might remove a value
+ * that someone sets outside deploy for MaxCapacity, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/glue/ml-transform` at version 1.0.0.
  */
@@ -370,12 +376,18 @@ export const GlueMLTransform = glueMLTransform
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateMLTransform(updateRequest(key, params));
+        await glue.updateMLTransform(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

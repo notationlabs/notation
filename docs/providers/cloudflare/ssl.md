@@ -1,6 +1,6 @@
 # SSL
 
-Cloudflare uses certificates between visitors and Cloudflare, and between Cloudflare and your own server, which is called the origin. Notation can order, upload and delete these certificates. Most of them belong to a zone, which is a domain that Cloudflare manages.
+Cloudflare uses certificates between visitors and Cloudflare, and between Cloudflare and your own server, which is called the origin. Notation can order, upload and delete these certificates, and change the TLS settings of a hostname. Most of them belong to a zone, which is a domain that Cloudflare manages.
 
 > **These resources are Untested.** Many of them need a paid plan, so they only follow Cloudflare's documentation. Try them on a zone without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -15,6 +15,7 @@ Cloudflare uses certificates between visitors and Cloudflare, and between Cloudf
 | [`SSLOriginPullCertificate`](#origin-pull-certificates) | A certificate that identifies Cloudflare to every origin of a zone | **Untested** |
 | [`SSLHostnameOriginPullCertificate`](#origin-pull-certificates) | The same for chosen hostnames | **Untested** |
 | [`SSLOriginTrustStoreCertificate`](#origin-trust-store-certificate) | A certificate authority that Cloudflare trusts for your origins | **Untested** |
+| [`SSLHostnameTlsSetting`](#tls-settings-of-a-hostname) | The TLS version, ciphers or HTTP/2 of one hostname | **Untested** |
 
 Notation doesn't manage certificates that you upload with their private key for visitors. Cloudflare calls these custom certificates.
 
@@ -24,7 +25,7 @@ The zone must exist already, because Notation has no resource for a zone. `ZoneI
 
 ## Change or renew a certificate
 
-Cloudflare can't change most of these resources. Only the branding of a certificate pack and the key server of a keyless certificate can change in place. Deploy refuses every other change.
+Cloudflare can't change most certificates. Only the branding of a certificate pack and the key server of a keyless certificate can change in place. Deploy refuses every other change.
 
 To renew a certificate or change its hostnames without a gap:
 
@@ -210,6 +211,33 @@ export const companyRoot = new ssl.SSLOriginTrustStoreCertificate("trust:company
 - **An upload can stop Cloudflare from showing its origin pull certificate.** Deleting the trust store doesn't bring this back.
 - **A delete removes the trust** in every origin certificate that the authority signed.
 
+## TLS settings of a hostname
+
+A zone has settings for the connections from visitors. `SSLHostnameTlsSetting` changes one of them for a single hostname. This one refuses old TLS versions for a shop's checkout:
+
+```ts [infra/tls.ts]
+export const checkoutTls = new ssl.SSLHostnameTlsSetting("tls:checkout", {
+  config: {
+    ZoneId,
+    Hostname: "checkout.example.com", // ← lowercase
+    SettingId: "min_tls_version",
+    Value: "1.2",
+  },
+});
+```
+
+| `SettingId` | `Value` |
+| :--- | :--- |
+| `"min_tls_version"` | `"1.0"`, `"1.1"`, `"1.2"` or `"1.3"`. Needs Advanced Certificate Manager |
+| `"ciphers"` | List of BoringSSL names, such as `["ECDHE-RSA-AES128-GCM-SHA256"]` |
+| `"http2"` | `"on"` or `"off"` |
+
+Notation doesn't check `Value`. **A strict value locks out visitors with older devices**, so check your traffic first. Ciphers must also suit the type of your certificate.
+
+Deploy changes `Value` in place. If you remove the resource, deploy deletes the setting without asking, and the hostname uses the setting of the zone again, which can be weaker.
+
+Deploy reads the setting first and refuses to create one that exists. If someone else creates it between the read and the create, deploy overwrites it. Cloudflare doesn't document what the read returns for a hostname without a setting. If it returns the setting of the zone, deploy refuses to create any setting.
+
 ## Interrupted deploys
 
 A deploy can stop after Cloudflare creates a resource and before Notation records it. The next deploy then tries to create it again and prints a warning. Look for a second one in the Cloudflare dashboard, and delete the one that isn't in your deployment. See [Recovery](../../core/recovery.md).
@@ -281,3 +309,11 @@ Every resource is in the namespace `ssl`, and has the type `cloudflare/ssl/<clas
 | Parameter | Description |
 | :--- | :--- |
 | `Certificate` | Root certificate in PEM format |
+
+`SSLHostnameTlsSetting` has no outputs:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SettingId` | `"min_tls_version"`, `"ciphers"` or `"http2"` |
+| `Hostname` | Whole hostname in lowercase |
+| `Value` | Mutable. The value of the setting |

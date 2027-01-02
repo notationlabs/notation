@@ -19,6 +19,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -298,10 +302,19 @@ export const AppSyncChannelNamespace = appSyncChannelNamespace
     update: async (key, patch, params) => {
       const appSync = appSyncClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "SubscribeAuthModes",
+          "PublishAuthModes",
+          "CodeHandlers",
+          "HandlerConfigs",
+        ]);
         try {
-          await appSync.updateChannelNamespace(updateRequest(key, params));
+          await appSync.updateChannelNamespace(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

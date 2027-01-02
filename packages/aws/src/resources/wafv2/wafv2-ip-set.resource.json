@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/wafv2/ip-set",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS WAF assigns the ID at creation, and that CreateIPSet rejects a duplicate of an existing resource with WAFDuplicateItemException.",
+  "outputs": [
+    "ARN"
+  ]
+}

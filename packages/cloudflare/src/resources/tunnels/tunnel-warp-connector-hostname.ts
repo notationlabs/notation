@@ -135,7 +135,9 @@ const readParams = (output: NonNullable<GetWarpConnectorHostnameOutput>) => ({
 
 /**
  * Untested. Replacement is disabled. A single DNS label assigned to a Mesh node
- * tunnel. One hostname of a node is its canonical hostname.
+ * tunnel. One hostname of a node is its canonical hostname. An update might
+ * remove a value that someone sets outside deploy for Canonical, if the config
+ * leaves it out.
  *
  * Follows the blueprint `cloudflare/tunnels/warp-connector-hostname` at version 1.1.0.
  */

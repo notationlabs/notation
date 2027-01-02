@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/timestream-write/database",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "KmsKeyId": {
+      "external": true
+    }
+  }
+}

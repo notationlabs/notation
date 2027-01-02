@@ -1,0 +1,24 @@
+{
+  "blueprint": "cloudflare/ai-gateway/provider-key",
+  "level": "untested",
+  "blood": true,
+  "deletes": "API key in the Secrets Store",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A provider key can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "gateway_id": {
+      "external": true
+    },
+    "secret_id": {
+      "external": true
+    },
+    "secret": {
+      "required": true
+    }
+  },
+  "omitFields": ["aws_role"],
+  "omitEvidence": {
+    "aws_role": "The blueprint's note on aws_role, from Cloudflare's documentation, says that an update retains omitted IAM role settings."
+  }
+}

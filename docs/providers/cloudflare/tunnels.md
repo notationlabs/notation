@@ -7,6 +7,7 @@ Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 | Class | Manages |
 | :--- | :--- |
 | [`Tunnel`](#tunnel) | The tunnel that `cloudflared` connects to |
+| [`TunnelConfiguration`](#public-hostnames) | The public hostnames that a tunnel serves |
 | [`TunnelVirtualNetwork`](#virtual-network) | A separate space of private addresses |
 | [`TunnelRoute`](#route) | The private address range that a tunnel serves |
 | [`TunnelHostnameRoute`](#hostname-route) | The private hostname that a tunnel serves |
@@ -58,7 +59,7 @@ To connect the server, give `cloudflared` a credentials file with your account I
 cloudflared tunnel --credentials-file office.json run <TunnelId>
 ```
 
-To publish a web application, also point a [DNS record](./dns.md) of the same account at the tunnel, and set the application's address in the configuration of `cloudflared`:
+To publish a web application, point a [DNS record](./dns.md) of the same account at the tunnel:
 
 ```ts [infra/office.ts]
 import { dns } from "@notation/cloudflare/resources";
@@ -75,10 +76,64 @@ export const wiki = new dns.DNSRecord("record:wiki", {
 });
 ```
 
+`cloudflared` also has to know where the application runs. By default, it reads that from a configuration file on the server. To keep it in your code instead, create the tunnel with `ConfigSrc: "cloudflare"` and declare its [public hostnames](#public-hostnames).
+
 Deploy changes the name and the secret in place. When you change the secret, give `cloudflared` the new one too. Cloudflare never returns the secret, so deploy can't notice a secret that someone changed outside Notation.
 
 - **A new `ConfigSrc`** needs a new tunnel, so deploy refuses it. The new tunnel would have another `TunnelId`. Declare a second tunnel instead, move the routes and records to it, and then remove the first one. Deploy doesn't notice if the `ConfigSrc` of a live tunnel differs from your code.
 - **A delete** loses the `TunnelId` and the secret's access to it, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve it. Stop `cloudflared` first. Cloudflare refuses to delete a tunnel that still has private routes, including routes that you made outside Notation.
+
+## Public hostnames
+
+A configuration tells `cloudflared` which service gets the requests for each public hostname. A tunnel has only one configuration, so `tunnels.TunnelConfiguration` has all of its hostnames. The tunnel needs `ConfigSrc: "cloudflare"`, which you can only choose when you create it:
+
+```ts [infra/web.ts]
+import { deployment } from "@notation/core";
+import { tunnels } from "@notation/cloudflare/resources";
+import { sources } from "@notation/std/resources";
+
+const { app, stage } = deployment();
+
+const webSecret = new sources.Env("web-tunnel-secret", {
+  config: { key: "WEB_TUNNEL_SECRET" },
+});
+
+export const webTunnel = new tunnels.Tunnel("tunnel:web", {
+  config: {
+    TunnelName: `${app}--${stage}--web`,
+    TunnelSecret: webSecret.credentials.value,
+    ConfigSrc: "cloudflare", // ← required for a TunnelConfiguration
+  },
+});
+
+export const webHostnames = new tunnels.TunnelConfiguration("hostnames:web", {
+  config: {
+    TunnelId: webTunnel.outputRef("TunnelId"),
+    Ingress: [
+      { hostname: "wiki.example.com", service: "http://localhost:8000" },
+      {
+        hostname: "shop.example.com",
+        path: "^/api/",
+        service: "https://localhost:8443",
+        originRequest: { originServerName: "shop.internal" },
+      },
+      { service: "http_status:404" }, // ← answers everything else
+    ],
+  },
+});
+```
+
+The first rule that matches a request applies. The last rule must have no `hostname` and no `path`, so that it matches every request. The configuration doesn't make DNS records, so give each hostname a [record](#tunnel) that points at the tunnel.
+
+`originRequest` sets how `cloudflared` connects to one service. `OriginRequest`, next to `Ingress`, does the same for all of them.
+
+**Deploy replaces the whole configuration when you change it.** It removes the hostnames that someone added in the dashboard, so keep all of them in your code.
+
+- **A tunnel that already has a configuration** isn't taken over, and the create fails. Move its hostnames to your code and reset it with [Cloudflare's API](https://developers.cloudflare.com/api/), with the request in the error. The tunnel serves no hostname until the next deploy. Don't change the configuration in the dashboard during the first deploy, which could replace that change.
+- **A tunnel with a local configuration** is refused too, because Cloudflare would change it to `"cloudflare"` for good, and `cloudflared` would no longer use its file.
+- **When you remove the configuration from your code**, deploy makes it empty, and the tunnel serves none of its hostnames. The tunnel stays. The same happens to the old tunnel if you change `TunnelId`, after deploy configured the new one.
+- **A password in the URL of a `service`** is refused, because Notation would save it in the state. Keep the password in the service, or use a service that needs none. If someone sets one in the dashboard, deploy removes it and doesn't save it.
+- **WARP routing** isn't managed. Deploy doesn't show the setting, and a change of the configuration could turn it off.
 
 ## Virtual network
 
@@ -187,7 +242,7 @@ The same error appears when an earlier deploy stopped while it created the resou
 
 Deploy doesn't take over an existing Mesh node or hostname either, but the create might not fail, because Cloudflare doesn't document whether it refuses a second one with the same name. If a deploy stopped while it created one, check the Cloudflare dashboard for a duplicate after the next deploy.
 
-If someone deletes one of these resources outside Notation, the next deploy creates a new one with a new ID. Your credentials file then needs the new `TunnelId`.
+If someone deletes one of these resources outside Notation, the next deploy creates a new one with a new ID. A `TunnelConfiguration` has no ID of its own, so deploy writes it again. Your credentials file then needs the new `TunnelId`.
 
 ## Reference
 
@@ -199,7 +254,35 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these reso
 | :--- | :--- |
 | `TunnelName` | Required name, unique in the account |
 | `TunnelSecret` | Required secret of at least 32 bytes, in base64. It isn't saved in state |
-| `ConfigSrc` | Immutable. Where the tunnel's configuration is kept. `"local"` keeps it with `cloudflared`, and `"cloudflare"` keeps it in the Cloudflare dashboard. Defaults to `"local"` |
+| `ConfigSrc` | Immutable. Where the tunnel's configuration is kept. `"local"` keeps it with `cloudflared`. `"cloudflare"` keeps it at Cloudflare, where a `TunnelConfiguration` or the dashboard sets it. Defaults to `"local"` |
+
+`tunnels.TunnelConfiguration` (`cloudflare/tunnels/TunnelConfiguration`) has no outputs. Cloudflare allows 1 MB for a configuration:
+
+| Parameter | Description |
+| :--- | :--- |
+| `TunnelId` | Required, immutable ID of a tunnel with `ConfigSrc: "cloudflare"` |
+| `Ingress` | Required list of rules |
+| `OriginRequest` | How `cloudflared` connects to the services of all rules |
+
+A rule of `Ingress` has these members:
+
+| Member | Description |
+| :--- | :--- |
+| `service` | Required. An address such as `"http://localhost:8000"` or `"ssh://localhost:22"`, or `"http_status:404"` for a fixed answer |
+| `hostname` | Public hostname in lowercase, or a wildcard such as `"*.example.com"`. Write other letters than a to z in Punycode |
+| `path` | Regular expression that the path must match |
+| `originRequest` | Settings for this rule, which override those in `OriginRequest` |
+
+`OriginRequest` and `originRequest` have these optional members. Times are in seconds:
+
+| Member | Description |
+| :--- | :--- |
+| `access` | Lets in only requests with a valid token from [Cloudflare Access](./access.md). Needs `audTag` and `teamName`, and accepts `required` |
+| `originServerName`, `matchSNItoHost`, `caPool`, `noTLSVerify` | How `cloudflared` checks the certificate of the service |
+| `httpHostHeader` | The `Host` header that the service receives |
+| `http2Origin`, `disableChunkedEncoding`, `proxyType` | The protocol between `cloudflared` and the service |
+| `connectTimeout`, `tlsTimeout`, `tcpKeepAlive`, `noHappyEyeballs` | How `cloudflared` opens a connection |
+| `keepAliveConnections`, `keepAliveTimeout` | How many idle connections it keeps, and for how long |
 
 `tunnels.TunnelVirtualNetwork` (`cloudflare/tunnels/TunnelVirtualNetwork`) outputs `VirtualNetworkId`:
 

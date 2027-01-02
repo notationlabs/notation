@@ -1,0 +1,238 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBackupVaultNotificationsInput,
+  GetBackupVaultNotificationsOutput,
+} from "@notation/blueprints-aws-backup";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { backupClient } from "src/resources/backup/client";
+
+const values = (
+  await optionalPackage(
+    "backup",
+    () => import("@notation/blueprints-aws-backup/vault-notifications"),
+  )
+).values;
+
+export type BackupVaultNotificationsKey = {
+  BackupVaultName: string;
+};
+
+export type BackupVaultNotificationsCreateParams = {
+  BackupVaultName: string;
+  SNSTopicArn: string;
+  BackupVaultEvents: Array<(typeof values)["BackupVaultEvents"][number]>;
+  ReportsInS3?: v.InferOutput<
+    (typeof backupVaultNotificationsItems)["ReportsInS3"]["value"]
+  >;
+};
+
+export type BackupVaultNotificationsUpdateParams = {
+  SNSTopicArn: string;
+  BackupVaultEvents: Array<(typeof values)["BackupVaultEvents"][number]>;
+  ReportsInS3?: v.InferOutput<
+    (typeof backupVaultNotificationsItems)["ReportsInS3"]["value"]
+  >;
+};
+
+export type BackupVaultNotificationsReadResult = {
+  BackupVaultArn?: string;
+};
+
+export type BackupVaultNotificationsSchema = {
+  Key: BackupVaultNotificationsKey;
+  CreateParams: BackupVaultNotificationsCreateParams;
+  UpdateParams: BackupVaultNotificationsUpdateParams;
+  ReadResult: BackupVaultNotificationsReadResult;
+};
+
+// TODO: AWS documentation and the API model are the sole evidence for this
+//   blueprint. Live API behaviour has yet to be tested.
+// TODO: depend on aws/backup/backup-vault, which has no resource in the package
+//   yet.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const backupVaultNotifications = resource<BackupVaultNotificationsSchema>({
+  type: "aws/backup/BackupVaultNotifications",
+  provider: "@notation/aws/resources/backup",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const backupVaultNotificationsItems = {
+  // TODO: check: matching ^[a-zA-Z0-9\-\_]{2,50}$.
+  /**
+   * The name of a logical container where backups are stored.
+   *
+   * Constraint: matching ^[a-zA-Z0-9\-\_]{2,50}$
+   */
+  BackupVaultName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Allow the AWS Backup service principal to publish in the topic
+  //   policy. An encrypted topic also needs permissions for the encryption key.
+  /** The Amazon Resource Name (ARN) that specifies the topic for a backup vault’s events; for example, arn:aws:sns:us-west-2:111122223333:MyVaultTopic. */
+  SNSTopicArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: The API model includes deprecated event names. A deprecated event
+  //   does not produce a notification.
+  /** An array of events that indicate the status of jobs to back up resources to the backup vault. */
+  BackupVaultEvents: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.picklist(values.BackupVaultEvents)),
+  },
+  // TODO: File-level error reports are for local vaults. The bucket owner must
+  //   be the same account or another account in the same AWS organization. The
+  //   appliance role and bucket policy must allow delivery.
+  // TODO: ReportsInS3.BucketName: check: 3 to 63 characters, matching
+  //   ^[a-z0-9]+([.\-][a-z0-9]+)*$.
+  // TODO: ReportsInS3.KeyPrefix: check: 0 to 200 characters.
+  // TODO: ReportsInS3.ExpectedBucketOwner: check: matching ^[0-9]{12}$.
+  // TODO: ReportsInS3.ResourceTypes: check: each entry matching
+  //   ^[a-zA-Z0-9\-\_\.]{1,50}$.
+  // TODO: ReportsInS3.ResourceTypes: Specify at least one resource type that
+  //   supports file-level error reports and list each type at most once.
+  /** The configuration for delivering file-level error reports to an Amazon S3 bucket. */
+  ReportsInS3: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The name of the Amazon S3 bucket that receives the reports.
+       *
+       * Constraint: 3 to 63 characters, matching ^[a-z0-9]+([.\-][a-z0-9]+)*$
+       */
+      BucketName: v.string(),
+      /**
+       * The prefix that Backup adds to the object key of each report.
+       *
+       * Constraint: 0 to 200 characters
+       */
+      KeyPrefix: v.optional(v.string()),
+      /**
+       * The 12-digit account ID of the owner of the Amazon S3 bucket.
+       *
+       * Constraint: matching ^[0-9]{12}$
+       */
+      ExpectedBucketOwner: v.string(),
+      /**
+       * The resource types to deliver file-level error reports for.
+       *
+       * Constraint: each entry matching ^[a-zA-Z0-9\-\_\.]{1,50}$
+       */
+      ResourceTypes: v.array(v.string()),
+    }),
+  },
+  /** An Amazon Resource Name (ARN) that uniquely identifies a backup vault; for example, arn:aws:backup:us-east-1:123456789012:backup-vault:aBackupVault. */
+  BackupVaultArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: BackupVaultNotificationsCreateParams,
+): PutBackupVaultNotificationsInput => ({
+  BackupVaultName: params.BackupVaultName,
+  SNSTopicArn: params.SNSTopicArn,
+  BackupVaultEvents: params.BackupVaultEvents,
+  ReportsInS3: params.ReportsInS3,
+});
+
+const updateRequest = (
+  key: BackupVaultNotificationsKey,
+  params: BackupVaultNotificationsUpdateParams,
+): PutBackupVaultNotificationsInput => ({
+  BackupVaultName: key.BackupVaultName,
+  SNSTopicArn: params.SNSTopicArn,
+  BackupVaultEvents: params.BackupVaultEvents,
+  ReportsInS3: params.ReportsInS3,
+});
+
+const keyRequest = (key: BackupVaultNotificationsKey) => ({
+  BackupVaultName: key.BackupVaultName,
+});
+
+const readParams = (output: GetBackupVaultNotificationsOutput) => ({
+  SNSTopicArn: output.SNSTopicArn,
+  BackupVaultEvents: output.BackupVaultEvents,
+  ReportsInS3: output.ReportsInS3,
+  BackupVaultArn: output.BackupVaultArn,
+});
+
+/**
+ * Routes backup vault events to SNS or file-level error reports to S3.
+ *
+ * Follows the blueprint `aws/backup/vault-notifications` at version 1.0.0.
+ */
+export const BackupVaultNotifications = backupVaultNotifications
+  .defineSchema(backupVaultNotificationsItems)
+  .defineOperations({
+    create: async (params) => {
+      const backup = backupClient();
+      try {
+        await backup.putBackupVaultNotifications(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetBackupVaultNotificationsOutput | undefined;
+      const backup = backupClient();
+      try {
+        output = await backup.getBackupVaultNotifications(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.getBackupVaultNotifications);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "BackupVaultNotifications was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const backup = backupClient();
+      try {
+        await backup.putBackupVaultNotifications(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting the notification configuration removes the event
+    //   notifications for the named vault.
+    delete: async (key) => {
+      const backup = backupClient();
+      try {
+        await backup.deleteBackupVaultNotifications(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.deleteBackupVaultNotifications);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type BackupVaultNotificationsInstance = InstanceType<
+  typeof BackupVaultNotifications
+>;

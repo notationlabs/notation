@@ -2,17 +2,17 @@
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { DescribeIdentityProviderOutput } from "@notation/blueprints-aws-cognito-identity-provider";
-import { optionalPackage } from "src/resources/utils/optional-package";
-import { cognitoIdentityProviderClient } from "./client";
-import { CognitoUserPool } from "./cognito-user-pool";
 import {
   callError,
   createError,
   isNotFound,
   knownError,
   readError,
-} from "./errors";
-import { observedSettings, settingsToSend } from "./settings";
+} from "src/resources/utils/cognito-errors";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import { cognitoIdentityProviderClient } from "./client";
+import { CognitoUserPool } from "./cognito-user-pool";
+import { observedSettings, settingsToSend } from "src/resources/utils/settings";
 
 const values = (
   await optionalPackage(

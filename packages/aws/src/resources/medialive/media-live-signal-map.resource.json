@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/medialive/signal-map",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["RequestId", "ForceRediscovery"],
+  "newKeyEvidence": "MediaLive assigns the ID. The blueprint says that names are unique for the resource type in a Region, and lists ConflictException with status 409 for CreateSignalMap. It records no create that returns an existing resource, and the resource never repeats a RequestId.",
+  "fields": {
+    "CloudWatchAlarmTemplateGroupIds": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes CloudWatchAlarmTemplateGroupIds. Set it to another value instead."
+    },
+    "EventBridgeRuleTemplateGroupIds": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes EventBridgeRuleTemplateGroupIds. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}

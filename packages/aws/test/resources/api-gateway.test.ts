@@ -1184,7 +1184,7 @@ describe("API Gateway route", () => {
     });
   });
 
-  it("sends an empty list of scopes, and removes the target and the request parameters that config no longer sets", async () => {
+  it("removes the scopes, the target and the request parameters that config no longer sets", async () => {
     const calls = mockClient({
       getRoute: () => ({
         RequestParameters: { "route.request.header.a": { Required: true } },
@@ -1194,7 +1194,11 @@ describe("API Gateway route", () => {
 
     await route.update!(
       key,
-      { Target: undefined, RequestParameters: undefined } as any,
+      {
+        AuthorizationScopes: undefined,
+        Target: undefined,
+        RequestParameters: undefined,
+      } as any,
       withoutTarget,
       {} as any,
     );
@@ -1224,6 +1228,23 @@ describe("API Gateway route", () => {
 
     expect(calls[0]!.input).not.toHaveProperty("OperationName", "");
     expect(calls[0]!.input.OperationName).toBeUndefined();
+  });
+
+  it("removes the scopes from a route that no longer uses a JWT", async () => {
+    const calls = mockClient();
+    const open = { ...params, AuthorizationType: "NONE" as const };
+    const patch = { AuthorizationType: "NONE" } as any;
+    await route.update!(key, patch, open, {} as any);
+    expect(calls[0]!.input.AuthorizationScopes).toEqual([]);
+  });
+
+  it("keeps the scopes that someone else has added", async () => {
+    const calls = mockClient();
+    const jwt = { ...params, AuthorizationType: "JWT" as const };
+
+    await route.update!(key, { OperationName: "a" } as any, jwt, {} as any);
+
+    expect(calls[0]!.input.AuthorizationScopes).toBeUndefined();
   });
 });
 
@@ -1435,6 +1456,47 @@ describe("API Gateway stage", () => {
         }),
       },
     ]);
+  });
+
+  it("waits when API Gateway takes the removal of a stage variable for an empty value", async () => {
+    const refusal = (value: string) =>
+      awsError(AwsInvalidInputError, "UpdateStage", {
+        code: "BadRequestException",
+        message: `Invalid stage variable value: ${value}.  Please use values with alphanumeric characters`,
+      });
+    const params = { ...key, StageVariables: { a: "1" } };
+    const update = (context = {}) =>
+      stage.update!(
+        key,
+        { StageVariables: params.StageVariables } as any,
+        params,
+        context as any,
+      );
+    let error: Error | undefined = refusal("");
+    const calls = mockClient({
+      getStage: () => ({ StageVariables: { a: "1", b: "2" } }),
+      updateStage: () => {
+        if (error) throw error;
+        return {};
+      },
+    });
+
+    const pending = await update().catch((caught: unknown) => caught);
+    expect(pending).toSatisfy(ResourceOperationPendingError.is);
+    expect(pending).toMatchObject({ cause: error });
+
+    error = undefined;
+    await update((pending as ResourceOperationPendingError).callbackContext);
+    expect(calls.at(-1)).toMatchObject({
+      method: "updateStage",
+      input: { StageVariables: { a: "1", b: "" } },
+    });
+
+    // A value that config gives is refused for good.
+    error = refusal("$1");
+    const refused = await update().catch((caught: unknown) => caught);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toSatisfy(ResourceOperationPendingError.is);
   });
 
   it("removes the client certificate and resets the default route settings that config no longer sets", async () => {

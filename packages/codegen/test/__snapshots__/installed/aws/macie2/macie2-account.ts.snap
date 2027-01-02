@@ -1,0 +1,211 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  EnableMacieInput,
+  UpdateMacieSessionInput,
+  GetMacieSessionOutput,
+} from "@notation/blueprints-aws-macie2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { macie2Client } from "src/resources/macie2/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "macie2",
+    () => import("@notation/blueprints-aws-macie2/account"),
+  )
+).values;
+
+export type Macie2AccountKey = {
+  AccountRegion: string;
+};
+
+export type Macie2AccountCreateParams = {
+  AccountRegion: string;
+  FindingPublishingFrequency?: (typeof values)["findingPublishingFrequency"][number];
+  Status?: (typeof values)["status"][number];
+};
+
+export type Macie2AccountUpdateParams = {
+  FindingPublishingFrequency?: (typeof values)["findingPublishingFrequency"][number];
+  Status?: (typeof values)["status"][number];
+};
+
+export type Macie2AccountReadResult = {
+  CreatedAt?: Date;
+  ServiceRole?: string;
+  UpdatedAt?: Date;
+};
+
+export type Macie2AccountSchema = {
+  Key: Macie2AccountKey;
+  CreateParams: Macie2AccountCreateParams;
+  UpdateParams: Macie2AccountUpdateParams;
+  ReadResult: Macie2AccountReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type Macie2AccountDependencies = {
+  theMacieServiceLinkedIAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const macie2Account = resource<Macie2AccountSchema>({
+  type: "aws/macie2/Macie2Account",
+  provider: "@notation/aws/resources/macie2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const macie2AccountItems = {
+  /** AWS account and Region selected by the client. This key is implicit in the request. */
+  AccountRegion: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Specifies how often to publish updates to policy findings for the account.
+   *
+   * Default: `FIFTEEN_MINUTES`.
+   */
+  FindingPublishingFrequency: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.findingPublishingFrequency),
+  },
+  /** Specifies the new status for the account. */
+  Status: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The date and time, in UTC and extended ISO 8601 format, when the Amazon Macie account was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) of the service-linked role that allows Amazon Macie to monitor and analyze data in Amazon Web Services resources for the account. */
+  ServiceRole: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time, in UTC and extended ISO 8601 format, of the most recent change to the status or configuration settings for the Amazon Macie account. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: Macie2AccountCreateParams,
+): EnableMacieInput => ({
+  findingPublishingFrequency: params.FindingPublishingFrequency,
+  status: params.Status,
+});
+
+const updateRequest = (
+  key: Macie2AccountKey,
+  params: Macie2AccountUpdateParams,
+): UpdateMacieSessionInput => ({
+  findingPublishingFrequency: params.FindingPublishingFrequency,
+  status: params.Status,
+});
+
+const keyRequest = (key: Macie2AccountKey) => ({});
+
+const readParams = (output: GetMacieSessionOutput) => ({
+  FindingPublishingFrequency: output.findingPublishingFrequency,
+  Status: output.status,
+  CreatedAt: output.createdAt,
+  ServiceRole: output.serviceRole,
+  UpdatedAt: output.updatedAt,
+});
+
+/**
+ * Enables Macie and manages policy finding publication frequency and suspension
+ * in an AWS account and Region.
+ *
+ * Follows the blueprint `aws/macie2/account` at version 1.0.0.
+ */
+export const Macie2Account = macie2Account
+  .defineSchema(macie2AccountItems)
+  .defineOperations({
+    // TODO: Macie creates a service-linked IAM role for the account when it
+    //   enables Macie for the first time.
+    // TODO: the request of EnableMacie leaves out clientToken, which no field
+    //   maps. A unique, case-sensitive token that you provide to ensure the
+    //   idempotency of the request.
+    create: async (params) => {
+      const macie2 = macie2Client();
+      try {
+        await macie2.enableMacie(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GetMacieSession sends no field of the key, so the request doesn't
+    //   name the resource.
+    read: async (key) => {
+      let output: GetMacieSessionOutput | undefined;
+      const macie2 = macie2Client();
+      try {
+        output = await macie2.getMacieSession(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, macie2.getMacieSession);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("Macie2Account was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Setting status to PAUSED stops Macie activities and cancels
+    //   classification jobs. Macie keeps the session, settings, resources and
+    //   some retained data. Set status to ENABLED to resume Macie.
+    // TODO: An administrator must remove member accounts before suspending the
+    //   administrator's session.
+    update: async (key, _patch, params) => {
+      const macie2 = macie2Client();
+      try {
+        await macie2.updateMacieSession(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disabling Macie permanently removes its session and deletes the
+    //   settings, resources and data Macie maintains in the Region.
+    // TODO: An administrator must remove member accounts and delete their
+    //   associations before disabling Macie. A member must disassociate from its
+    //   administrator before disabling Macie.
+    delete: async (key) => {
+      const macie2 = macie2Client();
+      try {
+        await macie2.disableMacie(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, macie2.disableMacie);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<Macie2AccountDependencies>()
+  .deriveParams(async () => ({}));
+
+export type Macie2AccountInstance = InstanceType<typeof Macie2Account>;

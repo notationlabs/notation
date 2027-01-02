@@ -1,0 +1,510 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateResolverEndpointInput,
+  UpdateResolverEndpointInput,
+  GetResolverEndpointOutput,
+} from "@notation/blueprints-aws-route53resolver";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { route53ResolverClient } from "src/resources/route53resolver/client";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+
+const values = (
+  await optionalPackage(
+    "route53resolver",
+    () => import("@notation/blueprints-aws-route53resolver/resolver-endpoint"),
+  )
+).values;
+
+export type Route53ResolverResolverEndpointKey = {
+  Id: string;
+};
+
+export type Route53ResolverResolverEndpointCreateParams = {
+  CreatorRequestId: string;
+  Name?: string;
+  SecurityGroupIds: Array<string>;
+  Direction: (typeof values)["Direction"][number];
+  IpAddresses: v.InferOutput<
+    (typeof route53ResolverResolverEndpointItems)["IpAddresses"]["value"]
+  >;
+  OutpostArn?: string;
+  PreferredInstanceType?: string;
+  Tags?: v.InferOutput<
+    (typeof route53ResolverResolverEndpointItems)["Tags"]["value"]
+  >;
+  ResolverEndpointType?: (typeof values)["ResolverEndpointType"][number];
+  Protocols?: Array<(typeof values)["Protocols"][number]>;
+  RniEnhancedMetricsEnabled?: boolean;
+  TargetNameServerMetricsEnabled?: boolean;
+  Dns64Enabled?: boolean;
+  Ipv6InternetAccessEnabled?: boolean;
+};
+
+export type Route53ResolverResolverEndpointUpdateParams = {
+  Name?: string;
+  ResolverEndpointType?: (typeof values)["ResolverEndpointType"][number];
+  Protocols?: Array<(typeof values)["Protocols"][number]>;
+  RniEnhancedMetricsEnabled?: boolean;
+  TargetNameServerMetricsEnabled?: boolean;
+  Dns64Enabled?: boolean;
+  Ipv6InternetAccessEnabled?: boolean;
+};
+
+export type Route53ResolverResolverEndpointReadResult = {
+  Arn?: string;
+  IpAddressCount?: number;
+  HostVPCId?: string;
+  Status?: (typeof values)["Status"][number];
+  StatusMessage?: string;
+  CreationTime?: string;
+  ModificationTime?: string;
+};
+
+export type Route53ResolverResolverEndpointSchema = {
+  Key: Route53ResolverResolverEndpointKey;
+  CreateParams: Route53ResolverResolverEndpointCreateParams;
+  UpdateParams: Route53ResolverResolverEndpointUpdateParams;
+  ReadResult: Route53ResolverResolverEndpointReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type Route53ResolverResolverEndpointDependencies = {
+  securityGroup: EC2SecurityGroupInstance;
+  vpc: EC2VpcInstance;
+  subnet: EC2SubnetInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+// TODO: UpdateIpAddresses is not a param, since CreateResolverEndpoint doesn't
+//   send it. It is set by UpdateResolverEndpoint.
+// TODO: depend on aws/outposts/outpost, which has no resource in the package
+//   yet.
+// TODO: depend on aws/route53resolver/resolver-endpoint-ip-address, which has
+//   no resource in the package yet.
+const route53ResolverResolverEndpoint =
+  resource<Route53ResolverResolverEndpointSchema>({
+    type: "aws/route53resolver/Route53ResolverResolverEndpoint",
+    provider: "@notation/aws/resources/route53resolver",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const route53ResolverResolverEndpointItems = {
+  /** The ID of the Resolver endpoint. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters.
+  /**
+   * A unique string that identifies the request and that allows failed requests to be retried without the risk of running the operation twice.
+   *
+   * Constraint: 1 to 255 characters
+   */
+  CreatorRequestId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_'
+  //   ']+)$.
+  /**
+   * A friendly name that lets you easily find a configuration in the Resolver dashboard in the Route 53 console.
+   *
+   * Constraint: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_' ']+)$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: each entry 1 to 64 characters.
+  // TODO: Allow TCP and UDP on the DNS port. For inbound endpoints use port 53,
+  //   and also allow port 443 for DoH. For outbound endpoints use the port
+  //   configured for your target DNS server.
+  /**
+   * The ID of one or more security groups that you want to use to control access to this VPC.
+   *
+   * Constraint: each entry 1 to 64 characters
+   */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  /** Specify the applicable value: */
+  Direction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Direction),
+  },
+  // TODO: immutable, since it is changed by AssociateResolverEndpointIpAddress
+  //   of aws/route53resolver/resolver-endpoint-ip-address,
+  //   DisassociateResolverEndpointIpAddress of
+  //   aws/route53resolver/resolver-endpoint-ip-address, which the update doesn't
+  //   make.
+  // TODO: check: 2 to 20 entries.
+  // TODO: IpAddresses[].SubnetId: check: 1 to 32 characters.
+  // TODO: IpAddresses[].Ip: check: 7 to 36 characters.
+  // TODO: IpAddresses[].Ipv6: check: 7 to 39 characters.
+  // TODO: IpAddresses[].IpId: an output inside an input value, left out.
+  // TODO: IpAddresses[].Status: an output inside an input value, left out.
+  // TODO: IpAddresses[].StatusMessage: an output inside an input value, left
+  //   out.
+  // TODO: IpAddresses[].CreationTime: an output inside an input value, left
+  //   out.
+  // TODO: IpAddresses[].ModificationTime: an output inside an input value, left
+  //   out.
+  // TODO: GetResolverEndpoint doesn't return it.
+  /**
+   * The subnets and IP addresses in your VPC that DNS queries originate from (for outbound endpoints) or that you forward DNS queries to (for inbound endpoints).
+   *
+   * Constraint: 2 to 20 entries
+   */
+  IpAddresses: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The ID of the subnet that contains the IP address.
+         *
+         * Constraint: 1 to 32 characters
+         */
+        SubnetId: v.string(),
+        /**
+         * The IPv4 address that you want to use for DNS queries.
+         *
+         * Constraint: 7 to 36 characters
+         */
+        Ip: v.optional(v.string()),
+        /**
+         * The IPv6 address that you want to use for DNS queries.
+         *
+         * Constraint: 7 to 39 characters
+         */
+        Ipv6: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 255 characters, matching
+  //   ^arn:aws([a-z-]+)?:outposts:[a-z\d-]+:\d{12}:outpost/op-[a-f0-9]{17}$.
+  // TODO: required when PreferredInstanceType is set, which the schema may not
+  //   check.
+  /**
+   * The Amazon Resource Name (ARN) of the Outpost.
+   *
+   * Constraint: 1 to 255 characters, matching ^arn:aws([a-z-]+)?:outposts:[a-z\d-]+:\d{12}:outpost/op-[a-f0-9]{17}$
+   */
+  OutpostArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters.
+  // TODO: required when OutpostArn is set, which the schema may not check.
+  /**
+   * The instance type.
+   *
+   * Constraint: 1 to 255 characters
+   */
+  PreferredInstanceType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/route53resolver/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetResolverEndpoint doesn't return it.
+  /**
+   * A list of the tag keys and values that you want to associate with the endpoint.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name for the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * The value for the tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** For the endpoint type you can choose either IPv4, IPv6, or dual-stack. */
+  ResolverEndpointType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ResolverEndpointType),
+  },
+  // TODO: check: 1 to 2 entries.
+  // TODO: Default inbound endpoints support Do53 alone, DoH alone, DoH-FIPS
+  //   alone, Do53 with DoH or Do53 with DoH-FIPS. Outbound endpoints support
+  //   Do53, DoH or both. Inbound delegation endpoints only support Do53. Omitting
+  //   the setting uses Do53.
+  /**
+   * The protocols you want to use for the endpoint.
+   *
+   * Constraint: 1 to 2 entries
+   */
+  Protocols: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.Protocols)),
+  },
+  /** Specifies whether RNI enhanced metrics are enabled for the Resolver endpoints. */
+  RniEnhancedMetricsEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: TargetNameServerMetricsEnabled applies to outbound endpoints.
+  /** Specifies whether target name server metrics are enabled for the outbound Resolver endpoints. */
+  TargetNameServerMetricsEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Dns64Enabled applies to inbound endpoints.
+  /** Specifies whether DNS64 is enabled for the inbound Resolver endpoint. */
+  Dns64Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Ipv6InternetAccessEnabled applies to outbound endpoints.
+  /** Specifies whether IPv6 internet access is enabled for the outbound Resolver endpoint. */
+  Ipv6InternetAccessEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The ARN (Amazon Resource Name) for the Resolver endpoint. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of IP addresses that the Resolver endpoint can use for DNS queries. */
+  IpAddressCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The ID of the VPC that you want to create the Resolver endpoint in. */
+  HostVPCId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A code that specifies the current status of the Resolver endpoint. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** A detailed description of the status of the Resolver endpoint. */
+  StatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the endpoint was created, in Unix time format and Coordinated Universal Time (UTC). */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the endpoint was last modified, in Unix time format and Coordinated Universal Time (UTC). */
+  ModificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: Route53ResolverResolverEndpointCreateParams,
+): CreateResolverEndpointInput => ({
+  Name: params.Name,
+  SecurityGroupIds: params.SecurityGroupIds,
+  Direction: params.Direction,
+  IpAddresses: params.IpAddresses,
+  OutpostArn: params.OutpostArn,
+  PreferredInstanceType: params.PreferredInstanceType,
+  Tags: params.Tags,
+  ResolverEndpointType: params.ResolverEndpointType,
+  Protocols: params.Protocols,
+  RniEnhancedMetricsEnabled: params.RniEnhancedMetricsEnabled,
+  TargetNameServerMetricsEnabled: params.TargetNameServerMetricsEnabled,
+  Dns64Enabled: params.Dns64Enabled,
+  Ipv6InternetAccessEnabled: params.Ipv6InternetAccessEnabled,
+  CreatorRequestId: params.CreatorRequestId,
+});
+
+const updateRequest = (
+  key: Route53ResolverResolverEndpointKey,
+  params: Route53ResolverResolverEndpointUpdateParams,
+): UpdateResolverEndpointInput => ({
+  ResolverEndpointId: key.Id,
+  Name: params.Name,
+  ResolverEndpointType: params.ResolverEndpointType,
+  Protocols: params.Protocols,
+  RniEnhancedMetricsEnabled: params.RniEnhancedMetricsEnabled,
+  TargetNameServerMetricsEnabled: params.TargetNameServerMetricsEnabled,
+  Dns64Enabled: params.Dns64Enabled,
+  Ipv6InternetAccessEnabled: params.Ipv6InternetAccessEnabled,
+});
+
+const keyRequest = (key: Route53ResolverResolverEndpointKey) => ({
+  ResolverEndpointId: key.Id,
+});
+
+const readParams = (output: GetResolverEndpointOutput) => ({
+  CreatorRequestId: output.ResolverEndpoint?.CreatorRequestId,
+  Name: output.ResolverEndpoint?.Name,
+  SecurityGroupIds: output.ResolverEndpoint?.SecurityGroupIds,
+  Direction: output.ResolverEndpoint?.Direction,
+  OutpostArn: output.ResolverEndpoint?.OutpostArn,
+  PreferredInstanceType: output.ResolverEndpoint?.PreferredInstanceType,
+  ResolverEndpointType: output.ResolverEndpoint?.ResolverEndpointType,
+  Protocols: output.ResolverEndpoint?.Protocols,
+  RniEnhancedMetricsEnabled: output.ResolverEndpoint?.RniEnhancedMetricsEnabled,
+  TargetNameServerMetricsEnabled:
+    output.ResolverEndpoint?.TargetNameServerMetricsEnabled,
+  Dns64Enabled: output.ResolverEndpoint?.Dns64Enabled,
+  Ipv6InternetAccessEnabled: output.ResolverEndpoint?.Ipv6InternetAccessEnabled,
+  Arn: output.ResolverEndpoint?.Arn,
+  IpAddressCount: output.ResolverEndpoint?.IpAddressCount,
+  HostVPCId: output.ResolverEndpoint?.HostVPCId,
+  Status: output.ResolverEndpoint?.Status,
+  StatusMessage: output.ResolverEndpoint?.StatusMessage,
+  CreationTime: output.ResolverEndpoint?.CreationTime,
+  ModificationTime: output.ResolverEndpoint?.ModificationTime,
+});
+
+/**
+ * Routes DNS queries between a VPC and connected networks through Resolver
+ * network interfaces.
+ *
+ * Follows the blueprint `aws/route53resolver/resolver-endpoint` at version 1.0.0.
+ */
+export const Route53ResolverResolverEndpoint = route53ResolverResolverEndpoint
+  .defineSchema(route53ResolverResolverEndpointItems)
+  .defineOperations({
+    // TODO: Reuse the same CreatorRequestId when retrying a failed create
+    //   request.
+    // TODO: Supply at least two addresses. Outposts subnets with Local Network
+    //   Interface enabled cannot host Resolver endpoint interfaces.
+    // TODO: Resolver creates a network interface for each subnet and address
+    //   combination. Each selected subnet needs an available address of the
+    //   endpoint type. Resolver can choose an address if you omit it.
+    create: async (params) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        const output = await route53Resolver.createResolverEndpoint(
+          createRequest(params),
+        );
+        return { Id: output.ResolverEndpoint.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetResolverEndpointOutput | undefined;
+      const route53Resolver = route53ResolverClient();
+      try {
+        output = await route53Resolver.getResolverEndpoint(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, route53Resolver.getResolverEndpoint);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "Route53ResolverResolverEndpoint was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: To migrate a default inbound endpoint from Do53 to DoH or DoH-FIPS,
+    //   enable both protocols first, move traffic to the encrypted protocol and
+    //   then remove Do53.
+    // TODO: The only endpoint-type changes are between IPV4 and DUALSTACK. For
+    //   IPv4 to dual-stack, UpdateIpAddresses can specify IPv6 addresses by IpId.
+    //   Resolver can choose IPv6 addresses from the subnet when they are omitted.
+    // TODO: the request of UpdateResolverEndpoint leaves out UpdateIpAddresses,
+    //   since the create doesn't send UpdateIpAddresses. The blueprint doesn't
+    //   record whether UpdateResolverEndpoint keeps the value of a field that it
+    //   leaves out.
+    update: async (key, _patch, params) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        await route53Resolver.updateResolverEndpoint(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The delete response can describe the resource while it is in
+    //   DELETING. Poll the read until AWS reports it missing.
+    // TODO: Deleting an inbound endpoint stops routing inbound DNS to its VPC.
+    //   Deleting an outbound endpoint stops routing VPC queries to the connected
+    //   network.
+    delete: async (key) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        await route53Resolver.deleteResolverEndpoint(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, route53Resolver.deleteResolverEndpoint);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<Route53ResolverResolverEndpointDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SecurityGroupIds: deps.securityGroup.output.GroupId,
+  }));
+
+export type Route53ResolverResolverEndpointInstance = InstanceType<
+  typeof Route53ResolverResolverEndpoint
+>;

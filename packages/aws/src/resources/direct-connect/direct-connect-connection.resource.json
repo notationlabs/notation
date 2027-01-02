@@ -1,0 +1,16 @@
+{
+  "name": "DirectConnectConnection",
+  "blueprint": "aws/direct-connect/connection",
+  "level": "untested",
+  "deletes": "reserved port",
+  "createCall": "CreateConnection",
+  "updateCalls": ["UpdateConnection", "UpdateConnectionsBillingMode"],
+  "tags": false,
+  "omitRequests": ["encryptionMode"],
+  "fields": {
+    "lagId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint records that AWS assigns a connection ID to each connection. CreateConnection orders a new port, and the blueprint records no lookup by name."
+}

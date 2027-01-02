@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/personalize/event-tracker",
+  "level": "untested",
+  "deletes": "tracking ID",
+  "outputs": ["trackingId"],
+  "fields": {
+    "datasetGroupArn": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateEventTracker. The request has no idempotency token.",
+  "waitStates": {
+    "status": [
+      "CREATE PENDING",
+      "CREATE IN_PROGRESS",
+      "DELETE PENDING",
+      "DELETE IN_PROGRESS"
+    ]
+  }
+}

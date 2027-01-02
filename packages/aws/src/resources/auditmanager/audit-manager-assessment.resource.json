@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/auditmanager/assessment",
+  "level": "untested",
+  "deletes": "collected evidence",
+  "newKeyEvidence": "The blueprint says that AWS assigns id, the unique identifier of the assessment. It records no unique name, and no token that links a request to an earlier one.",
+  "updateCalls": ["UpdateAssessment"],
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    },
+    "roles": {
+      "external": true
+    },
+    "scope": {
+      "external": true
+    },
+    "frameworkId": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "DirectConnectLag",
+  "blueprint": "aws/direct-connect/lag",
+  "level": "untested",
+  "deletes": "link aggregation",
+  "tags": false,
+  "omitRequests": ["minimumLinks", "encryptionMode"],
+  "newKeyEvidence": "AWS assigns lagId, and the blueprint lists no lookup by name. CreateLag takes no idempotency token. It changes another resource only if the config names an existing connection in ConnectionId, which AWS then moves to the new LAG.",
+  "fields": {
+    "connectionId": {
+      "external": true
+    },
+    "numberOfConnections": {
+      "rejectReplace": "AWS changes the number of connections of a LAG with separate calls, which this resource doesn't make"
+    }
+  }
+}

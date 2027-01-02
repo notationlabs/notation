@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/service-catalog/service-action-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateServiceActionWithProvisioningArtifact attaches one action to one product version. The three IDs are the blueprint's identity, so it changes no other association, and it can refuse a duplicate with DuplicateResourceException.",
+    "readEvidence": "ListServiceActionsForProvisioningArtifact takes the same product and version IDs as the create, and returns the actions by their IDs. Service Catalog assigns all three IDs, so each has one form."
+  },
+  "fields": {
+    "ProductId": {
+      "external": true
+    },
+    "ProvisioningArtifactId": {
+      "external": true
+    },
+    "ServiceActionId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["AcceptLanguage", "IdempotencyToken"]
+}

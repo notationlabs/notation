@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/workmail/impersonation-role",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint says that ClientToken only makes a retry of the same request return the earlier result. The resource never repeats a token, so each create makes a new role.",
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "Rules": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

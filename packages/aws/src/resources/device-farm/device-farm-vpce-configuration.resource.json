@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/device-farm/vpce-configuration",
+  "level": "untested",
+  "tags": false,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateVPCEConfiguration returns the new resource, including its ARN. It records no unique name and no idempotency token.",
+  "fields": {
+    "vpceServiceName": {
+      "external": true
+    },
+    "vpceConfigurationDescription": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

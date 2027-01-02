@@ -12,6 +12,8 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eventBridgeSchedulerClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type EventBridgeSchedulerScheduleKey = {
   GroupName: string;
@@ -67,11 +69,15 @@ export type EventBridgeSchedulerScheduleSchema = {
   ReadResult: EventBridgeSchedulerScheduleReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgeSchedulerScheduleDependencies = {
+  role: IAMRoleInstance;
+  key: KMSKeyInstance;
+};
+
 // TODO: depend on aws/scheduler/schedule-group, which has no resource in the
 //   package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: Target.EcsParameters.NetworkConfiguration: optional, since the
 //   validator can't check that it is required when
 //   Target.EcsParameters.LaunchType is FARGATE.
@@ -981,7 +987,11 @@ export const EventBridgeSchedulerSchedule = eventBridgeSchedulerSchedule
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<EventBridgeSchedulerScheduleDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyArn: deps.key.output.Arn,
+  }));
 
 export type EventBridgeSchedulerScheduleInstance = InstanceType<
   typeof EventBridgeSchedulerSchedule

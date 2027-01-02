@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -201,6 +205,25 @@ const readParams = (
   TargetTableConfig: output.TargetTableConfig,
 });
 
+const readOutput = async (key: GlueIntegrationTablePropertiesKey) => {
+  let output: GetIntegrationTablePropertiesOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getIntegrationTableProperties(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getIntegrationTableProperties);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "GlueIntegrationTableProperties was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Replication overrides for a table on a
  * Zero-ETL integration source or target.
@@ -211,18 +234,16 @@ export const GlueIntegrationTableProperties = glueIntegrationTableProperties
   .defineSchema(glueIntegrationTablePropertiesItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getIntegrationTableProperties(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing GlueIntegrationTableProperties.",
         );
-      } catch (error) {
-        const known = matchError(error, glue.getIntegrationTableProperties);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createIntegrationTableProperties(createRequest(params));
       } catch (error) {
@@ -233,30 +254,23 @@ export const GlueIntegrationTableProperties = glueIntegrationTableProperties
     },
 
     read: async (key) => {
-      let output: GetIntegrationTablePropertiesOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getIntegrationTableProperties(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getIntegrationTableProperties);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "GlueIntegrationTableProperties was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "SourceTableConfig",
+        "TargetTableConfig",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateIntegrationTableProperties(updateRequest(key, params));
+        await glue.updateIntegrationTableProperties(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

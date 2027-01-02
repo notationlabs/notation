@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ecr-public/repository",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "DescribeRepositories",
+  "laterReadCalls": ["GetRepositoryCatalogData"],
+  "updateCalls": ["PutRepositoryCatalogData"],
+  "omitFields": ["catalogData.logoImageBlob"],
+  "fields": {
+    "registryId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["repositoryNames", "force"],
+  "deletionRefused": "Amazon ECR doesn't delete a repository that has images. Delete its images first.",
+  "name": "ECRPublicRepository",
+  "outputs": ["repositoryArn", "repositoryUri"]
+}

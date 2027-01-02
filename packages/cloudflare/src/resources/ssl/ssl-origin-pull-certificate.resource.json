@@ -3,6 +3,7 @@
   "level": "untested",
   "blood": true,
   "deletes": "client certificate and private key",
+  "deletedStates": { "status": ["deleted"] },
   "fields": {
     "zone_id": {
       "external": true,

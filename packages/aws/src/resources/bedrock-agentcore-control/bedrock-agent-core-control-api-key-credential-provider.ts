@@ -206,6 +206,8 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a new API key credential provider.
+ * An update might remove a value that someone sets outside deploy for ApiKey,
+ * ApiKeySecretConfig, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agentcore-control/api-key-credential-provider` at version 1.0.0.
  */

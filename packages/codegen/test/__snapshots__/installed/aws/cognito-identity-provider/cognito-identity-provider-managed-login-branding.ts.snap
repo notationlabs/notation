@@ -1,0 +1,343 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateManagedLoginBrandingInput,
+  UpdateManagedLoginBrandingInput,
+  DescribeManagedLoginBrandingOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () =>
+      import("@notation/blueprints-aws-cognito-identity-provider/managed-login-branding"),
+  )
+).values;
+
+export type CognitoIdentityProviderManagedLoginBrandingKey = {
+  UserPoolId: string;
+  ManagedLoginBrandingId: string;
+};
+
+export type CognitoIdentityProviderManagedLoginBrandingCreateParams = {
+  UserPoolId: string;
+  ClientId?: string;
+  ManagedLoginBrandingName?: string;
+  UseCognitoProvidedValues?: boolean;
+  Settings?: any;
+  Assets?: v.InferOutput<
+    (typeof cognitoIdentityProviderManagedLoginBrandingItems)["Assets"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderManagedLoginBrandingUpdateParams = {
+  ManagedLoginBrandingName?: string;
+  UseCognitoProvidedValues?: boolean;
+  Settings?: any;
+  Assets?: v.InferOutput<
+    (typeof cognitoIdentityProviderManagedLoginBrandingItems)["Assets"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderManagedLoginBrandingReadResult = {
+  CreationDate?: Date;
+  LastModifiedDate?: Date;
+};
+
+export type CognitoIdentityProviderManagedLoginBrandingSchema = {
+  Key: CognitoIdentityProviderManagedLoginBrandingKey;
+  CreateParams: CognitoIdentityProviderManagedLoginBrandingCreateParams;
+  UpdateParams: CognitoIdentityProviderManagedLoginBrandingUpdateParams;
+  ReadResult: CognitoIdentityProviderManagedLoginBrandingReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ManagedLoginBrandingId.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+// TODO: depend on aws/cognito-identity-provider/user-pool-client, which has no
+//   resource in the package yet.
+const cognitoIdentityProviderManagedLoginBranding =
+  resource<CognitoIdentityProviderManagedLoginBrandingSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderManagedLoginBranding",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderManagedLoginBrandingItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The ID of the user pool where you want to create a new branding style.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the managed login branding style. */
+  ManagedLoginBrandingId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 128 characters, matching ^[\w+-]*$.
+  // TODO: DescribeManagedLoginBranding doesn't return it.
+  /**
+   * The app client that you want to display the new branding style.
+   *
+   * Constraint: 0 to 128 characters, matching ^[\w+-]*$
+   */
+  ClientId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w\s+=,.@-]+$.
+  /**
+   * A friendly name that identifies the new branding style in responses and in the branding editor.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w\s+=,.@-]+$
+   */
+  ManagedLoginBrandingName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: To start with the default style, set this flag to true and omit
+  //   custom Settings and Assets.
+  /** When true, applies the default branding style options. */
+  UseCognitoProvidedValues: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** A JSON file, encoded as a Document type, with the the settings that you want to apply to your style. */
+  Settings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.any(),
+  },
+  // TODO: check: 0 to 40 entries.
+  // TODO: Assets[].Bytes: check: 0 to 1000000 bytes.
+  // TODO: Assets[].ResourceId: check: 1 to 40 characters, matching ^[\w\- ]+$.
+  /**
+   * An array of image files that you want to apply to functions like backgrounds, logos, and icons.
+   *
+   * Constraint: 0 to 40 entries
+   */
+  Assets: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The category that the image corresponds to in your managed login configuration. */
+        Category: v.picklist(values["Assets[].Category"]),
+        /** The display-mode target of the asset: light, dark, or browser-adaptive. */
+        ColorMode: v.picklist(values["Assets[].ColorMode"]),
+        /** The file type of the image file. */
+        Extension: v.picklist(values["Assets[].Extension"]),
+        /**
+         * The image file, in Base64-encoded binary.
+         *
+         * Constraint: 0 to 1000000 bytes
+         */
+        Bytes: v.optional(v.string()),
+        /**
+         * The ID of the asset.
+         *
+         * Constraint: 1 to 40 characters, matching ^[\w\- ]+$
+         */
+        ResourceId: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The date and time when the item was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was modified. */
+  LastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+function utf8Text(bytes: Uint8Array): string;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined {
+  return bytes == null ? undefined : new TextDecoder().decode(bytes);
+}
+
+const createRequest = (
+  params: CognitoIdentityProviderManagedLoginBrandingCreateParams,
+): CreateManagedLoginBrandingInput => ({
+  UserPoolId: params.UserPoolId,
+  ClientId: params.ClientId,
+  ManagedLoginBrandingName: params.ManagedLoginBrandingName,
+  UseCognitoProvidedValues: params.UseCognitoProvidedValues,
+  Settings: params.Settings,
+  Assets: params.Assets?.map(
+    (entry0) => entry0 && { ...entry0, Bytes: utf8Bytes(entry0.Bytes) },
+  ),
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderManagedLoginBrandingKey,
+  params: CognitoIdentityProviderManagedLoginBrandingUpdateParams,
+): UpdateManagedLoginBrandingInput => ({
+  UserPoolId: key.UserPoolId,
+  ManagedLoginBrandingId: key.ManagedLoginBrandingId,
+  ManagedLoginBrandingName: params.ManagedLoginBrandingName,
+  UseCognitoProvidedValues: params.UseCognitoProvidedValues,
+  Settings: params.Settings,
+  Assets: params.Assets?.map(
+    (entry0) => entry0 && { ...entry0, Bytes: utf8Bytes(entry0.Bytes) },
+  ),
+});
+
+const readRequest = (key: CognitoIdentityProviderManagedLoginBrandingKey) => ({
+  UserPoolId: key.UserPoolId,
+  ManagedLoginBrandingId: key.ManagedLoginBrandingId,
+});
+
+const deleteRequest = (
+  key: CognitoIdentityProviderManagedLoginBrandingKey,
+) => ({
+  ManagedLoginBrandingId: key.ManagedLoginBrandingId,
+  UserPoolId: key.UserPoolId,
+});
+
+const readParams = (output: DescribeManagedLoginBrandingOutput) => ({
+  ManagedLoginBrandingName:
+    output.ManagedLoginBranding?.ManagedLoginBrandingName,
+  UseCognitoProvidedValues:
+    output.ManagedLoginBranding?.UseCognitoProvidedValues,
+  Settings: output.ManagedLoginBranding?.Settings,
+  Assets: output.ManagedLoginBranding?.Assets?.map(
+    (entry0) => entry0 && { ...entry0, Bytes: utf8Text(entry0.Bytes) },
+  ),
+  CreationDate: output.ManagedLoginBranding?.CreationDate,
+  LastModifiedDate: output.ManagedLoginBranding?.LastModifiedDate,
+});
+
+/**
+ * Reusable managed login style with settings and image assets.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/managed-login-branding` at version 1.0.0.
+ */
+export const CognitoIdentityProviderManagedLoginBranding =
+  cognitoIdentityProviderManagedLoginBranding
+    .defineSchema(cognitoIdentityProviderManagedLoginBrandingItems)
+    .defineOperations({
+      // TODO: Omit ClientId to create a reusable style without assigning it.
+      //   Supply it to associate the style with an app client immediately.
+      create: async (params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          const output =
+            await cognitoIdentityProvider.createManagedLoginBranding(
+              createRequest(params),
+            );
+          return {
+            ManagedLoginBrandingId:
+              output.ManagedLoginBranding.ManagedLoginBrandingId,
+          };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: DescribeManagedLoginBrandingByClient can make the step instead of
+      //   DescribeManagedLoginBranding.
+      // TODO: Set ReturnMergedResources to true to include default settings with
+      //   the customized values.
+      // TODO: the request of DescribeManagedLoginBranding leaves out
+      //   ReturnMergedResources, which no field maps. When true, returns values for
+      //   branding options that are unchanged from Amazon Cognito defaults.
+      read: async (key) => {
+        let output: DescribeManagedLoginBrandingOutput | undefined;
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          output = await cognitoIdentityProvider.describeManagedLoginBranding(
+            readRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.describeManagedLoginBranding,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "CognitoIdentityProviderManagedLoginBranding was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.updateManagedLoginBranding(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Disassociate additional app clients before deleting a style shared
+      //   by several clients. Deleting a style with a single assignment removes the
+      //   assignment, leaving managed login for that client unavailable until it
+      //   has another style or the domain branding version changes.
+      delete: async (key) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.deleteManagedLoginBranding(
+            deleteRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.deleteManagedLoginBranding,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type CognitoIdentityProviderManagedLoginBrandingInstance = InstanceType<
+  typeof CognitoIdentityProviderManagedLoginBranding
+>;

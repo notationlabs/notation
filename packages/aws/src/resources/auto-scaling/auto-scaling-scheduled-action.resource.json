@@ -1,0 +1,52 @@
+{
+  "blueprint": "aws/auto-scaling/scheduled-action",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "PutScheduledUpdateGroupAction",
+  "updateCalls": ["PutScheduledUpdateGroupAction"],
+  "deleteCall": "DeleteScheduledAction",
+  "omitRequests": ["StartTime", "EndTime"],
+  "fields": {
+    "AutoScalingGroupName": {
+      "external": true
+    },
+    "StartTime": {
+      "rejectClear": "AWS doesn't say how to remove StartTime. Set it to another value instead.",
+      "notSentBack": "For a recurring action, a read returns the next run. An update that sends it back with a new Recurrence still runs the action at the old time."
+    },
+    "EndTime": {
+      "rejectClear": "AWS doesn't say how to remove EndTime. Set it to another value instead."
+    },
+    "Recurrence": {
+      "rejectClear": "AWS doesn't say how to remove Recurrence. Set it to another value instead."
+    },
+    "MinSize": {
+      "rejectClear": "AWS doesn't say how to remove MinSize. Set it to another value instead."
+    },
+    "MaxSize": {
+      "rejectClear": "AWS doesn't say how to remove MaxSize. Set it to another value instead."
+    },
+    "DesiredCapacity": {
+      "rejectClear": "AWS doesn't say how to remove DesiredCapacity. Set it to another value instead."
+    },
+    "TimeZone": {
+      "rejectClear": "AWS doesn't say how to remove TimeZone. Set it to another value instead."
+    },
+    "Time": {
+      "rejectClear": "AWS doesn't say how to remove Time. Set it to another value instead.",
+      "notSentBack": "AWS no longer uses it. It repeats StartTime, and AWS refuses it if the two differ."
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "PutScheduledUpdateGroupAction takes one scheduled action name in one Auto Scaling group, and the blueprint says that these names are unique within the group. The blueprint names the same call for the update.",
+    "readEvidence": "DescribeScheduledActions takes the same AutoScalingGroupName and ScheduledActionName as PutScheduledUpdateGroupAction, and returns both in each entry."
+  },
+  "sendValues": [
+    {
+      "call": "DescribeScheduledActions",
+      "path": "IncludeManagedResources",
+      "value": true,
+      "evidence": "It only makes the answer include the resources that an AWS service manages. A create then refuses one of these instead of overwriting it."
+    }
+  ]
+}

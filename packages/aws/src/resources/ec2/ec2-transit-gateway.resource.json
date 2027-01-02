@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/ec2/transit-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayIds"],
+  "omitFields": ["Options"],
+  "omitEvidence": {
+    "Options": "Not known. AWS doesn't say whether ModifyTransitGateway keeps the options that a request leaves out, and nobody has tested it. The docs tell people to check options that they set outside Notation after a change of the description."
+  },
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/application-insights/log-pattern",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["AccountId"],
+  "fields": {
+    "ResourceGroupName": {
+      "external": true
+    }
+  }
+}

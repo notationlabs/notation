@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/datazone/asset",
+  "level": "untested",
+  "deletes": "metadata and revisions",
+  "omitRequests": ["clientToken", "revision"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateAsset, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateAsset. The resource never repeats a token.",
+  "updateCalls": ["CreateAssetRevision", "UpdateAssetOwner"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "typeIdentifier": {
+      "external": true
+    },
+    "typeRevision": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes TypeRevision. Set it to another value instead."
+    },
+    "glossaryTerms": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes GlossaryTerms. Set it to another value instead."
+    },
+    "formsInput": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes FormsInput. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "owningProjectId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "predictionConfiguration": {
+      "rejectClear": "AWS doesn't say how an update removes PredictionConfiguration. Set it to another value instead.",
+      "writeOnly": true
+    }
+  }
+}

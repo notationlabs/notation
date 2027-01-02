@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/cleanrooms/configured-table-association-analysis-rule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "configuredTableAssociationId": {
+      "external": true
+    }
+  }
+}

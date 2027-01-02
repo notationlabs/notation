@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/email-security/domain";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { emailSecurity } from "src/api/email-security";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EmailSecurityDomainKey = {
   AccountId: string;
@@ -231,6 +235,26 @@ const readParams = (output: NonNullable<GetDomainOutput>) => ({
   Transport: output.transport,
 });
 
+const readOutput = async (key: EmailSecurityDomainKey) => {
+  let output: GetDomainOutput | undefined;
+  try {
+    output = await emailSecurity.getDomain(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, emailSecurity.getDomain) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("EmailSecurityDomain was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Protects an email domain with Email
  * Security, with its delivery modes and mail handling.
@@ -257,30 +281,24 @@ export const EmailSecurityDomain = emailSecurityDomain
     },
 
     read: async (key) => {
-      let output: GetDomainOutput | undefined;
-      try {
-        output = await emailSecurity.getDomain(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, emailSecurity.getDomain) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("EmailSecurityDomain was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Folder",
+        "IntegrationId",
+        "LookbackHops",
+        "Transport",
+      ]);
       try {
-        await emailSecurity.replaceDomain(updateRequest(key, params));
+        await emailSecurity.replaceDomain(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

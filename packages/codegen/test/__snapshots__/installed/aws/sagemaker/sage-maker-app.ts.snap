@@ -1,0 +1,390 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAppInput,
+  DescribeAppOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { SageMakerDomainInstance } from "src/resources/sagemaker/sage-maker-domain";
+import type { SageMakerUserProfileInstance } from "src/resources/sagemaker/sage-maker-user-profile";
+import type { SageMakerSpaceInstance } from "src/resources/sagemaker/sage-maker-space";
+import type { SageMakerImageInstance } from "src/resources/sagemaker/sage-maker-image";
+import type { SageMakerStudioLifecycleConfigInstance } from "src/resources/sagemaker/sage-maker-studio-lifecycle-config";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/app"),
+  )
+).values;
+
+export type SageMakerAppKey = {
+  DomainId: string;
+  UserProfileName: string;
+  SpaceName: string;
+  AppType: (typeof values)["AppType"][number];
+  AppName: string;
+};
+
+export type SageMakerAppCreateParams = {
+  DomainId: string;
+  UserProfileName: string;
+  SpaceName: string;
+  AppType: (typeof values)["AppType"][number];
+  AppName: string;
+  Tags?: v.InferOutput<(typeof sageMakerAppItems)["Tags"]["value"]>;
+  ResourceSpec?: v.InferOutput<
+    (typeof sageMakerAppItems)["ResourceSpec"]["value"]
+  >;
+  RecoveryMode?: boolean;
+};
+
+export type SageMakerAppUpdateParams = {};
+
+export type SageMakerAppReadResult = {
+  AppArn?: string;
+  Status?: (typeof values)["Status"][number];
+  EffectiveTrustedIdentityPropagationStatus?: (typeof values)["EffectiveTrustedIdentityPropagationStatus"][number];
+  LastHealthCheckTimestamp?: Date;
+  LastUserActivityTimestamp?: Date;
+  CreationTime?: Date;
+  FailureReason?: string;
+  BuiltInLifecycleConfigArn?: string;
+};
+
+export type SageMakerAppSchema = {
+  Key: SageMakerAppKey;
+  CreateParams: SageMakerAppCreateParams;
+  UpdateParams: SageMakerAppUpdateParams;
+  ReadResult: SageMakerAppReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerAppDependencies = {
+  domain: SageMakerDomainInstance;
+  userProfile: SageMakerUserProfileInstance;
+  space: SageMakerSpaceInstance;
+  image: SageMakerImageInstance;
+  studioLifecycleConfig: SageMakerStudioLifecycleConfigInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sagemaker/image-version, which has no resource in the
+//   package yet.
+// TODO: depend on aws/sagemaker/training-plan, which has no resource in the
+//   package yet.
+const sageMakerApp = resource<SageMakerAppSchema>({
+  type: "aws/sagemaker/SageMakerApp",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerAppItems = {
+  // TODO: check: 0 to 63 characters, matching ^d-(-*[a-z0-9]){1,61}$.
+  /**
+   * The domain ID.
+   *
+   * Constraint: 0 to 63 characters, matching ^d-(-*[a-z0-9]){1,61}$
+   */
+  DomainId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The user profile name.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  UserProfileName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the space.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  SpaceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: derive AppType, or leave it a param that the user sets.
+  /** The type of app. */
+  AppType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.AppType),
+  },
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the app.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  AppName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeApp doesn't return it.
+  /**
+   * Each tag consists of a key and an optional value.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: ResourceSpec.SageMakerImageArn: check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO: ResourceSpec.SageMakerImageVersionArn: check: 0 to 256 characters,
+  //   matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO: ResourceSpec.SageMakerImageVersionAlias: check: 1 to 128 characters,
+  //   matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO: ResourceSpec.LifecycleConfigArn: check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO: ResourceSpec.TrainingPlanArn: check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  /** The instance type and the Amazon Resource Name (ARN) of the SageMaker AI image created on the instance. */
+  ResourceSpec: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ARN of the SageMaker AI image that the image version belongs to.
+       *
+       * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+       */
+      SageMakerImageArn: v.optional(v.string()),
+      /**
+       * The ARN of the image version created on the instance.
+       *
+       * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+       */
+      SageMakerImageVersionArn: v.optional(v.string()),
+      /**
+       * The SageMakerImageVersionAlias of the image to launch with.
+       *
+       * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+       */
+      SageMakerImageVersionAlias: v.optional(v.string()),
+      /** The instance type that the image version runs on. */
+      InstanceType: v.optional(v.picklist(values["ResourceSpec.InstanceType"])),
+      /**
+       * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+       *
+       * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+       */
+      LifecycleConfigArn: v.optional(v.string()),
+      /**
+       * The ARN of the SageMaker AI Training Plan to use for this app.
+       *
+       * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+       */
+      TrainingPlanArn: v.optional(v.string()),
+    }),
+  },
+  /** Indicates whether the application is launched in recovery mode. */
+  RecoveryMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The Amazon Resource Name (ARN) of the app. */
+  AppArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The effective status of Trusted Identity Propagation (TIP) for this application. */
+  EffectiveTrustedIdentityPropagationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.EffectiveTrustedIdentityPropagationStatus),
+  },
+  /** The timestamp of the last health check. */
+  LastHealthCheckTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp of the last user's activity. */
+  LastUserActivityTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The creation time of the application. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The failure reason. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The lifecycle configuration that runs before the default lifecycle configuration */
+  BuiltInLifecycleConfigArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: SageMakerAppCreateParams): CreateAppInput => ({
+  DomainId: params.DomainId,
+  UserProfileName: params.UserProfileName,
+  SpaceName: params.SpaceName,
+  AppType: params.AppType,
+  AppName: params.AppName,
+  Tags: params.Tags,
+  ResourceSpec: params.ResourceSpec,
+  RecoveryMode: params.RecoveryMode,
+});
+
+const keyRequest = (key: SageMakerAppKey) => ({
+  DomainId: key.DomainId,
+  UserProfileName: key.UserProfileName,
+  SpaceName: key.SpaceName,
+  AppType: key.AppType,
+  AppName: key.AppName,
+});
+
+const readParams = (output: DescribeAppOutput) => ({
+  ResourceSpec: output.ResourceSpec,
+  RecoveryMode: output.RecoveryMode,
+  AppArn: output.AppArn,
+  Status: output.Status,
+  EffectiveTrustedIdentityPropagationStatus:
+    output.EffectiveTrustedIdentityPropagationStatus,
+  LastHealthCheckTimestamp: output.LastHealthCheckTimestamp,
+  LastUserActivityTimestamp: output.LastUserActivityTimestamp,
+  CreationTime: output.CreationTime,
+  FailureReason: output.FailureReason,
+  BuiltInLifecycleConfigArn: output.BuiltInLifecycleConfigArn,
+});
+
+/**
+ * Creates a running app for the specified UserProfile.
+ *
+ * Follows the blueprint `aws/sagemaker/app` at version 1.0.0.
+ */
+export const SageMakerApp = sageMakerApp
+  .defineSchema(sageMakerAppItems)
+  .defineOperations({
+    // TODO: SageMaker starts the specified app in the domain and can also
+    //   create apps automatically when a user accesses Studio or selects a new
+    //   kernel configuration.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createApp(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeAppOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeApp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.describeApp);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SageMakerApp was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Studio supports deleting apps that are InService. Failed apps do
+    //   not need to be deleted before deleting a containing profile or space.
+    //   Files saved in the user home directory persist. Unsaved notebook data is
+    //   lost.
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteApp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.deleteApp);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<SageMakerAppDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DomainId: deps.domain.output.DomainId,
+    UserProfileName: deps.userProfile.output.UserProfileName,
+    SpaceName: deps.space.output.SpaceName,
+  }));
+
+export type SageMakerAppInstance = InstanceType<typeof SageMakerApp>;

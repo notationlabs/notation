@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/securityhub/automation-rule-v2",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "tags": {
+    "resource": "RuleArn"
+  },
+  "newKeyEvidence": "The blueprint records RuleArn and RuleId as the identifiers of the created rule. Its only documented link to an earlier request is ClientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 as a refusal.",
+  "fields": {
+    "RuleStatus": {
+      "rejectClear": "AWS doesn't document how an update removes RuleStatus. Set the value that you want instead."
+    },
+    "Actions": {
+      "external": true
+    }
+  }
+}

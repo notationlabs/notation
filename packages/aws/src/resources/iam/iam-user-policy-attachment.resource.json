@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/iam/user-policy-attachment",
+  "name": "IAMUserPolicyAttachment",
+  "level": "untested",
+  "deletes": false,
+  "readLagsCreate": true,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint of role-policy-attachment tested the same call for roles. Attaching a policy that is already attached changes nothing. An attachment has no fields but its key, so AttachUserPolicy can change only the attachment with the same UserName and PolicyArn.",
+    "readEvidence": "ListAttachedUserPolicies returns every managed policy of the user, because its PathPrefix defaults to /. The patterns allow only a user name and the whole ARN of a policy, which is the form that the list returns."
+  },
+  "omitRequests": ["PathPrefix"],
+  "blocksDeleteOf": {
+    "aws/iam/IAMUser": "IAM refuses to delete a user that has managed policies attached. The delete note of the blueprint aws/iam/user says to detach them first.",
+    "aws/iam/IAMPolicy": "IAM refuses to delete a customer managed policy that is attached, as the blueprint of role-policy-attachment tested."
+  },
+  "fields": {
+    "UserName": {
+      "external": true,
+      "pattern": "^[\\w+=,.@-]{1,64}$"
+    },
+    "PolicyArn": {
+      "external": true,
+      "pattern": "^arn:[^:]+:iam::(aws|\\d{12}):policy/[\\w+=,.@/-]+$"
+    }
+  }
+}

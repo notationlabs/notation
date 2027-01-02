@@ -1,6 +1,6 @@
 # AWS CodeArtifact
 
-CodeArtifact stores packages for npm, PyPI, Maven and other package managers. These resources manage the repositories and package groups of a CodeArtifact domain that already exists.
+CodeArtifact stores packages for npm, PyPI, Maven and other package managers. A domain holds repositories, and package groups set rules for the packages in them.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -8,6 +8,7 @@ CodeArtifact stores packages for npm, PyPI, Maven and other package managers. Th
 | :--- | :--- | :--- |
 | [`CodeArtifactRepository`](#repository) | A repository of packages | **Untested** |
 | [`CodeArtifactPackageGroup`](#package-group) | A group of packages whose names match a pattern | **Untested** |
+| [`CodeArtifactDomain`](#domain) | A domain that holds repositories | **Untested** |
 
 CodeArtifact is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -17,9 +18,28 @@ CodeArtifact is an [optional service](./overview.md#optional-services), so insta
 
 Import the classes from the path of the service, `@notation/aws/resources/codeartifact`.
 
-Notation doesn't manage domains. Create the domain outside Notation. `DomainOwner` is the ID of the AWS account that owns it, and is always required.
+Repositories and package groups take the name of the domain. `DomainOwner` is the ID of the AWS account that owns it, and is always required.
 
 `Tags` is an object, such as `{ team: "web" }`. Deploy removes a tag that isn't in your code.
+
+## Domain
+
+A domain stores the packages of all its repositories, and encrypts them with one key:
+
+```ts [infra/packages.ts]
+import { CodeArtifactDomain } from "@notation/aws/resources/codeartifact";
+
+export const acme = new CodeArtifactDomain("packages:acme", {
+  config: {
+    DomainName: "acme",
+    Tags: { team: "platform" },
+  },
+});
+```
+
+The output `Owner` is the account ID that a repository takes as `DomainOwner`. Only `Tags` can change. `EncryptionKey` is your own KMS key. Without it, CodeArtifact uses a key that AWS manages. Notation doesn't manage the permissions policy of the domain.
+
+**CodeArtifact usually refuses to delete a domain that still has repositories.** But if it can no longer use the KMS key of the domain, it skips this check, and a destroy also deletes every repository in the domain. So don't disable the key before you destroy the domain.
 
 ## Repository
 
@@ -80,4 +100,5 @@ Deploy needs these permissions of `codeartifact`:
 | :--- | :--- |
 | Repository | `CreateRepository`, `DescribeRepository`, `UpdateRepository`, `DeleteRepository`, and `AssociateWithDownstreamRepository` for each upstream repository |
 | Package group | `CreatePackageGroup`, `DescribePackageGroup`, `UpdatePackageGroup` and `DeletePackageGroup` |
-| Both | `ListTagsForResource`, `TagResource` and `UntagResource` |
+| Domain | `CreateDomain`, `DescribeDomain` and `DeleteDomain`, and `kms:DescribeKey` and `kms:CreateGrant` for your own key |
+| All of them | `ListTagsForResource`, `TagResource` and `UntagResource` |

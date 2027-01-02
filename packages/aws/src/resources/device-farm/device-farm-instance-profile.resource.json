@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/device-farm/instance-profile",
+  "level": "untested",
+  "tags": false,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateInstanceProfile returns the new resource, including its ARN. It records no unique name and no idempotency token.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "packageCleanup": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    },
+    "excludeAppPackagesFromCleanup": {
+      "rejectClear": "AWS doesn't document how to remove the list. Set another value instead."
+    },
+    "rebootAfterUse": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    }
+  }
+}

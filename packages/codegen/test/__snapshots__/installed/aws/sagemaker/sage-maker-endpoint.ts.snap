@@ -1,0 +1,1587 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEndpointInput,
+  UpdateEndpointInput,
+  DescribeEndpointOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { SageMakerEndpointConfigInstance } from "src/resources/sagemaker/sage-maker-endpoint-config";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/endpoint"),
+  )
+).values;
+
+export type SageMakerEndpointKey = {
+  EndpointName: string;
+};
+
+export type SageMakerEndpointCreateParams = {
+  EndpointName: string;
+  EndpointConfigName: string;
+  DeploymentConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["DeploymentConfig"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof sageMakerEndpointItems)["Tags"]["value"]>;
+};
+
+export type SageMakerEndpointUpdateParams = {
+  EndpointConfigName: string;
+  DeploymentConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["DeploymentConfig"]["value"]
+  >;
+};
+
+export type SageMakerEndpointReadResult = {
+  EndpointArn?: string;
+  ProductionVariants?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["ProductionVariants"]["value"]
+  >;
+  DataCaptureConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["DataCaptureConfig"]["value"]
+  >;
+  EndpointStatus?: (typeof values)["EndpointStatus"][number];
+  FailureReason?: string;
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  LastDeploymentConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["LastDeploymentConfig"]["value"]
+  >;
+  AsyncInferenceConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["AsyncInferenceConfig"]["value"]
+  >;
+  PendingDeploymentSummary?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["PendingDeploymentSummary"]["value"]
+  >;
+  ExplainerConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["ExplainerConfig"]["value"]
+  >;
+  ShadowProductionVariants?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["ShadowProductionVariants"]["value"]
+  >;
+  MetricsConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["MetricsConfig"]["value"]
+  >;
+  TracingConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["TracingConfig"]["value"]
+  >;
+  CrossRegionTrafficConfig?: v.InferOutput<
+    (typeof sageMakerEndpointItems)["CrossRegionTrafficConfig"]["value"]
+  >;
+};
+
+export type SageMakerEndpointSchema = {
+  Key: SageMakerEndpointKey;
+  CreateParams: SageMakerEndpointCreateParams;
+  UpdateParams: SageMakerEndpointUpdateParams;
+  ReadResult: SageMakerEndpointReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerEndpointDependencies = {
+  endpointConfig: SageMakerEndpointConfigInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const sageMakerEndpoint = resource<SageMakerEndpointSchema>({
+  type: "aws/sagemaker/SageMakerEndpoint",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerEndpointItems = {
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the endpoint.The name must be unique within an Amazon Web Services Region in your Amazon Web Services account.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  EndpointName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of an endpoint configuration.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  EndpointConfigName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO:
+  //   DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.WaitIntervalInSeconds:
+  //   check: 0 to 3600.
+  // TODO:
+  //   DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.CanarySize.Value:
+  //   check: at least 1.
+  // TODO:
+  //   DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.LinearStepSize.Value:
+  //   check: at least 1.
+  // TODO: DeploymentConfig.BlueGreenUpdatePolicy.TerminationWaitInSeconds:
+  //   check: 0 to 3600.
+  // TODO:
+  //   DeploymentConfig.BlueGreenUpdatePolicy.MaximumExecutionTimeoutInSeconds:
+  //   check: 600 to 28800.
+  // TODO: DeploymentConfig.RollingUpdatePolicy.MaximumBatchSize.Value: check:
+  //   at least 1.
+  // TODO: DeploymentConfig.RollingUpdatePolicy.WaitIntervalInSeconds: check: 0
+  //   to 3600.
+  // TODO:
+  //   DeploymentConfig.RollingUpdatePolicy.MaximumExecutionTimeoutInSeconds:
+  //   check: 600 to 28800.
+  // TODO: DeploymentConfig.RollingUpdatePolicy.RollbackMaximumBatchSize.Value:
+  //   check: at least 1.
+  // TODO: DeploymentConfig.AutoRollbackConfiguration.Alarms: check: 1 to 10
+  //   entries.
+  // TODO: DeploymentConfig.AutoRollbackConfiguration.Alarms[].AlarmName: check:
+  //   1 to 255 characters, matching ^(?!\s*$).+$.
+  // TODO: DescribeEndpoint doesn't return it.
+  /** The deployment configuration for an endpoint, which contains the desired deployment strategy and rollback configurations. */
+  DeploymentConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Update policy for a blue/green deployment. */
+      BlueGreenUpdatePolicy: v.optional(
+        v.object({
+          /** Defines the traffic routing strategy to shift traffic from the old fleet to the new fleet during an endpoint deployment. */
+          TrafficRoutingConfiguration: v.object({
+            /** Traffic routing strategy type. */
+            Type: v.picklist(
+              values[
+                "DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.Type"
+              ],
+            ),
+            /**
+             * The waiting time (in seconds) between incremental steps to turn on traffic on the new endpoint fleet.
+             *
+             * Constraint: 0 to 3600
+             */
+            WaitIntervalInSeconds: v.pipe(v.number(), v.integer()),
+            /** Batch size for the first step to turn on traffic on the new endpoint fleet. */
+            CanarySize: v.optional(
+              v.object({
+                /** Specifies the endpoint capacity type. */
+                Type: v.picklist(
+                  values[
+                    "DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.CanarySize.Type"
+                  ],
+                ),
+                /**
+                 * Defines the capacity size, either as a number of instances or a capacity percentage.
+                 *
+                 * Constraint: at least 1
+                 */
+                Value: v.pipe(v.number(), v.integer()),
+              }),
+            ),
+            /** Batch size for each step to turn on traffic on the new endpoint fleet. */
+            LinearStepSize: v.optional(
+              v.object({
+                /** Specifies the endpoint capacity type. */
+                Type: v.picklist(
+                  values[
+                    "DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.LinearStepSize.Type"
+                  ],
+                ),
+                /**
+                 * Defines the capacity size, either as a number of instances or a capacity percentage.
+                 *
+                 * Constraint: at least 1
+                 */
+                Value: v.pipe(v.number(), v.integer()),
+              }),
+            ),
+          }),
+          /**
+           * Additional waiting time in seconds after the completion of an endpoint deployment before terminating the old endpoint fleet.
+           *
+           * Constraint: 0 to 3600
+           */
+          TerminationWaitInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Maximum execution timeout for the deployment.
+           *
+           * Constraint: 600 to 28800
+           */
+          MaximumExecutionTimeoutInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      /** Specifies a rolling deployment strategy for updating a SageMaker endpoint. */
+      RollingUpdatePolicy: v.optional(
+        v.object({
+          /** Batch size for each rolling step to provision capacity and turn on traffic on the new endpoint fleet, and terminate capacity on the old endpoint fleet. */
+          MaximumBatchSize: v.object({
+            /** Specifies the endpoint capacity type. */
+            Type: v.picklist(
+              values[
+                "DeploymentConfig.RollingUpdatePolicy.MaximumBatchSize.Type"
+              ],
+            ),
+            /**
+             * Defines the capacity size, either as a number of instances or a capacity percentage.
+             *
+             * Constraint: at least 1
+             */
+            Value: v.pipe(v.number(), v.integer()),
+          }),
+          /**
+           * The length of the baking period, during which SageMaker monitors alarms for each batch on the new fleet.
+           *
+           * Constraint: 0 to 3600
+           */
+          WaitIntervalInSeconds: v.pipe(v.number(), v.integer()),
+          /**
+           * The time limit for the total deployment.
+           *
+           * Constraint: 600 to 28800
+           */
+          MaximumExecutionTimeoutInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Batch size for rollback to the old endpoint fleet. */
+          RollbackMaximumBatchSize: v.optional(
+            v.object({
+              /** Specifies the endpoint capacity type. */
+              Type: v.picklist(
+                values[
+                  "DeploymentConfig.RollingUpdatePolicy.RollbackMaximumBatchSize.Type"
+                ],
+              ),
+              /**
+               * Defines the capacity size, either as a number of instances or a capacity percentage.
+               *
+               * Constraint: at least 1
+               */
+              Value: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+        }),
+      ),
+      /** Automatic rollback configuration for handling endpoint deployment failures and recovery. */
+      AutoRollbackConfiguration: v.optional(
+        v.object({
+          /**
+           * List of CloudWatch alarms in your account that are configured to monitor metrics on an endpoint.
+           *
+           * Constraint: 1 to 10 entries
+           */
+          Alarms: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of a CloudWatch alarm in your account.
+                 *
+                 * Constraint: 1 to 255 characters, matching ^(?!\s*$).+$
+                 */
+                AlarmName: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeEndpoint doesn't return it.
+  /**
+   * An array of key-value pairs.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the endpoint. */
+  EndpointArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An array of ProductionVariantSummary objects, one for each model hosted behind this endpoint. */
+  ProductionVariants: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the variant. */
+        VariantName: v.optional(v.string()),
+        /** An array of DeployedImage objects that specify the Amazon EC2 Container Registry paths of the inference images deployed on instances of this ProductionVariant. */
+        DeployedImages: v.optional(
+          v.array(
+            v.object({
+              /** The image path you specified when you created the model. */
+              SpecifiedImage: v.optional(v.string()),
+              /** The specific digest path of the image hosted in this ProductionVariant. */
+              ResolvedImage: v.optional(v.string()),
+              /** The date and time when the image path for the model resolved to the ResolvedImage */
+              ResolutionTime: v.optional(v.date()),
+            }),
+          ),
+        ),
+        /** The weight associated with the variant. */
+        CurrentWeight: v.optional(v.number()),
+        /** The requested weight, as specified in the UpdateEndpointWeightsAndCapacities request. */
+        DesiredWeight: v.optional(v.number()),
+        /** The number of instances associated with the variant. */
+        CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** The number of instances requested in the UpdateEndpointWeightsAndCapacities request. */
+        DesiredInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** A list of instance pools for the production variant. */
+        InstancePools: v.optional(
+          v.array(
+            v.object({
+              /** The ML compute instance type for the instance pool. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values["ProductionVariants[].InstancePools[].InstanceType"],
+                ),
+              ),
+              /** The current number of instances of this type in the instance pool. */
+              CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+        ),
+        /** The endpoint variant status which describes the current deployment stage status or operational status. */
+        VariantStatus: v.optional(
+          v.array(
+            v.object({
+              /** The endpoint variant status which describes the current deployment stage status or operational status. */
+              Status: v.optional(
+                v.picklist(
+                  values["ProductionVariants[].VariantStatus[].Status"],
+                ),
+              ),
+              /** A message that describes the status of the production variant. */
+              StatusMessage: v.optional(v.string()),
+              /** The start time of the current status change. */
+              StartTime: v.optional(v.date()),
+            }),
+          ),
+        ),
+        /** The serverless configuration for the endpoint. */
+        CurrentServerlessConfig: v.optional(
+          v.object({
+            /** The memory size of your serverless endpoint. */
+            MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of concurrent invocations your serverless endpoint can process. */
+            MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+            /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+            ProvisionedConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The serverless configuration requested for the endpoint update. */
+        DesiredServerlessConfig: v.optional(
+          v.object({
+            /** The memory size of your serverless endpoint. */
+            MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of concurrent invocations your serverless endpoint can process. */
+            MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+            /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+            ProvisionedConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** Settings that control the range in the number of instances that the endpoint provisions as it scales up or down to accommodate traffic. */
+        ManagedInstanceScaling: v.optional(
+          v.object({
+            /** Indicates whether managed instance scaling is enabled. */
+            Status: v.optional(
+              v.picklist(
+                values["ProductionVariants[].ManagedInstanceScaling.Status"],
+              ),
+            ),
+            /** The minimum number of instances that the endpoint must retain when it scales down to accommodate a decrease in traffic. */
+            MinInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of instances that the endpoint can provision when it scales up to accommodate an increase in traffic. */
+            MaxInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** Configures the scale-in behavior for managed instance scaling. */
+            ScaleInPolicy: v.optional(
+              v.object({
+                /** The strategy for scaling in instances. */
+                Strategy: v.optional(
+                  v.picklist(
+                    values[
+                      "ProductionVariants[].ManagedInstanceScaling.ScaleInPolicy.Strategy"
+                    ],
+                  ),
+                ),
+                /** The maximum number of instances that the endpoint can terminate at a time during a consolidation scale-in operation. */
+                MaximumStepSize: v.optional(v.pipe(v.number(), v.integer())),
+                /** The cooldown period, in minutes, after the last endpoint operation before the endpoint evaluates consolidation scale-in opportunities. */
+                CooldownInMinutes: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+          }),
+        ),
+        /** Settings that control how the endpoint routes incoming traffic to the instances that the endpoint hosts. */
+        RoutingConfig: v.optional(
+          v.object({
+            /** Sets how the endpoint routes incoming traffic: */
+            RoutingStrategy: v.optional(
+              v.picklist(
+                values["ProductionVariants[].RoutingConfig.RoutingStrategy"],
+              ),
+            ),
+            /** The configuration for prefix-aware routing. */
+            PrefixAwareRoutingConfig: v.optional(
+              v.object({
+                /** The maximum length of the prefix used for routing decisions. */
+                PrefixLength: v.optional(v.pipe(v.number(), v.integer())),
+                /** The number of in-flight requests on the selected instance or inference component copy at which the endpoint routes a request to another copy or instance. */
+                ConcurrencyThreshold: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+          }),
+        ),
+        /** Settings for the capacity reservation for the compute instances that SageMaker AI reserves for an endpoint. */
+        CapacityReservationConfig: v.optional(
+          v.object({
+            /** The Amazon Resource Name (ARN) that uniquely identifies the ML capacity reservation that SageMaker AI applies when it deploys the endpoint. */
+            MlReservationArn: v.optional(v.string()),
+            /** The option that you chose for the capacity reservation. */
+            CapacityReservationPreference: v.optional(
+              v.picklist(
+                values[
+                  "ProductionVariants[].CapacityReservationConfig.CapacityReservationPreference"
+                ],
+              ),
+            ),
+            /** The number of instances that you allocated to the ML capacity reservation. */
+            TotalInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances that are currently available in the ML capacity reservation. */
+            AvailableInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances from the ML capacity reservation that are being used by the endpoint. */
+            UsedByCurrentEndpoint: v.optional(v.pipe(v.number(), v.integer())),
+            /** The EC2 capacity reservations that are shared to this ML capacity reservation, if any. */
+            Ec2CapacityReservations: v.optional(
+              v.array(
+                v.object({
+                  /** The unique identifier for an EC2 capacity reservation that's part of the ML capacity reservation. */
+                  Ec2CapacityReservationId: v.optional(v.string()),
+                  /** The number of instances that you allocated to the EC2 capacity reservation. */
+                  TotalInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /** The number of instances that are currently available in the EC2 capacity reservation. */
+                  AvailableInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /** The number of instances from the EC2 capacity reservation that are being used by the endpoint. */
+                  UsedByCurrentEndpoint: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+        /** The accelerator partition layout that SageMaker applies to this production variant. */
+        AcceleratorPartitionLayouts: v.optional(
+          v.array(
+            v.object({
+              /** The list of partition profiles to carve on each accelerator that this layout applies to. */
+              AcceleratorPartitionTypes: v.optional(v.array(v.string())),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  DataCaptureConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Whether data capture is enabled or disabled. */
+      EnableCapture: v.optional(v.boolean()),
+      /** Whether data capture is currently functional. */
+      CaptureStatus: v.optional(
+        v.picklist(values["DataCaptureConfig.CaptureStatus"]),
+      ),
+      /** The percentage of requests being captured by your Endpoint. */
+      CurrentSamplingPercentage: v.optional(v.pipe(v.number(), v.integer())),
+      /** The Amazon S3 location being used to capture the data. */
+      DestinationS3Uri: v.optional(v.string()),
+      /** The KMS key being used to encrypt the data in Amazon S3. */
+      KmsKeyId: v.optional(v.string()),
+    }),
+  },
+  /** The status of the endpoint. */
+  EndpointStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.EndpointStatus),
+  },
+  /** If the status of the endpoint is Failed, the reason why it failed. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A timestamp that shows when the endpoint was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A timestamp that shows when the endpoint was last modified. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: DescribeEndpoint reports the deployment configuration for the last
+  //   deployment.
+  /** The most recent deployment configuration for the endpoint. */
+  LastDeploymentConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Update policy for a blue/green deployment. */
+      BlueGreenUpdatePolicy: v.optional(
+        v.object({
+          /** Defines the traffic routing strategy to shift traffic from the old fleet to the new fleet during an endpoint deployment. */
+          TrafficRoutingConfiguration: v.optional(
+            v.object({
+              /** Traffic routing strategy type. */
+              Type: v.optional(
+                v.picklist(
+                  values[
+                    "LastDeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.Type"
+                  ],
+                ),
+              ),
+              /** The waiting time (in seconds) between incremental steps to turn on traffic on the new endpoint fleet. */
+              WaitIntervalInSeconds: v.optional(
+                v.pipe(v.number(), v.integer()),
+              ),
+              /** Batch size for the first step to turn on traffic on the new endpoint fleet. */
+              CanarySize: v.optional(
+                v.object({
+                  /** Specifies the endpoint capacity type. */
+                  Type: v.optional(
+                    v.picklist(
+                      values[
+                        "LastDeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.CanarySize.Type"
+                      ],
+                    ),
+                  ),
+                  /** Defines the capacity size, either as a number of instances or a capacity percentage. */
+                  Value: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+              /** Batch size for each step to turn on traffic on the new endpoint fleet. */
+              LinearStepSize: v.optional(
+                v.object({
+                  /** Specifies the endpoint capacity type. */
+                  Type: v.optional(
+                    v.picklist(
+                      values[
+                        "LastDeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration.LinearStepSize.Type"
+                      ],
+                    ),
+                  ),
+                  /** Defines the capacity size, either as a number of instances or a capacity percentage. */
+                  Value: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+            }),
+          ),
+          /** Additional waiting time in seconds after the completion of an endpoint deployment before terminating the old endpoint fleet. */
+          TerminationWaitInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /** Maximum execution timeout for the deployment. */
+          MaximumExecutionTimeoutInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      /** Specifies a rolling deployment strategy for updating a SageMaker endpoint. */
+      RollingUpdatePolicy: v.optional(
+        v.object({
+          /** Batch size for each rolling step to provision capacity and turn on traffic on the new endpoint fleet, and terminate capacity on the old endpoint fleet. */
+          MaximumBatchSize: v.optional(
+            v.object({
+              /** Specifies the endpoint capacity type. */
+              Type: v.optional(
+                v.picklist(
+                  values[
+                    "LastDeploymentConfig.RollingUpdatePolicy.MaximumBatchSize.Type"
+                  ],
+                ),
+              ),
+              /** Defines the capacity size, either as a number of instances or a capacity percentage. */
+              Value: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** The length of the baking period, during which SageMaker monitors alarms for each batch on the new fleet. */
+          WaitIntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /** The time limit for the total deployment. */
+          MaximumExecutionTimeoutInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Batch size for rollback to the old endpoint fleet. */
+          RollbackMaximumBatchSize: v.optional(
+            v.object({
+              /** Specifies the endpoint capacity type. */
+              Type: v.optional(
+                v.picklist(
+                  values[
+                    "LastDeploymentConfig.RollingUpdatePolicy.RollbackMaximumBatchSize.Type"
+                  ],
+                ),
+              ),
+              /** Defines the capacity size, either as a number of instances or a capacity percentage. */
+              Value: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+        }),
+      ),
+      /** Automatic rollback configuration for handling endpoint deployment failures and recovery. */
+      AutoRollbackConfiguration: v.optional(
+        v.object({
+          /** List of CloudWatch alarms in your account that are configured to monitor metrics on an endpoint. */
+          Alarms: v.optional(
+            v.array(
+              v.object({
+                /** The name of a CloudWatch alarm in your account. */
+                AlarmName: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** Returns the description of an endpoint configuration created using the CreateEndpointConfig API. */
+  AsyncInferenceConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Configures the behavior of the client used by SageMaker to interact with the model container during asynchronous inference. */
+      ClientConfig: v.optional(
+        v.object({
+          /** The maximum number of concurrent requests sent by the SageMaker client to the model container. */
+          MaxConcurrentInvocationsPerInstance: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      /** Specifies the configuration for asynchronous inference invocation outputs. */
+      OutputConfig: v.optional(
+        v.object({
+          /** The Amazon Web Services Key Management Service (Amazon Web Services KMS) key that SageMaker uses to encrypt the asynchronous inference output in Amazon S3. */
+          KmsKeyId: v.optional(v.string()),
+          /** The Amazon S3 location to upload inference responses to. */
+          S3OutputPath: v.optional(v.string()),
+          /** Specifies the configuration for notifications of inference results for asynchronous inference. */
+          NotificationConfig: v.optional(
+            v.object({
+              /** Amazon SNS topic to post a notification to when inference completes successfully. */
+              SuccessTopic: v.optional(v.string()),
+              /** Amazon SNS topic to post a notification to when inference fails. */
+              ErrorTopic: v.optional(v.string()),
+              /** The Amazon SNS topics where you want the inference response to be included. */
+              IncludeInferenceResponseIn: v.optional(
+                v.array(
+                  v.picklist(
+                    values[
+                      "AsyncInferenceConfig.OutputConfig.NotificationConfig.IncludeInferenceResponseIn"
+                    ],
+                  ),
+                ),
+              ),
+            }),
+          ),
+          /** The Amazon S3 location to upload failure inference responses to. */
+          S3FailurePath: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** Returns the summary of an in-progress deployment. */
+  PendingDeploymentSummary: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The name of the endpoint configuration used in the deployment. */
+      EndpointConfigName: v.optional(v.string()),
+      /** An array of PendingProductionVariantSummary objects, one for each model hosted behind this endpoint for the in-progress deployment. */
+      ProductionVariants: v.optional(
+        v.array(
+          v.object({
+            /** The name of the variant. */
+            VariantName: v.optional(v.string()),
+            /** An array of DeployedImage objects that specify the Amazon EC2 Container Registry paths of the inference images deployed on instances of this ProductionVariant. */
+            DeployedImages: v.optional(
+              v.array(
+                v.object({
+                  /** The image path you specified when you created the model. */
+                  SpecifiedImage: v.optional(v.string()),
+                  /** The specific digest path of the image hosted in this ProductionVariant. */
+                  ResolvedImage: v.optional(v.string()),
+                  /** The date and time when the image path for the model resolved to the ResolvedImage */
+                  ResolutionTime: v.optional(v.date()),
+                }),
+              ),
+            ),
+            /** The weight associated with the variant. */
+            CurrentWeight: v.optional(v.number()),
+            /** The requested weight for the variant in this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredWeight: v.optional(v.number()),
+            /** The number of instances associated with the variant. */
+            CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances requested in this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The type of instances associated with the variant. */
+            InstanceType: v.optional(
+              v.picklist(
+                values[
+                  "PendingDeploymentSummary.ProductionVariants[].InstanceType"
+                ],
+              ),
+            ),
+            /** A list of instance pools for the production variant. */
+            InstancePools: v.optional(
+              v.array(
+                v.object({
+                  /** The ML compute instance type for the instance pool. */
+                  InstanceType: v.optional(
+                    v.picklist(
+                      values[
+                        "PendingDeploymentSummary.ProductionVariants[].InstancePools[].InstanceType"
+                      ],
+                    ),
+                  ),
+                  /** The current number of instances of this type in the instance pool. */
+                  CurrentInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            ),
+            /** This parameter is no longer supported. */
+            AcceleratorType: v.optional(
+              v.picklist(
+                values[
+                  "PendingDeploymentSummary.ProductionVariants[].AcceleratorType"
+                ],
+              ),
+            ),
+            /** The endpoint variant status which describes the current deployment stage status or operational status. */
+            VariantStatus: v.optional(
+              v.array(
+                v.object({
+                  /** The endpoint variant status which describes the current deployment stage status or operational status. */
+                  Status: v.optional(
+                    v.picklist(
+                      values[
+                        "PendingDeploymentSummary.ProductionVariants[].VariantStatus[].Status"
+                      ],
+                    ),
+                  ),
+                  /** A message that describes the status of the production variant. */
+                  StatusMessage: v.optional(v.string()),
+                  /** The start time of the current status change. */
+                  StartTime: v.optional(v.date()),
+                }),
+              ),
+            ),
+            /** The serverless configuration for the endpoint. */
+            CurrentServerlessConfig: v.optional(
+              v.object({
+                /** The memory size of your serverless endpoint. */
+                MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of concurrent invocations your serverless endpoint can process. */
+                MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+                /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+                ProvisionedConcurrency: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+            /** The serverless configuration requested for this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredServerlessConfig: v.optional(
+              v.object({
+                /** The memory size of your serverless endpoint. */
+                MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of concurrent invocations your serverless endpoint can process. */
+                MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+                /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+                ProvisionedConcurrency: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+            /** Settings that control the range in the number of instances that the endpoint provisions as it scales up or down to accommodate traffic. */
+            ManagedInstanceScaling: v.optional(
+              v.object({
+                /** Indicates whether managed instance scaling is enabled. */
+                Status: v.optional(
+                  v.picklist(
+                    values[
+                      "PendingDeploymentSummary.ProductionVariants[].ManagedInstanceScaling.Status"
+                    ],
+                  ),
+                ),
+                /** The minimum number of instances that the endpoint must retain when it scales down to accommodate a decrease in traffic. */
+                MinInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of instances that the endpoint can provision when it scales up to accommodate an increase in traffic. */
+                MaxInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+                /** Configures the scale-in behavior for managed instance scaling. */
+                ScaleInPolicy: v.optional(
+                  v.object({
+                    /** The strategy for scaling in instances. */
+                    Strategy: v.optional(
+                      v.picklist(
+                        values[
+                          "PendingDeploymentSummary.ProductionVariants[].ManagedInstanceScaling.ScaleInPolicy.Strategy"
+                        ],
+                      ),
+                    ),
+                    /** The maximum number of instances that the endpoint can terminate at a time during a consolidation scale-in operation. */
+                    MaximumStepSize: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /** The cooldown period, in minutes, after the last endpoint operation before the endpoint evaluates consolidation scale-in opportunities. */
+                    CooldownInMinutes: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** Settings that control how the endpoint routes incoming traffic to the instances that the endpoint hosts. */
+            RoutingConfig: v.optional(
+              v.object({
+                /** Sets how the endpoint routes incoming traffic: */
+                RoutingStrategy: v.optional(
+                  v.picklist(
+                    values[
+                      "PendingDeploymentSummary.ProductionVariants[].RoutingConfig.RoutingStrategy"
+                    ],
+                  ),
+                ),
+                /** The configuration for prefix-aware routing. */
+                PrefixAwareRoutingConfig: v.optional(
+                  v.object({
+                    /** The maximum length of the prefix used for routing decisions. */
+                    PrefixLength: v.optional(v.pipe(v.number(), v.integer())),
+                    /** The number of in-flight requests on the selected instance or inference component copy at which the endpoint routes a request to another copy or instance. */
+                    ConcurrencyThreshold: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** The accelerator partition layout that SageMaker is applying to this production variant. */
+            AcceleratorPartitionLayouts: v.optional(
+              v.array(
+                v.object({
+                  /** The list of partition profiles to carve on each accelerator that this layout applies to. */
+                  AcceleratorPartitionTypes: v.optional(v.array(v.string())),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** The start time of the deployment. */
+      StartTime: v.optional(v.date()),
+      /** An array of PendingProductionVariantSummary objects, one for each model hosted behind this endpoint in shadow mode with production traffic replicated from the model specified on ProductionVariants for the in-progress deployment. */
+      ShadowProductionVariants: v.optional(
+        v.array(
+          v.object({
+            /** The name of the variant. */
+            VariantName: v.optional(v.string()),
+            /** An array of DeployedImage objects that specify the Amazon EC2 Container Registry paths of the inference images deployed on instances of this ProductionVariant. */
+            DeployedImages: v.optional(
+              v.array(
+                v.object({
+                  /** The image path you specified when you created the model. */
+                  SpecifiedImage: v.optional(v.string()),
+                  /** The specific digest path of the image hosted in this ProductionVariant. */
+                  ResolvedImage: v.optional(v.string()),
+                  /** The date and time when the image path for the model resolved to the ResolvedImage */
+                  ResolutionTime: v.optional(v.date()),
+                }),
+              ),
+            ),
+            /** The weight associated with the variant. */
+            CurrentWeight: v.optional(v.number()),
+            /** The requested weight for the variant in this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredWeight: v.optional(v.number()),
+            /** The number of instances associated with the variant. */
+            CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances requested in this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The type of instances associated with the variant. */
+            InstanceType: v.optional(
+              v.picklist(
+                values[
+                  "PendingDeploymentSummary.ShadowProductionVariants[].InstanceType"
+                ],
+              ),
+            ),
+            /** A list of instance pools for the production variant. */
+            InstancePools: v.optional(
+              v.array(
+                v.object({
+                  /** The ML compute instance type for the instance pool. */
+                  InstanceType: v.optional(
+                    v.picklist(
+                      values[
+                        "PendingDeploymentSummary.ShadowProductionVariants[].InstancePools[].InstanceType"
+                      ],
+                    ),
+                  ),
+                  /** The current number of instances of this type in the instance pool. */
+                  CurrentInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            ),
+            /** This parameter is no longer supported. */
+            AcceleratorType: v.optional(
+              v.picklist(
+                values[
+                  "PendingDeploymentSummary.ShadowProductionVariants[].AcceleratorType"
+                ],
+              ),
+            ),
+            /** The endpoint variant status which describes the current deployment stage status or operational status. */
+            VariantStatus: v.optional(
+              v.array(
+                v.object({
+                  /** The endpoint variant status which describes the current deployment stage status or operational status. */
+                  Status: v.optional(
+                    v.picklist(
+                      values[
+                        "PendingDeploymentSummary.ShadowProductionVariants[].VariantStatus[].Status"
+                      ],
+                    ),
+                  ),
+                  /** A message that describes the status of the production variant. */
+                  StatusMessage: v.optional(v.string()),
+                  /** The start time of the current status change. */
+                  StartTime: v.optional(v.date()),
+                }),
+              ),
+            ),
+            /** The serverless configuration for the endpoint. */
+            CurrentServerlessConfig: v.optional(
+              v.object({
+                /** The memory size of your serverless endpoint. */
+                MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of concurrent invocations your serverless endpoint can process. */
+                MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+                /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+                ProvisionedConcurrency: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+            /** The serverless configuration requested for this deployment, as specified in the endpoint configuration for the endpoint. */
+            DesiredServerlessConfig: v.optional(
+              v.object({
+                /** The memory size of your serverless endpoint. */
+                MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of concurrent invocations your serverless endpoint can process. */
+                MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+                /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+                ProvisionedConcurrency: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+            /** Settings that control the range in the number of instances that the endpoint provisions as it scales up or down to accommodate traffic. */
+            ManagedInstanceScaling: v.optional(
+              v.object({
+                /** Indicates whether managed instance scaling is enabled. */
+                Status: v.optional(
+                  v.picklist(
+                    values[
+                      "PendingDeploymentSummary.ShadowProductionVariants[].ManagedInstanceScaling.Status"
+                    ],
+                  ),
+                ),
+                /** The minimum number of instances that the endpoint must retain when it scales down to accommodate a decrease in traffic. */
+                MinInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+                /** The maximum number of instances that the endpoint can provision when it scales up to accommodate an increase in traffic. */
+                MaxInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+                /** Configures the scale-in behavior for managed instance scaling. */
+                ScaleInPolicy: v.optional(
+                  v.object({
+                    /** The strategy for scaling in instances. */
+                    Strategy: v.optional(
+                      v.picklist(
+                        values[
+                          "PendingDeploymentSummary.ShadowProductionVariants[].ManagedInstanceScaling.ScaleInPolicy.Strategy"
+                        ],
+                      ),
+                    ),
+                    /** The maximum number of instances that the endpoint can terminate at a time during a consolidation scale-in operation. */
+                    MaximumStepSize: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /** The cooldown period, in minutes, after the last endpoint operation before the endpoint evaluates consolidation scale-in opportunities. */
+                    CooldownInMinutes: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** Settings that control how the endpoint routes incoming traffic to the instances that the endpoint hosts. */
+            RoutingConfig: v.optional(
+              v.object({
+                /** Sets how the endpoint routes incoming traffic: */
+                RoutingStrategy: v.optional(
+                  v.picklist(
+                    values[
+                      "PendingDeploymentSummary.ShadowProductionVariants[].RoutingConfig.RoutingStrategy"
+                    ],
+                  ),
+                ),
+                /** The configuration for prefix-aware routing. */
+                PrefixAwareRoutingConfig: v.optional(
+                  v.object({
+                    /** The maximum length of the prefix used for routing decisions. */
+                    PrefixLength: v.optional(v.pipe(v.number(), v.integer())),
+                    /** The number of in-flight requests on the selected instance or inference component copy at which the endpoint routes a request to another copy or instance. */
+                    ConcurrencyThreshold: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** The accelerator partition layout that SageMaker is applying to this production variant. */
+            AcceleratorPartitionLayouts: v.optional(
+              v.array(
+                v.object({
+                  /** The list of partition profiles to carve on each accelerator that this layout applies to. */
+                  AcceleratorPartitionTypes: v.optional(v.array(v.string())),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The configuration parameters for an explainer. */
+  ExplainerConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A member of ExplainerConfig that contains configuration parameters for the SageMaker Clarify explainer. */
+      ClarifyExplainerConfig: v.optional(
+        v.object({
+          /** A JMESPath boolean expression used to filter which records to explain. */
+          EnableExplanations: v.optional(v.string()),
+          /** The inference configuration parameter for the model container. */
+          InferenceConfig: v.optional(
+            v.object({
+              /** Provides the JMESPath expression to extract the features from a model container input in JSON Lines format. */
+              FeaturesAttribute: v.optional(v.string()),
+              /** A template string used to format a JSON record into an acceptable model container input. */
+              ContentTemplate: v.optional(v.string()),
+              /** The maximum number of records in a request that the model container can process when querying the model container for the predictions of a synthetic dataset. */
+              MaxRecordCount: v.optional(v.pipe(v.number(), v.integer())),
+              /** The maximum payload size (MB) allowed of a request from the explainer to the model container. */
+              MaxPayloadInMB: v.optional(v.pipe(v.number(), v.integer())),
+              /** A zero-based index used to extract a probability value (score) or list from model container output in CSV format. */
+              ProbabilityIndex: v.optional(v.pipe(v.number(), v.integer())),
+              /** A zero-based index used to extract a label header or list of label headers from model container output in CSV format. */
+              LabelIndex: v.optional(v.pipe(v.number(), v.integer())),
+              /** A JMESPath expression used to extract the probability (or score) from the model container output if the model container is in JSON Lines format. */
+              ProbabilityAttribute: v.optional(v.string()),
+              /** A JMESPath expression used to locate the list of label headers in the model container output. */
+              LabelAttribute: v.optional(v.string()),
+              /** For multiclass classification problems, the label headers are the names of the classes. */
+              LabelHeaders: v.optional(v.array(v.string())),
+              /** The names of the features. */
+              FeatureHeaders: v.optional(v.array(v.string())),
+              /** A list of data types of the features (optional). */
+              FeatureTypes: v.optional(
+                v.array(
+                  v.picklist(
+                    values[
+                      "ExplainerConfig.ClarifyExplainerConfig.InferenceConfig.FeatureTypes"
+                    ],
+                  ),
+                ),
+              ),
+            }),
+          ),
+          /** The configuration for SHAP analysis. */
+          ShapConfig: v.optional(
+            v.object({
+              /** The configuration for the SHAP baseline of the Kernal SHAP algorithm. */
+              ShapBaselineConfig: v.optional(
+                v.object({
+                  /** The MIME type of the baseline data. */
+                  MimeType: v.optional(v.string()),
+                  /** The inline SHAP baseline data in string format. */
+                  ShapBaseline: v.optional(v.string()),
+                  /** The uniform resource identifier (URI) of the S3 bucket where the SHAP baseline file is stored. */
+                  ShapBaselineUri: v.optional(v.string()),
+                }),
+              ),
+              /** The number of samples to be used for analysis by the Kernal SHAP algorithm. */
+              NumberOfSamples: v.optional(v.pipe(v.number(), v.integer())),
+              /** A Boolean toggle to indicate if you want to use the logit function (true) or log-odds units (false) for model predictions. */
+              UseLogit: v.optional(v.boolean()),
+              /** The starting value used to initialize the random number generator in the explainer. */
+              Seed: v.optional(v.pipe(v.number(), v.integer())),
+              /** A parameter that indicates if text features are treated as text and explanations are provided for individual units of text. */
+              TextConfig: v.optional(
+                v.object({
+                  /** Specifies the language of the text features in ISO 639-1 or ISO 639-3 code of a supported language. */
+                  Language: v.optional(
+                    v.picklist(
+                      values[
+                        "ExplainerConfig.ClarifyExplainerConfig.ShapConfig.TextConfig.Language"
+                      ],
+                    ),
+                  ),
+                  /** The unit of granularity for the analysis of text features. */
+                  Granularity: v.optional(
+                    v.picklist(
+                      values[
+                        "ExplainerConfig.ClarifyExplainerConfig.ShapConfig.TextConfig.Granularity"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** An array of ProductionVariantSummary objects, one for each model that you want to host at this endpoint in shadow mode with production traffic replicated from the model specified on ProductionVariants. */
+  ShadowProductionVariants: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the variant. */
+        VariantName: v.optional(v.string()),
+        /** An array of DeployedImage objects that specify the Amazon EC2 Container Registry paths of the inference images deployed on instances of this ProductionVariant. */
+        DeployedImages: v.optional(
+          v.array(
+            v.object({
+              /** The image path you specified when you created the model. */
+              SpecifiedImage: v.optional(v.string()),
+              /** The specific digest path of the image hosted in this ProductionVariant. */
+              ResolvedImage: v.optional(v.string()),
+              /** The date and time when the image path for the model resolved to the ResolvedImage */
+              ResolutionTime: v.optional(v.date()),
+            }),
+          ),
+        ),
+        /** The weight associated with the variant. */
+        CurrentWeight: v.optional(v.number()),
+        /** The requested weight, as specified in the UpdateEndpointWeightsAndCapacities request. */
+        DesiredWeight: v.optional(v.number()),
+        /** The number of instances associated with the variant. */
+        CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** The number of instances requested in the UpdateEndpointWeightsAndCapacities request. */
+        DesiredInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** A list of instance pools for the production variant. */
+        InstancePools: v.optional(
+          v.array(
+            v.object({
+              /** The ML compute instance type for the instance pool. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "ShadowProductionVariants[].InstancePools[].InstanceType"
+                  ],
+                ),
+              ),
+              /** The current number of instances of this type in the instance pool. */
+              CurrentInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+        ),
+        /** The endpoint variant status which describes the current deployment stage status or operational status. */
+        VariantStatus: v.optional(
+          v.array(
+            v.object({
+              /** The endpoint variant status which describes the current deployment stage status or operational status. */
+              Status: v.optional(
+                v.picklist(
+                  values["ShadowProductionVariants[].VariantStatus[].Status"],
+                ),
+              ),
+              /** A message that describes the status of the production variant. */
+              StatusMessage: v.optional(v.string()),
+              /** The start time of the current status change. */
+              StartTime: v.optional(v.date()),
+            }),
+          ),
+        ),
+        /** The serverless configuration for the endpoint. */
+        CurrentServerlessConfig: v.optional(
+          v.object({
+            /** The memory size of your serverless endpoint. */
+            MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of concurrent invocations your serverless endpoint can process. */
+            MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+            /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+            ProvisionedConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The serverless configuration requested for the endpoint update. */
+        DesiredServerlessConfig: v.optional(
+          v.object({
+            /** The memory size of your serverless endpoint. */
+            MemorySizeInMB: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of concurrent invocations your serverless endpoint can process. */
+            MaxConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+            /** The amount of provisioned concurrency to allocate for the serverless endpoint. */
+            ProvisionedConcurrency: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** Settings that control the range in the number of instances that the endpoint provisions as it scales up or down to accommodate traffic. */
+        ManagedInstanceScaling: v.optional(
+          v.object({
+            /** Indicates whether managed instance scaling is enabled. */
+            Status: v.optional(
+              v.picklist(
+                values[
+                  "ShadowProductionVariants[].ManagedInstanceScaling.Status"
+                ],
+              ),
+            ),
+            /** The minimum number of instances that the endpoint must retain when it scales down to accommodate a decrease in traffic. */
+            MinInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The maximum number of instances that the endpoint can provision when it scales up to accommodate an increase in traffic. */
+            MaxInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** Configures the scale-in behavior for managed instance scaling. */
+            ScaleInPolicy: v.optional(
+              v.object({
+                /** The strategy for scaling in instances. */
+                Strategy: v.optional(
+                  v.picklist(
+                    values[
+                      "ShadowProductionVariants[].ManagedInstanceScaling.ScaleInPolicy.Strategy"
+                    ],
+                  ),
+                ),
+                /** The maximum number of instances that the endpoint can terminate at a time during a consolidation scale-in operation. */
+                MaximumStepSize: v.optional(v.pipe(v.number(), v.integer())),
+                /** The cooldown period, in minutes, after the last endpoint operation before the endpoint evaluates consolidation scale-in opportunities. */
+                CooldownInMinutes: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+          }),
+        ),
+        /** Settings that control how the endpoint routes incoming traffic to the instances that the endpoint hosts. */
+        RoutingConfig: v.optional(
+          v.object({
+            /** Sets how the endpoint routes incoming traffic: */
+            RoutingStrategy: v.optional(
+              v.picklist(
+                values[
+                  "ShadowProductionVariants[].RoutingConfig.RoutingStrategy"
+                ],
+              ),
+            ),
+            /** The configuration for prefix-aware routing. */
+            PrefixAwareRoutingConfig: v.optional(
+              v.object({
+                /** The maximum length of the prefix used for routing decisions. */
+                PrefixLength: v.optional(v.pipe(v.number(), v.integer())),
+                /** The number of in-flight requests on the selected instance or inference component copy at which the endpoint routes a request to another copy or instance. */
+                ConcurrencyThreshold: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+              }),
+            ),
+          }),
+        ),
+        /** Settings for the capacity reservation for the compute instances that SageMaker AI reserves for an endpoint. */
+        CapacityReservationConfig: v.optional(
+          v.object({
+            /** The Amazon Resource Name (ARN) that uniquely identifies the ML capacity reservation that SageMaker AI applies when it deploys the endpoint. */
+            MlReservationArn: v.optional(v.string()),
+            /** The option that you chose for the capacity reservation. */
+            CapacityReservationPreference: v.optional(
+              v.picklist(
+                values[
+                  "ShadowProductionVariants[].CapacityReservationConfig.CapacityReservationPreference"
+                ],
+              ),
+            ),
+            /** The number of instances that you allocated to the ML capacity reservation. */
+            TotalInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances that are currently available in the ML capacity reservation. */
+            AvailableInstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of instances from the ML capacity reservation that are being used by the endpoint. */
+            UsedByCurrentEndpoint: v.optional(v.pipe(v.number(), v.integer())),
+            /** The EC2 capacity reservations that are shared to this ML capacity reservation, if any. */
+            Ec2CapacityReservations: v.optional(
+              v.array(
+                v.object({
+                  /** The unique identifier for an EC2 capacity reservation that's part of the ML capacity reservation. */
+                  Ec2CapacityReservationId: v.optional(v.string()),
+                  /** The number of instances that you allocated to the EC2 capacity reservation. */
+                  TotalInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /** The number of instances that are currently available in the EC2 capacity reservation. */
+                  AvailableInstanceCount: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /** The number of instances from the EC2 capacity reservation that are being used by the endpoint. */
+                  UsedByCurrentEndpoint: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+        /** The accelerator partition layout that SageMaker applies to this production variant. */
+        AcceleratorPartitionLayouts: v.optional(
+          v.array(
+            v.object({
+              /** The list of partition profiles to carve on each accelerator that this layout applies to. */
+              AcceleratorPartitionTypes: v.optional(v.array(v.string())),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  /** The configuration parameters for utilization metrics. */
+  MetricsConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether to enable enhanced metrics for the endpoint. */
+      EnableEnhancedMetrics: v.optional(v.boolean()),
+      /** Indicates whether detailed observability is enabled for the endpoint. */
+      EnableDetailedObservability: v.optional(v.boolean()),
+      /** The interval, in seconds, at which metrics are published to Amazon CloudWatch. */
+      MetricPublishFrequencyInSeconds: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+    }),
+  },
+  /** The tracing configuration of the endpoint, if its endpoint configuration sets one. */
+  TracingConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether tracing is enabled. */
+      EnableTracing: v.optional(v.boolean()),
+      /** The percentage of inference requests to trace. */
+      InitialSamplingPercentage: v.optional(v.pipe(v.number(), v.integer())),
+      /** The Amazon S3 URI that SageMaker delivers large request and response payloads of traced requests to. */
+      LargePayloadDeliveryS3Uri: v.optional(v.string()),
+      /** The ID or ARN of the Key Management Service key that SageMaker uses to encrypt the payloads that it delivers to LargePayloadDeliveryS3Uri. */
+      KmsKeyId: v.optional(v.string()),
+    }),
+  },
+  /** The cross-Region traffic cap, if the endpoint configuration sets one. */
+  CrossRegionTrafficConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The number of invocations per second that you expect one InService instance to serve. */
+      MaxInvocationsPerSecondPerInstance: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /** The percentage of the endpoint's capacity that requests from inference routers in other Amazon Web Services Regions can use. */
+      MaxCrossRegionPercentPerEndpoint: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerEndpointCreateParams,
+): CreateEndpointInput => ({
+  EndpointName: params.EndpointName,
+  EndpointConfigName: params.EndpointConfigName,
+  DeploymentConfig: params.DeploymentConfig,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SageMakerEndpointKey,
+  params: SageMakerEndpointUpdateParams,
+): UpdateEndpointInput => ({
+  EndpointName: key.EndpointName,
+  EndpointConfigName: params.EndpointConfigName,
+  DeploymentConfig: params.DeploymentConfig,
+});
+
+const keyRequest = (key: SageMakerEndpointKey) => ({
+  EndpointName: key.EndpointName,
+});
+
+const readParams = (output: DescribeEndpointOutput) => ({
+  EndpointConfigName: output.EndpointConfigName,
+  EndpointArn: output.EndpointArn,
+  ProductionVariants: output.ProductionVariants,
+  DataCaptureConfig: output.DataCaptureConfig,
+  EndpointStatus: output.EndpointStatus,
+  FailureReason: output.FailureReason,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+  LastDeploymentConfig: output.LastDeploymentConfig,
+  AsyncInferenceConfig: output.AsyncInferenceConfig,
+  PendingDeploymentSummary: output.PendingDeploymentSummary,
+  ExplainerConfig: output.ExplainerConfig,
+  ShadowProductionVariants: output.ShadowProductionVariants,
+  MetricsConfig: output.MetricsConfig,
+  TracingConfig: output.TracingConfig,
+  CrossRegionTrafficConfig: output.CrossRegionTrafficConfig,
+});
+
+/**
+ * Creates an endpoint using the endpoint configuration specified in the
+ * request.
+ *
+ * Follows the blueprint `aws/sagemaker/endpoint` at version 1.0.0.
+ */
+export const SageMakerEndpoint = sageMakerEndpoint
+  .defineSchema(sageMakerEndpointItems)
+  .defineOperations({
+    // TODO: SageMaker provisions compute from the endpoint configuration and
+    //   deploys its models. A recently created endpoint configuration can produce
+    //   a validation error because SageMaker checks it using an eventually
+    //   consistent read. AWS recommends calling DescribeEndpointConfig before
+    //   creating the endpoint and retrying a request that failed for this reason.
+    // TODO: For models that load artifacts from Amazon S3, AWS STS must be
+    //   active in the endpoint Region so SageMaker can download those artifacts.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createEndpoint(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeEndpointOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeEndpoint(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.describeEndpoint);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SageMakerEndpoint was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateEndpoint only when the endpoint configuration or
+    //   deployment configuration changes.
+    // TODO: after UpdateEndpoint, make UpdateEndpointWeightsAndCapacities when
+    //   the desired capacity or traffic weight of an existing variant changes.
+    // TODO: the request of UpdateEndpoint leaves out
+    //   RetainAllVariantProperties, which no field maps. When updating endpoint
+    //   resources, enables or disables the retention of variant properties, such
+    //   as the instance count or the variant weight.
+    // TODO: the request of UpdateEndpoint leaves out
+    //   ExcludeRetainedVariantProperties, which no field maps. When you are
+    //   updating endpoint resources with RetainAllVariantProperties, whose value
+    //   is set to true, ExcludeRetainedVariantProperties specifies the list of
+    //   type VariantProperty to override with the values provided by
+    //   EndpointConfig.
+    // TODO: the request of UpdateEndpoint leaves out
+    //   ExcludeRetainedVariantProperties[].VariantPropertyType, which no field
+    //   maps, though UpdateEndpoint requires it. The type of variant property.
+    // TODO: the request of UpdateEndpoint leaves out RetainDeploymentConfig,
+    //   which no field maps. Specifies whether to reuse the last deployment
+    //   configuration.
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateEndpoint(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: SageMaker releases the deployed resources and retires KMS grants
+    //   asynchronously. Keep the model execution role and its permissions until
+    //   SageMaker has finished the cleanup.
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteEndpoint(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<SageMakerEndpointDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    EndpointConfigName: deps.endpointConfig.output.EndpointConfigName,
+  }));
+
+export type SageMakerEndpointInstance = InstanceType<typeof SageMakerEndpoint>;

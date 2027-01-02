@@ -1,0 +1,16 @@
+{
+  "name": "ResilienceHubV2ServiceFunction",
+  "blueprint": "aws/resiliencehubv2/service-function",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns serviceFunctionId, and the blueprint calls the name a label. It lists ConflictException, with the kind refused, for CreateServiceFunction. The only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "serviceArn": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    }
+  }
+}

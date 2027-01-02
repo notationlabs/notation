@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/connect/approved-origin",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the instance and the origin, which are the whole key, so a repeated create can only allow the same origin again.",
+    "readEvidence": "ListApprovedOrigins takes the same instance and returns all origins of it, and the blueprint says to match the URL against them. The pattern allows only a plain origin in lowercase, without a path or a slash at the end, so that the same origin has only one form."
+  },
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Origin": {
+      "pattern": "^https?://[a-z0-9.*-]+(:[0-9]+)?$"
+    }
+  }
+}

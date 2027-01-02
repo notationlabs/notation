@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/elastic-load-balancing-v2/trust-store",
+  "name": "ElasticLoadBalancingV2TrustStore",
+  "level": "untested",
+  "deletes": "CA certificates and revocation lists",
+  "newKeyEvidence": "AWS refuses a name that another trust store has, and deploy looks for the name first. Each request has one Name, and the answer lists the trust store with that name.",
+  "acceptCreateRace": {
+    "createEvidence": "A trust store name is unique in the Region, and AWS answers DuplicateTrustStoreNameException for a name that another trust store has. AWS doesn't say what it does if the other settings are the same too. Other creates of this API then return the existing resource, which has the same name.",
+    "readEvidence": "DescribeTrustStores takes the name in Names, and a trust store has only one form of its name."
+  },
+  "deletionRefused": "AWS refuses to delete a trust store that a listener uses. Change the listeners first. If another account uses it, remove its association too.",
+  "omitRequests": ["Names"],
+  "readLagsCreate": true,
+  "fields": {
+    "CaCertificatesBundleS3Bucket": {
+      "external": true,
+      "writeOnly": true
+    },
+    "CaCertificatesBundleS3Key": {
+      "writeOnly": true
+    },
+    "CaCertificatesBundleS3ObjectVersion": {
+      "writeOnly": true,
+      "clearByOmission": true
+    }
+  }
+}

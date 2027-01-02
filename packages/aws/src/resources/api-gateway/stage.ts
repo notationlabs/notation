@@ -3,6 +3,7 @@ import {
   isUnknownAfterApply,
   resource,
   ResourceNotFoundError,
+  waiting,
   type UnknownAfterApply,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -240,7 +241,7 @@ export const Stage = stageSchema
         Tags: output.Tags,
       };
     },
-    update: async (key, patch, params) => {
+    update: async (key, patch, params, context) => {
       const apiGatewayV2 = apiGatewayV2Client();
       try {
         // UpdateStage changes only the members and entries that it is
@@ -286,6 +287,14 @@ export const Stage = stageSchema
           );
         }
       } catch (error) {
+        if (refusesRemovedVariable(error)) {
+          const pending = waiting(
+            `API Gateway to find the variables of the stage ${key.StageName}`,
+            context,
+          );
+          pending.cause = error;
+          throw pending;
+        }
         throw mapToStandardError(error);
       }
     },
@@ -420,6 +429,19 @@ function readRouteSettings(
     read[RouteKey] = entry;
   }
   return read;
+}
+
+/**
+ * Returns whether UpdateStage refused the `""` that removes a variable. Just
+ * after a stage is created or changed, API Gateway sometimes doesn't find the
+ * variable yet and takes `""` for its new value. The same call then succeeds
+ * shortly after. Config can't give an empty value itself.
+ */
+function refusesRemovedVariable(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /^Invalid stage variable value: \.\s/.test(error.message)
+  );
 }
 
 // UpdateStage leaves a field, member or entry that it isn't given as it is.

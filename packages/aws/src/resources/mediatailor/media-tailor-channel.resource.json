@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/mediatailor/channel",
+  "level": "untested",
+  "deletes": "channel and its schedule of programs",
+  "createCall": "CreateChannel",
+  "updateCalls": ["UpdateChannel"],
+  "fields": {
+    "FillerSlate": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes FillerSlate. Set the value that you want instead."
+    },
+    "TimeShiftConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes TimeShiftConfiguration. Set the value that you want instead."
+    },
+    "Audiences": {
+      "rejectClear": "AWS doesn't document how an update removes Audiences. Set the value that you want instead."
+    }
+  },
+  "outputs": ["Arn"]
+}

@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/rds/event-subscription",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["ModifyEventSubscription"],
+  "fields": {
+    "SubscriptionName": { "pattern": "^[^A-Z]{1,254}$" },
+    "SnsTopicArn": {
+      "external": true
+    },
+    "SourceIds": {
+      "rejectReplace": "Deploy can't change SourceIds, because that takes calls that the resource doesn't make."
+    },
+    "SourceType": {
+      "rejectClear": "AWS doesn't say how to remove SourceType."
+    },
+    "EventCategories": {
+      "required": true
+    },
+    "Enabled": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/pca-connector-ad/template",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that template names must be unique, and CreateTemplate takes the connector and the name. So it can affect only the template of this connector with that name.",
+    "readEvidence": "ListTemplates takes the same ConnectorArn and returns every template of the connector with its name."
+  },
+  "fields": {
+    "ConnectorArn": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken", "ReenrollAllCertificateHolders"],
+  "name": "PCAConnectorADTemplate"
+}

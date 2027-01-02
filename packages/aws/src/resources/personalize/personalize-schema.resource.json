@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/personalize/schema",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateSchema. The request has no idempotency token."
+}

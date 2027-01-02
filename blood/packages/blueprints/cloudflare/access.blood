@@ -57,6 +57,76 @@ pub fn delete_certificate(input: blueprints.cloudflare.access.DeleteCertificateI
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.DeleteCertificateOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/access/custom_pages`
+pub fn create_custom_page(input: blueprints.cloudflare.access.CreateCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.CreateCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "app_count", input.app_count)
+    blueprints.runtime.put(mut body, "contract_version", input.contract_version)
+    blueprints.runtime.put(mut body, "created_at", input.created_at)
+    blueprints.runtime.put(mut body, "custom_html", input.custom_html)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "type", input.type)
+    blueprints.runtime.put(mut body, "uid", input.uid)
+    blueprints.runtime.put(mut body, "updated_at", input.updated_at)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/access/custom_pages",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(422) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.CreateCustomPageOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn get_custom_page(input: blueprints.cloudflare.access.GetCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.GetCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.GetCustomPageOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn update_custom_page(input: blueprints.cloudflare.access.UpdateCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.UpdateCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "app_count", input.app_count)
+    blueprints.runtime.put(mut body, "contract_version", input.contract_version)
+    blueprints.runtime.put(mut body, "created_at", input.created_at)
+    blueprints.runtime.put(mut body, "custom_html", input.custom_html)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "type", input.type)
+    blueprints.runtime.put(mut body, "updated_at", input.updated_at)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(422) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.UpdateCustomPageOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn delete_custom_page(input: blueprints.cloudflare.access.DeleteCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.DeleteCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.DeleteCustomPageOutput>(answer, true)
+}
+
 /// `POST /accounts/{account_id}/access/idp_federation_grants`
 pub fn create_idp_federation_grant(input: blueprints.cloudflare.access.CreateIdpFederationGrantInput) -> blueprints.Reply<blueprints.cloudflare.access.CreateIdpFederationGrantOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
     let body = std.json.object()
@@ -261,6 +331,214 @@ impl blueprints.runtime.Decode for DeleteCertificateOutput {
     fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeleteCertificateOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum CustomPageType {
+    IdentityDenied
+    Forbidden
+    Login
+    Interstitial
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn CustomPageType.text(x: CustomPageType) -> str {
+    match x {
+        .IdentityDenied => "identity_denied",
+        .Forbidden => "forbidden",
+        .Login => "login",
+        .Interstitial => "interstitial",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn CustomPageType.of(text: str) -> CustomPageType {
+    match text {
+        "identity_denied" => .IdentityDenied,
+        "forbidden" => .Forbidden,
+        "login" => .Login,
+        "interstitial" => .Interstitial,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for CustomPageType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for CustomPageType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(CustomPageType.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateCustomPageInput {
+    pub account_id: str
+    pub app_count: Option<i64> = .None
+    pub contract_version: Option<i64> = .None
+    pub created_at: Option<str> = .None
+    pub custom_html: str
+    pub name: str
+    pub type: blueprints.cloudflare.access.CustomPageType
+    pub uid: Option<str> = .None
+    pub updated_at: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct CreateCustomPageOutputWarnings {
+    pub message: Option<str>
+    pub ref: Option<str>
+    pub tier: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateCustomPageOutputWarnings {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateCustomPageOutputWarnings {
+            message: blueprints.runtime.expected<str>(value, "message", path, mut unexpected),
+            ref: blueprints.runtime.expected<str>(value, "ref", path, mut unexpected),
+            tier: blueprints.runtime.expected<str>(value, "tier", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+    pub warnings: Option<Vec<blueprints.cloudflare.access.CreateCustomPageOutputWarnings>>
+}
+
+impl blueprints.runtime.Decode for CreateCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+            warnings: blueprints.runtime.expected<Vec<blueprints.cloudflare.access.CreateCustomPageOutputWarnings>>(value, "warnings", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct GetCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub custom_html: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            custom_html: blueprints.runtime.expected<str>(value, "custom_html", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+    pub app_count: Option<i64> = .None
+    pub contract_version: Option<i64> = .None
+    pub created_at: Option<str> = .None
+    pub custom_html: str
+    pub name: str
+    pub type: blueprints.cloudflare.access.CustomPageType
+    pub updated_at: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateCustomPageOutputWarnings {
+    pub message: Option<str>
+    pub ref: Option<str>
+    pub tier: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateCustomPageOutputWarnings {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateCustomPageOutputWarnings {
+            message: blueprints.runtime.expected<str>(value, "message", path, mut unexpected),
+            ref: blueprints.runtime.expected<str>(value, "ref", path, mut unexpected),
+            tier: blueprints.runtime.expected<str>(value, "tier", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+    pub warnings: Option<Vec<blueprints.cloudflare.access.UpdateCustomPageOutputWarnings>>
+}
+
+impl blueprints.runtime.Decode for UpdateCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+            warnings: blueprints.runtime.expected<Vec<blueprints.cloudflare.access.UpdateCustomPageOutputWarnings>>(value, "warnings", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct DeleteCustomPageOutput {
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteCustomPageOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
         })
     }

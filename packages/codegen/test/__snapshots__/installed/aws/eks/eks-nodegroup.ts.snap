@@ -1,0 +1,665 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNodegroupInput,
+  UpdateNodegroupConfigInput,
+  DescribeNodegroupOutput,
+} from "@notation/blueprints-aws-eks";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eksClient } from "src/resources/eks/client";
+import type { EKSClusterInstance } from "src/resources/eks/eks-cluster";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2KeyPairInstance } from "src/resources/ec2/ec2-key-pair";
+import type { EC2LaunchTemplateInstance } from "src/resources/ec2/ec2-launch-template";
+
+const values = (
+  await optionalPackage(
+    "eks",
+    () => import("@notation/blueprints-aws-eks/node-group"),
+  )
+).values;
+
+export type EKSNodegroupKey = {
+  ClusterName: string;
+  NodegroupName: string;
+};
+
+export type EKSNodegroupCreateParams = {
+  ClusterName: string;
+  NodegroupName: string;
+  ScalingConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["ScalingConfig"]["value"]
+  >;
+  DiskSize?: number;
+  Subnets: Array<string>;
+  InstanceTypes?: Array<string>;
+  AmiType?: (typeof values)["amiType"][number];
+  RemoteAccess?: v.InferOutput<
+    (typeof eksNodegroupItems)["RemoteAccess"]["value"]
+  >;
+  NodeRole: string;
+  Labels?: Record<string, string>;
+  Taints?: v.InferOutput<(typeof eksNodegroupItems)["Taints"]["value"]>;
+  Tags?: Record<string, string>;
+  LaunchTemplate?: v.InferOutput<
+    (typeof eksNodegroupItems)["LaunchTemplate"]["value"]
+  >;
+  UpdateConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["UpdateConfig"]["value"]
+  >;
+  NodeRepairConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["NodeRepairConfig"]["value"]
+  >;
+  CapacityType?: (typeof values)["capacityType"][number];
+  Version?: string;
+  ReleaseVersion?: string;
+  WarmPoolConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["WarmPoolConfig"]["value"]
+  >;
+};
+
+export type EKSNodegroupUpdateParams = {
+  ScalingConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["ScalingConfig"]["value"]
+  >;
+  Labels?: Record<string, string>;
+  Taints?: v.InferOutput<(typeof eksNodegroupItems)["Taints"]["value"]>;
+  UpdateConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["UpdateConfig"]["value"]
+  >;
+  NodeRepairConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["NodeRepairConfig"]["value"]
+  >;
+  WarmPoolConfig?: v.InferOutput<
+    (typeof eksNodegroupItems)["WarmPoolConfig"]["value"]
+  >;
+};
+
+export type EKSNodegroupReadResult = {
+  NodegroupArn?: string;
+  CreatedAt?: Date;
+  ModifiedAt?: Date;
+  Status?: (typeof values)["status"][number];
+  Resources?: v.InferOutput<(typeof eksNodegroupItems)["Resources"]["value"]>;
+  Health?: v.InferOutput<(typeof eksNodegroupItems)["Health"]["value"]>;
+};
+
+export type EKSNodegroupSchema = {
+  Key: EKSNodegroupKey;
+  CreateParams: EKSNodegroupCreateParams;
+  UpdateParams: EKSNodegroupUpdateParams;
+  ReadResult: EKSNodegroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EKSNodegroupDependencies = {
+  eKSCluster: EKSClusterInstance;
+  iAMRole: IAMRoleInstance;
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  eC2KeyPair: EC2KeyPairInstance;
+  eC2LaunchTemplate: EC2LaunchTemplateInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/auto-scaling/auto-scaling-group, which has no resource in
+//   the package yet.
+const eksNodegroup = resource<EKSNodegroupSchema>({
+  type: "aws/eks/EKSNodegroup",
+  provider: "@notation/aws/resources/eks",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const eksNodegroupItems = {
+  /** The name of your cluster. */
+  ClusterName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The unique name to give your node group. */
+  NodegroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: scalingConfig.minSize: check: at least 0.
+  // TODO: scalingConfig.maxSize: check: at least 1.
+  // TODO: scalingConfig.desiredSize: check: at least 0.
+  // TODO: scalingConfig.desiredSize: Cluster Autoscaler can also change
+  //   desiredSize. A scaling configuration update that reduces desiredSize can
+  //   terminate nodes without honoring Pod disruption budgets.
+  /** The scaling configuration details for the Auto Scaling group that is created for your node group. */
+  ScalingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The minimum number of nodes that the managed node group can scale in to.
+       *
+       * Constraint: at least 0
+       */
+      minSize: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The maximum number of nodes that the managed node group can scale out to.
+       *
+       * Constraint: at least 1
+       */
+      maxSize: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The current number of nodes that the managed node group should maintain.
+       *
+       * Constraint: at least 0
+       */
+      desiredSize: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The root device disk size (in GiB) for your node group instances. */
+  DiskSize: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The subnets to use for the Auto Scaling group that is created for your node group. */
+  Subnets: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: Specify instance types in the request or the launch template. If the
+  //   launch template specifies an instance type, omit instanceTypes from the API
+  //   request.
+  /** Specify the instance types for a node group. */
+  InstanceTypes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  /** The AMI type for your node group. */
+  AmiType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.amiType),
+  },
+  // TODO: remoteAccess.sourceSecurityGroups: If you provide a key pair but omit
+  //   source security groups, EKS opens the remote access port to the internet.
+  /** The remote access configuration to use with your node group. */
+  RemoteAccess: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The Amazon EC2 SSH key name that provides access for SSH communication with the nodes in the managed node group. */
+      ec2SshKey: v.optional(v.string()),
+      /** The security group IDs that are allowed SSH access (port 22) to the nodes. */
+      sourceSecurityGroups: v.optional(v.array(v.string())),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the IAM role to associate with your node group. */
+  NodeRole: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: a change keeps the entries that it leaves out.
+  /** The Kubernetes labels to apply to the nodes in the node group when they are created. */
+  Labels: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: taints[].key: check: 1 to 63 characters.
+  // TODO: taints[].value: check: 0 to 63 characters.
+  /** The Kubernetes taints to be applied to the nodes in the node group. */
+  Taints: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The key of the taint.
+         *
+         * Constraint: 1 to 63 characters
+         */
+        key: v.optional(v.string()),
+        /**
+         * The value of the taint.
+         *
+         * Constraint: 0 to 63 characters
+         */
+        value: v.optional(v.string()),
+        /** The effect of the taint. */
+        effect: v.optional(v.picklist(values["taints[].effect"])),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/eks/tags, which
+  //   the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * Metadata that assists with categorization and organization.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: immutable, since it is changed by UpdateNodegroupVersion, which the
+  //   update doesn't make.
+  // TODO: You can change the launch template version only if the node group was
+  //   created with a launch template. Supply a new template version to rotate a
+  //   custom AMI.
+  /** An object representing a node group's launch template specification. */
+  LaunchTemplate: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The name of the launch template. */
+      name: v.optional(v.string()),
+      /** The version number of the launch template to use. */
+      version: v.optional(v.string()),
+      /** The ID of the launch template. */
+      id: v.optional(v.string()),
+    }),
+  },
+  // TODO: updateConfig.maxUnavailable: check: at least 1.
+  // TODO: updateConfig.maxUnavailablePercentage: check: 1 to 100.
+  /** The node group update configuration. */
+  UpdateConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The maximum number of nodes unavailable at once during a version update.
+       *
+       * Constraint: at least 1
+       */
+      maxUnavailable: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The maximum percentage of nodes unavailable during a version update.
+       *
+       * Constraint: 1 to 100
+       */
+      maxUnavailablePercentage: v.optional(v.pipe(v.number(), v.integer())),
+      /** The configuration for the behavior to follow during a node group version update of this managed node group. */
+      updateStrategy: v.optional(
+        v.picklist(values["updateConfig.updateStrategy"]),
+      ),
+    }),
+  },
+  // TODO: nodeRepairConfig.maxUnhealthyNodeThresholdCount: check: at least 1.
+  // TODO: nodeRepairConfig.maxUnhealthyNodeThresholdPercentage: check: 1 to
+  //   100.
+  // TODO: nodeRepairConfig.maxParallelNodesRepairedCount: check: at least 1.
+  // TODO: nodeRepairConfig.maxParallelNodesRepairedPercentage: check: 1 to 100.
+  // TODO: nodeRepairConfig.nodeRepairConfigOverrides[].minRepairWaitTimeMins:
+  //   check: at least 1.
+  /** The node auto repair configuration for the node group. */
+  NodeRepairConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether to enable node auto repair for the node group. */
+      enabled: v.optional(v.boolean()),
+      /**
+       * Specify a count threshold of unhealthy nodes, above which node auto repair actions will stop.
+       *
+       * Constraint: at least 1
+       */
+      maxUnhealthyNodeThresholdCount: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /**
+       * Specify a percentage threshold of unhealthy nodes, above which node auto repair actions will stop.
+       *
+       * Constraint: 1 to 100
+       */
+      maxUnhealthyNodeThresholdPercentage: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /**
+       * Specify the maximum number of nodes that can be repaired concurrently or in parallel, expressed as a count of unhealthy nodes.
+       *
+       * Constraint: at least 1
+       */
+      maxParallelNodesRepairedCount: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /**
+       * Specify the maximum number of nodes that can be repaired concurrently or in parallel, expressed as a percentage of unhealthy nodes.
+       *
+       * Constraint: 1 to 100
+       */
+      maxParallelNodesRepairedPercentage: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /** Specify granular overrides for specific repair actions. */
+      nodeRepairConfigOverrides: v.optional(
+        v.array(
+          v.object({
+            /** Specify an unhealthy condition reported by the node monitoring agent that this override would apply to. */
+            nodeMonitoringCondition: v.optional(v.string()),
+            /** Specify a reason reported by the node monitoring agent that this override would apply to. */
+            nodeUnhealthyReason: v.optional(v.string()),
+            /**
+             * Specify the minimum time in minutes to wait before attempting to repair a node with this specific nodeMonitoringCondition and nodeUnhealthyReason.
+             *
+             * Constraint: at least 1
+             */
+            minRepairWaitTimeMins: v.optional(v.pipe(v.number(), v.integer())),
+            /** Specify the repair action to take for nodes when all of the specified conditions are met. */
+            repairAction: v.optional(
+              v.picklist(
+                values[
+                  "nodeRepairConfig.nodeRepairConfigOverrides[].repairAction"
+                ],
+              ),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The capacity type for your node group. */
+  CapacityType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.capacityType),
+  },
+  // TODO: immutable, since it is changed by UpdateNodegroupVersion, which the
+  //   update doesn't make.
+  /** The Kubernetes version to use for your managed nodes. */
+  Version: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateNodegroupVersion, which the
+  //   update doesn't make.
+  /** The AMI version of the Amazon EKS optimized AMI to use with your node group. */
+  ReleaseVersion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: warmPoolConfig.minSize: check: at least 0.
+  /** The warm pool configuration for the node group. */
+  WarmPoolConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether to attach warm pools on the managed node group. */
+      enabled: v.optional(v.boolean()),
+      /**
+       * The minimum number of instances to maintain in the warm pool.
+       *
+       * Constraint: at least 0
+       */
+      minSize: v.optional(v.pipe(v.number(), v.integer())),
+      /** The maximum total number of instances across the warm pool and Auto Scaling group combined. */
+      maxGroupPreparedCapacity: v.optional(v.pipe(v.number(), v.integer())),
+      /** The desired state for warm pool instances. */
+      poolState: v.optional(v.picklist(values["warmPoolConfig.poolState"])),
+      /** Indicates whether instances should return to the warm pool during scale-in events instead of being terminated. */
+      reuseOnScaleIn: v.optional(v.boolean()),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) associated with the managed node group. */
+  NodegroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Unix epoch timestamp at object creation. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Unix epoch timestamp for the last modification to the object. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The current status of the managed node group. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The resources associated with the node group, such as Auto Scaling groups and security groups for remote access. */
+  Resources: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Auto Scaling groups associated with the node group. */
+      autoScalingGroups: v.optional(
+        v.array(
+          v.object({
+            /** The name of the Auto Scaling group associated with an Amazon EKS managed node group. */
+            name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The remote access security group associated with the node group. */
+      remoteAccessSecurityGroup: v.optional(v.string()),
+    }),
+  },
+  /** The health status of the node group. */
+  Health: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Any issues that are associated with the node group. */
+      issues: v.optional(
+        v.array(
+          v.object({
+            /** A brief description of the error. */
+            code: v.optional(v.picklist(values["health.issues[].code"])),
+            /** The error message associated with the issue. */
+            message: v.optional(v.string()),
+            /** The Amazon Web Services resources that are afflicted by this issue. */
+            resourceIds: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: EKSNodegroupCreateParams,
+): CreateNodegroupInput => ({
+  clusterName: params.ClusterName,
+  nodegroupName: params.NodegroupName,
+  scalingConfig: params.ScalingConfig,
+  diskSize: params.DiskSize,
+  subnets: params.Subnets,
+  instanceTypes: params.InstanceTypes,
+  amiType: params.AmiType,
+  remoteAccess: params.RemoteAccess,
+  nodeRole: params.NodeRole,
+  labels: params.Labels,
+  taints: params.Taints,
+  tags: params.Tags,
+  launchTemplate: params.LaunchTemplate,
+  updateConfig: params.UpdateConfig,
+  nodeRepairConfig: params.NodeRepairConfig,
+  capacityType: params.CapacityType,
+  version: params.Version,
+  releaseVersion: params.ReleaseVersion,
+  warmPoolConfig: params.WarmPoolConfig,
+});
+
+const updateRequest = (
+  key: EKSNodegroupKey,
+  params: EKSNodegroupUpdateParams,
+): UpdateNodegroupConfigInput => ({
+  clusterName: key.ClusterName,
+  nodegroupName: key.NodegroupName,
+  scalingConfig: params.ScalingConfig,
+  updateConfig: params.UpdateConfig,
+  nodeRepairConfig: params.NodeRepairConfig,
+  warmPoolConfig: params.WarmPoolConfig,
+  labels: { addOrUpdateLabels: params.Labels },
+  taints: { addOrUpdateTaints: params.Taints },
+});
+
+const keyRequest = (key: EKSNodegroupKey) => ({
+  clusterName: key.ClusterName,
+  nodegroupName: key.NodegroupName,
+});
+
+const readParams = (output: DescribeNodegroupOutput) => ({
+  ScalingConfig: output.nodegroup?.scalingConfig,
+  DiskSize: output.nodegroup?.diskSize,
+  Subnets: output.nodegroup?.subnets,
+  InstanceTypes: output.nodegroup?.instanceTypes,
+  AmiType: output.nodegroup?.amiType,
+  RemoteAccess: output.nodegroup?.remoteAccess,
+  NodeRole: output.nodegroup?.nodeRole,
+  Labels: output.nodegroup?.labels,
+  Taints: output.nodegroup?.taints,
+  Tags: output.nodegroup?.tags,
+  LaunchTemplate: output.nodegroup?.launchTemplate,
+  UpdateConfig: output.nodegroup?.updateConfig,
+  NodeRepairConfig: output.nodegroup?.nodeRepairConfig,
+  CapacityType: output.nodegroup?.capacityType,
+  Version: output.nodegroup?.version,
+  ReleaseVersion: output.nodegroup?.releaseVersion,
+  WarmPoolConfig: output.nodegroup?.warmPoolConfig,
+  NodegroupArn: output.nodegroup?.nodegroupArn,
+  CreatedAt: output.nodegroup?.createdAt,
+  ModifiedAt: output.nodegroup?.modifiedAt,
+  Status: output.nodegroup?.status,
+  Resources: output.nodegroup?.resources,
+  Health: output.nodegroup?.health,
+});
+
+/**
+ * An EKS-managed group of EC2 worker nodes attached to a cluster.
+ *
+ * Follows the blueprint `aws/eks/node-group` at version 1.0.0.
+ */
+export const EKSNodegroup = eksNodegroup
+  .defineSchema(eksNodegroupItems)
+  .defineOperations({
+    // TODO: The node group Kubernetes version must match the cluster at
+    //   creation. With a custom AMI in a launch template, omit version,
+    //   releaseVersion and amiType. With a launch template, omit diskSize and
+    //   remoteAccess.
+    // TODO: the request of CreateNodegroup leaves out clientRequestToken, which
+    //   no field maps. A unique, case-sensitive identifier that you provide to
+    //   ensure the idempotency of the request.
+    create: async (params) => {
+      const eks = eksClient();
+      try {
+        await eks.createNodegroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeNodegroupOutput | undefined;
+      const eks = eksClient();
+      try {
+        output = await eks.describeNodegroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eks.describeNodegroup);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EKSNodegroup was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateNodegroupConfig only when The scaling, labels, taints,
+    //   warm pool, node repair or update configuration changes.
+    // TODO: after UpdateNodegroupConfig, make UpdateNodegroupVersion when The
+    //   Kubernetes version, AMI release or launch template version changes.
+    // TODO: EKS does not allow a rollback to an earlier Kubernetes or AMI
+    //   version. For a version update, EKS tries to drain nodes, and the force
+    //   option lets an update proceed if a Pod disruption budget blocks the
+    //   drain.
+    // TODO: Use DescribeUpdate with the cluster name and update.id returned by
+    //   UpdateNodegroupConfig and the node group name. Wait for Successful and
+    //   handle Failed or Cancelled as terminal outcomes.
+    // TODO: Use DescribeUpdate with the cluster name and update.id returned by
+    //   UpdateNodegroupVersion and the node group name. Wait for Successful and
+    //   handle Failed or Cancelled as terminal outcomes.
+    // TODO: the request of UpdateNodegroupConfig leaves out clientRequestToken,
+    //   which no field maps. A unique, case-sensitive identifier that you provide
+    //   to ensure the idempotency of the request.
+    // TODO: the request of UpdateNodegroupConfig leaves out
+    //   labels.removeLabels, which no field maps.
+    // TODO: the request of UpdateNodegroupConfig leaves out
+    //   taints.removeTaints, which no field maps.
+    // TODO: the request of UpdateNodegroupConfig leaves out
+    //   taints.removeTaints[].key, which no field maps.
+    // TODO: the request of UpdateNodegroupConfig leaves out
+    //   taints.removeTaints[].value, which no field maps.
+    // TODO: the request of UpdateNodegroupConfig leaves out
+    //   taints.removeTaints[].effect, which no field maps.
+    update: async (key, _patch, params) => {
+      const eks = eksClient();
+      try {
+        await eks.updateNodegroupConfig(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: EKS sets the Auto Scaling group minimum, maximum and desired size
+    //   to zero, drains nodes and deletes the Auto Scaling group. If the deleted
+    //   group was the last managed group with its node IAM role, review how
+    //   self-managed nodes using that role authenticate.
+    delete: async (key) => {
+      const eks = eksClient();
+      try {
+        await eks.deleteNodegroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eks.deleteNodegroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EKSNodegroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterName: deps.eKSCluster.output.ClusterName,
+    NodeRole: deps.iAMRole.output.Arn,
+    Subnets: deps.subnet.output.SubnetId,
+  }));
+
+export type EKSNodegroupInstance = InstanceType<typeof EKSNodegroup>;

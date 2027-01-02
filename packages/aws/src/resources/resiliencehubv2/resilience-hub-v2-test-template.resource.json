@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/resiliencehubv2/test-template",
+  "level": "untested",
+  "deletes": "versions",
+  "replayToken": "clientToken",
+  "omitRequests": ["clientToken", "testTemplateVersion"],
+  "newKeyEvidence": "AWS assigns the ARN. A template name is unique in the account and Region, and the only documented create that returns an existing template is one with a repeated clientToken. Other conflicts answer ConflictException.",
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "sharingEnabled": {
+      "default": false,
+      "clear": false
+    },
+    "evaluationCriteria": {
+      "rejectReplace": "AWS only changes the evaluation criteria with a new version of the template"
+    },
+    "actions": {
+      "rejectReplace": "AWS only changes the actions with a new version of the template"
+    }
+  },
+  "name": "ResilienceHubV2TestTemplate"
+}

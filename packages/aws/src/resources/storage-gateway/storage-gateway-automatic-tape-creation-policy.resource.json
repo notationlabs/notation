@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/storage-gateway/automatic-tape-creation-policy",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "UpdateAutomaticTapeCreationPolicy changes only the gateway with the ARN, and a gateway has one policy.",
+    "readEvidence": "ListAutomaticTapeCreationPolicies takes the same ARN and returns the policy with its GatewayARN. A new gateway has no policy."
+  },
+  "deletes": false,
+  "fields": {
+    "GatewayARN": {
+      "external": true
+    }
+  }
+}

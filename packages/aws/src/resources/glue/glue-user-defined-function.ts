@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -235,6 +239,23 @@ const readParams = (output: NonNullable<GetUserDefinedFunctionOutput>) => ({
   GovernanceMode: output.UserDefinedFunction?.GovernanceMode,
 });
 
+const readOutput = async (key: GlueUserDefinedFunctionKey) => {
+  let output: GetUserDefinedFunctionOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getUserDefinedFunction(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getUserDefinedFunction);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueUserDefinedFunction was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A callable function definition stored in a
  * Glue Data Catalog database.
@@ -245,18 +266,16 @@ export const GlueUserDefinedFunction = glueUserDefinedFunction
   .defineSchema(glueUserDefinedFunctionItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getUserDefinedFunction(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing GlueUserDefinedFunction.",
         );
-      } catch (error) {
-        const known = matchError(error, glue.getUserDefinedFunction);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createUserDefinedFunction(createRequest(params));
       } catch (error) {
@@ -267,30 +286,28 @@ export const GlueUserDefinedFunction = glueUserDefinedFunction
     },
 
     read: async (key) => {
-      let output: GetUserDefinedFunctionOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getUserDefinedFunction(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getUserDefinedFunction);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "GlueUserDefinedFunction was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "ClassName",
+        "OwnerName",
+        "FunctionType",
+        "OwnerType",
+        "ResourceUris",
+        "ArtifactLocation",
+        "GovernanceMode",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateUserDefinedFunction(updateRequest(key, params));
+        await glue.updateUserDefinedFunction(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

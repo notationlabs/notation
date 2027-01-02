@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/cleanrooms/analysis-template",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetAnalysisTemplate",
+  "omitFields": ["source.text"],
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "source": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateAnalysisTemplate returns for the created resource. CreateAnalysisTemplate takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

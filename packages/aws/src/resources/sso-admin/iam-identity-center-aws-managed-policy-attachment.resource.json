@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/sso-admin/managed-policy-attachment",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AttachManagedPolicyToPermissionSet sends only the key: the instance, the permission set and the ARN of one policy. The blueprint describes that it attaches this policy, and names no change to other policies of the permission set.",
+    "readEvidence": "The blueprint says to page through ListManagedPoliciesInPermissionSet and to match the ARN of the policy, and that the attachment is absent if no page has a match. The create accepts only the full ARN of a policy, which is what the list returns."
+  },
+  "fields": {
+    "InstanceArn": {
+      "external": true
+    },
+    "PermissionSetArn": {
+      "external": true
+    },
+    "ManagedPolicyArn": {
+      "external": true
+    }
+  }
+}

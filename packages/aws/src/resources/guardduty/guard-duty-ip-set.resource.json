@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/guardduty/ip-set",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that GuardDuty assigns IpSetId at creation. The only documented link to an earlier request is ClientToken, which the resource never repeats.",
+  "omitRequests": ["ClientToken"],
+  "tags": false,
+  "fields": {
+    "DetectorId": {
+      "external": true
+    },
+    "Location": {
+      "external": true
+    },
+    "Activate": {
+      "writeOnly": true
+    },
+    "ExpectedBucketOwner": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes ExpectedBucketOwner. Set the value that you want instead."
+    }
+  }
+}

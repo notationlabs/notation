@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/medialive/network",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {
+    "State": ["CREATING", "UPDATING", "DELETING"]
+  },
+  "omitRequests": ["RequestId"],
+  "newKeyEvidence": "MediaLive assigns the ID. The blueprint says that a network name is unique in the AWS account, and lists ConflictException with status 409 for CreateNetwork. It records no create that returns an existing resource, and the resource never repeats a RequestId.",
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "fields": {
+    "IpPools": {
+      "rejectClear": "AWS doesn't say how an update removes IpPools. Set it to another value instead."
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "Routes": {
+      "rejectClear": "AWS doesn't say how an update removes Routes. Set it to another value instead."
+    }
+  }
+}

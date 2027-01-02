@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/cloudfront/resource-policy",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "PutResourcePolicy names a single VPC origin by ResourceArn, which is the whole key in the blueprint's identity, and replaces the policy of that origin.",
+    "readEvidence": "GetResourcePolicy takes the same ResourceArn as PutResourcePolicy. The blueprint's tests read `{}` for an origin without a policy, and the stored document otherwise."
+  },
+  "deletedStates": {
+    "PolicyDocument": ["{}"]
+  },
+  "fields": {
+    "ResourceArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/route53/reusable-delegation-set",
+  "level": "untested",
+  "name": "AmazonRoute53ReusableDelegationSet",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists DelegationSetAlreadyCreated for CreateReusableDelegationSet: a set with the same owner and caller reference has already been created. With HostedZoneId, a set that is already reusable answers DelegationSetAlreadyReusable.",
+  "outputs": [
+    "NameServers"
+  ],
+  "fields": {
+    "HostedZoneId": {
+      "external": true
+    }
+  }
+}

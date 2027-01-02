@@ -1,0 +1,745 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateServerInput,
+  UpdateServerInput,
+  DescribeServerOutput,
+} from "@notation/blueprints-aws-transfer";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { transferFamilyClient } from "src/resources/transfer/client";
+import type { EC2ElasticIpInstance } from "src/resources/ec2/ec2-elastic-ip";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { TransferFamilyWorkflowInstance } from "src/resources/transfer/transfer-family-workflow";
+
+const values = (
+  await optionalPackage(
+    "transfer",
+    () => import("@notation/blueprints-aws-transfer/server"),
+  )
+).values;
+
+export type TransferFamilyServerKey = {
+  ServerId: string;
+};
+
+export type TransferFamilyServerCreateParams = {
+  Certificate?: string;
+  Domain?: (typeof values)["Domain"][number];
+  EndpointDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["EndpointDetails"]["value"]
+  >;
+  EndpointType?: (typeof values)["EndpointType"][number];
+  HostKey?: string;
+  IdentityProviderDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["IdentityProviderDetails"]["value"]
+  >;
+  IdentityProviderType?: (typeof values)["IdentityProviderType"][number];
+  LoggingRole?: string;
+  PostAuthenticationLoginBanner?: string;
+  PreAuthenticationLoginBanner?: string;
+  Protocols?: Array<(typeof values)["Protocols"][number]>;
+  ProtocolDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["ProtocolDetails"]["value"]
+  >;
+  SecurityPolicyName?: string;
+  Tags?: v.InferOutput<(typeof transferFamilyServerItems)["Tags"]["value"]>;
+  WorkflowDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["WorkflowDetails"]["value"]
+  >;
+  StructuredLogDestinations?: Array<string>;
+  S3StorageOptions?: v.InferOutput<
+    (typeof transferFamilyServerItems)["S3StorageOptions"]["value"]
+  >;
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+  HostKeyStorageType?: (typeof values)["HostKeyStorageType"][number];
+};
+
+export type TransferFamilyServerUpdateParams = {
+  Certificate?: string;
+  EndpointDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["EndpointDetails"]["value"]
+  >;
+  EndpointType?: (typeof values)["EndpointType"][number];
+  HostKey?: string;
+  IdentityProviderDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["IdentityProviderDetails"]["value"]
+  >;
+  IdentityProviderType?: (typeof values)["IdentityProviderType"][number];
+  LoggingRole?: string;
+  PostAuthenticationLoginBanner?: string;
+  PreAuthenticationLoginBanner?: string;
+  Protocols?: Array<(typeof values)["Protocols"][number]>;
+  ProtocolDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["ProtocolDetails"]["value"]
+  >;
+  SecurityPolicyName?: string;
+  WorkflowDetails?: v.InferOutput<
+    (typeof transferFamilyServerItems)["WorkflowDetails"]["value"]
+  >;
+  StructuredLogDestinations?: Array<string>;
+  S3StorageOptions?: v.InferOutput<
+    (typeof transferFamilyServerItems)["S3StorageOptions"]["value"]
+  >;
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+};
+
+export type TransferFamilyServerReadResult = {
+  Arn?: string;
+  HostKeyFingerprint?: string;
+  State?: (typeof values)["State"][number];
+  UserCount?: number;
+  As2ServiceManagedEgressIpAddresses?: Array<string>;
+};
+
+export type TransferFamilyServerSchema = {
+  Key: TransferFamilyServerKey;
+  CreateParams: TransferFamilyServerCreateParams;
+  UpdateParams: TransferFamilyServerUpdateParams;
+  ReadResult: TransferFamilyServerReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type TransferFamilyServerDependencies = {
+  eC2ElasticIPAddress: EC2ElasticIpInstance;
+  eC2Subnet: EC2SubnetInstance;
+  eC2VPCEndpoint: EC2VpcEndpointInstance;
+  eC2VPC: EC2VpcInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  iAMRole: IAMRoleInstance;
+  managedWorkflow: TransferFamilyWorkflowInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ServerId.
+// TODO: depend on aws/acm/certificate, which has no resource in the package
+//   yet.
+// TODO: depend on aws/directory-service/directory, which has no resource in the
+//   package yet.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+// TODO: IdentityProviderDetails.Url: optional, since the validator can't check
+//   that it is required when IdentityProviderType is API_GATEWAY.
+// TODO: IdentityProviderDetails.DirectoryId: optional, since the validator
+//   can't check that it is required when IdentityProviderType is
+//   AWS_DIRECTORY_SERVICE.
+// TODO: IdentityProviderDetails.Function: optional, since the validator can't
+//   check that it is required when IdentityProviderType is AWS_LAMBDA.
+const transferFamilyServer = resource<TransferFamilyServerSchema>({
+  type: "aws/transfer/TransferFamilyServer",
+  provider: "@notation/aws/resources/transfer",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const transferFamilyServerItems = {
+  /** The service-assigned identifier of the server that is created. */
+  ServerId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1600 characters.
+  /**
+   * The Amazon Resource Name (ARN) of the Certificate Manager (ACM) certificate.
+   *
+   * Constraint: 0 to 1600 characters
+   */
+  Certificate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The domain of the storage system that is used for file transfers.
+   *
+   * Default: `"S3"`.
+   */
+  Domain: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.Domain),
+  },
+  // TODO: EndpointDetails.AddressAllocationIds: accepted only when EndpointType
+  //   is VPC.
+  // TODO: EndpointDetails.SubnetIds: accepted only when EndpointType is VPC.
+  // TODO: EndpointDetails.VpcEndpointId: check: 22 characters, matching
+  //   ^vpce-[0-9a-f]{17}$.
+  // TODO: EndpointDetails.VpcEndpointId: accepted only when EndpointType is
+  //   VPC_ENDPOINT.
+  // TODO: EndpointDetails.VpcId: accepted only when EndpointType is VPC.
+  // TODO: EndpointDetails.SecurityGroupIds: check: each entry 11 to 20
+  //   characters, each entry matching ^sg-[0-9a-f]{8,17}$.
+  // TODO: EndpointDetails.SecurityGroupIds: accepted only when EndpointType is
+  //   VPC.
+  /** The virtual private cloud (VPC) endpoint settings that are configured for your server. */
+  EndpointDetails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of address allocation IDs that are required to attach an Elastic IP address to your server's endpoint. */
+      AddressAllocationIds: v.optional(v.array(v.string())),
+      /** A list of subnet IDs that are required to host your server endpoint in your VPC. */
+      SubnetIds: v.optional(v.array(v.string())),
+      /**
+       * The identifier of the VPC endpoint.
+       *
+       * Constraint: 22 characters, matching ^vpce-[0-9a-f]{17}$
+       */
+      VpcEndpointId: v.optional(v.string()),
+      /** The VPC identifier of the VPC in which a server's endpoint will be hosted. */
+      VpcId: v.optional(v.string()),
+      /**
+       * A list of security groups IDs that are available to attach to your server's endpoint.
+       *
+       * Constraint: each entry 11 to 20 characters, each entry matching ^sg-[0-9a-f]{8,17}$
+       */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+    }),
+  },
+  /** The type of endpoint that you want your server to use. */
+  EndpointType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.EndpointType),
+  },
+  // TODO: check: 0 to 4096 characters.
+  // TODO: Changing the host key can disrupt clients that pin the old key.
+  //   Import an additional host key for a staged rotation.
+  /**
+   * The RSA, ECDSA, or ED25519 private key to use for your SFTP-enabled server.
+   *
+   * Constraint: 0 to 4096 characters
+   */
+  HostKey: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: IdentityProviderDetails.Url: check: 0 to 255 characters.
+  // TODO: IdentityProviderDetails.Url: required when IdentityProviderType is
+  //   API_GATEWAY, which the schema may not check.
+  // TODO: IdentityProviderDetails.Url: accepted only when IdentityProviderType
+  //   is API_GATEWAY.
+  // TODO: IdentityProviderDetails.InvocationRole: check: 20 to 2048 characters,
+  //   matching ^arn:.*role/\S+$.
+  // TODO: IdentityProviderDetails.InvocationRole: accepted only when
+  //   IdentityProviderType is API_GATEWAY.
+  // TODO: IdentityProviderDetails.DirectoryId: check: 12 characters, matching
+  //   ^d-[0-9a-f]{10}$.
+  // TODO: IdentityProviderDetails.DirectoryId: required when
+  //   IdentityProviderType is AWS_DIRECTORY_SERVICE, which the schema may not
+  //   check.
+  // TODO: IdentityProviderDetails.DirectoryId: accepted only when
+  //   IdentityProviderType is AWS_DIRECTORY_SERVICE.
+  // TODO: IdentityProviderDetails.Function: check: 1 to 170 characters,
+  //   matching ^arn:[a-z-]+:lambda:.*$.
+  // TODO: IdentityProviderDetails.Function: required when IdentityProviderType
+  //   is AWS_LAMBDA, which the schema may not check.
+  // TODO: IdentityProviderDetails.Function: accepted only when
+  //   IdentityProviderType is AWS_LAMBDA.
+  /** Required when IdentityProviderType is set to AWS_DIRECTORY_SERVICE, Amazon Web Services_LAMBDA or API_GATEWAY. */
+  IdentityProviderDetails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Provides the location of the service endpoint used to authenticate users.
+       *
+       * Constraint: 0 to 255 characters
+       */
+      Url: v.optional(v.string()),
+      /**
+       * This parameter is only applicable if your IdentityProviderType is API_GATEWAY.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+       */
+      InvocationRole: v.optional(v.string()),
+      /**
+       * The identifier of the Directory Service directory that you want to use as your identity provider.
+       *
+       * Constraint: 12 characters, matching ^d-[0-9a-f]{10}$
+       */
+      DirectoryId: v.optional(v.string()),
+      /**
+       * The ARN for a Lambda function to use for the Identity provider.
+       *
+       * Constraint: 1 to 170 characters, matching ^arn:[a-z-]+:lambda:.*$
+       */
+      Function: v.optional(v.string()),
+      /** For SFTP-enabled servers, and for custom identity providers only, you can specify whether to authenticate using a password, SSH key pair, or both. */
+      SftpAuthenticationMethods: v.optional(
+        v.picklist(values["IdentityProviderDetails.SftpAuthenticationMethods"]),
+      ),
+    }),
+  },
+  // TODO: A server can switch identity provider types. Set up identities in the
+  //   new provider because Transfer Family does not migrate users. Switching to a
+  //   custom provider and back preserves prior service-managed users or Directory
+  //   Service access mappings.
+  /**
+   * The mode of authentication for a server.
+   *
+   * Default: `"SERVICE_MANAGED"`.
+   */
+  IdentityProviderType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IdentityProviderType),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^(|arn:.*role/\S+)$.
+  /**
+   * The Amazon Resource Name (ARN) of the Identity and Access Management (IAM) role that allows a server to turn on Amazon CloudWatch logging for Amazon S3 or Amazon EFS events.
+   *
+   * Constraint: 0 to 2048 characters, matching ^(|arn:.*role/\S+)$
+   */
+  LoggingRole: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 4096 characters, matching ^[\x09-\x0D\x20-\x7E]*$.
+  /**
+   * Specifies a string to display when users connect to a server.
+   *
+   * Constraint: 0 to 4096 characters, matching ^[\x09-\x0D\x20-\x7E]*$
+   */
+  PostAuthenticationLoginBanner: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 4096 characters, matching ^[\x09-\x0D\x20-\x7E]*$.
+  /**
+   * Specifies a string to display when users connect to a server.
+   *
+   * Constraint: 0 to 4096 characters, matching ^[\x09-\x0D\x20-\x7E]*$
+   */
+  PreAuthenticationLoginBanner: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 4 entries.
+  /**
+   * Specifies the file transfer protocol or protocols over which your file transfer protocol client can connect to your server's endpoint.
+   *
+   * Constraint: 1 to 4 entries
+   */
+  Protocols: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.Protocols)),
+  },
+  // TODO: ProtocolDetails.PassiveIp: check: 0 to 15 characters.
+  // TODO: ProtocolDetails.SftpPorts: check: 0 to 3 entries.
+  // TODO: ProtocolDetails.SftpPorts[].SftpPort: check: 1 to 65535.
+  // TODO: ProtocolDetails.As2Transports: check: 1 entries.
+  /** The protocol settings that are configured for your server. */
+  ProtocolDetails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Indicates passive mode, for FTP and FTPS protocols.
+       *
+       * Constraint: 0 to 15 characters
+       */
+      PassiveIp: v.optional(v.string()),
+      /** A property used with Transfer Family servers that use the FTPS protocol. */
+      TlsSessionResumptionMode: v.optional(
+        v.picklist(values["ProtocolDetails.TlsSessionResumptionMode"]),
+      ),
+      /** Use the SetStatOption to ignore the error that is generated when the client attempts to use SETSTAT on a file you are uploading to an S3 bucket. */
+      SetStatOption: v.optional(
+        v.picklist(values["ProtocolDetails.SetStatOption"]),
+      ),
+      /**
+       * A property used with Transfer Family servers that use the SFTP protocol and have PUBLIC endpoints.
+       *
+       * Constraint: 0 to 3 entries
+       */
+      SftpPorts: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The port on which the Transfer Family server listens for SFTP connections.
+             *
+             * Constraint: 1 to 65535
+             */
+            SftpPort: v.pipe(v.number(), v.integer()),
+            /** Determines whether the server or the client sends data first when a client establishes an SFTP connection on this port. */
+            CommunicationMode: v.optional(
+              v.picklist(
+                values["ProtocolDetails.SftpPorts[].CommunicationMode"],
+              ),
+            ),
+          }),
+        ),
+      ),
+      /**
+       * Indicates the transport method for the AS2 messages.
+       *
+       * Constraint: 1 entries
+       */
+      As2Transports: v.optional(
+        v.array(v.picklist(values["ProtocolDetails.As2Transports"])),
+      ),
+      /** The configuration for PROXY protocol version 2 (PPv2) support on the Transfer Family server. */
+      ProxyConfig: v.optional(
+        v.object({
+          /** Specifies whether the Transfer Family server requires or ignores a PPv2 header containing the client's source IP address on incoming SFTP connections. */
+          SftpMode: v.optional(
+            v.picklist(values["ProtocolDetails.ProxyConfig.SftpMode"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 100 characters, matching
+  //   ^Transfer[A-Za-z0-9]*SecurityPolicy-[A-Za-z0-9-]+$.
+  /**
+   * Specifies the name of the security policy for the server.
+   *
+   * Constraint: 0 to 100 characters, matching ^Transfer[A-Za-z0-9]*SecurityPolicy-[A-Za-z0-9-]+$
+   */
+  SecurityPolicyName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/transfer/tag,
+  //   UntagResource of aws/transfer/tag, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  // TODO: Tags[].Key: check: 0 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  /**
+   * Key-value pairs that can be used to group and search for servers.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name assigned to the tag that you create.
+         *
+         * Constraint: 0 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * Contains one or more values that you assigned to the key name you create.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: When replacing an attached workflow or changing server settings that
+  //   affect its execution role, wait about 10 minutes for the cache to refresh,
+  //   then reconnect existing SFTP sessions.
+  // TODO: WorkflowDetails.OnUpload: check: 0 to 1 entries.
+  // TODO: WorkflowDetails.OnUpload[].WorkflowId: check: 19 characters, matching
+  //   ^w-([a-z0-9]{17})$.
+  // TODO: WorkflowDetails.OnUpload[].ExecutionRole: check: 20 to 2048
+  //   characters, matching ^arn:.*role/\S+$.
+  // TODO: WorkflowDetails.OnPartialUpload: check: 0 to 1 entries.
+  // TODO: WorkflowDetails.OnPartialUpload[].WorkflowId: check: 19 characters,
+  //   matching ^w-([a-z0-9]{17})$.
+  // TODO: WorkflowDetails.OnPartialUpload[].ExecutionRole: check: 20 to 2048
+  //   characters, matching ^arn:.*role/\S+$.
+  /** Specifies the workflow ID for the workflow to assign and the execution role that's used for executing the workflow. */
+  WorkflowDetails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A trigger that starts a workflow: the workflow begins to execute after a file is uploaded.
+       *
+       * Constraint: 0 to 1 entries
+       */
+      OnUpload: v.optional(
+        v.array(
+          v.object({
+            /**
+             * A unique identifier for the workflow.
+             *
+             * Constraint: 19 characters, matching ^w-([a-z0-9]{17})$
+             */
+            WorkflowId: v.string(),
+            /**
+             * Includes the necessary permissions for S3, EFS, and Lambda operations that Transfer can assume, so that all workflow steps can operate on the required resources
+             *
+             * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+             */
+            ExecutionRole: v.string(),
+          }),
+        ),
+      ),
+      /**
+       * A trigger that starts a workflow if a file is only partially uploaded.
+       *
+       * Constraint: 0 to 1 entries
+       */
+      OnPartialUpload: v.optional(
+        v.array(
+          v.object({
+            /**
+             * A unique identifier for the workflow.
+             *
+             * Constraint: 19 characters, matching ^w-([a-z0-9]{17})$
+             */
+            WorkflowId: v.string(),
+            /**
+             * Includes the necessary permissions for S3, EFS, and Lambda operations that Transfer can assume, so that all workflow steps can operate on the required resources
+             *
+             * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+             */
+            ExecutionRole: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 1 entries, each entry 20 to 1600 characters, each entry
+  //   matching ^arn:\S+$.
+  /**
+   * Specifies the log groups to which your server logs are sent.
+   *
+   * Constraint: 0 to 1 entries, each entry 20 to 1600 characters, each entry matching ^arn:\S+$
+   */
+  StructuredLogDestinations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Specifies whether or not performance for your Amazon S3 directories is optimized. */
+  S3StorageOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether or not performance for your Amazon S3 directories is optimized. */
+      DirectoryListingOptimization: v.optional(
+        v.picklist(values["S3StorageOptions.DirectoryListingOptimization"]),
+      ),
+    }),
+  },
+  /**
+   * Specifies whether to use IPv4 only, or to use dual-stack (IPv4 and IPv6) for your Transfer Family endpoint.
+   *
+   * Default: `"IPV4"`.
+   */
+  IpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IpAddressType),
+  },
+  // TODO: DescribeServer doesn't return it.
+  /** Specifies whether the host key is stored by Transfer Family (SERVICE_MANAGED) or in Secrets Manager (SECRETS_MANAGER). */
+  HostKeyStorageType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.HostKeyStorageType),
+  },
+  /** Specifies the unique Amazon Resource Name (ARN) of the server. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the Base64-encoded SHA256 fingerprint of the server's host key. */
+  HostKeyFingerprint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The condition of the server that was described. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** Specifies the number of users that are assigned to a server you specified with the ServerId. */
+  UserCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The list of egress IP addresses of this server. */
+  As2ServiceManagedEgressIpAddresses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: TransferFamilyServerCreateParams,
+): CreateServerInput => ({
+  Certificate: params.Certificate,
+  Domain: params.Domain,
+  EndpointDetails: params.EndpointDetails,
+  EndpointType: params.EndpointType,
+  HostKey: params.HostKey,
+  IdentityProviderDetails: params.IdentityProviderDetails,
+  IdentityProviderType: params.IdentityProviderType,
+  LoggingRole: params.LoggingRole,
+  PostAuthenticationLoginBanner: params.PostAuthenticationLoginBanner,
+  PreAuthenticationLoginBanner: params.PreAuthenticationLoginBanner,
+  Protocols: params.Protocols,
+  ProtocolDetails: params.ProtocolDetails,
+  SecurityPolicyName: params.SecurityPolicyName,
+  Tags: params.Tags,
+  WorkflowDetails: params.WorkflowDetails,
+  StructuredLogDestinations: params.StructuredLogDestinations,
+  S3StorageOptions: params.S3StorageOptions,
+  IpAddressType: params.IpAddressType,
+  HostKeyStorageType: params.HostKeyStorageType,
+});
+
+const updateRequest = (
+  key: TransferFamilyServerKey,
+  params: TransferFamilyServerUpdateParams,
+): UpdateServerInput => ({
+  Certificate: params.Certificate,
+  ProtocolDetails: params.ProtocolDetails,
+  EndpointDetails: params.EndpointDetails,
+  EndpointType: params.EndpointType,
+  HostKey: params.HostKey,
+  IdentityProviderDetails: params.IdentityProviderDetails,
+  LoggingRole: params.LoggingRole,
+  PostAuthenticationLoginBanner: params.PostAuthenticationLoginBanner,
+  PreAuthenticationLoginBanner: params.PreAuthenticationLoginBanner,
+  Protocols: params.Protocols,
+  SecurityPolicyName: params.SecurityPolicyName,
+  ServerId: key.ServerId,
+  WorkflowDetails: params.WorkflowDetails,
+  StructuredLogDestinations: params.StructuredLogDestinations ?? [],
+  S3StorageOptions: params.S3StorageOptions,
+  IpAddressType: params.IpAddressType,
+  IdentityProviderType: params.IdentityProviderType,
+});
+
+const keyRequest = (key: TransferFamilyServerKey) => ({
+  ServerId: key.ServerId,
+});
+
+const readParams = (output: DescribeServerOutput) => ({
+  Certificate: output.Server?.Certificate,
+  Domain: output.Server?.Domain,
+  EndpointDetails: output.Server?.EndpointDetails,
+  EndpointType: output.Server?.EndpointType,
+  IdentityProviderDetails: output.Server?.IdentityProviderDetails,
+  IdentityProviderType: output.Server?.IdentityProviderType,
+  LoggingRole: output.Server?.LoggingRole,
+  PostAuthenticationLoginBanner: output.Server?.PostAuthenticationLoginBanner,
+  PreAuthenticationLoginBanner: output.Server?.PreAuthenticationLoginBanner,
+  Protocols: output.Server?.Protocols,
+  ProtocolDetails: output.Server?.ProtocolDetails,
+  SecurityPolicyName: output.Server?.SecurityPolicyName,
+  Tags: output.Server?.Tags,
+  WorkflowDetails: output.Server?.WorkflowDetails,
+  StructuredLogDestinations: output.Server?.StructuredLogDestinations,
+  S3StorageOptions: output.Server?.S3StorageOptions,
+  IpAddressType: output.Server?.IpAddressType,
+  Arn: output.Server?.Arn,
+  HostKeyFingerprint: output.Server?.HostKeyFingerprint,
+  State: output.Server?.State,
+  UserCount: output.Server?.UserCount,
+  As2ServiceManagedEgressIpAddresses:
+    output.Server?.As2ServiceManagedEgressIpAddresses,
+});
+
+/**
+ * Hosts endpoints for managed file transfers over SFTP, FTPS, FTP, or AS2.
+ *
+ * Follows the blueprint `aws/transfer/server` at version 1.0.0.
+ */
+export const TransferFamilyServer = transferFamilyServer
+  .defineSchema(transferFamilyServerItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        const output = await transferFamily.createServer(createRequest(params));
+        return { ServerId: output.ServerId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeServerOutput | undefined;
+      const transferFamily = transferFamilyClient();
+      try {
+        output = await transferFamily.describeServer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.describeServer);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TransferFamilyServer was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateServer only when The request changes server
+    //   configuration.
+    // TODO: before UpdateServer, make StopServer when The server is online and
+    //   the requested change requires the server to be offline, or the desired
+    //   state is OFFLINE.
+    // TODO: after UpdateServer, make StartServer when The server is offline and
+    //   the desired state is ONLINE.
+    update: async (key, _patch, params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.updateServer(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.deleteServer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.deleteServer);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<TransferFamilyServerDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    LoggingRole: deps.iAMRole.output.Arn,
+  }));
+
+export type TransferFamilyServerInstance = InstanceType<
+  typeof TransferFamilyServer
+>;

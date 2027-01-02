@@ -7,7 +7,8 @@
       "rejectReplace": "A posture rule can't move to another account. Replacing it would delete its ID, which policies use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
     },
     "input": {
-      "external": true
+      "external": true,
+      "sentBackWith": "type"
     }
   }
 }

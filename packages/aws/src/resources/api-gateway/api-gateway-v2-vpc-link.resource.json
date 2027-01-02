@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/apigatewayv2/vpc-link",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "newKeyEvidence": "The blueprint's test T2 created two links with the same name, and each got its own ID.",
+  "waitForDelete": true,
+  "fields": {
+    "SecurityGroupIds": {
+      "external": true
+    },
+    "SubnetIds": {
+      "external": true
+    }
+  }
+}

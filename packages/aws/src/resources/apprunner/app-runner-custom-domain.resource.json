@@ -1,0 +1,19 @@
+{
+  "name": "AppRunnerCustomDomain",
+  "blueprint": "aws/apprunner/custom-domain",
+  "level": "untested",
+  "deletes": "certificate",
+  "acceptCreateRace": {
+    "createEvidence": "AssociateCustomDomain takes the service ARN and the domain name, which are the whole key, and whether to add the www subdomain of the same domain.",
+    "readEvidence": "DescribeCustomDomains takes the same service ARN and returns every associated domain by its name."
+  },
+  "fields": {
+    "ServiceArn": {
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "Status": ["CREATING"]
+  }
+}
