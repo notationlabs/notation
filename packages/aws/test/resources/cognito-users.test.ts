@@ -341,7 +341,7 @@ describe("CognitoUser", () => {
     await deploy();
     takeWrites();
     await expect(deploy({ Username: "eve" })).rejects.toThrow(
-      "Cannot replace an untested resource",
+      "permanently deletes the user's account",
     );
     expect(takeWrites()).toEqual([]);
   });
@@ -396,6 +396,16 @@ describe("CognitoGroupMembership", () => {
     users.clear();
     await expect(deploy()).rejects.toThrow("The user ada was not found");
     expect(writes()).toEqual([]);
+  });
+
+  it("refuses to move a user to another group", async () => {
+    await deploy();
+    takeWrites();
+    await expect(deploy("staff")).rejects.toThrow(
+      "takes the user out of the group",
+    );
+    expect(takeWrites()).toEqual([]);
+    expect(groups()).toEqual(["admins"]);
   });
 
   it("counts as gone when the user is gone", async () => {
@@ -534,7 +544,7 @@ describe("CognitoManagedLoginBranding", () => {
     await deploy();
     takeWrites();
     await expect(deploy({ ClientId: "other" })).rejects.toThrow(
-      "Cannot replace an untested resource",
+      "Replacing this CognitoManagedLoginBranding deletes the style",
     );
     expect(takeWrites()).toEqual([]);
   });
