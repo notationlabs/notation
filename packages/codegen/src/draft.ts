@@ -837,9 +837,9 @@ export function generate(
       );
     }
     const condition = conditionOf(name);
-    if (condition && !spec.laterReadEvidence) {
+    if (condition && !spec.laterReadEvidence[name]) {
       unsupported(
-        `Every read would make ${name}, but the blueprint has a condition for it: "${condition}" Remove ${name} from laterReadCalls, or set laterReadEvidence to the evidence that it succeeds for every resource that the config can describe`,
+        `Every read would make ${name}, but the blueprint has a condition for it: "${condition}" Remove ${name} from laterReadCalls, or set laterReadEvidence.${name} to the evidence that it succeeds for every resource that the config can describe`,
       );
     }
     // Deploy polls only the main read.
@@ -865,6 +865,14 @@ export function generate(
       values: found,
     };
   });
+  const unneeded = Object.keys(spec.laterReadEvidence).find(
+    (name) => !spec.laterReadCalls?.includes(name) || !conditionOf(name),
+  );
+  if (unneeded) {
+    unsupported(
+      `Leave out laterReadEvidence.${unneeded}, because laterReadCalls has no such call with a condition`,
+    );
+  }
   for (const param of params) {
     if (
       spec.fields[param.path]?.writeOnly &&
@@ -896,7 +904,7 @@ export function generate(
     const conditional = others.filter(conditionOf);
     const more = `. To read more, add ${others.join(" or ")} to laterReadCalls`;
     const proof = conditional.length
-      ? `. The blueprint has a condition for ${conditional.join(" and ")}, so also set laterReadEvidence to the evidence that the call succeeds for every resource that the config can describe`
+      ? `. The blueprint has a condition for ${conditional.join(" and ")}, so also set ${conditional.map((name) => `laterReadEvidence.${name}`).join(" and ")} to the evidence that the call succeeds for every resource that the config can describe`
       : "";
     unsupported(
       `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,

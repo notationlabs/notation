@@ -1568,14 +1568,42 @@ describe("what an AWS service does without a word", () => {
     const step = b.operations.find((op) => op.name === "read")!.steps.at(-1)!;
     step.when = "Read the settings of a custom group.";
     expect(() => choose(b, readCall)).toThrow(
-      "a condition for GetGroupConfig, so also set laterReadEvidence",
+      "a condition for GetGroupConfig, so also set laterReadEvidence.GetGroupConfig",
     );
     expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
-      'has a condition for it: "Read the settings of a custom group." Remove GetGroupConfig from laterReadCalls, or set laterReadEvidence',
+      'has a condition for it: "Read the settings of a custom group." Remove GetGroupConfig from laterReadCalls, or set laterReadEvidence.GetGroupConfig',
     );
-    const proven = { ...choice("GetGroupConfig"), laterReadEvidence: "docs" };
+    const laterReadEvidence = { GetGroupConfig: "It answers for every group." };
+    const proven = { ...choice("GetGroupConfig"), laterReadEvidence };
     expect(choose(b, proven)).toBe(code);
+
+    // The evidence for one call says nothing about another one.
+    b.fields.push({ ...named(b, "Config"), name: "Zones" });
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(b, name).sends.push({ path: "Zones", field: "Zones" });
+    }
+    b.calls.push({
+      ...structuredClone(later),
+      name: "GetGroupZones",
+      returns: [{ path: "Zones", field: "Zones" }],
+    } as never);
+    step.oneOfCalls.push("GetGroupZones");
+    const two = {
+      ...choice("GetGroupConfig", "GetGroupZones"),
+      fields: { Config: { required: true }, Zones: { required: true } },
+      laterReadEvidence,
+    };
+    expect(() => choose(b, two)).toThrow("set laterReadEvidence.GetGroupZones");
+    b.calls.pop();
+    b.fields.pop();
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(b, name).sends.pop();
+    }
+    step.oneOfCalls.pop();
     delete step.when;
+    expect(() => choose(b, proven)).toThrow(
+      "Leave out laterReadEvidence.GetGroupConfig",
+    );
 
     // Deploy can't wait for a state that only the later call returns.
     const state = { ...named(b, "State"), name: "ConfigStatus" };
