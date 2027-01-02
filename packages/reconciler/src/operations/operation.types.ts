@@ -66,6 +66,7 @@ export type PersistedResourceState = Pick<
   | "pendingUpdate"
   | "pendingDelete"
   | "needsRead"
+  | "hasObservedParams"
   | "urls"
 > & {
   group: ResourceGroupRef | null;
@@ -217,6 +218,13 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    * its place otherwise.
    */
   recordedParams: Record<string, unknown>;
+  /**
+   * All the params in the record, also those that an unfinished update could
+   * have changed. `recordedParams` leaves those out, and has the values of the
+   * drift read for a drift update. Absent if the record has params that deploy
+   * read when it took over the resource.
+   */
+  lastParams?: Record<string, unknown>;
   /**
    * The output that the drift read found, set for a drift update. Where
    * the remote's outputs before the update differ from the record, this

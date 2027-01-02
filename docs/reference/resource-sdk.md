@@ -491,10 +491,15 @@ update?: (
   params: T["params"],
   state: T["state"],
   context?: ResourceOperationContext,
+  recorded?: Partial<T["params"]>,
 ) => Promise<void>;
 ```
 
 `patch` holds changed comparable params, `params` holds all desired params, and `state` holds the prior state record. Referenced credentials appear in `patch` and `params` only when their version changed relative to `state` (and are `undefined` otherwise), so omit `undefined` credential fields before sending full payloads. `patch` can also have a param with the value `undefined` that the resource never had, because deploy sends every param that an update can change when it does not know what an earlier update did. So `update` must accept `undefined` for any optional param, also one that the provider refuses for this resource. Omitting `update` turns any comparable param change into a replacement.
+
+`recorded` holds the params of the last create or update of this resource that finished. Use it to tell a setting that your code had from one that someone else made, because `state` can have both. For example, an update that replaces the whole object can keep a live setting that isn't in `recorded`. After a failed update, a setting that is in `patch` and not in `recorded` can also come from that update.
+
+A param that takes a credential or has a sensitive part is `undefined` in `recorded`. Use `"Password" in recorded` to see if your code had it. A `hidden` param is never in `recorded`. The whole argument is `undefined` if deploy doesn't know the params. This is the case after deploy took over an existing resource, until an update has finished, and for a resource that the Blood engine runs.
 
 ### `delete`
 

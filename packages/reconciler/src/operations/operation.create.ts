@@ -465,23 +465,26 @@ async function* takeOver(
   // gets a marker with no version.
   const output = addCredentialMarkers(resource, { ...key, ...read });
   yield* params.persist(
-    resourceRecord(
-      params,
-      {
-        lastOperation: "create",
-        params: resource.toState(
-          takeoverParams(
-            resource,
-            resourceParams,
-            remote,
-            invalidFields,
-            Boolean(sent),
+    {
+      ...resourceRecord(
+        params,
+        {
+          lastOperation: "create",
+          params: resource.toState(
+            takeoverParams(
+              resource,
+              resourceParams,
+              remote,
+              invalidFields,
+              Boolean(sent),
+            ),
           ),
-        ),
-        output: resource.toState(output),
-      },
-      original,
-    ),
+          output: resource.toState(output),
+        },
+        original,
+      ),
+      hasObservedParams: true,
+    },
     "taken-over",
   );
   // The caller can update the resource, or read it again, to get a missing

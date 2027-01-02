@@ -835,6 +835,7 @@ export async function* renewCredentials(
     resourceParams,
     patch: action.patch,
     recordedParams,
+    lastParams: lastSentParams(node),
     persistedOutput: node.output,
     config: withCredentialVersions(node.config, versions),
     dependsOn,
@@ -846,6 +847,8 @@ export async function* renewCredentials(
         next && {
           ...next,
           group: (node.group ?? null) as ResourceGroupRef | null,
+          // The update sent only credentials.
+          ...(node.hasObservedParams && { hasObservedParams: true }),
           ...(pendingUpdate &&
             remaining?.length && {
               pendingUpdate: { ...pendingUpdate, fields: remaining },
@@ -984,6 +987,7 @@ async function* applyAction(
         ...shared,
         patch: action.patch,
         recordedParams: shared.recordedParams ?? session.node?.params ?? {},
+        lastParams: session.node && lastSentParams(session.node),
         ...(action.decision === "drift-update"
           ? { observedOutput: action.observed }
           : {}),
@@ -1040,6 +1044,10 @@ function settledParams(node: StateNode): Record<string, unknown> {
     Object.entries(node.params).filter(([name]) => !unsure.has(name)),
   );
 }
+
+/** The recorded params, unless deploy read them when it took over the resource. */
+const lastSentParams = (node: StateNode) =>
+  node.hasObservedParams ? undefined : node.params;
 
 /** Records what an update may change, together with earlier such updates. */
 async function* markUpdating(

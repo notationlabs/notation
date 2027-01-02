@@ -24,6 +24,7 @@ import { recordMutation } from "./deferred-checks";
 import {
   getCredentialOutputs,
   getOperationState,
+  getRecordedParams,
   getSentVersions,
   revealCredentials,
   withSentVersions,
@@ -67,6 +68,8 @@ export async function* updateResourceOperation(
               reveal(params.resourceParams),
               getOperationState(params.resource),
               context,
+              params.lastParams &&
+                getRecordedParams(params.resource, params.lastParams),
             ),
           );
         } catch (error) {
