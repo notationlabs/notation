@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<!-- Without this, the page is white until the CSS has loaded. -->
+<meta name="color-scheme" content="light dark">
+<title>Notation</title>
+<link rel="icon" href="/icons/logo.svg">
+<link rel="stylesheet" href="/style.css">
+
+<nav>
+  <a href="/" class="home" aria-label="Notation"><img src="/icons/logo.svg" width="28" height="28" alt=""></a>
+  <a href="/" id="to-play" title="Playground" aria-label="Playground"><svg class="glyph" aria-hidden="true"><use href="/icons/files.svg#icon"/></svg></a>
+  <a href="/docs" id="to-docs" title="Docs" aria-label="Docs"><svg class="glyph" aria-hidden="true"><use href="/icons/library.svg#icon"/></svg></a>
+</nav>
+
+<main id="play" hidden>
+  <aside>
+    <h2 class="bar">Files</h2>
+    <div id="files"></div>
+  </aside>
+  <section id="code">
+    <div id="tabs"></div>
+    <div id="editor"><pre contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Code" spellcheck="false" autocapitalize="off" autocorrect="off"></pre></div>
+  </section>
+  <div role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the code"></div>
+  <section id="result">
+    <div id="infrastructure">
+      <div class="bar">
+        <div id="views" role="tablist">
+          <button role="tab" data-view="infrastructure">Infrastructure</button>
+          <button role="tab" data-view="simulator">Simulator</button>
+        </div>
+        <span id="status" role="status"></span>
+      </div>
+      <div id="problem" role="alert"></div>
+      <div id="graph"></div>
+    </div>
+    <div role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Height of the graph"></div>
+    <div id="terminal" role="region" aria-label="Terminal">
+      <div class="log" role="log"></div>
+      <form>
+        <span class="ps1"><b>shop</b> $ </span>
+        <div class="shown" aria-hidden="true"></div>
+        <textarea aria-label="Command" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+      </form>
+    </div>
+  </section>
+</main>
+
+<main id="docs" hidden>
+  <aside>
+    <h2 class="bar">Docs</h2>
+    <div id="pages"></div>
+  </aside>
+  <div id="page"><article></article></div>
+</main>
+
+<script type="module">
+import { refreshDocs, showDocs } from "/docs.js";
+import { refreshPlay, showPlay } from "/play.js";
+
+const $ = (selector) => document.querySelector(selector);
+
+function route() {
+  const [, first, slug] = location.pathname.split("/");
+  const docs = first === "docs";
+  $("#play").hidden = docs;
+  $("#docs").hidden = !docs;
+  $("#to-play").ariaCurrent = docs ? null : "page";
+  $("#to-docs").ariaCurrent = docs ? "page" : null;
+  document.title = docs ? "Notation docs" : "Notation";
+  return docs ? showDocs(slug) : showPlay();
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="/"]');
+  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (link.href !== location.href) history.pushState(null, "", link.href);
+  route();
+});
+onpopstate = route;
+route();
+
+/** Puts the new CSS in before the old one goes, so that the page stays styled. */
+function refreshStyle() {
+  const old = $("link[rel=stylesheet]");
+  const next = old.cloneNode();
+  next.href = `/style.css?${Date.now()}`;
+  next.onload = () => old.remove();
+  old.after(next);
+}
+
+// The server sends the kinds of files that changed.
+new EventSource("/changes").onmessage = ({ data }) => {
+  const kinds = JSON.parse(data);
+  if (kinds.some((kind) => ["html", "js", "svg"].includes(kind))) return location.reload();
+  if (kinds.includes("css")) refreshStyle();
+  if (kinds.includes("blood")) refreshPlay();
+  if (kinds.includes("blood") || kinds.includes("md")) refreshDocs();
+};
+</script>
+</html>
