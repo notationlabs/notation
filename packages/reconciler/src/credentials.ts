@@ -12,6 +12,7 @@ import {
   mapCredentialMarkers,
   resourceName,
   clearSensitiveValues,
+  containsSensitiveMarker,
   revealSensitive,
   toComparableParams,
   validateValues,

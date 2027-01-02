@@ -279,6 +279,7 @@ export interface BaseResource {
     params: any,
     state: any,
     context?: ResourceOperationContext,
+    recorded?: any,
   ) => Promise<void>;
   delete: (
     key: any,
@@ -450,6 +451,7 @@ export abstract class Resource<
     params: T["params"],
     state: T["state"],
     context?: ResourceOperationContext,
+    recorded?: Partial<T["params"]>,
   ) => Promise<void>;
   abstract delete: (
     key: T["compoundKey"],
