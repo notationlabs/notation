@@ -649,14 +649,63 @@ describe("a provider without a layout of its own", () => {
       type: "object",
       fields: [{ ...inside, name: "tags", type: "list<string>" }],
     });
-    expect(() => generate(post, decisions)).toThrow("might keep title.tags");
+    expect(() => generate(post, decisions)).toThrow("might add to title.tags");
     const fields = { title: { membersEvidence: "It replaces the title." } };
     expect(generate(post, { ...decisions, fields }).code).toContain(
       "update: async",
     );
 
     Object.assign(title, { type: "json", fields: undefined });
-    expect(() => generate(post, decisions)).toThrow("might keep title");
+    expect(() => generate(post, decisions)).toThrow("might add to title");
+  });
+
+  const member = (name: string, type: string, rest = {}) => ({
+    role: "input",
+    notes: [],
+    name,
+    type,
+    ...rest,
+  });
+  it.each([
+    ["a map", member("tags", "map<string, string>"), "title.tags"],
+    [
+      "a list in a nested object",
+      member("meta", "object", { fields: [member("tags", "list<string>")] }),
+      "title.meta.tags",
+    ],
+    [
+      "a list in the entries of a list",
+      member("rows", "list<object>", {
+        onOmittedEntries: { entries: "removed" },
+        fields: [member("tags", "list<string>")],
+      }),
+      "title.rows[].tags",
+    ],
+    [
+      "nothing for a list that loses omitted entries",
+      member("tags", "list<string>", {
+        onOmittedEntries: { entries: "removed" },
+      }),
+      undefined,
+    ],
+  ])("asks about an update with POST: %s", (_, inside, path) => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    Object.assign(
+      post.fields.find(({ name }) => name === "title")!,
+      {
+        type: "object",
+        fields: [inside],
+      },
+    );
+    const run = () =>
+      generate(post, { blueprint: post.id, deletes: false as const });
+    if (path) expect(run).toThrow(`might add to ${path} and keep`);
+    else expect(run().code).toContain("update: async");
   });
 
   it("refuses an update with DELETE", () => {

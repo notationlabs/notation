@@ -330,7 +330,7 @@ An update can send a field inside a value that only the create sends, such as `d
 
 A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take. A Cloudflare call must take a list inside the object whole.
 
-An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
+An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. For a provider with a package of its own, it also asks if a `POST` takes a list or a map inside the field, or a `json` field, because such a call might add to the value. If the update keeps the old values, write the resource by hand.
 
 Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
 
