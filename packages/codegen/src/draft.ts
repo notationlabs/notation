@@ -1346,17 +1346,36 @@ function checkOmittedFields(
   updates: Call[],
   unsupported: (reason: string) => never,
 ) {
+  const shared = isSharedLayout(
+    layoutOf(index.blueprint.provider.toLowerCase()),
+  );
   for (const path of omitted) {
     const top = index.get(topField(index, path));
     const update = updates.find((call) => namesCall(top.updatedBy, call.name));
-    if (
-      index.blueprint.provider !== "AWS" ||
-      ![path, ...inputsInside(index, path)].some(
+    const resets = updates.find(
+      (call) =>
+        call.onOmittedFields !== "kept" &&
+        sentFields(index, index.call(call.name)).includes(path),
+    );
+    // Another resource can manage a whole field, such as a network policy.
+    const managedElsewhere =
+      shared &&
+      index.ancestors(path).length === 0 &&
+      top.role === "input" &&
+      !resets;
+    const refused =
+      index.blueprint.provider === "AWS" &&
+      [path, ...inputsInside(index, path)].some(
         (member) =>
           index.ancestors(member).length > 0 &&
           refusedMember(index, member, create, update),
-      )
-    ) {
+      );
+    if (shared && resets) {
+      unsupported(
+        `${resets.name} might reset ${path}, so omitFields can't have it`,
+      );
+    }
+    if (!refused && !managedElsewhere) {
       unsupported(
         `omitFields is only for what a resource can't manage. Remove ${path}`,
       );
@@ -1524,7 +1543,13 @@ function applyFieldChoices(
       (field.sensitive &&
         (param.role ||
           param.propertyType !== "param" ||
-          field.type !== "string" ||
+          (field.type !== "string" &&
+            // Such as environment variables, which deploy hides as a whole.
+            !(
+              isSharedLayout(
+                layoutOf(index.blueprint.provider.toLowerCase()),
+              ) && field.type === "map<string, string>"
+            )) ||
           choice?.default !== undefined ||
           choice?.clear !== undefined))
     ) {

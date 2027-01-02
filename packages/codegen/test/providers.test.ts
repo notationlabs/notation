@@ -465,6 +465,35 @@ describe("a provider without a layout of its own", () => {
     expect(code).not.toContain("Token: string");
   });
 
+  it("leaves out a whole field, unless an update might reset it", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(field("policy", "input", "string") as never);
+    source.calls[0]!.sends.push(map("policy") as never);
+    const decisions = {
+      blueprint: source.id,
+      deletes: false as const,
+      omitFields: ["policy"],
+    };
+    expect(generate(source, decisions).code).not.toMatch(/policy/i);
+
+    const update = source.calls.find(({ name }) => name === calls.update)!;
+    update.sends.push(map("policy") as never);
+    update.onOmittedFields = "removed";
+    expect(() => generate(source, decisions)).toThrow("might reset policy");
+  });
+
+  it("hides a map of secrets", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(
+      field("env", "input", "map<string, string>", {
+        sensitive: true,
+      }) as never,
+    );
+    source.calls[0]!.sends.push(map("env") as never);
+    const { code } = generate(source, { blueprint: source.id, deletes: false });
+    expect(code).toMatch(/Env: \{[^}]*sensitive: true/);
+  });
+
   it("can replace a resource whose field only an unused call changes", () => {
     const moved = structuredClone(milestone);
     moved.fields.push(

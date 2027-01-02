@@ -76,6 +76,8 @@ The generator reads these facts from the blueprints of such a provider:
 - A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
 - If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
 - If the read has `nullWhen` for an optional input that an update can change, and its text says that the input isn't set, `default` is `null` unless the decisions set it.
+- A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
+- `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 
