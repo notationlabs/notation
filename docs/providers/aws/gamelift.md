@@ -1,6 +1,6 @@
 # Amazon GameLift Servers
 
-Amazon GameLift Servers hosts multiplayer game servers. These resources manage matchmaking, groups of game servers on your own EC2 instances, custom locations and access to your VPC.
+Amazon GameLift Servers hosts multiplayer game servers. These resources manage matchmaking, the scaling of fleets, groups of game servers on your own EC2 instances, custom locations and access to your VPC.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -8,11 +8,12 @@ Amazon GameLift Servers hosts multiplayer game servers. These resources manage m
 | :-------------------------------------------------------------- | :-------------------------------------------------- | :----------- |
 | [`GameLiftMatchmakingRuleSet`](#matchmaking)                    | The rules that decide which players form a match    | **Untested** |
 | [`GameLiftMatchmakingConfiguration`](#matchmaking)              | How FlexMatch uses a rule set                       | **Untested** |
+| [`GameLiftScalingPolicy`](#scaling-policy)                      | When a fleet adds or removes instances              | **Untested** |
 | [`GameLiftGameServerGroup`](#game-server-group)                 | Game servers on an EC2 Auto Scaling group           | **Untested** |
 | [`GameLiftLocation`](#location)                                 | The name of a place where you run your own hardware | **Untested** |
 | [`GameLiftVpcPeeringAuthorization`](#vpc-peering-authorization) | Permission to connect a fleet to your VPC           | **Untested** |
 
-There are no resources for container fleets and container group definitions. Create them with another tool.
+There are no resources for fleets and container group definitions. Create them with another tool.
 
 GameLift is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -25,7 +26,7 @@ GameLift is an [optional service](./overview.md#optional-services), so install i
 Import the classes from the path of the service, `@notation/aws/resources/gamelift`.
 
 - **Names are fixed.** Deploy refuses a change of a name, and fails if the name already exists in the account and region.
-- **`Tags` is an object**, such as `{ team: "game" }`. Deploy removes a tag that isn't in your code. The VPC peering authorization has no tags.
+- **`Tags` is an object**, such as `{ team: "game" }`. Deploy removes a tag that isn't in your code. The scaling policy and the VPC peering authorization have no tags.
 
 ## Matchmaking
 
@@ -79,6 +80,32 @@ Every setting of the configuration except `Tags` is required, because AWS doesn'
 **AWS can't change the rules of a rule set.** Declare a rule set with a new resource ID and name, point the configuration at it, then remove the old one. Deploy only checks that the rule set exists, and can't see whether its rules differ from your code.
 
 Don't put secrets in `CustomEventData`, `GameProperties` or `GameSessionData`. Notation stores them in the state and shows them in plans.
+
+## Scaling policy
+
+This policy keeps 20% of the game sessions of a fleet free:
+
+```ts [infra/scaling.ts]
+import { GameLiftScalingPolicy } from "@notation/aws/resources/gamelift";
+
+export const headroom = new GameLiftScalingPolicy("gamelift:headroom", {
+  config: {
+    FleetId: "fleet-01234567-89ab-cdef-0123-456789abcdef",
+    Name: "headroom",
+    PolicyType: "TargetBased",
+    MetricName: "PercentAvailableGameSessions",
+    TargetConfiguration: { TargetValue: 20 },
+  },
+});
+```
+
+A fleet can have one policy with a target. A `"RuleBased"` policy instead takes `ComparisonOperator`, `Threshold`, `EvaluationPeriods`, `ScalingAdjustmentType` and `ScalingAdjustment`.
+
+`FleetId` and `Name` are fixed, and `FleetId` must be an ID, not an ARN. Deploy changes the other settings in place, but refuses to remove one, because AWS doesn't say whether it then keeps the old value. So you can't turn a policy of one type into the other. Declare a policy with another ID and name instead.
+
+Deploy refuses a policy that already exists. If someone else creates one with the same name just before deploy does, deploy overwrites it.
+
+**Destroying the policy stops this scaling.** The fleet keeps its current instances, and AWS keeps charging for them.
 
 ## Game server group
 
@@ -149,6 +176,7 @@ Deploy needs these permissions:
 | :------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- |
 | Rule set                  | `CreateMatchmakingRuleSet`, `DescribeMatchmakingRuleSets`, `DeleteMatchmakingRuleSet`                                                     |
 | Matchmaking configuration | `CreateMatchmakingConfiguration`, `DescribeMatchmakingConfigurations`, `UpdateMatchmakingConfiguration`, `DeleteMatchmakingConfiguration` |
+| Scaling policy            | `PutScalingPolicy`, `DescribeScalingPolicies`, `DeleteScalingPolicy`                                                                      |
 | Game server group         | `CreateGameServerGroup`, `DescribeGameServerGroup`, `UpdateGameServerGroup`, `DeleteGameServerGroup`, and `iam:PassRole` for the role     |
 | Location                  | `CreateLocation`, `ListLocations`, `DeleteLocation`                                                                                       |
 | VPC peering authorization | `CreateVpcPeeringAuthorization`, `DescribeVpcPeeringAuthorizations`, `DeleteVpcPeeringAuthorization`, and the permissions of `ec2` below  |

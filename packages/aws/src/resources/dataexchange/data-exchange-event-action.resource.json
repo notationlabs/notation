@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/dataexchange/event-action",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Action": {
+      "external": true
+    },
+    "Event": {
+      "external": true
+    }
+  }
+}

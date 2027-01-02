@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/accessanalyzer/archive-rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "analyzerName": {
+      "external": true
+    }
+  }
+}

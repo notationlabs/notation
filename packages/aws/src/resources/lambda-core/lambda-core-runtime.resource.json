@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/lambda-core/runtime",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "deletionRefused": "Lambda only deletes a runtime when its aliases and versions are scheduled for deletion. Delete those first.",
+  "tags": false,
+  "deletedStates": {
+    "State": ["PENDING_DELETION", "DELETING"]
+  },
+  "omitRequests": ["RecoveryWindowInDays"],
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "LicenseInfo": {
+      "clear": ""
+    }
+  }
+}

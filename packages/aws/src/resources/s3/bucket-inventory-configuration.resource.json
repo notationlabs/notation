@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/s3/inventory-configuration",
+  "level": "untested",
+  "deletes": false,
+  "name": "BucketInventoryConfiguration",
+  "acceptCreateRace": {
+    "createEvidence": "PutBucketInventoryConfiguration replaces only the configuration with the same bucket and ID. The blueprint's identity has only these two fields, and the ID is case-sensitive.",
+    "readEvidence": "GetBucketInventoryConfiguration takes the same Bucket and Id values as PutBucketInventoryConfiguration, so both reach the same configuration in every form of the bucket's name. It returns the configuration, or NoSuchConfiguration if the bucket has none with the ID."
+  },
+  "fields": {
+    "Bucket": {
+      "external": true
+    },
+    "Destination": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ExpectedBucketOwner"]
+}

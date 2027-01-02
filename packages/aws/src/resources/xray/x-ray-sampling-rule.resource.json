@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/xray/sampling-rule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Attributes": {
+      "clear": {}
+    },
+    "SamplingRateBoost": {
+      "rejectClear": "AWS doesn't say how to remove the boost of a sampling rule. Keep SamplingRateBoost, or declare a new rule."
+    }
+  },
+  "omitRequests": ["RuleARN"],
+  "key": ["RuleName"],
+  "tags": {
+    "resource": "RuleARN"
+  },
+  "acceptCreateRace": {
+    "createEvidence": "CreateSamplingRule names the rule by RuleName, and rule names are unique in the account and Region, so it can't change another rule.",
+    "readEvidence": "GetSamplingRules has no filter. It returns every rule of the account and Region with the RuleName of the create."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/mediapackage-vod/packaging-group",
+  "level": "untested",
+  "outputs": ["Arn", "DomainName"],
+  "deletes": "domain name and playback URLs",
+  "waitForDelete": true,
+  "updateCalls": ["UpdatePackagingGroup", "ConfigureLogs"],
+  "fields": {
+    "Authorization": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the authorization. Set it to the value that you want instead."
+    },
+    "EgressAccessLogs": {
+      "external": true
+    }
+  },
+  "name": "MediaPackageVodPackagingGroup"
+}

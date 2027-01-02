@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/pca-connector-scep/connector",
+  "level": "untested",
+  "deletes": "SCEP URL and challenge passwords",
+  "fields": {
+    "CertificateAuthorityArn": {
+      "external": true
+    },
+    "VpcEndpointId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}
