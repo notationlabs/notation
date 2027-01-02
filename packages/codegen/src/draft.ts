@@ -4503,6 +4503,10 @@ function createdKey(
   // the request, so the create checks that it has one.
   const oneEntry = sendsOneEntry(blueprint, create.call);
   let inList = false;
+  // The call succeeded, so the resource may exist.
+  const shared = context.layout.errorsModule === "@notation/resource";
+  const unknownOutcome = (error: string) =>
+    shared ? `mapToCreatedError(${error})` : error;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
   const members = assigned.map((param) => {
@@ -4523,18 +4527,16 @@ function createdKey(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );
     }
-    const shared = context.layout.errorsModule === "@notation/resource";
     const access = path && path.split(".").map(propertyAccess).join("");
     const source = `${inList ? "output[0]!" : "output"}${access}`;
     if (context.spec && shared && !inList) {
-      // The call succeeded, so the resource may exist.
       const optional = `output${path && memberAccess(path, true)}`;
       guards.push(
         `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error("Create did not return ${param.name}. Check the provider before retrying.")); }`,
       );
     } else if (context.spec) {
       guards.push(
-        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
+        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw ${unknownOutcome(`new Error("Create did not return ${param.name}. Check the provider before retrying.")`)}; }`,
       );
     }
     return `${param.name}: ${source}`;
@@ -4543,8 +4545,8 @@ function createdKey(
   const value = `return { ${members.join(", ")} };`;
   if (!inList) return [...guards, value];
   return [
-    "if (output.length !== 1) {",
-    `  throw new Error(\`${create.call.clientFunction ?? create.call.name} answered with \${output.length} entries for a request of one\`);`,
+    `if (${shared ? "output?.length" : "output.length"} !== 1) {`,
+    `  throw ${unknownOutcome(`new Error(\`${create.call.clientFunction ?? create.call.name} answered with \${output${shared ? "?" : ""}.length} entries for a request of one\`)`)};`,
     "}",
     ...guards,
     value,

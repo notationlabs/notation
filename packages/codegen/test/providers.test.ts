@@ -165,6 +165,23 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain("Number: output.number");
   });
 
+  it("treats a list answer without the key as an unknown outcome", () => {
+    const entry = (name: string) => ({ path: `$[].${name}`, field: name });
+    const source = withCall(milestone, calls.create, {
+      sends: [...repo, entry("title")],
+      returns: [entry("number"), entry("title")],
+    });
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+    });
+    expect(code).toContain("if (output?.length !== 1)");
+    expect(code.match(/throw mapToCreatedError\(\s*new Error/g)).toHaveLength(
+      2,
+    );
+    expect(code).not.toMatch(/throw new Error\(\s*["`](Create did|createM)/);
+  });
+
   it("calls GraphQL fields by name or client function", () => {
     const source = withCall(team, "Query.team", { clientFunction: "getTeam" });
     const { code } = generate(source, {
