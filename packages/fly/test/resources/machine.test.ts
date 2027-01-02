@@ -1,4 +1,4 @@
-import { ResourceNotFoundError } from "@notation/resource";
+import { hideSensitive, ResourceNotFoundError } from "@notation/resource";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { machines } from "src/resources";
 
@@ -61,4 +61,20 @@ it("deletes a Machine that runs", async () => {
     return `${request.method} ${new URL(request.url).search}`;
   });
   expect(requests).toContain("DELETE ?force=true");
+});
+
+it("hides variables, files and headers inside the config", () => {
+  const Config = {
+    image: "nginx",
+    env: { KEY: "s3cret-env" },
+    files: [{ guest_path: "/key", raw_value: "s3cret-file" }],
+    processes: [{ env: { KEY: "s3cret-process" } }],
+    checks: { web: { headers: [{ name: "A", values: ["s3cret-header"] }] } },
+  };
+  const hidden = hideSensitive(
+    { qualifiedId: "machine:web", schema: machines.Machine.schema },
+    { Config },
+  );
+  expect(JSON.stringify(hidden)).not.toContain("s3cret");
+  expect(JSON.stringify(hidden)).toContain("nginx");
 });

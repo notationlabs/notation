@@ -38,7 +38,16 @@
     "incomplete_config.processes[].secrets[].env_var": false,
     "incomplete_config.processes[].secrets[].name": false,
     "incomplete_config.services[].force_instance_key": false,
-    "private_ip": false
+    "private_ip": false,
+    "config.checks[].headers[].values": true,
+    "config.containers[].env": true,
+    "config.containers[].files[].raw_value": true,
+    "config.containers[].healthchecks[].http.headers[].values": true,
+    "config.env": true,
+    "config.files[].raw_value": true,
+    "config.processes[].env": true,
+    "config.services[].checks[].headers[].values": true,
+    "config.services[].ports[].http_options.response.headers": true
   },
   "sendValues": [
     {

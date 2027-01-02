@@ -77,6 +77,40 @@ const machineItems = {
   Config: {
     propertyType: "param",
     presence: "required",
+    sensitive: [
+      { path: ["checks", "*", "headers", "*", "values", "*"] },
+      { path: ["containers", "*", "env", "*"] },
+      { path: ["containers", "*", "files", "*", "raw_value"] },
+      {
+        path: [
+          "containers",
+          "*",
+          "healthchecks",
+          "*",
+          "http",
+          "headers",
+          "*",
+          "values",
+          "*",
+        ],
+      },
+      { path: ["env", "*"] },
+      { path: ["files", "*", "raw_value"] },
+      { path: ["processes", "*", "env", "*"] },
+      { path: ["services", "*", "checks", "*", "headers", "*", "values", "*"] },
+      {
+        path: [
+          "services",
+          "*",
+          "ports",
+          "*",
+          "http_options",
+          "response",
+          "headers",
+          "*",
+        ],
+      },
+    ],
     value: v.object({
       /** Optional boolean telling the Machine to destroy itself once it’s complete (default false) */
       auto_destroy: v.optional(v.boolean()),
