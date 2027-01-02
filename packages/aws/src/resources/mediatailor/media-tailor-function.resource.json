@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/mediatailor/function",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutFunction replaces the definition of the function with the same FunctionId. The request changes no other function.",
+    "readEvidence": "GetFunction takes the same FunctionId as PutFunction, and the blueprint records it as the whole identity of a function."
+  },
+  "secrets": {
+    "HttpRequestConfiguration.Headers": true,
+    "HttpRequestConfiguration.Body": true,
+    "AwsServiceRequestConfiguration.Headers": true,
+    "AwsServiceRequestConfiguration.Body": true,
+    "VastRequestConfiguration.Headers": true,
+    "VastRequestConfiguration.Body": true
+  },
+  "omitFields": [
+    "HttpRequestConfiguration.Headers",
+    "HttpRequestConfiguration.Body",
+    "AwsServiceRequestConfiguration.Headers",
+    "AwsServiceRequestConfiguration.Body",
+    "VastRequestConfiguration.Headers",
+    "VastRequestConfiguration.Body"
+  ],
+  "fields": {
+    "ConcurrentExecutorConfiguration": {
+      "external": true
+    },
+    "SequentialExecutorConfiguration": {
+      "external": true
+    }
+  }
+}

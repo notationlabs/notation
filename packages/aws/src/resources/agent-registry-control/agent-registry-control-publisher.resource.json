@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/agent-registry-control/publisher",
+  "level": "untested",
+  "outputs": ["domainChallenge"],
+  "deletes": "domain verification",
+  "waitForDelete": true,
+  "waitStates": {},
+  "omitRequests": ["clientToken"]
+}
