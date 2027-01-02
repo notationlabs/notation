@@ -1,7 +1,11 @@
 {
   "blueprint": "aws/lambda/function-url",
-  "level": "untested",
   "deletes": "address",
+  "rejectReplacement": "Replacing this LambdaFunctionUrl would cut off its callers, because the new URL has another address. Declare another LambdaFunctionUrl with its own ID, for another alias, move the callers to it, then remove this one.",
+  "blocksDeleteOf": {
+    "aws/lambda/LambdaFunction": "Deleting a function deletes its URLs, as the blueprint aws/lambda/function-url tested.",
+    "aws/lambda/LambdaAlias": "Deleting an alias deletes its URL, as the blueprint aws/lambda/function-url tested."
+  },
   "fields": {
     "FunctionName": {
       "external": true

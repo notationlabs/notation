@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import { lambdaClient } from "src/resources/utils/aws-clients";
@@ -59,12 +59,12 @@ const lambdaFunctionEventInvokeConfig =
     type: "aws/lambda/LambdaFunctionEventInvokeConfig",
     provider: "@notation/aws/resources",
     deletes: false,
-    untested: true,
     // PutFunctionEventInvokeConfig replaces a config that exists, whoever
     // wrote it.
     requireCreateResult: true,
-    // Lambda deletes the versions and aliases of a function with it, and the
-    // config belongs to one of them or to the function.
+    // Lambda deletes the configs of a function some time after the function. A
+    // new function that gets the name before that keeps them. Deploy doesn't
+    // rely on which comes first, and creates the config again.
     blocksDeleteOf: [LambdaFunction.type],
   });
 
@@ -116,10 +116,10 @@ const lambdaFunctionEventInvokeConfigSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. What Lambda does with the asynchronous
- * calls of a function, a version or an alias: how often it tries again, how
- * long it keeps an event, and where it sends the result. Create fails when a
- * config exists. Delete brings back Lambda's defaults.
+ * What Lambda does with the asynchronous calls of a function, a version or an
+ * alias: how often it tries again, how long it keeps an event, and where it
+ * sends the result. Create fails when a config exists. Delete brings back
+ * Lambda's defaults.
  *
  * Follows the blueprint `aws/lambda/function-event-invoke-config` at version
  * 1.0.0.
@@ -173,6 +173,11 @@ export const LambdaFunctionEventInvokeConfig =
 
     delete: (key) =>
       remove(() => lambdaClient().deleteFunctionEventInvokeConfig(target(key))),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this LambdaFunctionEventInvokeConfig would bring back Lambda's defaults for the calls that it covers now, so failed events without a destination would be lost. Declare another LambdaFunctionEventInvokeConfig with its own ID, then remove this one when nothing makes those calls."
+        : undefined,
   });
 
 export type LambdaFunctionEventInvokeConfigInstance = InstanceType<
@@ -192,13 +197,15 @@ const getConfig = (key: LambdaFunctionEventInvokeConfigKey) =>
     lambdaClient().getFunctionEventInvokeConfig(target(key)),
   );
 
+// Lambda refuses a put without any setting, so this one always names the
+// defaults that a put without them has.
 const putConfig = (
   params: LambdaFunctionEventInvokeConfigSchema["CreateParams"],
 ) =>
   lambdaClient().putFunctionEventInvokeConfig({
     ...target(params),
-    MaximumRetryAttempts: params.MaximumRetryAttempts,
-    MaximumEventAgeInSeconds: params.MaximumEventAgeInSeconds,
+    MaximumRetryAttempts: params.MaximumRetryAttempts ?? 2,
+    MaximumEventAgeInSeconds: params.MaximumEventAgeInSeconds ?? 21_600,
     DestinationConfig: params.DestinationConfig,
   });
 

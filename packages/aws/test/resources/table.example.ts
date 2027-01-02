@@ -89,11 +89,10 @@ export const example = (prefix: string) => {
       Tags: { run: prefix, stage: "one" },
     },
     changed,
+    // Keeps the other settings, because a setting that is left out goes back to
+    // its default. DynamoDB allows one change of the expiry an hour.
     drift: {
-      ...keys,
-      AttributeDefinitions: changed.AttributeDefinitions,
-      LocalSecondaryIndexes,
-      GlobalSecondaryIndexes: changed.GlobalSecondaryIndexes,
+      ...changed,
       StreamSpecification: { StreamEnabled: false as const },
       Tags: { run: prefix, added: "outside" },
     },

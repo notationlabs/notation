@@ -197,6 +197,7 @@ describe("LambdaFunctionEventInvokeConfig", () => {
       MaximumEventAgeInSeconds: 60,
     });
     expect(invokeConfigs.get("shop:live")).toEqual({
+      MaximumRetryAttempts: 2,
       MaximumEventAgeInSeconds: 60,
       DestinationConfig: { OnSuccess: {}, OnFailure: {} },
     });
@@ -210,10 +211,40 @@ describe("LambdaFunctionEventInvokeConfig", () => {
       MaximumEventAgeInSeconds: 60,
     });
     expect(invokeConfigs.get("shop:live")).toEqual({
+      MaximumRetryAttempts: 2,
       MaximumEventAgeInSeconds: 60,
       DestinationConfig: { OnSuccess: { Destination: queue }, OnFailure: {} },
     });
   });
+
+  it("sends the defaults when the config has no setting, as Lambda refuses none", async () => {
+    await deploy({
+      MaximumRetryAttempts: undefined,
+      DestinationConfig: undefined,
+    });
+    expect(invokeConfigs.get("shop:live")).toMatchObject({
+      MaximumRetryAttempts: 2,
+      MaximumEventAgeInSeconds: 21_600,
+    });
+    takeWrites();
+    await deploy({
+      MaximumRetryAttempts: undefined,
+      DestinationConfig: undefined,
+    });
+    expect(takeWrites()).toEqual([]);
+  });
+
+  it.each([{ Qualifier: "next" }, { FunctionName: "orders" }])(
+    "refuses to move to %j, which would drop the destination",
+    async (change) => {
+      await deploy();
+      takeWrites();
+      await expect(deploy(change)).rejects.toThrow(
+        "failed events without a destination would be lost",
+      );
+      expect(takeWrites()).toEqual([]);
+    },
+  );
 
   it("sends no qualifier for the function itself", async () => {
     await deploy({ Qualifier: "$LATEST" });
@@ -375,13 +406,17 @@ describe("LambdaLayerVersionPermission", () => {
     await aws.destroy();
   });
 
-  it("refuses another principal", async () => {
-    await deploy();
-    await expect(deploy({ Principal: "*" })).rejects.toThrow(
-      "Cannot replace an untested resource",
-    );
-    expect(layerStatements).toHaveLength(1);
-  });
+  it.each([{ Principal: "*" }, { VersionNumber: 4 }, { StatementId: "new" }])(
+    "refuses a change to %j, which would take access away",
+    async (change) => {
+      await deploy();
+      takeWrites();
+      await expect(deploy(change)).rejects.toThrow(
+        "take the layer version away from those who can use it now",
+      );
+      expect(takeWrites()).toEqual([]);
+    },
+  );
 });
 
 describe("LambdaResourcePolicy", () => {
@@ -511,6 +546,22 @@ describe("LambdaResourcePolicy", () => {
     await expect(deploy(statement("a"))).rejects.toThrow();
     await expect(deploy(statement("b"))).rejects.toThrow("already exists");
     expect(sids()).toEqual(["a"]);
+  });
+
+  it("refuses to move to another function, which would take access away", async () => {
+    await deploy(statement("a"));
+    takeWrites();
+    await expect(
+      aws.deploy(() => {
+        new LambdaResourcePolicy("policy", {
+          config: {
+            ResourceArn: `${ResourceArn}:live`,
+            Policy: { Version: "2012-10-17", Statement: [statement("a")] },
+          },
+        });
+      }),
+    ).rejects.toThrow("take access away from those who have it now");
+    expect(takeWrites()).toEqual([]);
   });
 
   it("needs a different Sid in each statement", async () => {

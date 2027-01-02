@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/iam/user-policy-attachment",
   "name": "IAMUserPolicyAttachment",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "readLagsCreate": true,
   "acceptCreateRace": {
@@ -22,5 +22,6 @@
       "external": true,
       "pattern": "^arn:[^:]+:iam::(aws|\\d{12}):policy/[\\w+=,.@/-]+$"
     }
-  }
+  },
+  "rejectReplacement": "Replacing this IAMUserPolicyAttachment would take the permissions of the policy away from the user. Declare another attachment with a new ID, deploy, and then remove this one."
 }

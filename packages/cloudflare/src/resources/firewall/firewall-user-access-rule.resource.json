@@ -5,7 +5,11 @@
   "deletes": false,
   "fields": {
     "notes": {
-      "required": true
+      "required": true,
+      "storedAs": {
+        "form": "html",
+        "evidence": "The live API returns &amp;, &#34; and &#39; for &, \" and ' in the text, and stores text that already has them unchanged."
+      }
     }
   }
 }
