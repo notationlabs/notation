@@ -635,6 +635,41 @@ describe("a provider without a layout of its own", () => {
     expect(generate(post, decisions).code).toContain("update: async");
   });
 
+  it("asks whether an update with POST might add to a list in an object", () => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    const title = post.fields.find(({ name }) => name === "title")!;
+    const decisions = { blueprint: post.id, deletes: false as const };
+    const inside = { role: "input", notes: [] };
+    Object.assign(title, {
+      type: "object",
+      fields: [{ ...inside, name: "tags", type: "list<string>" }],
+    });
+    expect(() => generate(post, decisions)).toThrow("might keep title.tags");
+    const fields = { title: { membersEvidence: "It replaces the title." } };
+    expect(generate(post, { ...decisions, fields }).code).toContain(
+      "update: async",
+    );
+
+    Object.assign(title, { type: "json", fields: undefined });
+    expect(() => generate(post, decisions)).toThrow("might keep title");
+  });
+
+  it("refuses an update with DELETE", () => {
+    const unset = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `DELETE ${base}/{number}/title`,
+      ),
+    ) as Blueprint;
+    const decisions = { blueprint: unset.id, deletes: false as const };
+    expect(() => generate(unset, decisions)).toThrow("might add to title");
+  });
+
   it("takes every shared helper from the resource package", () => {
     const source = structuredClone(milestone);
     source.fields.push(
