@@ -592,16 +592,56 @@ describe("a provider without a layout of its own", () => {
     expect(() => generate(source, decisions)).toThrow("might reset policy");
   });
 
-  it("hides a map of secrets", () => {
+  it.each(["string", "json"])("hides a map of secret %s values", (value) => {
     const source = structuredClone(milestone);
     source.fields.push(
-      field("env", "input", "map<string, string>", {
+      field("env", "input", `map<string, ${value}>`, {
         sensitive: true,
       }) as never,
     );
     source.calls[0]!.sends.push(map("env") as never);
+    source.calls
+      .find(({ name }) => name === calls.read)!
+      .returns.push(map("env") as never);
     const { code } = generate(source, { blueprint: source.id, deletes: false });
     expect(code).toMatch(/Env: \{[^}]*sensitive: true/);
+    // State would otherwise hold what the provider returns as text.
+    expect(code.split("readParams = ")[1]!.split("});")[0]).not.toMatch(/env/i);
+  });
+
+  it("accepts an update with POST for a single value, but not for a list", () => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    const decisions = { blueprint: post.id, deletes: false as const };
+    expect(generate(post, decisions).code).toContain("update: async");
+
+    post.fields.find(({ name }) => name === "title")!.type = "list<string>";
+    expect(() => generate(post, decisions)).toThrow("might add to title");
+  });
+
+  it("takes every shared helper from the resource package", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(
+      field("note", "input", "string", {
+        updatedBy: [calls.update],
+        clearedBy: [calls.update],
+        clearRequest: { value: "null" },
+        returnedBy: [calls.read],
+      }) as never,
+    );
+    for (const call of source.calls) {
+      if (call.name === calls.create || call.name === calls.update)
+        call.sends.push(map("note") as never);
+      if (call.name === calls.read) call.returns.push(map("note") as never);
+      if (call.name === calls.update) delete call.onOmittedFields;
+    }
+    const { code } = generate(source, { blueprint: source.id, deletes: false });
+    expect(code).toContain("unsetSettings(");
+    expect(code).not.toContain("src/resources/utils");
   });
 
   it("still refuses an existing resource if the create returns only a secret", () => {
