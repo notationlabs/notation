@@ -3053,13 +3053,13 @@ function listProblem(
   }
   // A missing page would make deploy create the resource again.
   return listPage(index.blueprint, call, shape.list!, spec) === null
-    ? `Cannot tell how to read every page of ${call.name}${index.blueprint.provider === "AWS" ? "" : ". If one answer has every entry, set completeList to the evidence for it"}`
+    ? `Cannot tell how to read every page of ${call.name}${index.blueprint.provider === "AWS" ? "" : ". If the provider's documentation says that deploy gets every entry without the other parameters, set completeList to that evidence"}`
     : undefined;
 }
 
 /**
  * Returns how to read every page of the list at `list`, undefined if one answer
- * has every entry, or null if the blueprint doesn't say. A GraphQL connection
+ * has every entry, or null if there is no evidence that deploy sees them all. A GraphQL connection
  * returns its cursor in the `pageInfo` next to its entries. Paths are those of
  * what the client's method returns.
  */
@@ -3078,14 +3078,13 @@ function listPage(
   const has = (path: string) => returns.some((entry) => entry.path === path);
   const sent = call.pageParameter;
   const connection = /^(.*\.)?(edges|nodes)$/.exec(list);
-  if (connection) {
-    const info = `${connection[1] ?? ""}pageInfo`;
+  const info = `${connection?.[1] ?? ""}pageInfo`;
+  let page: { sent?: string; returned?: string; more?: string } | undefined;
+  if (connection && has(`${info}.hasNextPage`)) {
     const more = `${info}.hasNextPage`;
     const returned = `${info}.endCursor`;
-    if (has(more)) {
-      return sent && has(returned) ? { sent, returned, more } : { more };
-    }
-  } else if (sent) {
+    page = sent && has(returned) ? { sent, returned, more } : { more };
+  } else if (!connection && sent) {
     // An answer can repeat the cursor or offset that was sent, so only a name
     // that says `next` is the next one.
     const plain = (name: string) => name.toLowerCase().replace(/[-_]/g, "");
@@ -3093,20 +3092,25 @@ function listPage(
     const returned = returns.find(
       ({ path }) => plain(path.replace(/^body\./, "")) === next,
     )?.path;
-    if (returned) return { sent, returned };
+    const more = returns.find(({ path }) =>
+      /^(body\.)?has_?(more|next)(_?page)?$/i.test(path),
+    )?.path;
+    if (returned) page = { sent, returned, more };
   }
-  if (spec?.completeList) return undefined;
-  // One page taken for the whole list would hide the other resources. The names
-  // of paging vary too much to recognise, so any other member could be one.
-  const unexplained =
-    sent !== undefined ||
-    connection ||
-    call.sends.some((entry) => !isMapped(entry)) ||
-    returns.some(
-      ({ path, mapped }) =>
-        !mapped && (!path.startsWith(`${list}[]`) || /cursor$/i.test(path)),
-    );
-  return unexplained ? null : undefined;
+  // The names of paging vary too much to recognise them all, and a blueprint
+  // can lack a page parameter that the provider has. So one answer is the whole
+  // list only with evidence. Otherwise it could hide the resource.
+  if (spec?.completeList) return page;
+  // Such as `includeDeleted`, which hides entries if it's left out.
+  const hides = call.sends.some(
+    (entry) =>
+      !isMapped(entry) &&
+      entry.path !== sent &&
+      !/^(after|before|first|last|limit|per_?page|page_?size)$/i.test(
+        entry.path,
+      ),
+  );
+  return page && !hides ? page : null;
 }
 
 type ResourceInput = {
@@ -4895,7 +4899,7 @@ ${checkState(wait)}        }`
 
 /** Returns the expression that finds the resource in the pages of a list. */
 function findInList(
-  { blueprint, spec }: CallContext,
+  { blueprint, index, layout, spec }: CallContext,
   client: ClientWriter,
   call: Call,
   request: string,
@@ -4919,14 +4923,30 @@ function findInList(
           [
             `entry${member.path && `.${member.path.replace(/\./g, "?.")}`}`,
             `key.${param.name}`,
-          ],
+            param.path,
+          ] as const,
         ]
       : [];
   });
+  const shared = layout.errorsModule === "@notation/resource";
+  const sent = sentFields(index, call);
+  const sentParts = own.flatMap(([, , field], i) =>
+    sent.includes(field) ? [i] : [],
+  );
+  const options = shared
+    ? `, { needsList: true${sentParts.length ? `, sent: [${sentParts.join(", ")}]` : ""} }`
+    : "";
+  const live = deleted && `.filter((entry) => !${isDeleted("entry", deleted)})`;
+  // Keeps the difference between no list and an empty one.
+  const listed = live
+    ? shared
+      ? `${entries} && ${entries}${live}`
+      : `${entries}?${live}`
+    : entries;
   const keyOf = `(entry) => [${own.map(([entry]) => entry).join(", ")}]`;
   const taken = others?.map((list) => `...(${at(list)} ?? []).map(${keyOf})`);
   const input = page?.sent ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page?.sent ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${next ? `, next: ${next}` : ""}${page?.more ? `, more: ${inPage(page.more)}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""} }; }, ${keyOf}, [${own.map(([, key]) => key).join(", ")}])`;
+  return `findEntry(async (${page?.sent ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${listed}${next ? `, next: ${next}` : ""}${page?.more ? `, more: ${inPage(page.more)}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""} }; }, ${keyOf}, [${own.map(([, key]) => key).join(", ")}]${options})`;
 }
 
 /** The code that reads and changes a resource's tags. */

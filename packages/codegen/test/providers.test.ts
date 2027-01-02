@@ -285,6 +285,7 @@ describe("a provider without a layout of its own", () => {
     ["a total", [], [{ path: "meta.total" }]],
     ["an unfamiliar parameter", [{ path: "$top" }], []],
     ["an unfamiliar member", [], [{ path: "isLast" }]],
+    ["nothing that the blueprint mentions", [], []],
     ["a cursor in each entry", [], [{ path: "items[].cursor" }]],
   ])("refuses a list whose pages it can't follow: %s", (_, sends, returns) => {
     const source = withCall(milestone, calls.read, {
@@ -335,6 +336,36 @@ describe("a provider without a layout of its own", () => {
     expect(
       code(list({ path: "next_cursor" }, { path: "X-Id", in: "header" })),
     ).toContain("next: page.body.next_cursor");
+  });
+
+  it("asks about a parameter that could hide entries of a paged list", () => {
+    const source = withCall(milestone, calls.read, {
+      pageParameter: "cursor",
+      sends: [...repo, { path: "cursor" }, { path: "includeClosed" }],
+      returns: [
+        ...["number", "title"].map((name) => ({
+          path: `items[].${name}`,
+          field: name,
+        })),
+        { path: "nextCursor" },
+        { path: "hasMore" },
+      ],
+    } as Partial<Call>);
+    const decisions = {
+      blueprint: source.id,
+      deletes: false as const,
+      omitRequests: ["includeClosed"],
+    };
+    expect(() => generate(source, structuredClone(decisions))).toThrow(
+      "Cannot tell how to read every page",
+    );
+    const { code } = generate(source, {
+      ...decisions,
+      completeList: "The docs say that closed ones are included.",
+    });
+    expect(code).toContain("next: page.hasMore ? page.nextCursor : undefined");
+    expect(code).toContain("more: page.hasMore");
+    expect(code).toContain("{ needsList: true }");
   });
 
   it("uses the page info of the resource's own connection", () => {
