@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/cleanroomsml/training-dataset",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that the name is unique in the account and Region, and that a second create with the same name fails.",
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "trainingData": {
+      "external": true
+    }
+  }
+}
