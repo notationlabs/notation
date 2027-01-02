@@ -1,6 +1,8 @@
-# Amazon EC2 networking
+# Amazon EC2
 
-A VPC is a private network in an AWS region. Notation manages a VPC and the parts that connect and protect it. It doesn't manage EC2 instances.
+Amazon EC2 runs virtual servers, which it calls instances, in a VPC, a private network in an AWS region. Notation manages the network, the instances, and what an instance uses, such as a volume.
+
+These classes manage a VPC and the parts that connect and protect it:
 
 | Class | Manages |
 | :--- | :--- |
@@ -12,6 +14,15 @@ A VPC is a private network in an AWS region. Notation manages a VPC and the part
 | [`EC2RouteTableAssociation`](#route-table-association) | Which route table a subnet uses |
 | [`EC2SecurityGroup`](#security-group) | A firewall for the resources that use it |
 | [`EC2SecurityGroupRule`](#security-group-rule) | Traffic that a security group allows |
+
+These classes manage instances. To keep several instances running, use an [Auto Scaling group](./auto-scaling.md#auto-scaling-group).
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`EC2LaunchTemplate`](#launch-template) | The settings for new instances, in versions | Tested |
+| [`EC2Instance`](#instance) | One virtual server | **Untested** |
+| [`EC2Volume`](#volume) | A disk that outlives the instance that uses it | **Untested** |
+| [`EC2ElasticIp`](#elastic-ip) | A public IPv4 address that stays the same | **Untested** |
 
 These classes manage less common parts of EC2, and are [Untested](#untested-resources):
 
@@ -251,6 +262,164 @@ Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for t
 | `EC2SecurityGroup` | `CreateSecurityGroup`, `DescribeSecurityGroups`, `DeleteSecurityGroup` |
 | `EC2SecurityGroupRule` | `AuthorizeSecurityGroupIngress`, `AuthorizeSecurityGroupEgress`, `DescribeSecurityGroupRules`, `ModifySecurityGroupRules`, `RevokeSecurityGroupIngress`, `RevokeSecurityGroupEgress` |
 
+## Instances
+
+An instance starts from a machine image (AMI) and has a type, such as `t3.micro`, that sets its CPU and memory. You can declare one instance, or write its settings in a launch template that an Auto Scaling group uses.
+
+### Launch template
+
+This template starts a web server on each new instance:
+
+```ts [infra/web.ts]
+import { EC2LaunchTemplate } from "@notation/aws/resources/ec2";
+import { web } from "./network";
+
+export const template = new EC2LaunchTemplate("shop-web-template", {
+  config: {
+    LaunchTemplateName: "shop-web",
+    LaunchTemplateData: {
+      ImageId:
+        "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64", // <- the latest Amazon Linux
+      InstanceType: "t3.micro",
+      SecurityGroupIds: [web.outputRef("GroupId")],
+      MetadataOptions: { HttpTokens: "required" },
+    },
+    UserData: "#!/bin/sh\ndnf install -y nginx\nsystemctl enable --now nginx\n",
+  },
+});
+```
+
+A launch template has numbered versions, and one of them is the default version. **When you change `LaunchTemplateData`, `UserData` or `VersionDescription`, deploy makes a new version and then makes it the default one.** Instances that already run don't change. The older versions stay, together with their user data, until the template is deleted.
+
+The outputs are `LaunchTemplateId` and `DefaultVersion`, the number of the version with your config.
+
+| Parameter | Description |
+| :--- | :--- |
+| `LaunchTemplateName` | Required. 3 to 128 characters. Deploy refuses to change it |
+| `LaunchTemplateData` | Required. The settings of the instances, with the names of the EC2 API |
+| `UserData` | See [User data](#user-data) |
+| `VersionDescription` | Up to 255 characters |
+| `Tags` | The tags of the template. For the tags of the instances, use `LaunchTemplateData.TagSpecifications` |
+
+Deploy never takes over a template that has the name. EC2 accepts some settings that can't start an instance, and only warns about them. Deploy then deletes what it just made and fails, so the default version stays as it was.
+
+If someone makes another version the default one, or changes its settings, the next deploy makes your config the default again. Deploy can't see a member that EC2 adds to one of the settings in your config, such as another `MetadataOptions` member.
+
+`LaunchTemplateData` refuses these members: security group names, kernel and RAM disk IDs, Elastic GPUs, Elastic Inference, a Spot request with an end date, and `UserData`, which is a parameter of its own.
+
+### User data
+
+`UserData` is a script or a [cloud-init](https://cloud-init.io) config that an instance runs when it starts for the first time. Write it as plain text of up to 16 KB, and deploy encodes it.
+
+**State stores user data that you write in your code as plain text.** Plans and logs hide it. If it has a secret, pass the whole text from a [credential source](../../core/secrets.md#external-sources), which keeps it out of the state. It is still readable on the instance, and for everyone who can read the template or the instance's attributes in EC2. A better way is to give the instance an IAM role, and let the script read the secret from Secrets Manager.
+
+Deploy repairs user data that someone changed outside your code, unless it comes from a credential source. Then deploy can't see the change.
+
+### Instance
+
+> **`EC2Instance`, `EC2Volume` and `EC2ElasticIp` are Untested.** They only follow AWS's documentation, because an instance, a volume and a public address cost money, so no test of Notation creates them. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`.
+
+```ts [infra/bastion.ts]
+import { EC2Instance } from "@notation/aws/resources/ec2";
+import { template } from "./web";
+
+export const bastion = new EC2Instance("shop-bastion", {
+  config: {
+    LaunchTemplate: {
+      LaunchTemplateId: template.outputRef("LaunchTemplateId"),
+      Version: "1", // <- a number, so that a new version doesn't replace the instance
+    },
+    SubnetId: "subnet-0a1b2c3d4e5f67890",
+    DisableApiTermination: true,
+    Tags: { Name: "shop-bastion" },
+  },
+});
+```
+
+**If you destroy the instance or remove it from your code, EC2 terminates it and deletes its root volume**, unless `DeleteOnTermination` of that volume is `false`. Data on instance store volumes is always lost. `DisableApiTermination: true` makes EC2 and deploy refuse the delete until you set it to `false` and deploy.
+
+Deploy never stops, starts or reboots an instance. That decides what a change does:
+
+| Change | What deploy does |
+| :--- | :--- |
+| `SecurityGroupIds`, `SourceDestCheck`, `DisableApiTermination`, `DisableApiStop`, `InstanceInitiatedShutdownBehavior`, `MetadataOptions`, `Monitoring`, `CreditSpecification`, `MaintenanceOptions`, `Tags` | Changes the running instance |
+| `InstanceType`, `UserData`, `EbsOptimized` | Fails until you stop the instance. Deploy again, and then start it. Changed user data doesn't run again by itself |
+| `LaunchTemplate`, `ImageId`, `KeyName`, `SubnetId`, `PrivateIpAddress`, `Ipv6AddressCount`, `NetworkInterfaces`, `IamInstanceProfile`, `BlockDeviceMappings`, `Placement`, `CpuOptions`, `CapacityReservationSpecification`, `HibernationOptions`, `LicenseSpecifications`, `EnclaveOptions`, `PrivateDnsNameOptions`, `InstanceMarketOptions`, `NetworkPerformanceOptions` | Refuses the change, because only a new instance can have it. Declare an instance with another ID |
+
+Deploy ignores a setting that you leave out, also when you remove it from your code. The exceptions are `SourceDestCheck`, whose default is `true`, and `Tags`. With a launch template, deploy leaves the tags that the template adds.
+
+Deploy waits until the instance runs, but not until its user data has run. If someone terminates the instance, the next deploy makes a new one. A stopped instance stays as it is.
+
+The outputs are `InstanceId`, `PrivateIpAddress`, `PublicIpAddress`, `PrivateDnsName`, `PublicDnsName`, `VpcId` and `AvailabilityZone`. The public address of an instance can change when it starts again.
+
+Deploy refuses a persistent Spot request, because EC2 would start another instance after a delete. Don't use one in the launch template of an `EC2Instance` either. The tags of the volumes that EC2 makes with the instance, secondary interfaces and IPv6 addresses of your choice aren't parameters.
+
+### Volume
+
+An EBS volume is a disk. EC2 makes one with each instance, and this one is separate:
+
+```ts [infra/data.ts]
+import { EC2Volume } from "@notation/aws/resources/ec2";
+
+export const data = new EC2Volume("shop-data", {
+  config: {
+    AvailabilityZone: "eu-west-2a",
+    Size: 100,
+    VolumeType: "gp3",
+    Encrypted: true,
+  },
+});
+```
+
+**If you destroy the volume or remove it from your code, its data is deleted.** EC2 refuses that while the volume is attached. You can only restore it if a retention rule of the Recycle Bin covers it, so make a [snapshot](#snapshot) first.
+
+| Parameter | Description |
+| :--- | :--- |
+| `AvailabilityZone`, `AvailabilityZoneId` | Fixed. Set exactly one |
+| `Size` | In GiB. Required without a snapshot |
+| `VolumeType`, `Iops`, `Throughput` | The kind of disk and its speed |
+| `Encrypted`, `KmsKeyId` | Fixed |
+| `SnapshotId`, `VolumeInitializationRate` | Fixed. The snapshot to copy, and how fast |
+| `OutpostArn` | Fixed |
+| `MultiAttachEnabled` | Whether several instances can attach it. Default `false` |
+| `TrimOnAttach` | `"enabled"` or `"disabled"` |
+| `AutoEnableIO` | Whether I/O goes on when EC2 finds that the data may be inconsistent. Default `false` |
+
+**A volume can only grow.** Deploy refuses a smaller `Size`, also if someone made the volume larger outside your code. After it has grown, extend the file system on the instance yourself. EC2 then optimizes the volume for up to some hours, and deploy refuses another change until that is done. EC2 allows 4 changes in 24 hours.
+
+Deploy ignores `Size`, `VolumeType`, `Iops`, `Throughput` and `TrimOnAttach` when you leave them out, also when you remove them from your code. Notation doesn't attach the volume to an instance, copy another volume, or manage a volume in several zones. The output is `VolumeId`.
+
+### Elastic IP
+
+```ts [infra/address.ts]
+import { EC2ElasticIp } from "@notation/aws/resources/ec2";
+
+export const address = new EC2ElasticIp("shop-address", {
+  config: { Tags: { Name: "shop" } },
+});
+```
+
+AWS charges for the address while you have it. The outputs are `AllocationId`, `PublicIp`, and `CarrierIp` or `CustomerOwnedIp` for those kinds of address.
+
+**If you destroy the address or remove it from your code, AWS can give it to someone else.** So deploy refuses the delete while the address is associated with an instance or a network interface. Disassociate it first.
+
+Only `Tags` can change. `PublicIpv4Pool`, `NetworkBorderGroup`, `CustomerOwnedIpv4Pool` and `IpamPoolId` are fixed, and choose where the address comes from. Notation doesn't associate the address, set its reverse DNS name, or recover an address that you released.
+
+If the reply to a create gets lost, the next deploy can't find the address. Look for it in EC2 before you deploy again. For a launch template, an instance and a volume, deploy repeats the same request, which can't make a second one.
+
+### Permissions of instances
+
+Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for tags:
+
+| Class | Permissions |
+| :--- | :--- |
+| `EC2LaunchTemplate` | `CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `ModifyLaunchTemplate`, `DescribeLaunchTemplates`, `DescribeLaunchTemplateVersions`, `DeleteLaunchTemplate`, `DeleteLaunchTemplateVersions` |
+| `EC2Instance` | `RunInstances`, `DescribeInstances`, `DescribeInstanceAttribute`, `ModifyInstanceAttribute`, `TerminateInstances`. For the settings of the same names, `ModifyInstanceMetadataOptions`, `ModifyInstanceMaintenanceOptions`, `MonitorInstances`, `UnmonitorInstances`, `DescribeInstanceCreditSpecifications` and `ModifyInstanceCreditSpecification` |
+| `EC2Volume` | `CreateVolume`, `DescribeVolumes`, `DescribeVolumesModifications`, `ModifyVolume`, `DeleteVolume`. For `AutoEnableIO`, `DescribeVolumeAttribute` and `ModifyVolumeAttribute` |
+| `EC2ElasticIp` | `AllocateAddress`, `DescribeAddresses`, `ReleaseAddress` |
+
+An instance profile also needs `iam:PassRole` for its role. An image from Parameter Store also needs `ssm:GetParameters`.
+
 ## Untested resources
 
 > **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update the parameters that aren't fixed.
@@ -265,7 +434,7 @@ Deploy waits until AWS has created, changed or deleted the resource, if AWS repo
 
 **Some of these resources cost money while they exist**, such as transit gateway attachments, route server endpoints and VPN concentrators. Check the prices of AWS first.
 
-Notation doesn't manage transit gateways, managed prefix lists, VPC endpoints or EBS volumes. Create them outside Notation and use their IDs in your code.
+Notation doesn't manage transit gateways, managed prefix lists or VPC endpoints. Create them outside Notation and use their IDs in your code.
 
 ### DHCP options and network ACL
 

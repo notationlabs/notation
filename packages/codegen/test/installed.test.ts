@@ -23,6 +23,8 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/auto-scaling/auto-scaling-group":
+    "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
@@ -31,11 +33,17 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/instance":
+    "DescribeInstances sends InstanceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
+  "aws/ec2/launch-template":
+    "DescribeLaunchTemplates sends LaunchTemplateIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/route": "The blueprint has no read operation",
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/volume":
+    "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",

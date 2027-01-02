@@ -99,6 +99,23 @@ aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Cr
 aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
 aws/dynamodb/table update: UpdateTable leaves out MultiRegionConsistency, since the create doesn't send MultiRegionConsistency
 aws/dynamodb/table update: UpdateTable leaves out DisassociationProtectionEnabled, since the create doesn't send DisassociationProtectionEnabled
+aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications, which no field maps. The tags to assign to the Elastic IP address.
+aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag.
+aws/ec2/elastic-ip create: AllocateAddress leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out PublicIps, which no field maps. One or more Elastic IP addresses.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out Filters, which no field maps. One or more filters.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/elastic-ip read: DescribeAddresses leaves out AllocationIds, which no field maps. Information about the allocation IDs.
+aws/ec2/elastic-ip delete: ReleaseAddress leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/elastic-ip delete: ReleaseAddress leaves out PublicIp, which no field maps
+aws/ec2/elastic-ip delete: ReleaseAddress leaves out NetworkBorderGroup, which no field maps
+aws/ec2/elastic-ip update: ModifyAddressAttribute leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/elastic-ip update: ModifyAddressAttribute leaves out DomainName, since the create doesn't send PtrRecord. The blueprint doesn't record whether ModifyAddressAttribute keeps the value of a field that it leaves out
 aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications, which no field maps. The tags to assign to the internet gateway.
 aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
 aws/ec2/internet-gateway create: CreateInternetGateway leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
