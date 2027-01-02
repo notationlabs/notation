@@ -10,6 +10,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/firewall/user-agent-rule";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { firewall } from "src/api/firewall";
+import { withOwnForm } from "src/resources/utils/own-form";
 
 export type FirewallUserAgentRuleKey = {
   ZoneId: string;
@@ -48,7 +49,6 @@ const firewallUserAgentRule = resource<FirewallUserAgentRuleSchema>({
   type: "cloudflare/firewall/FirewallUserAgentRule",
   provider: "@notation/cloudflare/resources",
   deletes: false,
-  untested: true,
 });
 
 const firewallUserAgentRuleItems = {
@@ -62,6 +62,8 @@ const firewallUserAgentRuleItems = {
     presence: "required",
     immutable: true,
     secondaryKey: true,
+    rejectReplace: () =>
+      "A user agent rule can't move to another zone, because the requests that it blocks could then reach the old one. Restore ZoneId, or declare a rule for the other zone as another resource.",
     value: v.string(),
   },
   /** The unique identifier of the User Agent Blocking rule. */
@@ -145,9 +147,28 @@ const readParams = (output: NonNullable<GetUserAgentRuleOutput>) => ({
   Paused: output.paused,
 });
 
+const readOutput = async (key: FirewallUserAgentRuleKey) => {
+  let output: GetUserAgentRuleOutput | undefined;
+  try {
+    output = await firewall.getUserAgentRule(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, firewall.getUserAgentRule) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("FirewallUserAgentRule was not found");
+  }
+  return output;
+};
+
 /**
- * Untested. Replacement is disabled. Blocks or challenges requests to a zone
- * that have an exact User-Agent header.
+ * Blocks or challenges requests to a zone that have an exact User-Agent header.
  *
  * Follows the blueprint `cloudflare/firewall/user-agent-rule` at version 1.0.0.
  */
@@ -172,24 +193,11 @@ export const FirewallUserAgentRule = firewallUserAgentRule
       }
     },
 
-    read: async (key) => {
-      let output: GetUserAgentRuleOutput | undefined;
-      try {
-        output = await firewall.getUserAgentRule(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, firewall.getUserAgentRule) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("FirewallUserAgentRule was not found");
-      }
-      return { ...key, ...readParams(output) };
+    read: async (key, _context, params) => {
+      const output = await readOutput(key);
+      return withOwnForm({ ...key, ...readParams(output) }, params, {
+        Description: "html",
+      });
     },
 
     update: async (key, _patch, params) => {

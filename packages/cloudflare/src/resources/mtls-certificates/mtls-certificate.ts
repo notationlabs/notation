@@ -41,7 +41,6 @@ const mtlsCertificate = resource<MtlsCertificateSchema>({
   type: "cloudflare/mtls-certificates/MtlsCertificate",
   provider: "@notation/cloudflare/resources",
   deletes: "certificate and its private key",
-  untested: true,
 });
 
 const mtlsCertificateItems = {
@@ -144,8 +143,8 @@ const keyRequest = (key: MtlsCertificateKey) => ({
 const readParams = (output: NonNullable<GetMtlsCertificateOutput>) => ({});
 
 /**
- * Untested. Replacement is disabled. A CA certificate or client certificate
- * uploaded to a Cloudflare account for use by mTLS-enabled services.
+ * A CA certificate or client certificate uploaded to a Cloudflare account for
+ * use by mTLS-enabled services.
  *
  * Follows the blueprint `cloudflare/mtls-certificates/certificate` at version 1.3.1.
  */

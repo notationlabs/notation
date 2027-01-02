@@ -648,6 +648,9 @@ aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutab
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
 aws/eventbridge/target read: ListTargetsByRule leaves out Limit, which no field maps. 1 to 100.
 aws/eventbridge/target delete: RemoveTargets leaves out Force, which no field maps. Lets the call remove a target of a rule that an AWS service manages, which is refused with ManagedRuleException without it.
+aws/firehose/delivery-stream read: DescribeDeliveryStream leaves out Limit, which no field maps. The limit on the number of destinations to return.
+aws/firehose/delivery-stream read: DescribeDeliveryStream leaves out ExclusiveStartDestinationId, which no field maps. The ID of the destination to start returning the destination information.
+aws/firehose/delivery-stream delete: DeleteDeliveryStream leaves out AllowForceDelete, which no field maps. Set this to true if you want to delete the Firehose stream even if Firehose is unable to retire the grant for the CMK.
 aws/fsx/file-system create: CreateFileSystem leaves out ClientRequestToken, which no field maps. A string of up to 63 ASCII characters that Amazon FSx uses to ensure idempotent creation.
 aws/fsx/file-system read: DescribeFileSystems leaves out FileSystemIds, which no field maps. IDs of the file systems whose descriptions you want to retrieve (String).
 aws/fsx/file-system read: DescribeFileSystems leaves out MaxResults, which no field maps. Maximum number of file systems to return in the response (integer).
@@ -1280,3 +1283,8 @@ cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{wo
 cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status leaves out from.type, which no field maps
 cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status leaves out from.count, which no field maps. Occurrence starting at 1.
 cloudflare/workflows/workflow update: PUT /accounts/{account_id}/workflows/{workflow_name} leaves out jurisdiction, since the param is immutable, and PUT /accounts/{account_id}/workflows/{workflow_name} doesn't change it
+cloudflare/zones/hold delete: DELETE /zones/{zone_id}/hold leaves out hold_after, since the request is built from the key
+cloudflare/zones/hold update: PATCH /zones/{zone_id}/hold leaves out hold_after, since the create doesn't send hold_after. The blueprint doesn't record whether PATCH /zones/{zone_id}/hold keeps the value of a field that it leaves out
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out paused, since the create doesn't send paused
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out vanity_name_servers, since the create doesn't send vanity_name_servers
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out plan.id, since plan is an output, which the params don't have

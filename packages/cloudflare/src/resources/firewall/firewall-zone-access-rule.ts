@@ -11,6 +11,7 @@ import { values } from "@notation/blueprints-cloudflare/firewall/zone-access-rul
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { firewall } from "src/api/firewall";
 import { findInPages } from "src/resources/utils/find-entry";
+import { withOwnForm } from "src/resources/utils/own-form";
 
 export type FirewallZoneAccessRuleKey = {
   ZoneId: string;
@@ -186,9 +187,11 @@ export const FirewallZoneAccessRule = firewallZoneAccessRule
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return withOwnForm({ ...key, ...readParams(output) }, params, {
+        Notes: "html",
+      });
     },
 
     update: async (key, _patch, params) => {

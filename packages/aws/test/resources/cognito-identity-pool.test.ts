@@ -196,6 +196,13 @@ describe("CognitoIdentityPool", () => {
     expect(takeWrites()).toEqual([]);
   });
 
+  it("refuses to replace a pool", () => {
+    const config = { ...required, Tags: {} };
+    expect(
+      CognitoIdentityPool.rejectChange!(config, config, { replace: true }),
+    ).toContain("permanently deletes the identities of its users");
+  });
+
   it("doesn't take over the pool of an interrupted create", async () => {
     afterWrite = () => {
       throw refusal("InternalErrorException", 500);
@@ -261,6 +268,17 @@ describe("CognitoIdentityPoolRoles", () => {
     afterWrite = () => {};
     await expect(deploy()).rejects.toThrow();
     expect(aws.writes()).toEqual(["SetIdentityPoolRoles"]);
+  });
+
+  it("refuses to move the roles to another pool", async () => {
+    pools.set("us-west-2:2", {});
+    await deploy();
+    takeWrites();
+    await expect(deploy({ IdentityPoolId: "us-west-2:2" })).rejects.toThrow(
+      "its users get no new AWS credentials",
+    );
+    expect(takeWrites()).toEqual([]);
+    expect(roles.get(IdentityPoolId)!.Roles).toEqual(Roles);
   });
 
   it("counts as gone when the pool is gone", async () => {

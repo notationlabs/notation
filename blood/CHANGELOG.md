@@ -14,6 +14,10 @@ Declare more Cloudflare resources with functions of `notation.cloudflare`. They 
 - `dns_nameserver_set` gives the domains of an account name servers with names of your own. See [DNS](docs/providers/cloudflare/dns.md#nameserver-set).
 - `load_balancer_monitor_group` lets several monitors decide whether a server is down. See [Load Balancers](docs/providers/cloudflare/load-balancers.md#monitor-group).
 
+`firewall_user_agent_rule` is no longer Untested. Deploy refuses to move a rule to another zone, and no longer changes a rule again on each deploy if its description has a quote or an `&`. The same fix applies to the notes of `firewall_account_access_rule` and `firewall_user_access_rule`. See [Firewall](docs/providers/cloudflare/firewall.md).
+
+Deploy now refuses to change a `firewall_zone_lockdown` that is paused or has a `priority`. Before, Cloudflare's update turned a paused rule on, which blocks visitors, and removed the priority. Declare a second rule with the new values instead.
+
 ## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.

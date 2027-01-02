@@ -20,6 +20,7 @@ import {
   replaceRejection,
   repeats,
   requestEntries,
+  resetParams,
   valueOfNull,
   type DraftOperation,
   type Lifecycle,
@@ -134,6 +135,10 @@ function checkSupported(plan: Plan) {
     }
     if (unset === null || clear === null) {
       refuse(`null as the default or the cleared value of ${path}`);
+    }
+    const form = spec.fields[path]?.storedAs?.form;
+    if (form && (form !== "html" || field.type !== "string")) {
+      refuse(`storedAs for ${path}, which isn't text that is stored as HTML`);
     }
     if (spec.fields[path]?.writeOnly && !field.sensitive) {
       refuse(`writeOnly for ${path}, which isn't sensitive`);
@@ -429,6 +434,15 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
       `${plan.blueprint.id}: The Blood SDK doesn't return ${key.name} as text`,
     );
   }
+  const readCall = () => [
+    ...call(read, "reply", [
+      ...(lists404(read) ? [] : [`if ${unlisted404} { ${notFound} }`]),
+      "fail notation.cloudflare.fault(error)",
+    ]),
+  ];
+  const resets = resetParams(plan.blueprint, plan.params, plan.spec, read.call);
+  const storesHtml = (param: Param) =>
+    plan.spec.fields[param.path]?.storedAs !== undefined;
   const blocks = [
     [
       signature("create", ` -> ${MAP}`),
@@ -439,10 +453,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     ],
     [
       signature("read", ` -> ${MAP}`),
-      ...call(read, "reply", [
-        ...(lists404(read) ? [] : [`if ${unlisted404} { ${notFound} }`]),
-        "fail notation.cloudflare.fault(error)",
-      ]),
+      ...readCall(),
       `    let ${deletedAt || compared.length ? "found" : "_"} = notation.cloudflare.found(reply, ${text(plan.name)})?`,
       ...(deletedAt
         ? [
@@ -476,6 +487,9 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
         const found = `found.${member.field}${
           member.type.variants ? ".map { move x => x.text() }" : ""
         }${unset === undefined ? "" : ` ?? ${value(param, unset)}`}`;
+        if (storesHtml(param)) {
+          return `    out.insert(${text(param.name)}, notation.value(own_form(${found}, notation.cloudflare.param(i, ${text(param.name)}).as_str())))`;
+        }
         return `    out.insert(${text(param.name)}, notation.value(${found}))`;
       }),
       "    out",
@@ -485,6 +499,13 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
       ? [
           [
             signature("update", ""),
+            ...(resets.length
+              ? [
+                  ...readCall(),
+                  `    let found = notation.cloudflare.found(reply, ${text(plan.name)})?`,
+                  ...resets.flatMap((param) => resetCheck(plan, param, output)),
+                ]
+              : []),
             ...call(update, "_", ["fail notation.cloudflare.fault(error)"]),
             "}",
           ],
@@ -500,7 +521,51 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     ],
   ];
   const code = blocks.map((block) => block.join("\n"));
-  return `${[...conversions.functions(), ...code].join("\n\n")}\n`;
+  const helpers = plan.params.some(storesHtml) ? [PLAIN_TEXT] : [];
+  return `${[...conversions.functions(), ...helpers, ...code].join("\n\n")}\n`;
+}
+
+// Matches `plainText` of packages/cloudflare/src/resources/utils/own-form.ts.
+const PLAIN_TEXT = `/// Cloudflare stores some characters as HTML, such as &amp;.
+priv fn plain_text(html: str) -> str {
+    html.replace("&lt;", "<").replace("&gt;", ">").replace("&#34;", "\\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Returns the text of the app if Cloudflare stores both as the same text.
+priv fn own_form(stored: Option<str>, own: Option<str>) -> Option<str> {
+    if stored is .Some(text) && own is .Some(wanted) && plain_text(text) == plain_text(wanted) {
+        return .Some(wanted.clone())
+    }
+    stored.clone()
+}`;
+
+/** Writes the check that refuses an update which would reset the setting. */
+function resetCheck(
+  plan: Plan,
+  param: Param & { live?: string },
+  output: (path: string) => BloodMember,
+): string[] {
+  const { as } = SCALARS[param.field.type]!;
+  const isSet = (value: string) =>
+    ({
+      boolean: `${value} == .Some(true)`,
+      string: `(${value} ?? "") != ""`,
+      number: `${value}.is_some()`,
+    })[param.field.type];
+  const values = [
+    `notation.cloudflare.param(i, ${text(param.name)}).${as}()`,
+    ...(param.live ? [`found.${output(param.live).field}`] : []),
+  ];
+  return [
+    `    if ${values.map(isSet).join(" || ")} {`,
+    `        fail .Refused(${text(resetMessage(plan.name, param.name))})`,
+    "    }",
+  ];
+}
+
+/** The TypeScript resource has the same message, in utils/resets.ts. */
+function resetMessage(resource: string, name: string): string {
+  return `Cloudflare would reset ${name} of this ${resource} with this update, and Notation can't send it. Declare another ${resource} with the new values, deploy, and then remove this one.`;
 }
 
 /**
