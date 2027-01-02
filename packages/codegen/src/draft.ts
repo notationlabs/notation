@@ -3563,10 +3563,21 @@ function failurePaths(
   read: DraftOperation,
 ): string[] {
   if (blueprint.provider !== "AWS") return [];
-  const state = read.call.returns.filter(isMapped).map(({ field }) => field);
+  const fields = read.call.returns.filter(isMapped).map(({ field }) => field);
+  // Some blueprints have only the members of the entries, as `failed[].reason`.
+  const listOf = (path: string) => path.split("[]")[0]!;
+  // A member such as `failed[].id` can map to the key, which isn't a list.
+  const state = call.returns
+    .filter(isMapped)
+    .filter(
+      ({ path, field }) =>
+        fields.includes(field) &&
+        (path.replace(/\[\]$/, "") === listOf(path) || field.includes("[]")),
+    )
+    .map(({ path }) => listOf(path));
   const paths = call.returns
-    .filter((entry) => !isMapped(entry) || !state.includes(entry.field))
-    .map((entry) => entry.path.replace(/\[\]$/, ""))
+    .map(({ path }) => listOf(path))
+    .filter((path) => !state.includes(path))
     .filter((path) =>
       /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
         path,

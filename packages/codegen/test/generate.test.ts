@@ -978,6 +978,13 @@ describe("what an AWS service does without a word", () => {
     called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
     remove.returns = [{ path: "Failures" } as never];
     expect(choose(b, required)).toContain(check);
+    // Some blueprints have only the members of the list's entries. One of them
+    // can be the key, which the read returns too.
+    remove.returns = [
+      { path: "Failures[].Name", field: "Name" },
+      { path: "Failures[].Reason" } as never,
+    ];
+    expect(choose(b, required)).toContain(`${check}, output.Failures);`);
   });
 
   it("refuses a create that can answer with a new ID and failures", () => {
@@ -991,10 +998,12 @@ describe("what an AWS service does without a word", () => {
     create.returns = [{ path: "Arn", field: "Arn" }];
     const choice = { newKeyEvidence: "A conflict is an error." };
     expect(choose(b, choice)).toContain("Create did not return Arn");
-    create.returns.push({ path: "FailedItems[]" } as never);
-    expect(() => choose(b, choice)).toThrow(
-      "can make the resource and list what it failed for in FailedItems",
-    );
+    for (const path of ["FailedItems[]", "FailedItems[].Reason"]) {
+      create.returns[1] = { path } as never;
+      expect(() => choose(b, choice)).toThrow(
+        "can make the resource and list what it failed for in FailedItems",
+      );
+    }
   });
 
   it("asks whether an update finishes later", () => {
