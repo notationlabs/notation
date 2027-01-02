@@ -84,12 +84,12 @@ If a deploy stops before Railway has answered, for example because of a lost con
 
 ## Resources
 
-| Resource                   | Description                                                                                                     |
-| :------------------------- | :-------------------------------------------------------------------------------------------------------------- |
-| `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it |
-| `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change                       |
-| `projects.ProjectToken`    | A token for one environment of a project                                                                        |
-| `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment        |
-| `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name. Its port can't change           |
-| `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service                                                    |
-| `storage.Volume`           | A disk for a service. Railway chooses its name                                                                  |
+| Resource                   | Description                                                                                                                         |
+| :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it                     |
+| `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change                                           |
+| `projects.ProjectToken`    | A token for one environment of a project                                                                                            |
+| `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment                            |
+| `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name, which is the output `Domain`. Its port can't change |
+| `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service                                                                        |
+| `storage.Volume`           | A disk for a service. Railway chooses its name                                                                                      |

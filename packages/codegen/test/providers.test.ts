@@ -362,6 +362,74 @@ describe("a provider without a layout of its own", () => {
     );
   });
 
+  /** The volume, with an identity of only its ID and a call that reads it. */
+  const withRead = () => {
+    const source = structuredClone(volume);
+    source.identity.fields = ["id"];
+    source.calls.push({
+      name: "Query.volume",
+      sends: [map("id")],
+      returns: [map("id")],
+    } as never);
+    source.operations.push(operation("read", "Query.volume") as never);
+    return source;
+  };
+
+  it("finds a resource in the list of its parent in place of its own read", () => {
+    const source = withRead();
+    // The read has no error that says that the volume is missing.
+    expect(() => generate(source, volumeDecisions)).toThrow(
+      'no "not found" error for Query.volume',
+    );
+    const { code } = generate(source, {
+      ...volumeDecisions,
+      keyFields: ["projectId"],
+      readCall: "Query.project",
+    });
+    expect(code).toMatch(
+      /VolumeKey = \{\s*ProjectId: string;\s*VolumeId: string;/,
+    );
+    expect(code).toContain("findEntry(async ()");
+    expect(code).not.toContain(".volume(");
+  });
+
+  it("takes a parent that only the create returns into the key", () => {
+    const source = withCall(volume, "Mutation.volumeCreate", {
+      sends: [map("input.region")],
+      returns: [map("id"), map("projectId")],
+    } as Partial<Call>);
+    delete source.fields[0]!.requiredBy;
+    const { code } = generate(source, volumeDecisions);
+    expect(code).toMatch(
+      /ProjectId: \{\s*propertyType: "computed",\s*presence: "required",\s*primaryKey: true/,
+    );
+    expect(code).toMatch(/return \{\s*ProjectId: output\.projectId,/);
+
+    const unreturned = withCall(source, "Mutation.volumeCreate", {
+      returns: [map("id")],
+    } as Partial<Call>);
+    expect(() => generate(unreturned, volumeDecisions)).toThrow(
+      "Ambiguous assigned key",
+    );
+  });
+
+  it("shows a value that only an unused update can set as an output", () => {
+    const source = withCall(volume, "Query.project", {
+      returns: [
+        ...volume.calls.find(({ name }) => name === "Query.project")!.returns,
+        { path: "volumes.edges[].node.name", field: "name" },
+      ],
+    } as Partial<Call>);
+    const { omitRequests: _, ...rest } = volumeDecisions as any;
+    const outputs = { ...rest, outputs: ["name"] };
+    expect(generate(source, { ...outputs, updateCalls: [] }).code).toMatch(
+      /VolumeName: \{\s*propertyType: "computed"/,
+    );
+    expect(() => generate(source, outputs)).toThrow(
+      "name is not a top-level non-key output",
+    );
+  });
+
   it("refuses a list that can lack the resource", () => {
     const filtered = withCall(volume, "Query.project", {
       sends: [{ path: "id", field: "projectId" }, map("region")],

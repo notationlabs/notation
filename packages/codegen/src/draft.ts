@@ -1749,7 +1749,7 @@ function generatedParams(
   for (const path of index.children("")) {
     if (keys.includes(path)) continue;
     const field = index.get(path);
-    if (field.role === "output") {
+    if (field.role === "output" || spec.outputs.includes(path)) {
       if (spec.outputs.includes(path)) {
         params.push({
           path,
@@ -1790,7 +1790,6 @@ function generatedParams(
       continue;
     }
     if (!inputs.includes(path)) {
-      if (spec.outputs.includes(path)) continue;
       for (const { call } of senders(path)) {
         const sends = call.sends
           .filter(isMapped)

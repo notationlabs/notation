@@ -33,7 +33,9 @@ export type ServiceDomainCreateParams = {
 
 export type ServiceDomainUpdateParams = {};
 
-export type ServiceDomainReadResult = {};
+export type ServiceDomainReadResult = {
+  Domain?: string;
+};
 
 export type ServiceDomainSchema = {
   Key: ServiceDomainKey;
@@ -76,6 +78,11 @@ const serviceDomainItems = {
     primaryKey: true,
     value: v.string(),
   },
+  Domain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
   TargetPort: {
     propertyType: "param",
     presence: "optional",
@@ -106,7 +113,9 @@ const deleteRequest = (key: ServiceDomainKey) => ({ id: key.ServiceDomainId });
 
 const readParams = (
   output: NonNullable<DomainsOutput["serviceDomains"]>[number],
-) => ({});
+) => ({
+  Domain: output.domain,
+});
 
 const readOutput = async (key: ServiceDomainKey) => {
   let output: NonNullable<DomainsOutput["serviceDomains"]>[number] | undefined;
