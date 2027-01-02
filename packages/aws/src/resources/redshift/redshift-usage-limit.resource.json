@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/redshift/usage-limit",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "ClusterIdentifier": { "external": true },
+    "BreachAction": { "default": "log", "clear": "log" }
+  },
+  "omitRequests": ["ClusterIdentifier", "FeatureType", "TagKeys", "TagValues"]
+}

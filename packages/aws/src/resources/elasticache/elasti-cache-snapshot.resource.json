@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/elasticache/snapshot",
+  "level": "untested",
+  "deletes": "backup",
+  "createCall": "CreateSnapshot",
+  "fields": {
+    "ReplicationGroupId": {
+      "external": true
+    },
+    "CacheClusterId": {
+      "external": true
+    },
+    "KmsKeyId": {
+      "external": true
+    },
+    "SnapshotName": {
+      "pattern": "^[^A-Z]*$"
+    }
+  },
+  "omitRequests": [
+    "ReplicationGroupId",
+    "CacheClusterId",
+    "SnapshotSource",
+    "ShowNodeGroupConfig"
+  ]
+}

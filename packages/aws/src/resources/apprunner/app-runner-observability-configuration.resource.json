@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/apprunner/observability-configuration",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "Status": ["INACTIVE"]
+  }
+}

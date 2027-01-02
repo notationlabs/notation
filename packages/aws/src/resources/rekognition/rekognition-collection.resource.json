@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/rekognition/collection",
+  "level": "untested",
+  "deletes": "indexed faces and users"
+}

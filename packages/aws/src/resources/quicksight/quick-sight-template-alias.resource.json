@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/quicksight/template-alias",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "TemplateId": {
+      "external": true
+    }
+  }
+}
