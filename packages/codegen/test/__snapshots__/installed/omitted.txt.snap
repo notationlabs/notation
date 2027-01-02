@@ -9,6 +9,21 @@ aws/apigatewayv2/api create: CreateApi leaves out Target, which no field maps. Q
 aws/apigatewayv2/api update: UpdateApi leaves out CredentialsArn, which no field maps. Quick create: changes the credentials of the integration that quick create made.
 aws/apigatewayv2/api update: UpdateApi leaves out RouteKey, which no field maps. Quick create: a route key other than that of the route that quick create made is refused.
 aws/apigatewayv2/api update: UpdateApi leaves out Target, which no field maps. Quick create: changes the URI of the integration that quick create made. On an HTTP API without one, makes a `$default` route and its integration.
+aws/athena/workgroup create: CreateWorkGroup leaves out Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled, which no field maps, though CreateWorkGroup requires it
+aws/athena/workgroup create: CreateWorkGroup leaves out Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes, which no field maps. Maps each Spark log type to a list of logging levels.
+aws/athena/workgroup delete: DeleteWorkGroup leaves out RecursiveDeleteOption, which no field maps. The option to delete the workgroup and its contents even if the workgroup contains any named queries, query executions, or notebooks.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.ResultConfigurationUpdates.RemoveOutputLocation, which no field maps. If set to "true", indicates that the previously-specified query results location (also known as a client-side setting) for queries in this workgroup should be ignored and set to null.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.ResultConfigurationUpdates.RemoveEncryptionConfiguration, which no field maps. If set to "true", indicates that the previously-specified encryption configuration (also known as the client-side setting) for queries in this workgroup should be ignored and set to null.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.ResultConfigurationUpdates.RemoveExpectedBucketOwner, which no field maps. If set to "true", removes the Amazon Web Services account ID previously specified for ResultConfiguration$ExpectedBucketOwner.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.ResultConfigurationUpdates.RemoveAclConfiguration, which no field maps. If set to true, indicates that the previously-specified ACL configuration for queries in this workgroup should be ignored and set to null.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.ManagedQueryResultsConfigurationUpdates.RemoveEncryptionConfiguration, which no field maps. If set to true, it removes workgroup from Athena owned storage.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.RemoveBytesScannedCutoffPerQuery, which no field maps. Indicates that the data usage control limit per query is removed.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.RemoveCustomerContentEncryptionConfiguration, which no field maps. Removes content encryption configuration from an Apache Spark-enabled Athena workgroup.
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled, which no field maps, though UpdateWorkGroup requires it
+aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes, which no field maps. Maps each Spark log type to a list of logging levels.
+aws/athena/workgroup update: UpdateWorkGroup leaves out State, since the create doesn't send State. The blueprint doesn't record whether UpdateWorkGroup keeps the value of a field that it leaves out
+aws/backup/backup-vault create: CreateBackupVault leaves out CreatorRequestId, which no field maps. A unique string that identifies the request and allows failed requests to be retried without the risk of running the operation twice.
+aws/backup/backup-vault read: DescribeBackupVault leaves out BackupVaultAccountId, which no field maps. The account ID of the specified backup vault.
 aws/batch/job-definition read: DescribeJobDefinitions leaves out jobDefinitions, which no field maps. Read up to 100 explicit revisions by ARN or name:revision. This selector cannot be combined with other request parameters.
 aws/batch/job-definition read: DescribeJobDefinitions leaves out maxResults, which no field maps. The maximum number of results returned by DescribeJobDefinitions in paginated output.
 aws/batch/job-definition read: DescribeJobDefinitions leaves out jobDefinitionName, which no field maps. The name of the job definition to describe.
@@ -28,6 +43,17 @@ aws/cloudwatch-logs/log-group update: AssociateKmsKey leaves out resourceIdentif
 aws/codepipeline/pipeline create: CreatePipeline leaves out pipeline.version, since version is an output, which the params don't have
 aws/codepipeline/pipeline read: GetPipeline leaves out version, which no field maps. The version number of the pipeline.
 aws/codepipeline/pipeline update: UpdatePipeline leaves out pipeline.version, since version is an output, which the params don't have
+aws/cognito-identity/identity-pool update: UpdateIdentityPool leaves out DeveloperProviderName, since the param is immutable, and UpdateIdentityPool doesn't change it
+aws/cognito-identity-provider/managed-login-branding read: DescribeManagedLoginBranding leaves out ReturnMergedResources, which no field maps. When true, returns values for branding options that are unchanged from Amazon Cognito defaults.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out ValidationData, which no field maps. Temporary user attributes that contribute to the outcomes of your pre sign-up Lambda trigger.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out ValidationData[].Name, which no field maps, though AdminCreateUser requires it. The name of the attribute, for example email or custom:department.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out ValidationData[].Value, which no field maps. The value of the attribute.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out TemporaryPassword, which no field maps. Temporary password for the invited user.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out ForceAliasCreation, which no field maps. This parameter is used only if the phone_number_verified or email_verified attribute is set to True.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out MessageAction, which no field maps. Set to RESEND to resend the invitation message to a user that already exists, and to reset the temporary-password duration with a new temporary password.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out DesiredDeliveryMediums, which no field maps. Specify EMAIL if email will be used to send the welcome message.
+aws/cognito-identity-provider/user create: AdminCreateUser leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
+aws/cognito-identity-provider/user update: AdminUpdateUserAttributes leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update, which no field maps

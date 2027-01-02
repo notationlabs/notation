@@ -2,9 +2,14 @@
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { DescribeResourceServerOutput } from "@notation/blueprints-aws-cognito-identity-provider";
+import {
+  callError,
+  createError,
+  isNotFound,
+  readError,
+} from "src/resources/utils/cognito-errors";
 import { cognitoIdentityProviderClient } from "./client";
 import { CognitoUserPool } from "./cognito-user-pool";
-import { callError, createError, isNotFound, readError } from "./errors";
 import { observedSettings } from "src/resources/utils/settings";
 
 const scopes = v.pipe(

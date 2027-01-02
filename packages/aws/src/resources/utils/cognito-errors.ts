@@ -5,11 +5,14 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 
-// The blueprints record the status 404 or 429 for these errors. An answer with
-// another status wouldn't match, so they are recognised by the code alone.
+// The blueprints record the status 404, 409 or 429 for some of these errors, but
+// Cognito can answer with 400. Such an answer wouldn't match, so they are
+// recognised by the code alone.
 const KINDS: Record<string, "not found" | "retry"> = {
   ResourceNotFoundException: "not found",
+  UserNotFoundException: "not found",
   TooManyRequestsException: "retry",
+  ConcurrentModificationException: "retry",
 };
 
 /** Returns what a failed call means, by the code of the error if it is listed. */

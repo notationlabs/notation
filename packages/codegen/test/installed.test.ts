@@ -25,6 +25,7 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "aws/auto-scaling/auto-scaling-group":
     "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
   "aws/cloudwatch-logs/subscription-filter":
@@ -35,8 +36,12 @@ const refused: Record<string, string> = {
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/project":
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cognito-identity-provider/group-membership":
+    "The blueprint has no read operation",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
+  "aws/cognito-identity/identity-pool-roles":
+    "The blueprint has no delete operation",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
@@ -156,6 +161,11 @@ const typeErrors: Record<string, string[]> = {
   // The draft returns the output of RequestCertificate, where the client types
   // `CertificateArn` as optional.
   "aws/acm/certificate": ["TS2322 Type '(params: { readonly DomainName: "],
+  // `OpenIdConnectProviderARNs` and `SamlProviderARNs` are lists, and the draft
+  // derives one ARN for each.
+  "aws/cognito-identity/identity-pool": [
+    "TS2322 Type 'Promise<{ OpenIdConnectProviderARNs: string; ",
+  ],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [
@@ -172,6 +182,12 @@ const typeErrors: Record<string, string[]> = {
   "aws/rds/db-instance": [
     "TS2440 Import declaration conflicts",
     "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
+  ],
+  // The draft returns an engine version that the client types as optional, and
+  // sends an update without the settings that the client requires.
+  "aws/athena/workgroup": [
+    "TS2322 Type '{ EngineVersion: ",
+    "TS2322 Type '{ EnforceWorkGroupConfiguration: ",
   ],
   // The draft calls SetSubscriptionAttributes without the attribute.
   "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],

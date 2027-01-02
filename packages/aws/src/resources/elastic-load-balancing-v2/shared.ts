@@ -20,6 +20,8 @@ import {
 } from "src/resources/utils/tags";
 import { waiting } from "src/resources/utils/wait";
 
+export { isSet, refusePlainSecret } from "src/resources/utils/config-params";
+
 /** The attributes of a load balancer, a listener or a target group, by key. */
 export type Attributes = Record<string, string>;
 
@@ -243,27 +245,4 @@ export async function configureNew(
     }
     throw error;
   }
-}
-
-/** Whether the config sets a param, without reading it. */
-export function isSet(config: object, name: string): boolean {
-  const property = Object.getOwnPropertyDescriptor(config, name);
-  return Boolean(property?.get) || property?.value !== undefined;
-}
-
-/**
- * Throws if the config gives a secret as plain text, which would end up in the
- * state. A credential is a getter in the config that `deriveParams` receives,
- * and so is a value that deploy doesn't know yet, which it checks later.
- */
-export function refusePlainSecret(
-  config: object,
-  name: string,
-  label = name,
-): void {
-  const value = Object.getOwnPropertyDescriptor(config, name)?.value;
-  if (value === undefined) return;
-  throw new Error(
-    `${label} must be a credential, such as the credentials.value of a secret. Notation would store plain text in its state.`,
-  );
 }

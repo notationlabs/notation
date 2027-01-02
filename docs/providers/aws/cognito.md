@@ -1,6 +1,6 @@
 # AWS Cognito
 
-An Amazon Cognito user pool stores the users of your app and signs them in. It gives an app tokens, which your API can check.
+An Amazon Cognito user pool stores the users of your app and signs them in. It gives an app tokens, which your API can check. An identity pool exchanges such a token for temporary AWS credentials.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
@@ -10,6 +10,11 @@ An Amazon Cognito user pool stores the users of your app and signs them in. It g
 | [`CognitoResourceServer`](#resource-server) | The scopes of an API | |
 | [`CognitoIdentityProvider`](#identity-provider) | Sign-ins through a service such as Google | **Untested** |
 | [`CognitoUserPoolDomain`](#domain) | The domain of the sign-in pages | **Untested** |
+| [`CognitoUser`](#user) | A user of a user pool | **Untested** |
+| [`CognitoGroupMembership`](#group-membership) | A user in a group | **Untested** |
+| [`CognitoManagedLoginBranding`](#managed-login-branding) | The style of the sign-in pages | **Untested** |
+| [`CognitoIdentityPool`](#identity-pool) | AWS credentials for the users of an app | **Untested** |
+| [`CognitoIdentityPoolRoles`](#identity-pool-roles) | The IAM roles of those users | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without real users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
 
@@ -19,7 +24,7 @@ Cognito user pools are an [optional service](./overview.md#optional-services), s
 @pm.add("@notation/blueprints-aws-cognito-identity-provider")
 ```
 
-Import the classes from `@notation/aws/resources/cognito-identity-provider`.
+Import the classes from `@notation/aws/resources/cognito-identity-provider`. Identity pools are another service, with their own [package and path](#identity-pool).
 
 ## User pool
 
@@ -151,7 +156,7 @@ The other settings work as they do for the pool. Deploy leaves a setting alone i
 | `AuthSessionValidity` | 3 to 15 minutes for each step of a sign-in |
 | `EnablePropagateAdditionalUserContextData`, `AnalyticsConfiguration` | Data for threat protection and Amazon Pinpoint |
 
-Notation doesn't manage a secret of your own, secrets in AWS Secrets Manager, or the style of the sign-in pages.
+Notation doesn't manage a secret of your own or secrets in AWS Secrets Manager.
 
 ## Group
 
@@ -171,7 +176,7 @@ export const staff = new CognitoGroup("staff", {
 
 A group can also have a `Description` and a `RoleArn`, the IAM role that its members prefer.
 
-Notation doesn't manage the members. **If you delete a group or change its `GroupName` or `UserPoolId`, its users are no longer in a group.** Deploy refuses such a change unless you pass `--override-loss-protection`, and asks you to approve a delete.
+To add a member, declare a [group membership](#group-membership). **If you delete a group or change its `GroupName` or `UserPoolId`, its users are no longer in a group.** Deploy refuses such a change unless you pass `--override-loss-protection`, and asks you to approve a delete.
 
 Deploy refuses to remove `RoleArn` or `Precedence` from a group, because AWS's documentation doesn't say that Cognito then clears it. Set another value, or declare another group.
 
@@ -253,15 +258,201 @@ Deploy waits until the domain is active, which can take minutes. A new certifica
 
 **If you delete the domain, the sign-in pages and the OAuth endpoints stop working.**
 
+## User
+
+Usually people sign up themselves. Declare a user for an account that must always exist, such as the first administrator:
+
+```ts [infra/auth.ts]
+import { CognitoUser } from "@notation/aws/resources/cognito-identity-provider";
+
+export const admin = new CognitoUser("admin", {
+  config: {
+    UserPoolId: customers.outputRef("Id"),
+    Username: "ada@shop.example",
+    Attributes: { email: "ada@shop.example", email_verified: "true" },
+  },
+});
+```
+
+Cognito sends the user an invitation with a temporary password. The output `Id` is the username in Cognito. In a pool whose users sign up with an email address, Cognito makes up that username, so use `Id` wherever another resource needs the user.
+
+**Destroying a user permanently deletes the account, its password and its attributes.** Deploy asks for approval first. `Username` and `UserPoolId` can't change.
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserPoolId`, `Username` | Required |
+| `Attributes` | The attributes by name. A custom attribute starts with `custom:` |
+| `Enabled` | Whether the user can sign in. Deploy leaves it alone if your code doesn't set it |
+| `TemporaryPassword` | The password for the first sign-in, as a credential |
+| `MessageAction` | `"SUPPRESS"` sends no invitation |
+| `DesiredDeliveryMediums` | `"EMAIL"` or `"SMS"` for the invitation. Cognito's default is SMS |
+
+Cognito uses the last three only when it creates the user. A later change to them does nothing in Cognito.
+
+**State stores the attributes as plain text**, and plans can show them. Don't put a secret in an attribute.
+
+### Attributes that the user changes
+
+Deploy compares only the attributes in your code. **If the user changes one of these, the next deploy changes it back.** Leave out an attribute that the user controls. If you remove an attribute from your code, deploy deletes it in Cognito.
+
+Cognito marks a new email address or phone number as unverified. If `email_verified` is in your code, deploy sends it together with the new address. Set it to `"true"` only if the address belongs to the user, because Cognito can reset a password through it.
+
+### Temporary password
+
+Notation accepts `TemporaryPassword` only as a credential, because state would store plain text:
+
+```ts [infra/auth.ts]
+import { sources } from "@notation/std/resources";
+
+const password = new sources.Env("admin-password", {
+  config: { key: "ADMIN_TEMPORARY_PASSWORD" },
+});
+
+// In the config of the user:
+TemporaryPassword: password.credentials.value,
+```
+
+### Limits of a user
+
+- Cognito counts each user that deploy reads as an active user of the month, which can cost money.
+- If another user already has the email address or phone number, deploy fails. Notation doesn't take the address from that user, so it has no `ForceAliasCreation`.
+- Notation leaves out `ValidationData` and `ClientMetadata`, because they go to your Lambda triggers and can hold secrets. It can't send an invitation again.
+
+## Group membership
+
+This puts the administrator in the [group](#group) `staff`:
+
+```ts [infra/auth.ts]
+import { CognitoGroupMembership } from "@notation/aws/resources/cognito-identity-provider";
+
+export const adminIsStaff = new CognitoGroupMembership("admin:staff", {
+  config: {
+    UserPoolId: customers.outputRef("Id"),
+    GroupName: staff.outputRef("GroupName"),
+    Username: admin.outputRef("Id"), // <- the username in Cognito
+  },
+});
+```
+
+All three parameters are required and can't change. To move a user to another group, declare another membership with its own ID, and remove the old one.
+
+If someone removes the user from the group, the next deploy adds them again. A user gets or loses the group in their tokens at the next sign-in or refresh.
+
+## Managed login branding
+
+Managed login is the newer version of Cognito's sign-in pages, which needs `ManagedLoginVersion: 2` in the [domain](#domain). Its branding is the style of the pages for one app client:
+
+```ts [infra/auth.ts]
+import { readFileSync } from "node:fs";
+import { CognitoManagedLoginBranding } from "@notation/aws/resources/cognito-identity-provider";
+
+export const style = new CognitoManagedLoginBranding("style", {
+  config: {
+    UserPoolId: customers.outputRef("Id"),
+    ClientId: website.outputRef("ClientId"),
+    Settings: { categories: { global: { colorSchemeMode: "LIGHT" } } },
+    Assets: [
+      {
+        Category: "FORM_LOGO",
+        ColorMode: "LIGHT",
+        Extension: "SVG",
+        Bytes: readFileSync("assets/logo.svg").toString("base64"),
+      },
+    ],
+  },
+});
+```
+
+`Settings` is the JSON that the editor in the Cognito console exports. **Put all the settings that you need in it, because an update replaces the whole JSON.** If your code never had `Settings`, a new style looks like Cognito's own, and deploy keeps what someone sets in the editor. If you remove `Settings`, deploy goes back to Cognito's own style.
+
+`Assets` has up to 40 images, one for each `Category` and `ColorMode`. An image can have 1,000,000 bytes, and `Bytes` is the file as Base64. State stores the images, but plans and logs hide them.
+
+Deploy refuses these changes, because Cognito keeps the old value:
+
+- To remove an image. Set another one for the same `Category` and `ColorMode`.
+- To remove `ManagedLoginBrandingName`. Set another name.
+
+Deploy doesn't show an image that someone else added. `UserPoolId` and `ClientId` can't change, and a client can have one style. **If you destroy the style, the managed sign-in pages of the client don't work until it has a new one.** Deploy asks for approval first.
+
+## Identity pool
+
+An identity pool gives the users of an app temporary AWS credentials, for example to upload a photo to S3. It is a service of its own, so install its package:
+
+```sh [Terminal]
+@pm.add("@notation/blueprints-aws-cognito-identity")
+```
+
+Import its classes from `@notation/aws/resources/cognito-identity`. This pool accepts the users of the shop's user pool:
+
+```ts [infra/auth.ts]
+import { CognitoIdentityPool } from "@notation/aws/resources/cognito-identity";
+
+export const identities = new CognitoIdentityPool("identities", {
+  config: {
+    IdentityPoolName: "shop-customers",
+    AllowUnauthenticatedIdentities: false, // <- no credentials for guests
+    CognitoIdentityProviders: [
+      {
+        ProviderName: customers
+          .outputRef("Id")
+          .map((id) => `cognito-idp.eu-west-1.amazonaws.com/${id}`),
+        ClientId: website.outputRef("ClientId"),
+        ServerSideTokenCheck: true,
+      },
+    ],
+  },
+});
+```
+
+The output is `IdentityPoolId`. Cognito allows several pools with the same name, and deploy never takes over one that it didn't create.
+
+**Destroying an identity pool permanently deletes the identities of its users**, and the data that they stored with Cognito Sync. In another pool they get new identity IDs, so an app can't find what it stored under the old ones. Deploy asks for approval first.
+
+| Parameter | Description |
+| :--- | :--- |
+| `IdentityPoolName` | Required |
+| `AllowUnauthenticatedIdentities` | Required. `true` gives AWS credentials to anyone who knows the ID of the pool |
+| `CognitoIdentityProviders` | User pools and their app clients. `ServerSideTokenCheck` refuses users who signed out |
+| `SupportedLoginProviders` | The ID of your app at each public provider, such as `{ "graph.facebook.com": "1234" }` |
+| `OpenIdConnectProviderARNs`, `SamlProviderARNs` | Providers in IAM |
+| `DeveloperProviderName` | The name under which your own backend signs users in. You can add it, but not change or remove it |
+| `AllowClassicFlow` | Whether an app can use the older flow, which calls AWS STS itself |
+| `Tags` | Tags as an object |
+
+Deploy leaves a setting alone if your code never set it. If you remove a setting, deploy removes it in Cognito too. `SupportedLoginProviders` takes the IDs of your apps, and never their secrets.
+
+## Identity pool roles
+
+The users of an identity pool get no credentials until the pool has IAM roles:
+
+```ts [infra/auth.ts]
+import { CognitoIdentityPoolRoles } from "@notation/aws/resources/cognito-identity";
+
+export const customerRoles = new CognitoIdentityPoolRoles("customer-roles", {
+  config: {
+    IdentityPoolId: identities.outputRef("IdentityPoolId"),
+    Roles: { authenticated: "arn:aws:iam::123456789012:role/shop-customer" },
+  },
+});
+```
+
+The trust policy of the role must allow `cognito-identity.amazonaws.com` to assume it, and only for this pool. Compare `cognito-identity.amazonaws.com:aud` with the ID of the pool.
+
+`Roles` has the role of `authenticated` users, of `unauthenticated` guests, or both. `RoleMappings` chooses another role by the token of the user. Its keys are providers. For a user pool, the key is the `ProviderName` above, a colon and the `ClientId`. Each mapping has the `Type` `"Token"` or `"Rules"`, and an `AmbiguousRoleResolution`, which is `"AuthenticatedRole"` or `"Deny"`. `"Rules"` also needs a `RulesConfiguration`.
+
+A pool has one set of roles, so deploy removes a role or a mapping that isn't in your code. Destroying the resource removes them all, and the users get no new credentials.
+
 ## Resources that already exist
 
-Deploy fails if the pool already has a group, a resource server or an identity provider with the name, or if the domain is taken. It never takes over or deletes one that it didn't create.
+Deploy fails if the pool already has a group, a resource server, an identity provider or a user with the name, or if the domain is taken. It also fails if the user is already in the group, if the app client has a style, or if the identity pool has roles. It never takes over or deletes one that it didn't create.
+
+There is an exception. Cognito has no call that only creates a membership or the roles of an identity pool. If someone else adds one in the moment between deploy's check and its write, deploy takes over the membership, or replaces the roles.
 
 If a deploy stops while it creates a resource, Notation can't tell whether Cognito made it. Check it in Cognito, and delete it only if that deploy created it. Then run the command again (see [Recovery](../../core/recovery.md#unfinished-creates)).
 
 ## AWS permissions
 
-The identity that deploys needs these `cognito-idp` actions for each resource that you use:
+The identity that deploys needs these actions for each resource that you use. Those of the identity pool and its roles start with `cognito-identity:`, and all others with `cognito-idp:`.
 
 | Resource | Actions |
 | :--- | :--- |
@@ -271,5 +462,10 @@ The identity that deploys needs these `cognito-idp` actions for each resource th
 | Resource server | `CreateResourceServer`, `DescribeResourceServer`, `UpdateResourceServer`, `DeleteResourceServer` |
 | Identity provider | `CreateIdentityProvider`, `DescribeIdentityProvider`, `UpdateIdentityProvider`, `DeleteIdentityProvider` |
 | Domain | `CreateUserPoolDomain`, `DescribeUserPoolDomain`, `UpdateUserPoolDomain`, `DeleteUserPoolDomain` |
+| User | `AdminCreateUser`, `AdminGetUser`, `AdminUpdateUserAttributes`, `AdminDeleteUserAttributes`, `AdminEnableUser`, `AdminDisableUser`, `AdminDeleteUser` |
+| Group membership | `AdminAddUserToGroup`, `AdminListGroupsForUser`, `AdminRemoveUserFromGroup` |
+| Managed login branding | `CreateManagedLoginBranding`, `DescribeManagedLoginBranding`, `UpdateManagedLoginBranding`, `DeleteManagedLoginBranding` |
+| Identity pool | `CreateIdentityPool`, `DescribeIdentityPool`, `UpdateIdentityPool`, `DeleteIdentityPool`, `TagResource`, `UntagResource` |
+| Identity pool roles | `GetIdentityPoolRoles`, `SetIdentityPoolRoles` |
 
-Deploy also needs `iam:PassRole` for a role in `SmsConfiguration`, `AnalyticsConfiguration` or the `RoleArn` of a group.
+Deploy also needs `iam:PassRole` for a role in `SmsConfiguration`, `AnalyticsConfiguration`, the `RoleArn` of a group, or the roles of an identity pool.

@@ -1,0 +1,335 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateIdentityPoolInput,
+  UpdateIdentityPoolInput,
+  DescribeIdentityPoolOutput,
+} from "@notation/blueprints-aws-cognito-identity";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityClient } from "src/resources/cognito-identity/client";
+import type { IAMOpenIdConnectProviderInstance } from "src/resources/iam/iam-open-id-connect-provider";
+import type { IAMSamlProviderInstance } from "src/resources/iam/iam-saml-provider";
+
+export type CognitoIdentityIdentityPoolKey = {
+  IdentityPoolId: string;
+};
+
+export type CognitoIdentityIdentityPoolCreateParams = {
+  IdentityPoolName: string;
+  AllowUnauthenticatedIdentities: boolean;
+  AllowClassicFlow?: boolean;
+  SupportedLoginProviders?: Record<string, string>;
+  DeveloperProviderName?: string;
+  OpenIdConnectProviderARNs?: Array<string>;
+  CognitoIdentityProviders?: v.InferOutput<
+    (typeof cognitoIdentityIdentityPoolItems)["CognitoIdentityProviders"]["value"]
+  >;
+  SamlProviderARNs?: Array<string>;
+  IdentityPoolTags?: Record<string, string>;
+};
+
+export type CognitoIdentityIdentityPoolUpdateParams = {
+  IdentityPoolName: string;
+  AllowUnauthenticatedIdentities: boolean;
+  AllowClassicFlow?: boolean;
+  SupportedLoginProviders?: Record<string, string>;
+  OpenIdConnectProviderARNs?: Array<string>;
+  CognitoIdentityProviders?: v.InferOutput<
+    (typeof cognitoIdentityIdentityPoolItems)["CognitoIdentityProviders"]["value"]
+  >;
+  SamlProviderARNs?: Array<string>;
+  IdentityPoolTags?: Record<string, string>;
+};
+
+export type CognitoIdentityIdentityPoolReadResult = {};
+
+export type CognitoIdentityIdentityPoolSchema = {
+  Key: CognitoIdentityIdentityPoolKey;
+  CreateParams: CognitoIdentityIdentityPoolCreateParams;
+  UpdateParams: CognitoIdentityIdentityPoolUpdateParams;
+  ReadResult: CognitoIdentityIdentityPoolReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CognitoIdentityIdentityPoolDependencies = {
+  iAMOpenIDConnectProvider: IAMOpenIdConnectProviderInstance;
+  iAMSAMLProvider: IAMSamlProviderInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns IdentityPoolId.
+// TODO: depend on aws/cognito-identity-provider/user-pool-client, which has no
+//   resource in the package yet.
+const cognitoIdentityIdentityPool = resource<CognitoIdentityIdentityPoolSchema>(
+  {
+    type: "aws/cognito-identity/CognitoIdentityIdentityPool",
+    provider: "@notation/aws/resources/cognito-identity",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const cognitoIdentityIdentityPoolItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+:[0-9a-f-]+$.
+  /**
+   * Cognito-assigned identity pool ID in REGION:GUID format.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+:[0-9a-f-]+$
+   */
+  IdentityPoolId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w\s+=,.@-]+$.
+  /**
+   * Display name supplied by the caller.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w\s+=,.@-]+$
+   */
+  IdentityPoolName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Allows guests to obtain an identity without signing in to an identity provider. */
+  AllowUnauthenticatedIdentities: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: GetOpenIdToken rejects the classic flow for an identity pool with
+  //   role mappings.
+  /** Enables the basic authentication flow, in which the application exchanges an identity pool token with AWS STS. */
+  AllowClassicFlow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 0 to 10 entries.
+  // TODO: The API reference lists provider keys including graph.facebook.com,
+  //   accounts.google.com, appleid.apple.com, www.amazon.com, api.twitter.com and
+  //   www.digits.com.
+  /**
+   * Maps public login provider keys to their application IDs.
+   *
+   * Constraint: 0 to 10 entries
+   */
+  SupportedLoginProviders: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: UpdateIdentityPool sends it, and the update leaves it out, since
+  //   UpdateIdentityPool doesn't change it.
+  // TODO: check: 1 to 128 characters, matching ^[\w._-]+$.
+  // TODO: UpdateIdentityPool includes DeveloperProviderName in its request
+  //   shape. AWS documents the configured provider name as immutable.
+  /**
+   * Identifier that the application backend uses for the developer-authenticated identity provider.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w._-]+$
+   */
+  DeveloperProviderName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: each entry 20 to 2048 characters.
+  /**
+   * The Amazon Resource Names (ARN) of the OpenID Connect providers.
+   *
+   * Constraint: each entry 20 to 2048 characters
+   */
+  OpenIdConnectProviderARNs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: CognitoIdentityProviders[].ProviderName: check: 1 to 128 characters,
+  //   matching ^[\w._:/-]+$.
+  // TODO: CognitoIdentityProviders[].ProviderName: Use the user pool provider
+  //   name, which includes the regional user pool endpoint and its pool ID.
+  // TODO: CognitoIdentityProviders[].ClientId: check: 1 to 128 characters,
+  //   matching ^[\w_]+$.
+  // TODO: CognitoIdentityProviders[].ServerSideTokenCheck: When enabled,
+  //   Cognito checks with the user pool before granting an identity pool token or
+  //   AWS credentials and returns a 400 authorization error if the user was
+  //   globally signed out or deleted.
+  /** Amazon Cognito user pools and app clients trusted by this identity pool. */
+  CognitoIdentityProviders: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The provider name for an Amazon Cognito user pool.
+         *
+         * Constraint: 1 to 128 characters, matching ^[\w._:/-]+$
+         */
+        ProviderName: v.optional(v.string()),
+        /**
+         * The client ID for the Amazon Cognito user pool.
+         *
+         * Constraint: 1 to 128 characters, matching ^[\w_]+$
+         */
+        ClientId: v.optional(v.string()),
+        /** TRUE if server-side token validation is enabled for the identity provider’s token. */
+        ServerSideTokenCheck: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: each entry 20 to 2048 characters.
+  /**
+   * An array of Amazon Resource Names (ARNs) of the SAML provider for your identity pool.
+   *
+   * Constraint: each entry 20 to 2048 characters
+   */
+  SamlProviderARNs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: Keys of 1 to 128 characters and values of 0 to 256 characters.
+  /**
+   * Metadata tags assigned to the identity pool.
+   *
+   * Constraint: Keys of 1 to 128 characters and values of 0 to 256 characters
+   */
+  IdentityPoolTags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityIdentityPoolCreateParams,
+): CreateIdentityPoolInput => ({
+  IdentityPoolName: params.IdentityPoolName,
+  AllowUnauthenticatedIdentities: params.AllowUnauthenticatedIdentities,
+  AllowClassicFlow: params.AllowClassicFlow,
+  SupportedLoginProviders: params.SupportedLoginProviders,
+  DeveloperProviderName: params.DeveloperProviderName,
+  OpenIdConnectProviderARNs: params.OpenIdConnectProviderARNs,
+  CognitoIdentityProviders: params.CognitoIdentityProviders,
+  SamlProviderARNs: params.SamlProviderARNs,
+  IdentityPoolTags: params.IdentityPoolTags,
+});
+
+const updateRequest = (
+  key: CognitoIdentityIdentityPoolKey,
+  params: CognitoIdentityIdentityPoolUpdateParams,
+): UpdateIdentityPoolInput => ({
+  IdentityPoolId: key.IdentityPoolId,
+  IdentityPoolName: params.IdentityPoolName,
+  AllowUnauthenticatedIdentities: params.AllowUnauthenticatedIdentities,
+  AllowClassicFlow: params.AllowClassicFlow,
+  SupportedLoginProviders: params.SupportedLoginProviders,
+  OpenIdConnectProviderARNs: params.OpenIdConnectProviderARNs,
+  CognitoIdentityProviders: params.CognitoIdentityProviders,
+  SamlProviderARNs: params.SamlProviderARNs,
+  IdentityPoolTags: params.IdentityPoolTags,
+});
+
+const keyRequest = (key: CognitoIdentityIdentityPoolKey) => ({
+  IdentityPoolId: key.IdentityPoolId,
+});
+
+const readParams = (output: DescribeIdentityPoolOutput) => ({
+  IdentityPoolName: output.IdentityPoolName,
+  AllowUnauthenticatedIdentities: output.AllowUnauthenticatedIdentities,
+  AllowClassicFlow: output.AllowClassicFlow,
+  SupportedLoginProviders: output.SupportedLoginProviders,
+  DeveloperProviderName: output.DeveloperProviderName,
+  OpenIdConnectProviderARNs: output.OpenIdConnectProviderARNs,
+  CognitoIdentityProviders: output.CognitoIdentityProviders,
+  SamlProviderARNs: output.SamlProviderARNs,
+  IdentityPoolTags: output.IdentityPoolTags,
+});
+
+/**
+ * Configures the identity providers and authentication flows that let
+ * applications exchange user or guest identities for AWS credentials.
+ *
+ * Follows the blueprint `aws/cognito-identity/identity-pool` at version 1.0.0.
+ */
+export const CognitoIdentityIdentityPool = cognitoIdentityIdentityPool
+  .defineSchema(cognitoIdentityIdentityPoolItems)
+  .defineOperations({
+    create: async (params) => {
+      const cognitoIdentity = cognitoIdentityClient();
+      try {
+        const output = await cognitoIdentity.createIdentityPool(
+          createRequest(params),
+        );
+        return { IdentityPoolId: output.IdentityPoolId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeIdentityPoolOutput | undefined;
+      const cognitoIdentity = cognitoIdentityClient();
+      try {
+        output = await cognitoIdentity.describeIdentityPool(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentity.describeIdentityPool);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CognitoIdentityIdentityPool was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateIdentityPool only when When updating pool configuration
+    //   or sending tags through UpdateIdentityPool.
+    // TODO: after UpdateIdentityPool, make TagResource when When adding or
+    //   editing tags through the tagging API.
+    // TODO: after UpdateIdentityPool, make UntagResource when When removing
+    //   tags through the tagging API.
+    // TODO: the request of UpdateIdentityPool leaves out DeveloperProviderName,
+    //   since the param is immutable, and UpdateIdentityPool doesn't change it.
+    update: async (key, _patch, params) => {
+      const cognitoIdentity = cognitoIdentityClient();
+      try {
+        await cognitoIdentity.updateIdentityPool(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const cognitoIdentity = cognitoIdentityClient();
+      try {
+        await cognitoIdentity.deleteIdentityPool(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentity.deleteIdentityPool);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CognitoIdentityIdentityPoolDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    OpenIdConnectProviderARNs: deps.iAMOpenIDConnectProvider.output.Arn,
+    SamlProviderARNs: deps.iAMSAMLProvider.output.Arn,
+  }));
+
+export type CognitoIdentityIdentityPoolInstance = InstanceType<
+  typeof CognitoIdentityIdentityPool
+>;
