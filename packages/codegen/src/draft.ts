@@ -622,6 +622,16 @@ export function generate(
             note.conflicts?.length &&
             /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
         )));
+  // A call such as `AllocateAddress` can make a new resource each time. Its name
+  // doesn't say so, and neither does the blueprint.
+  const mayBeNew =
+    upserts &&
+    !chosenKey &&
+    !/^(PUT |PATCH |(Put|Update|Modify|Set)[A-Z])/.test(create.call.name) &&
+    create.call !== remove.call &&
+    !context.operations
+      .get("update")
+      ?.steps?.some((step) => step.oneOfCalls.includes(create.call.name));
   const disputed = Boolean(
     blueprint.identity.conflicts?.length || existing?.conflicts?.length,
   );
@@ -637,8 +647,13 @@ export function generate(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
     );
   }
+  if (mayBeNew && !spec.newKeyEvidence) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
+    );
+  }
   if (
-    (upserts && !spec.acceptCreateRace) ||
+    (upserts && !mayBeNew && !spec.acceptCreateRace) ||
     ((outcomes.includes(undefined) || spec.acceptCreateRace) &&
       create.call === remove.call)
   ) {
