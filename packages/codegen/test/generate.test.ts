@@ -1493,10 +1493,15 @@ describe("what an AWS service does without a word", () => {
       }
       return b;
     };
-    const choice = (name: string, sensitive: boolean) => ({
-      fields: { [name]: { sensitive } },
+    const choice = (name: string, isSecret: boolean) => ({
+      secrets: { [name]: isSecret },
     });
-    for (const name of ["AdminPassword", "clientSecret", "auth_token"]) {
+    for (const name of [
+      "AdminPassword",
+      "clientSecret",
+      "jwt_token",
+      "Token",
+    ]) {
       const b = withName(name);
       expect(() => choose(b)).toThrow(`${name} might be a secret`);
       expect(choose(b, choice(name, true))).toContain("sensitive: true");
@@ -1510,10 +1515,15 @@ describe("what an AWS service does without a word", () => {
       expect(choose(b)).not.toContain("sensitive: true");
     }
     expect(() => choose(withName("Color"), choice("Color", false))).toThrow(
-      "Leave out sensitive for Color",
+      "Leave Color out of secrets",
     );
     expect(choose(withName("Color"), choice("Color", true))).toContain(
       "sensitive: true",
+    );
+    // The value is the password for the ARN, and not an ARN.
+    const password = { description: "The password for the given ARN." };
+    expect(() => choose(withName("TdePassword", password))).toThrow(
+      "TdePassword might be a secret",
     );
 
     // Deploy can't protect a secret inside an object.
@@ -1522,17 +1532,34 @@ describe("what an AWS service does without a word", () => {
       fields: [{ ...named(scheduleGroup, "Name"), name: "Password" }],
     });
     expect(() => choose(nested)).toThrow(
-      "Login.Password might be a secret, but the blueprint doesn't mark it as sensitive. In fields.Login,",
+      "Login.Password might be a secret, but the blueprint doesn't mark it as sensitive. In secrets,",
     );
     const login = named(nested, "Login");
     login.fields!.push({ ...login.fields![0]!, name: "User" });
     for (const member of login.fields!) delete member.requiredBy;
-    expect(() => choose(nested, choice("Login", true))).toThrow(
+    expect(() => choose(nested, choice("Login.Password", true))).toThrow(
       "can't protect Login.Password, a secret inside an object. To leave out what the resource can't manage, add Login.Password to omitFields",
     );
     const code = choose(nested, { omitFields: ["Login.Password"] });
     expect(code).toMatch(/Login: \{[^]+User: v\./);
     expect(code).not.toMatch(/Password: v\./);
+
+    // The name of User doesn't show a secret, so the author has to say it.
+    const both = {
+      omitFields: ["Login.Password"],
+      ...choice("Login.User", true),
+    };
+    expect(() => choose(nested, both)).toThrow("can't protect Login.User");
+
+    // A member without a known shape can repeat the password.
+    login.fields!.push({ ...login.fields![1]!, name: "Steps", type: "json" });
+    const omitted = { omitFields: ["Login.Password"] };
+    expect(() => choose(nested, omitted)).toThrow(
+      "Login.Steps might be a secret",
+    );
+    expect(
+      choose(nested, { ...omitted, ...choice("Login.Steps", false) }),
+    ).toContain("Steps:");
   });
 
   it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {

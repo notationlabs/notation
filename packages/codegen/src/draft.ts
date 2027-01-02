@@ -1192,13 +1192,13 @@ function refusedMember(
 ): string | undefined {
   const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
     index.get(member);
+  if (sensitive) {
+    return `Deploy can't protect ${member}, a secret inside an object`;
+  }
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
     }
-  }
-  if (sensitive) {
-    return `Deploy can't protect ${member}, a secret inside an object`;
   }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
@@ -1212,59 +1212,92 @@ function refusedMember(
 }
 
 /**
- * Returns the inputs that look like a secret, but that the blueprint doesn't
- * mark as sensitive. Deploy would write their values to the state as text.
+ * Returns the values that might be a secret, but that the blueprint doesn't mark
+ * as sensitive. Deploy would write them to the state as text.
  */
-function unmarkedSecrets(index: FieldIndex): string[] {
-  return index.paths().filter((path) => {
-    const { description, name, references, role, sensitive, type } =
-      index.get(path);
+function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
+  const isMarked = (path: string) => Boolean(index.get(path).sensitive);
+  const typeOf = (path: string) => parseType(index.get(path).type).item;
+  const paths = index
+    .paths()
+    .filter(
+      (path) =>
+        (index.get(path).role === "input" || outputs.includes(path)) &&
+        ![path, ...index.ancestors(path)].some(isMarked),
+    );
+  const named = paths.filter((path) => {
+    const { description = "", name, references } = index.get(path);
     return (
-      role === "input" &&
       !references &&
-      ![path, ...index.ancestors(path)].some(
-        (part) => index.get(part).sensitive,
-      ) &&
-      !sensitive &&
-      /^(string|binary)$/.test(parseType(type).item) &&
-      /(password|passphrase|secret|(private|api|secret|shared|access)_?key|(access|auth|bearer|refresh|api)_?token|credentials?)$/i.test(
+      /^(string|binary)$/.test(typeOf(path)) &&
+      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
         name,
       ) &&
-      !/\b(ARN|Amazon Resource Name)\b/i.test(description ?? "")
+      // `AdminSecret` can be the ARN of a secret. A password never is.
+      (/(password|passphrase)$/i.test(name) ||
+        !/\b(ARN|Amazon Resource Name)\b/i.test(description))
     );
   });
+  // A member without a known shape can repeat the secrets next to it, such as
+  // the steps inside a step of an ARC plan.
+  const tops = new Set(
+    index
+      .paths()
+      .filter((path) => isMarked(path) || named.includes(path))
+      .filter((path) => index.ancestors(path).length)
+      .map((path) => topField(index, path)),
+  );
+  const shapeless = paths.filter(
+    (path) =>
+      typeOf(path) === "json" &&
+      index.ancestors(path).length > 0 &&
+      tops.has(topField(index, path)),
+  );
+  return [...named, ...shapeless];
 }
 
 /** Returns the blueprint with the secrets that the decisions mark. */
 function withSecrets(blueprint: Blueprint, spec: Decisions): Blueprint {
   const copy = structuredClone(blueprint);
   const index = new FieldIndex(copy);
-  const unmarked = unmarkedSecrets(index);
   const refuse = (reason: string): never => {
     throw new Error(`${blueprint.id}: ${reason}.`);
   };
-  for (const path of unmarked) {
-    const top = topField(index, path);
-    const isLeftOut = [path, ...index.ancestors(path)].some((part) =>
+  const possible = possibleSecrets(index, spec.outputs);
+  const isLeftOut = (path: string) =>
+    [path, ...index.ancestors(path)].some((part) =>
       spec.omitFields.includes(part),
     );
-    const isSecret = isLeftOut || spec.fields[top]?.sensitive;
-    if (isSecret === undefined) {
+  for (const [path, isSecret] of Object.entries(spec.secrets)) {
+    if (!index.has(path)) refuse(`Unknown field ${path} in secrets`);
+    if (index.get(path).sensitive) {
       refuse(
-        `${path} might be a secret, but the blueprint doesn't mark it as sensitive. In fields.${top}, set sensitive to true, or to false if no value in it is a secret`,
+        `Leave ${path} out of secrets, because the blueprint marks it as sensitive`,
       );
     }
-    if (isSecret) index.get(path).sensitive = true;
+    if (!isSecret && !possible.includes(path)) {
+      refuse(
+        `Leave ${path} out of secrets, because codegen doesn't ask for it`,
+      );
+    }
   }
-  for (const [path, { sensitive }] of Object.entries(spec.fields)) {
-    if (sensitive === undefined || !index.has(path)) continue;
-    if (sensitive) {
-      // A secret inside an object is marked above, if its name shows it.
-      if (!unmarked.some((other) => topField(index, other) === path)) {
-        index.get(path).sensitive = true;
-      }
-    } else if (!unmarked.some((other) => topField(index, other) === path)) {
-      refuse(`Leave out sensitive for ${path}`);
+  const isAnswered = (path: string) =>
+    spec.secrets[path] !== undefined ||
+    index.ancestors(path).some((part) => spec.secrets[part]);
+  const open = possible.filter((path) => !isAnswered(path) && !isLeftOut(path));
+  if (open.length) {
+    refuse(
+      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value is never a secret`,
+    );
+  }
+  for (const path of index.paths()) {
+    if (
+      spec.secrets[path] ||
+      (possible.includes(path) &&
+        spec.secrets[path] === undefined &&
+        isLeftOut(path))
+    ) {
+      index.get(path).sensitive = true;
     }
   }
   return copy;
