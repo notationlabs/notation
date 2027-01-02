@@ -6442,9 +6442,12 @@ function findInList(
   added: string[] = [],
 ): string {
   const own = keys.flatMap((param) => {
-    // The entry can have such a field in another form, such as the ARN of a
-    // cluster that the config gives by name.
-    if (added.includes(param.path)) return [];
+    // The request has selected the place. An entry can have it in another form,
+    // such as the ARN of a cluster that the config gives by name.
+    const isSent = call.sends.some(
+      (entry) => isMapped(entry) && entry.field === param.path,
+    );
+    if (added.includes(param.path) && isSent) return [];
     const member = members.find((entry) => entry.field === param.path);
     return member && !member.path.includes("[")
       ? [

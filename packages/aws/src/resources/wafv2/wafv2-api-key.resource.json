@@ -1,5 +1,8 @@
 {
   "blueprint": "aws/wafv2/api-key",
   "level": "untested",
-  "deletes": false
+  "deletes": false,
+  "secrets": {
+    "APIKey": false
+  }
 }

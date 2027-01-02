@@ -1804,6 +1804,11 @@ describe("an AWS resource whose calls need more than its key", () => {
     expect(generate(b, { ...listed, fields, keyFields }).code).toContain(
       "(entry) => [entry.Arn], [key.Arn]",
     );
+    // A list that doesn't take the cluster has the entries of the others too.
+    list.sends = list.sends.filter(({ path }) => path !== "Cluster");
+    expect(generate(b, { ...listed, fields, keyFields }).code).toMatch(
+      /\(entry\) => \[entry\.Cluster, entry\.Arn\], \[key\.Cluster, key\.Arn\]/,
+    );
   });
 
   it("accepts only a fixed input that a later call sends", () => {
