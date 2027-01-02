@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/application-auto-scaling/scalable-target",
+  "level": "untested",
+  "deletes": "scaling policies and scheduled actions",
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that RegisterScalableTarget updates the existing one with the same ServiceNamespace, ResourceId and ScalableDimension. The request names no other resource that it changes.",
+    "readEvidence": "DescribeScalableTargets takes the same ServiceNamespace, ResourceId and ScalableDimension as RegisterScalableTarget, and returns them in each entry."
+  },
+  "updateCalls": ["RegisterScalableTarget"],
+  "fields": {
+    "RoleARN": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove RoleARN. Set it to another value instead."
+    },
+    "MinCapacity": {
+      "required": true
+    },
+    "MaxCapacity": {
+      "required": true
+    },
+    "SuspendedState": {
+      "rejectClear": "AWS doesn't say how to remove SuspendedState. Set it to another value instead."
+    }
+  }
+}

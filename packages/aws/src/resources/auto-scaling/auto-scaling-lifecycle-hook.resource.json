@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/auto-scaling/lifecycle-hook",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutLifecycleHook updates the existing one with the same AutoScalingGroupName and LifecycleHookName. The request names no other resource that it changes.",
+    "readEvidence": "DescribeLifecycleHooks takes the same AutoScalingGroupName and LifecycleHookName as PutLifecycleHook, and returns them in each entry."
+  },
+  "fields": {
+    "AutoScalingGroupName": {
+      "external": true
+    },
+    "RoleARN": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove RoleARN. Set it to another value instead."
+    },
+    "LifecycleTransition": {
+      "required": true
+    },
+    "HeartbeatTimeout": {
+      "clear": 3600
+    },
+    "DefaultResult": {
+      "clear": "ABANDON"
+    },
+    "NotificationMetadata": {
+      "rejectClear": "AWS doesn't say how to remove NotificationMetadata. Set it to another value instead."
+    }
+  }
+}

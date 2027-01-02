@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/connect/workspace-media",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "ImportWorkspaceMedia names the instance, the workspace and the media type, which are the whole key, so it can change only the media of this type in this workspace.",
+    "readEvidence": "ListWorkspaceMedia takes the same instance and workspace, and returns the type of each stored media asset. The type is one of four fixed values."
+  },
+  "deletes": false,
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "WorkspaceId": {
+      "external": true
+    }
+  }
+}

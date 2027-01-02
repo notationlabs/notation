@@ -1,6 +1,6 @@
 # Amazon Lightsail
 
-Lightsail sells servers, databases, storage and DNS zones at fixed monthly prices. These resources manage some of its storage, databases, snapshots, certificates and DNS zones.
+Lightsail sells servers, databases, storage and DNS zones at fixed monthly prices. These resources manage some of its storage, databases, snapshots, load balancers, certificates and DNS zones.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -11,6 +11,7 @@ Lightsail sells servers, databases, storage and DNS zones at fixed monthly price
 | [`LightsailInstanceSnapshot`](#snapshots) | A copy of a server and its disks | **Untested** |
 | [`LightsailDiskSnapshot`](#snapshots) | A copy of a disk | **Untested** |
 | [`LightsailRelationalDatabaseSnapshot`](#snapshots) | A copy of a database | **Untested** |
+| [`LightsailLoadBalancer`](#load-balancer) | A load balancer, without its instances | **Untested** |
 | [`LightsailCertificate`](#certificates) | A certificate for a distribution or a container service | **Untested** |
 | [`LightsailLoadBalancerTlsCertificate`](#certificates) | A certificate for a load balancer | **Untested** |
 | [`LightsailDomain`](#dns-zone) | A DNS zone | **Untested** |
@@ -22,7 +23,7 @@ Lightsail is an [optional service](./overview.md#optional-services), so install 
 @pm.add("@notation/blueprints-aws-lightsail")
 ```
 
-Notation doesn't manage instances, disks, load balancers, container services, key pairs or the access keys of buckets. Create them outside Notation and use their names in your code.
+Notation doesn't manage instances, disks, container services, key pairs or the access keys of buckets. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -122,6 +123,28 @@ export const orders = new LightsailRelationalDatabaseSnapshot("orders-v1", {
 
 Deploy can't copy a snapshot from another region.
 
+## Load balancer
+
+```ts [infra/web.ts]
+import { LightsailLoadBalancer } from "@notation/aws/resources/lightsail";
+
+export const web = new LightsailLoadBalancer("web", {
+  config: {
+    LoadBalancerName: "shop-web",
+    InstancePort: 80,
+    HealthCheckPath: "/health",
+  },
+});
+```
+
+**Deploy doesn't attach instances.** A new load balancer sends its traffic nowhere, until you attach instances in the Lightsail console or with the AWS CLI. Deploy doesn't change them afterwards.
+
+`web.outputRef("DnsName")` is the address of the load balancer. Every setting is fixed. If you change the health check, TLS policy or IP address type in the console, leave your code as it is. Deploy doesn't see the change.
+
+`CertificateName` and `CertificateDomainName` go together, and create a certificate with the load balancer. Use them or a `LightsailLoadBalancerTlsCertificate`, not both for the same certificate.
+
+Destroying the load balancer stops its traffic, and keeps the instances.
+
 ## Certificates
 
 `LightsailCertificate` is for a distribution or a container service. `LightsailLoadBalancerTlsCertificate` belongs to one load balancer:
@@ -196,6 +219,7 @@ Deploy needs these permissions of `lightsail`:
 | Instance snapshot | `CreateInstanceSnapshot`, `GetInstanceSnapshot`, `DeleteInstanceSnapshot` |
 | Disk snapshot | `CreateDiskSnapshot`, `GetDiskSnapshot`, `DeleteDiskSnapshot` |
 | Database snapshot | `CreateRelationalDatabaseSnapshot`, `GetRelationalDatabaseSnapshot`, `DeleteRelationalDatabaseSnapshot` |
+| Load balancer | `CreateLoadBalancer`, `GetLoadBalancer`, `DeleteLoadBalancer` |
 | Certificate | `CreateCertificate`, `GetCertificates`, `DeleteCertificate` |
 | Load balancer certificate | `CreateLoadBalancerTlsCertificate`, `GetLoadBalancerTlsCertificates`, `DeleteLoadBalancerTlsCertificate` |
 | DNS zone | `CreateDomain`, `GetDomains`, `DeleteDomain` |

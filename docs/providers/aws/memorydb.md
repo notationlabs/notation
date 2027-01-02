@@ -8,6 +8,7 @@ Amazon MemoryDB is a database that keeps its data in memory and works with Valke
 | :--- | :--- | :--- |
 | [`MemoryDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
 | [`MemoryDBCluster`](#cluster) | A database in one region | **Untested** |
+| [`MemoryDBACL`](#access-control-list) | Which users can connect to a cluster | **Untested** |
 | [`MemoryDBMultiRegionCluster`](#multi-region-cluster) | A group of clusters that copy data between regions | **Untested** |
 
 MemoryDB is an [optional service](./overview.md#optional-services), so install its package first:
@@ -16,7 +17,7 @@ MemoryDB is an [optional service](./overview.md#optional-services), so install i
 @pm.add("@notation/blueprints-aws-memorydb")
 ```
 
-Notation doesn't manage users, access control lists, parameter groups or snapshots. Create them outside Notation and use their names in your code.
+Notation doesn't manage users, parameter groups or snapshots. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -86,6 +87,25 @@ These settings can't change: `SubnetGroupName`, `Port`, `TLSEnabled`, `KmsKeyId`
 
 **Leave out `MultiRegionClusterName`.** It adds the cluster to a multi-region cluster, but deploy can't delete such a cluster again, because AWS asks for this name in the delete.
 
+## Access control list
+
+An access control list (ACL) names the users that can connect to a cluster. A cluster takes its name as `ACLName`:
+
+```ts [infra/cache.ts]
+import { MemoryDBACL } from "@notation/aws/resources/memorydb";
+
+export const access = new MemoryDBACL("memorydb:access", {
+  config: {
+    ACLName: `${app}-${stage}`,
+    UserNames: ["shop-app", "shop-admin"],
+  },
+});
+```
+
+**Deploy can't add or remove users of an ACL**, and doesn't notice if someone does that in AWS. To change the users, declare an ACL with another ID and name, set `ACLName` of the cluster to it and deploy. Then remove the old ACL. Only `Tags` can change.
+
+Take the ACL off its clusters before you delete it. The users stay.
+
 ## Multi-region cluster
 
 A multi-region cluster is a group that regional clusters join:
@@ -117,5 +137,6 @@ The engine must be Valkey 7.3 or later, on R7g nodes of size `xlarge` or larger.
 | :--- | :--- |
 | Subnet group | `memorydb:CreateSubnetGroup`, `memorydb:DescribeSubnetGroups`, `memorydb:UpdateSubnetGroup`, `memorydb:DeleteSubnetGroup` |
 | Cluster | `memorydb:CreateCluster`, `memorydb:DescribeClusters`, `memorydb:UpdateCluster`, `memorydb:DeleteCluster` |
+| Access control list | `memorydb:CreateAcl`, `memorydb:DescribeAcls`, `memorydb:DeleteAcl` |
 | Multi-region cluster | `memorydb:CreateMultiRegionCluster`, `memorydb:DescribeMultiRegionClusters`, `memorydb:UpdateMultiRegionCluster`, `memorydb:DeleteMultiRegionCluster` |
 | Tags of these resources | `memorydb:ListTags`, `memorydb:TagResource`, `memorydb:UntagResource` |

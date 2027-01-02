@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/timestream-influxdb/db-backup",
+  "level": "untested",
+  "deletes": "backup",
+  "fields": {
+    "dbResourceId": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/application-insights/application",
+  "level": "untested",
+  "deletes": "components, log patterns and monitoring settings",
+  "tags": false,
+  "updateCalls": ["UpdateApplication"],
+  "omitRequests": ["RemoveSNSTopic", "AccountId"],
+  "fields": {
+    "ResourceGroupName": {
+      "external": true
+    },
+    "OpsItemSNSTopicArn": {
+      "external": true,
+      "rejectClear": "Deploy can't remove the topic. Remove it in AWS first, with RemoveSNSTopic of UpdateApplication."
+    },
+    "SNSNotificationArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the notification topic. Set another topic instead."
+    },
+    "OpsCenterEnabled": {
+      "rejectClear": "AWS doesn't document how to remove the setting. Set it to false instead."
+    },
+    "CWEMonitorEnabled": {
+      "rejectClear": "AWS doesn't document how to remove the setting. Set it to false instead."
+    },
+    "AutoConfigEnabled": {
+      "rejectClear": "AWS doesn't document how to remove the setting. Set it to false instead."
+    },
+    "AttachMissingPermission": {
+      "rejectClear": "AWS doesn't document how to remove the setting. Set it to false instead."
+    }
+  }
+}
