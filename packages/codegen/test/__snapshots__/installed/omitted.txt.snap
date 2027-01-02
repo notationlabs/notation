@@ -254,6 +254,9 @@ aws/iam/role update: UpdateRole leaves out ResetMaxSigninSessionDuration, which 
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemovePrivateKey, which no field maps. The Key ID of the private key to remove.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveContextProvider, which no field maps. Specifies whether to remove the existing trusted identity propagation context provider configuration from the SAML provider.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveIdentityCenterInstance, which no field maps. Specifies whether to disassociate the IAM Identity Center instance from the SAML provider.
+aws/kafka/cluster-policy create: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
+aws/kafka/cluster-policy update: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
+aws/kafka/cluster delete: DeleteCluster leaves out CurrentVersion, since the request is built from the key
 aws/kinesis/resource-tags create: TagResource leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-tags read: ListTagsForResource leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-tags delete: UntagResource leaves out TagKeys, which no field maps, though UntagResource requires it. A list of tag key-value pairs.
@@ -267,6 +270,8 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
+aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.
 aws/mwaa-serverless/workflow read: GetWorkflow leaves out WorkflowVersion, which no field maps. Optional.
 aws/mwaa-serverless/workflow delete: DeleteWorkflow leaves out WorkflowVersion, which no field maps. Version to delete. Omit to delete the entire workflow and its versions.
