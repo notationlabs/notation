@@ -2198,6 +2198,29 @@ function secretsInside(index: FieldIndex, path: string): string[] {
     .map((member) => member.slice(path.length + 1));
 }
 
+/**
+ * Returns the secrets inside an object of a provider with a package of its own.
+ * The read must not return the object, because the secrets would be in it.
+ */
+function unreadSecrets(index: FieldIndex, path: string): string[] {
+  if (!isSharedProvider(index.blueprint)) return [];
+  const secrets = inputsInside(index, path).filter(
+    (member) => index.get(member).sensitive,
+  );
+  return secrets.filter(
+    (member) =>
+      !index.ancestors(member).some((outer) => secrets.includes(outer)),
+  );
+}
+
+/** Returns where the schema finds a secret inside a field. */
+function sensitivePath(index: FieldIndex, path: string, member: string) {
+  const inside = member.slice(path.length).replaceAll("[]", ".*");
+  const { collections } = parseType(index.get(member).type);
+  const names = inside.split(".").filter(Boolean);
+  return [...names, ...collections.map(() => "*")];
+}
+
 /** Returns the `sensitive` of an object's schema item, which hides its secrets. */
 function hiddenSecrets(secrets: string[]): string {
   // The schema takes one path, so several secrets hide the whole object.
@@ -2294,7 +2317,10 @@ function refusedMember(
   const isManaged = secretsInside(index, top).includes(
     member.slice(top.length + 1),
   );
-  if (sensitive && !isManaged) {
+  const isHidden = [member, ...index.ancestors(member)].some((part) =>
+    unreadSecrets(index, top).includes(part),
+  );
+  if (sensitive && !isManaged && !isHidden) {
     return `Deploy can't protect ${member}, a secret inside an object`;
   }
   for (const call of update ? [create, update] : [create]) {
@@ -3353,8 +3379,19 @@ function applyFieldChoices(
           continue;
         }
         if (child.references) hasReference = true;
+        const isHidden = [member, ...index.ancestors(member)].some((part) =>
+          unreadSecrets(index, path).includes(part),
+        );
+        if (child.sensitive && isHidden && !param.immutable) {
+          if (!choice?.writeOnly) {
+            unsupported(
+              `${member} is a secret, and the read returns ${path}. Set writeOnly to true in fields.${path}, so that no read puts the secret into state`,
+            );
+          }
+        }
         if (
           (child.sensitive &&
+            !isHidden &&
             !secretsInside(index, path).includes(
               member.slice(path.length + 1),
             )) ||
@@ -6354,9 +6391,15 @@ function schemaItems(
       param.role ? `${param.role}: true` : "",
       param.field.sensitive
         ? "sensitive: true"
-        : context.spec && secretsInside(index, param.path).length
-          ? hiddenSecrets(secretsInside(index, param.path))
-          : "",
+        : context.spec && unreadSecrets(index, param.path).length
+          ? `sensitive: ${JSON.stringify(
+              unreadSecrets(index, param.path).map((member) => ({
+                path: sensitivePath(index, param.path, member),
+              })),
+            )}`
+          : context.spec && secretsInside(index, param.path).length
+            ? hiddenSecrets(secretsInside(index, param.path))
+            : "",
       choice?.default !== undefined
         ? `default: ${Array.isArray(choice.default) ? `v.parse(${value}, ${JSON.stringify(choice.default)})` : JSON.stringify(choice.default)}`
         : "",
