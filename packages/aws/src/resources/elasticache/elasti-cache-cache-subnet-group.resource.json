@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/elasticache/cache-subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    },
+    "CacheSubnetGroupName": {
+      "pattern": "^[^A-Z]*$"
+    }
+  }
+}

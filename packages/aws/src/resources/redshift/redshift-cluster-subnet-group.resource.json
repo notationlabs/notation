@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/redshift/cluster-subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": { "SubnetIds": { "external": true, "writeOnly": true } },
+  "omitRequests": ["TagKeys", "TagValues"]
+}

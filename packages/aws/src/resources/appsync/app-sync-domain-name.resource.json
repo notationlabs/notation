@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/appsync/domain-name",
+  "level": "untested",
+  "deletes": "domain name that AppSync assigned, which your DNS record points to",
+  "fields": {
+    "certificateArn": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    }
+  },
+  "outputs": ["appsyncDomainName", "hostedZoneId"]
+}

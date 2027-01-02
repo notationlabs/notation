@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/quicksight/approval-policy",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "ApplicableTo": {
+      "external": true
+    },
+    "ApprovalGroups": {
+      "external": true
+    }
+  }
+}

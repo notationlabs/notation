@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/redshift/cluster-security-group",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["TagKeys", "TagValues"]
+}

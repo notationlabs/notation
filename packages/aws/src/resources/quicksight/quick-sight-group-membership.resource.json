@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/quicksight/group-membership",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MemberName": {
+      "external": true
+    },
+    "GroupName": {
+      "external": true
+    },
+    "Namespace": {
+      "external": true
+    }
+  }
+}

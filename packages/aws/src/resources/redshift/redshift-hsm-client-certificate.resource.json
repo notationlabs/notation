@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/redshift/hsm-client-certificate",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["TagKeys", "TagValues"]
+}
