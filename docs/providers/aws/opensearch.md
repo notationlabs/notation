@@ -8,7 +8,7 @@ Amazon OpenSearch Service runs OpenSearch and Elasticsearch clusters, which it c
 
 | Class                                                  | Manages                                             | Status       |
 | :----------------------------------------------------- | :-------------------------------------------------- | :----------- |
-| [`OpenSearchDomain`](#domain)                          | A cluster with its data and settings                | Tested |
+| [`OpenSearchDomain`](#domain)                          | A cluster with its data and settings                | Tested       |
 | [`OpenSearchVpcEndpoint`](#vpc-endpoint)               | Private access to a domain from a VPC               | **Untested** |
 | [`OpenSearchPackageAssociation`](#package-association) | A dictionary or plugin on a domain                  | **Untested** |
 | [`OpenSearchInboundConnection`](#inbound-connection)   | Your acceptance of a connection from another domain | **Untested** |

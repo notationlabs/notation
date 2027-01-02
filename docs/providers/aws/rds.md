@@ -4,15 +4,15 @@ RDS runs relational databases, including Aurora clusters. Notation manages the d
 
 | Class                                             | Manages                                                             | Status       |
 | :------------------------------------------------ | :------------------------------------------------------------------ | :----------- |
-| [`RDSDBInstance`](#db-instance)                   | A MySQL or PostgreSQL database, or an instance of an Aurora cluster | Tested |
-| [`RDSDBCluster`](#db-cluster)                     | An Aurora cluster or a Multi-AZ cluster                             | Tested |
+| [`RDSDBInstance`](#db-instance)                   | A MySQL or PostgreSQL database, or an instance of an Aurora cluster | Tested       |
+| [`RDSDBCluster`](#db-cluster)                     | An Aurora cluster or a Multi-AZ cluster                             | Tested       |
 | [`RDSDBSubnetGroup`](#subnet-group)               | The subnets that a database can be placed in                        |              |
 | [`RDSDBParameterGroup`](#parameter-groups)        | The engine's settings for DB instances                              |              |
 | [`RDSDBClusterParameterGroup`](#parameter-groups) | The engine's settings for a whole cluster                           |              |
 | [`RDSOptionGroup`](#option-group)                 | Optional features of the engine, such as audit logs                 |              |
-| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | Tested |
+| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | Tested       |
 | [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC            | **Untested** |
-| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | Tested |
+| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | Tested       |
 | [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database              | **Untested** |
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions                 | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it             | **Untested** |

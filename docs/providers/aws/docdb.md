@@ -9,8 +9,8 @@ Amazon DocumentDB is a database that works with MongoDB drivers. The data is in 
 | Class                                                      | Manages                                  | Status       |
 | :--------------------------------------------------------- | :--------------------------------------- | :----------- |
 | [`DocDBSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use       | **Untested** |
-| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | Tested |
-| [`DocDBInstance`](#instance)                               | A server in a cluster                    | Tested |
+| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | Tested       |
+| [`DocDBInstance`](#instance)                               | A server in a cluster                    | Tested       |
 | [`DocDBClusterParameterGroup`](#parameter-group)           | The engine's settings for clusters       | **Untested** |
 | [`DocDBClusterSnapshot`](#cluster-snapshot)                | A backup of a cluster                    | **Untested** |
 | [`DocDBEventSubscription`](#event-subscription)            | Messages to an SNS topic                 | **Untested** |

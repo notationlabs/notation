@@ -5,9 +5,7 @@
   "deletes": "key and access to everything encrypted with it",
   "createCall": "CreateKey",
   "readCall": "DescribeKey",
-  "laterReadCalls": [
-    "GetKeyPolicy"
-  ],
+  "laterReadCalls": ["GetKeyPolicy"],
   "fields": {
     "Policy": {
       "reformatted": "The live test shows that GetKeyPolicy returns the policy with other white space between its tokens."
@@ -16,19 +14,13 @@
       "external": true
     }
   },
-  "updateCalls": [
-    "UpdateKeyDescription",
-    "PutKeyPolicy"
-  ],
+  "updateCalls": ["UpdateKeyDescription", "PutKeyPolicy"],
   "newKeyEvidence": "The blueprint says that CreateKey creates a single-Region key or a multi-Region primary, and that KMS assigns its KeyId. It lists no error or answer of CreateKey for a key that exists, unlike for ReplicateKey.",
   "tags": {
     "resource": "KeyId"
   },
   "waitStates": {
-    "KeyState": [
-      "Creating",
-      "Updating"
-    ]
+    "KeyState": ["Creating", "Updating"]
   },
   "omitRequests": [
     "BypassPolicyLockoutSafetyCheck",
@@ -37,7 +29,5 @@
     "PolicyName",
     "PendingWindowInDays"
   ],
-  "outputs": [
-    "KeyId"
-  ]
+  "outputs": ["KeyId"]
 }

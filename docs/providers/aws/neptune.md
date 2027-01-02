@@ -9,8 +9,8 @@ Amazon Neptune is a graph database. The data is in a cluster, and instances in t
 | Class                                                             | Manages                                           | Status       |
 | :---------------------------------------------------------------- | :------------------------------------------------ | :----------- |
 | [`NeptuneDBSubnetGroup`](#subnet-group)                           | The subnets that a cluster can use                | **Untested** |
-| [`NeptuneDBCluster`](#cluster)                                    | The data of a graph, and its settings             | Tested |
-| [`NeptuneDBInstance`](#instance)                                  | A server in a cluster                             | Tested |
+| [`NeptuneDBCluster`](#cluster)                                    | The data of a graph, and its settings             | Tested       |
+| [`NeptuneDBInstance`](#instance)                                  | A server in a cluster                             | Tested       |
 | [`NeptuneDBClusterParameterGroup`](#parameter-groups)             | The engine's settings for a whole cluster         | **Untested** |
 | [`NeptuneDBParameterGroup`](#parameter-groups)                    | The engine's settings for instances               | **Untested** |
 | [`NeptuneDBClusterEndpoint`](#cluster-endpoint)                   | An address for some of the instances in a cluster | **Untested** |
