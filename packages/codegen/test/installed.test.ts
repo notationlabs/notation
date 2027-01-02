@@ -23,6 +23,12 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/cloudwatch-logs/subscription-filter":
+    "The blueprint has no read operation",
+  "aws/cloudwatch/alarm":
+    "DescribeAlarms sends AlarmNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudwatch/tags":
+    "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
@@ -37,6 +43,8 @@ const refused: Record<string, string> = {
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/kinesis/stream":
+    "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -102,6 +110,10 @@ const typeErrors: Record<string, string[]> = {
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  // The draft calls SetSubscriptionAttributes without the attribute.
+  "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
+  // The draft calls UntagResource without the keys.
+  "aws/kinesis/resource-tags": ["TS2769 "],
   // The client has a type for each `Type` of a health check. It also exports
   // `AmazonRoute53HealthCheckInstance`, which the draft declares.
   "aws/route53/health-check": [

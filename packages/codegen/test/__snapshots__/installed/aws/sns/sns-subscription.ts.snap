@@ -1,0 +1,518 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  SubscribeInput,
+  SetSubscriptionAttributesInput,
+  GetSubscriptionAttributesOutput,
+} from "@notation/blueprints-aws-sns";
+import { values } from "@notation/blueprints-aws-sns/subscription";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { snsClient } from "src/resources/utils/aws-clients";
+
+export type SNSSubscriptionKey = {
+  SubscriptionArn: string;
+};
+
+export type SNSSubscriptionCreateParams = {
+  TopicArn: string;
+  Protocol: (typeof values)["Protocol"][number];
+  Endpoint: string;
+  RawMessageDelivery?: string;
+  FilterPolicy?: string;
+  FilterPolicyScope?: (typeof values)["FilterPolicyScope"][number];
+  RedrivePolicy?: string;
+  DeliveryPolicy?: string;
+  SubscriptionRoleArn?: string;
+  ReplayPolicy?: string;
+};
+
+export type SNSSubscriptionUpdateParams = {
+  RawMessageDelivery?: string;
+  FilterPolicy?: string;
+  FilterPolicyScope?: (typeof values)["FilterPolicyScope"][number];
+  RedrivePolicy?: string;
+  DeliveryPolicy?: string;
+  SubscriptionRoleArn?: string;
+  ReplayPolicy?: string;
+};
+
+export type SNSSubscriptionReadResult = {
+  Owner?: string;
+  PendingConfirmation?: string;
+  ConfirmationWasAuthenticated?: string;
+  EffectiveDeliveryPolicy?: string;
+  ReplayStatus?: string;
+  SubscriptionPrincipal?: string;
+};
+
+export type SNSSubscriptionSchema = {
+  Key: SNSSubscriptionKey;
+  CreateParams: SNSSubscriptionCreateParams;
+  UpdateParams: SNSSubscriptionUpdateParams;
+  ReadResult: SNSSubscriptionReadResult;
+};
+
+// TODO: A topic, a protocol and an endpoint identify one subscription. The same
+//   queue on another topic, or the endpoint written another way, is another
+//   subscription.
+// TODO: A subscription made again after Unsubscribe gets a new ARN.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns SubscriptionArn.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const snsSubscription = resource<SNSSubscriptionSchema>({
+  type: "aws/sns/SNSSubscription",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const snsSubscriptionItems = {
+  // TODO: Subscribe returns the text `pending confirmation` in place of the ARN
+  //   for a subscription that needs confirmation, unless the request sets
+  //   ReturnSubscriptionArn. Lists show `PendingConfirmation` for a pending
+  //   subscription and `Deleted` for one that was unsubscribed with its unsigned
+  //   link.
+  // TODO: Confirmation, restoring an unsubscribed subscription and attribute
+  //   updates keep it.
+  /** The subscription's ARN: the topic's ARN, a colon and an ID that SNS assigns. */
+  SubscriptionArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the aws/sns/topic doesn't exist, AWS refuses the call with
+  //   NotFoundException not found.
+  // TODO: A pending subscription of a deleted topic reads `Topic does not
+  //   exist`, and its token no longer confirms it.
+  /** The ARN of the topic that the subscription receives from. */
+  TopicArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in Subscribe with InvalidParameterException invalid
+  //   input: A protocol that SNS doesn't support.
+  // TODO: AWS refuses in Subscribe with InvalidParameterException invalid
+  //   input: On a FIFO topic, `lambda`, `http`, `https`, `email`, `email-json`,
+  //   `sms`, `firehose` and `application`.
+  // TODO: A FIFO topic delivers only to SQS queues, standard or FIFO. A
+  //   standard topic can't deliver to a FIFO queue.
+  // TODO: A topic whose MaximumMessageSize is above 262144 refuses `https`,
+  //   `email` and `sms` subscriptions.
+  /** How SNS delivers to the endpoint. */
+  Protocol: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Protocol),
+  },
+  // TODO: check: `http` and `https` take a URL of that scheme; `email` and
+  //   `email-json` an email address; `sms` a phone number; `sqs`, `lambda` and
+  //   `firehose` the ARN of a queue, function or delivery stream; `application` a
+  //   platform endpoint ARN.
+  // TODO: AWS refuses in Subscribe with InvalidParameterException invalid
+  //   input: An endpoint of the wrong form for the protocol, such as an https URL
+  //   for `http` or a queue URL for `sqs`.
+  // TODO: when the aws/sqs/queue doesn't exist, AWS accepts the call.
+  // TODO: SNS checks only the form of an ARN endpoint for `sqs` and `lambda`:
+  //   it accepts a queue or function that doesn't exist. It refuses a platform
+  //   endpoint that doesn't exist.
+  // TODO: A queue needs an access policy that lets SNS send to it, and a Lambda
+  //   function a resource policy that lets SNS invoke it. Subscribe succeeds
+  //   without them, and SNS drops the messages unless a dead-letter queue is set.
+  // TODO: A queue encrypted with a KMS key receives only when the key's policy
+  //   lets the SNS service principal use it. Delivery fails silently.
+  // TODO: A queue or function in another Region is subscribed with a call to
+  //   the topic's Region.
+  // TODO: For an opt-in Region, the queue or function policy must name a
+  //   Regional principal such as `sns.<region>.amazonaws.com`. AWS pages disagree
+  //   about which directions work for Lambda.
+  // TODO: An HTTPS URL may carry a user name and password. Lists return the
+  //   password as `****`.
+  // TODO: SNS removes spaces and hyphens from a phone number. It compares a URL
+  //   as written, so a different case of its host is another subscription.
+  // TODO: Email addresses that differ in case, and one address with `email` and
+  //   `email-json`, are separate subscriptions.
+  // TODO: Deleting a platform endpoint leaves its `application` subscription,
+  //   so a caller must unsubscribe it separately.
+  /**
+   * Where SNS delivers: a URL, email address, phone number or ARN, as the protocol requires.
+   *
+   * Constraint: `http` and `https` take a URL of that scheme; `email` and `email-json` an email address; `sms` a phone number; `sqs`, `lambda` and `firehose` the ARN of a queue, function or delivery stream; `application` a platform endpoint ARN.
+   */
+  Endpoint: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: `true` or `false`, in any case.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Any other text or an empty string.
+  // TODO: SQS, HTTP/S and Firehose subscriptions take it. Lambda and SMS refuse
+  //   it, even `false`.
+  // TODO: With raw delivery to SQS, SNS drops a message with more than 100
+  //   attributes, and doesn't send it to the dead-letter queue.
+  /**
+   * Whether SNS sends the published message as it is, without the JSON envelope.
+   *
+   * Constraint: `true` or `false`, in any case.
+   *
+   * Default: `false`.
+   */
+  RawMessageDelivery: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: JSON with at most 5 leaf keys and 150 combinations of values,
+  //   at most 3 wildcards in a pattern and 100 points of wildcard complexity, and
+  //   at most 256 KB. Nesting needs FilterPolicyScope `MessageBody`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: More than 5 keys.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: More than 150 combinations of values.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: In a MessageBody policy, a product of each key's value count
+  //   and depth above 150.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Nested keys while the scope is MessageAttributes.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: An unknown operator, an empty list, a value outside a list
+  //   or JSON that isn't an object.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Four wildcards in a pattern, or wildcard complexity above
+  //   100.
+  // TODO: SNS stores the policy without insignificant spaces and with numbers
+  //   rewritten, so reads can differ from the text sent. The order of keys is
+  //   kept.
+  // TODO: A change takes up to 15 minutes to apply to deliveries.
+  // TODO: The documented numeric range isn't enforced when the policy is set.
+  // TODO: With `$or`, a message that matches either branch is delivered.
+  /**
+   * The JSON rules that a message must match to be delivered.
+   *
+   * Constraint: JSON with at most 5 leaf keys and 150 combinations of values, at most 3 wildcards in a pattern and 100 points of wildcard complexity, and at most 256 KB. Nesting needs FilterPolicyScope `MessageBody`.
+   *
+   * Default: the read leaves it out.
+   */
+  FilterPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: `MessageAttributes` or `MessageBody`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Any other text or an empty string.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: `MessageAttributes` while the filter policy is nested.
+  // TODO: Removing the filter policy hides the scope but keeps it. A later
+  //   policy is read with the earlier scope.
+  /**
+   * Whether the filter policy matches message attributes or the message body.
+   *
+   * Constraint: `MessageAttributes` or `MessageBody`.
+   *
+   * Default: the read leaves it out.
+   */
+  FilterPolicyScope: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.FilterPolicyScope),
+  },
+  // TODO: check: JSON with only `deadLetterTargetArn`, the ARN of an SQS queue
+  //   in the subscription's Region.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: An empty string, `{}`, text that isn't JSON, another key, or
+  //   a target that isn't the ARN of an SQS queue.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: A queue in another Region.
+  // TODO: when the aws/sqs/queue doesn't exist, AWS accepts the call.
+  // TODO: On a FIFO topic the dead-letter queue must have the type of the
+  //   subscribed queue. On a standard topic a FIFO queue is accepted as the
+  //   dead-letter queue, and receives failed messages that have a MessageGroupId.
+  // TODO: The dead-letter queue must be in the same account and Region, and
+  //   needs a queue policy that lets SNS send to it.
+  // TODO: SNS accepts a dead-letter queue that can't receive every failed
+  //   message. On a standard topic, a FIFO queue received only the message that
+  //   was published with a MessageGroupId, and a queue without a policy for SNS
+  //   received none.
+  /**
+   * The subscription's dead-letter queue, as JSON with `deadLetterTargetArn`.
+   *
+   * Constraint: JSON with only `deadLetterTargetArn`, the ARN of an SQS queue in the subscription's Region.
+   *
+   * Default: the read leaves it out.
+   */
+  RedrivePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: JSON with `healthyRetryPolicy`, `throttlePolicy`,
+  //   `requestPolicy` and `sicklyRetryPolicy`. `numRetries` 0 to 100,
+  //   `minDelayTarget` at least 1 and at most `maxDelayTarget`, `maxDelayTarget`
+  //   at most 3600, total retry time at most 3600 seconds, `maxReceivesPerSecond`
+  //   at least 1.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Text that isn't JSON, a value outside the limits, fewer
+  //   retries than the phases add up to, an unknown backoff function or content
+  //   type, or the topic form with `http`.
+  // TODO: AWS refuses when Protocol is sqs in every call that sets it with
+  //   InvalidParameterException invalid input: A `requestPolicy` on an SQS
+  //   subscription.
+  // TODO: SNS completes a stored policy with `null` members, so reads differ
+  //   from the text sent. `{}` stores a policy of nulls rather than removing it.
+  // TODO: It applies to HTTP/S delivery, but SQS and Lambda subscriptions also
+  //   accept and store a retry policy.
+  // TODO: The topic's `disableSubscriptionOverrides` makes the topic's policy
+  //   effective while the subscription keeps its own.
+  // TODO: Content types other than `application/json` and `text/plain` are for
+  //   raw delivery. SNS keeps them when raw delivery is turned off.
+  /**
+   * How SNS retries, throttles and types deliveries to an HTTP/S endpoint, as JSON.
+   *
+   * Constraint: JSON with `healthyRetryPolicy`, `throttlePolicy`, `requestPolicy` and `sicklyRetryPolicy`. `numRetries` 0 to 100, `minDelayTarget` at least 1 and at most `maxDelayTarget`, `maxDelayTarget` at most 3600, total retry time at most 3600 seconds, `maxReceivesPerSecond` at least 1.
+   *
+   * Default: the read leaves it out.
+   */
+  DeliveryPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: The ARN of a role that trusts sns.amazonaws.com. Only for
+  //   `firehose`.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Text that isn't a role ARN, or a role that SNS can't assume.
+  // TODO: required when Protocol is firehose, which the schema may not check.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   AuthorizationErrorException permission.
+  // TODO: SNS doesn't check that the role may write to the delivery stream.
+  /**
+   * The IAM role that SNS assumes to write to a Firehose delivery stream.
+   *
+   * Constraint: The ARN of a role that trusts sns.amazonaws.com. Only for `firehose`.
+   */
+  SubscriptionRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: `PointType` is `Timestamp`. `StartingPoint` isn't before the
+  //   archive begins or in the future, and `EndingPoint` isn't before it. Only
+  //   for a topic with an ArchivePolicy.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: A replay policy while the topic has no archive.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: Text that isn't JSON, a missing member, another PointType, a
+  //   start outside the archive or an end before the start.
+  // TODO: Each write of the policy replays again, also when the value is
+  //   unchanged.
+  // TODO: After a replay with an EndingPoint, the subscription still receives
+  //   new messages.
+  // TODO: Turning the topic's archive off leaves the policy and its status on
+  //   the subscription.
+  // TODO: A replay doesn't stop the topic's deletion once the archive is off.
+  //   The subscription keeps ReplayPolicy and ReplayStatus and can be
+  //   unsubscribed.
+  /**
+   * Replays a FIFO topic's archived messages to the subscription, as JSON with `PointType`, `StartingPoint` and an optional `EndingPoint`.
+   *
+   * Constraint: `PointType` is `Timestamp`. `StartingPoint` isn't before the archive begins or in the future, and `EndingPoint` isn't before it. Only for a topic with an ArchivePolicy.
+   *
+   * Default: the read leaves it out.
+   */
+  ReplayPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The account that owns the subscription. */
+  Owner: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Endpoints of the caller's own account need no confirmation for `sqs`,
+  //   `lambda`, `firehose` and `sms`. `http`, `https`, `email` and `email-json`
+  //   always do, and so does an endpoint of another account.
+  /** `true` until the subscription is confirmed. */
+  PendingConfirmation: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A queue of the caller's account, which needs no confirmation, reads
+  //   `true`.
+  // TODO: For a subscription that was confirmed with ConfirmSubscription, it is
+  //   `true` only if that request set AuthenticateOnUnsubscribe, not merely
+  //   because it was signed. A later confirmation can turn it on.
+  /** Whether unsubscribing needs an authenticated request, as set at confirmation. */
+  ConfirmationWasAuthenticated: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: It also changes when the topic's DeliveryPolicy changes.
+  /** The delivery policy in force, from the subscription, the topic and the defaults. */
+  EffectiveDeliveryPolicy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Of the four documented values, only `Completed` was observed.
+  /** The state of the latest replay: `Pending`, `In progress`, `Completed` or `Failed`. */
+  ReplayStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The API reference doesn't list it among the attributes.
+  /** The ARN of the IAM principal that made the subscription. */
+  SubscriptionPrincipal: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: SNSSubscriptionCreateParams,
+): SubscribeInput => ({
+  TopicArn: params.TopicArn,
+  Protocol: params.Protocol,
+  Endpoint: params.Endpoint,
+  Attributes: {
+    DeliveryPolicy: params.DeliveryPolicy,
+    FilterPolicy: params.FilterPolicy,
+    FilterPolicyScope: params.FilterPolicyScope,
+    RawMessageDelivery: params.RawMessageDelivery,
+    RedrivePolicy: params.RedrivePolicy,
+    SubscriptionRoleArn: params.SubscriptionRoleArn,
+    ReplayPolicy: params.ReplayPolicy,
+  },
+});
+
+const updateRequest = (
+  key: SNSSubscriptionKey,
+  params: SNSSubscriptionUpdateParams,
+): SetSubscriptionAttributesInput => ({ SubscriptionArn: key.SubscriptionArn });
+
+const keyRequest = (key: SNSSubscriptionKey) => ({
+  SubscriptionArn: key.SubscriptionArn,
+});
+
+const readParams = (output: GetSubscriptionAttributesOutput) => ({
+  TopicArn: output.Attributes?.TopicArn,
+  Protocol: output.Attributes?.Protocol,
+  Endpoint: output.Attributes?.Endpoint,
+  RawMessageDelivery: output.Attributes?.RawMessageDelivery,
+  FilterPolicy: output.Attributes?.FilterPolicy,
+  FilterPolicyScope: output.Attributes?.FilterPolicyScope,
+  RedrivePolicy: output.Attributes?.RedrivePolicy,
+  DeliveryPolicy: output.Attributes?.DeliveryPolicy,
+  SubscriptionRoleArn: output.Attributes?.SubscriptionRoleArn,
+  ReplayPolicy: output.Attributes?.ReplayPolicy,
+  Owner: output.Attributes?.Owner,
+  PendingConfirmation: output.Attributes?.PendingConfirmation,
+  ConfirmationWasAuthenticated: output.Attributes?.ConfirmationWasAuthenticated,
+  EffectiveDeliveryPolicy: output.Attributes?.EffectiveDeliveryPolicy,
+  ReplayStatus: output.Attributes?.ReplayStatus,
+  SubscriptionPrincipal: output.Attributes?.SubscriptionPrincipal,
+});
+
+/**
+ * Delivers the messages of a topic to an endpoint, such as a queue, a function
+ * or a URL.
+ *
+ * Follows the blueprint `aws/sns/subscription` at version 1.1.1.
+ */
+export const SNSSubscription = snsSubscription
+  .defineSchema(snsSubscriptionItems)
+  .defineOperations({
+    // TODO: after Subscribe, make ConfirmSubscription when the protocol is
+    //   `http`, `https`, `email` or `email-json`, or the endpoint is in another
+    //   account.
+    // TODO: make the calls after Subscribe in a try whose catch ends with throw
+    //   mapToCreatedError(error). The resource exists by then, so deploy reads it
+    //   and updates it to match the config.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   InvalidParameterException already exists.
+    // TODO: Subscribe compares only the attributes in the request with the
+    //   subscription's current values. A request that leaves attributes out
+    //   returns the existing ARN and doesn't reset them.
+    // TODO: A Subscribe of a pending endpoint sends another confirmation
+    //   message.
+    // TODO: the request of Subscribe leaves out ReturnSubscriptionArn, which no
+    //   field maps. Return the ARN also when the subscription is pending.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const sns = snsClient();
+      try {
+        const output = await sns.subscribe(createRequest(params));
+        return { SubscriptionArn: output.SubscriptionArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSubscriptionAttributesOutput | undefined;
+      const sns = snsClient();
+      try {
+        output = await sns.getSubscriptionAttributes(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sns.getSubscriptionAttributes);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SNSSubscription was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Each call changes one attribute.
+    // TODO: the request of SetSubscriptionAttributes leaves out AttributeName,
+    //   which no field maps, though SetSubscriptionAttributes requires it. The
+    //   attribute to change.
+    // TODO: the request of SetSubscriptionAttributes leaves out AttributeValue,
+    //   which no field maps. The new value. Leaving it out removes RedrivePolicy
+    //   or DeliveryPolicy, and is refused for other attributes except
+    //   ReplayPolicy, which fails with a 500.
+    update: async (key, _patch, params) => {
+      const sns = snsClient();
+      try {
+        await sns.setSubscriptionAttributes(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const sns = snsClient();
+      try {
+        await sns.unsubscribe(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sns.unsubscribe);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type SNSSubscriptionInstance = InstanceType<typeof SNSSubscription>;
