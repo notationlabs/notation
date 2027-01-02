@@ -1,6 +1,6 @@
 # EC2 Image Builder
 
-EC2 Image Builder builds and tests machine images (AMIs) and container images on a schedule. These resources manage a pipeline and the parts that it is made of.
+EC2 Image Builder builds and tests machine images (AMIs) and container images on a schedule. These resources manage a pipeline and the parts that it is made of, and the cleanup of old images.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -12,6 +12,7 @@ EC2 Image Builder builds and tests machine images (AMIs) and container images on
 | [`ImageBuilderInfrastructureConfiguration`](#infrastructure-and-pipeline) | The EC2 instances that build and test        | **Untested** |
 | [`ImageBuilderImagePipeline`](#infrastructure-and-pipeline)               | When to build which recipe                   | **Untested** |
 | [`ImageBuilderWorkflow`](#workflow)                                       | The steps of a build, test or distribution   | **Untested** |
+| [`ImageBuilderLifecyclePolicy`](#lifecycle-policy)                        | When to disable or delete old images         | **Untested** |
 
 Image Builder is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -167,6 +168,38 @@ export const test = new ImageBuilderWorkflow("images:test-1.0.0", {
 
 Set either `Data` or `Uri`. As with a component, an existing name and version with different content gets a new build. AWS refuses to delete a workflow that a pipeline uses.
 
+## Lifecycle policy
+
+A lifecycle policy cleans up the images of a recipe. This one deletes images after 90 days, with their AMIs and snapshots, and always keeps the last 3:
+
+```ts [infra/images.ts]
+import { ImageBuilderLifecyclePolicy } from "@notation/aws/resources/imagebuilder";
+
+export const cleanup = new ImageBuilderLifecyclePolicy("images:cleanup", {
+  config: {
+    LifecyclePolicyName: `${app}-${stage}-cleanup`,
+    ResourceType: "AMI_IMAGE",
+    ExecutionRole: "arn:aws:iam::123456789012:role/image-cleanup",
+    PolicyDetails: [
+      {
+        action: {
+          type: "DELETE",
+          includeResources: { amis: true, snapshots: true },
+        },
+        filter: { type: "AGE", value: 90, unit: "DAYS", retainAtLeast: 3 },
+      },
+    ],
+    ResourceSelection: {
+      recipes: [{ name: `${app}-${stage}-web`, semanticVersion: "1.0.0" }],
+    },
+  },
+});
+```
+
+**A policy with the action `"DELETE"` deletes images that your servers might still need.** It is enabled as soon as you deploy it, unless `Status` is `"DISABLED"`. `"DEPRECATE"` and `"DISABLE"` keep the images. Use `exclusionRules` to protect some of them, such as those that were launched recently.
+
+`ResourceSelection` takes either `recipes` or a `tagMap`. `LifecyclePolicyName` and `ResourceType` are fixed, and deploy changes everything else in place. Write `ExecutionRole` as an ARN. Destroying the policy stops the cleanup, and doesn't bring deleted images back.
+
 ## Permissions
 
 Deploy needs the permissions of `imagebuilder` to create, get and delete each resource that you declare, such as `imagebuilder:CreateComponent`, `imagebuilder:GetComponent` and `imagebuilder:DeleteComponent`. These are the additions:
@@ -176,4 +209,5 @@ Deploy needs the permissions of `imagebuilder` to create, get and delete each re
 | Recipes                      | `imagebuilder:GetComponent` and `imagebuilder:GetImage` for the parts that they use                                                                                                 |
 | Infrastructure configuration | `imagebuilder:UpdateInfrastructureConfiguration`, and `iam:GetInstanceProfile` and `iam:PassRole` for the instance profile                                                          |
 | Pipeline                     | `imagebuilder:UpdateImagePipeline`, the `Get` permission of each resource that it uses, such as `imagebuilder:GetDistributionConfiguration`, and `iam:PassRole` for `ExecutionRole` |
+| Lifecycle policy             | `imagebuilder:UpdateLifecyclePolicy`, and `iam:PassRole` for `ExecutionRole`                                                                                                        |
 | Every resource               | `imagebuilder:TagResource` and `imagebuilder:UntagResource`                                                                                                                         |

@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/docdb/event-subscription",
+  "level": "untested",
+  "deletes": false,
+  "name": "DocDBEventSubscription",
+  "updateCalls": ["ModifyEventSubscription"],
+  "fields": {
+    "SourceIds": {
+      "rejectReplace": "Deploy can't change the sources of an event subscription. Use a new subscription name for other sources.",
+      "external": true
+    },
+    "SnsTopicArn": {
+      "external": true
+    },
+    "SourceType": {
+      "rejectClear": "AWS doesn't say how to remove SourceType. Set it to another value instead."
+    },
+    "EventCategories": {
+      "rejectClear": "AWS doesn't say how to remove EventCategories. Set it to another value instead."
+    },
+    "Enabled": {
+      "rejectClear": "AWS doesn't say how to remove Enabled. Set it to another value instead."
+    },
+    "SubscriptionName": {
+      "pattern": "^[a-z][a-z0-9-]{0,253}$"
+    }
+  }
+}

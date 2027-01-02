@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/directory-service/ca-enrollment-policy",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "EnableCAEnrollmentPolicy selects the policy by DirectoryId alone, and a directory has one. For a policy that exists, its documented answers are EntityAlreadyExistsException and EnableAlreadyInProgressException.",
+    "readEvidence": "DescribeCAEnrollmentPolicy takes the same DirectoryId. The model only accepts the form d- with 10 hexadecimal digits, so an ID has one form."
+  },
+  "deletedStates": {
+    "CaEnrollmentPolicyStatus": ["Disabled"]
+  },
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    },
+    "PcaConnectorArn": {
+      "external": true
+    }
+  }
+}

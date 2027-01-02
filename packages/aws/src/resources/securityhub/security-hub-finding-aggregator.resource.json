@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/securityhub/finding-aggregator",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Regions": {
+      "rejectClear": "Deploy can't remove Regions once it is set. Set it to [] for a mode that takes no list of Regions."
+    }
+  },
+  "outputs": ["FindingAggregationRegion"]
+}

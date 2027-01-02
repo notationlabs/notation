@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/fsx/snapshot",
+  "level": "untested",
+  "deletes": "snapshot",
+  "omitRequests": ["SnapshotIds", "IncludeShared", "ClientRequestToken"],
+  "replayToken": "ClientRequestToken",
+  "newKeyEvidence": "AWS describes ClientRequestToken as the idempotency token of CreateSnapshot, and returns an existing snapshot only for a request with the same token and the same parameters. Each create sends a new token.",
+  "fields": {
+    "VolumeId": {
+      "external": true
+    },
+    "OntapConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the ONTAP configuration of a snapshot. Set another value instead."
+    }
+  }
+}

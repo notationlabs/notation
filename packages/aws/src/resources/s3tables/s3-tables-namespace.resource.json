@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/s3tables/namespace",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "tableBucketARN": {
+      "external": true
+    }
+  },
+  "deletionRefused": "Amazon S3 doesn't delete a namespace that has tables. Delete its tables first."
+}

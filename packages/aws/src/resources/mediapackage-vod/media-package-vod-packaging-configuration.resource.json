@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/mediapackage-vod/packaging-configuration",
+  "level": "untested",
+  "deletes": "playback URLs of every asset in the group",
+  "waitForDelete": true,
+  "fields": {
+    "PackagingGroupId": {
+      "external": true
+    },
+    "CmafPackage": {
+      "external": true
+    },
+    "DashPackage": {
+      "external": true
+    },
+    "HlsPackage": {
+      "external": true
+    },
+    "MssPackage": {
+      "external": true
+    }
+  },
+  "name": "MediaPackageVodPackagingConfiguration"
+}

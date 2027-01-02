@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/appstream/app-block-builder-app-block-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The association consists only of AppBlockArn and AppBlockBuilderName, which are its whole key, so a repeated create has nothing to change. The blueprint allows a builder one app block at a time, and lists LimitExceededException for the create.",
+    "readEvidence": "DescribeAppBlockBuilderAppBlockAssociations returns AppBlockArn and AppBlockBuilderName in the form that the create takes."
+  },
+  "fields": {
+    "AppBlockArn": {
+      "external": true
+    },
+    "AppBlockBuilderName": {
+      "external": true
+    }
+  },
+  "deletionRefused": "Stop the app block builder first."
+}

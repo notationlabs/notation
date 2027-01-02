@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/fsx/data-repository-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientRequestToken", "AssociationIds"],
+  "sendValues": [
+    {
+      "call": "DeleteDataRepositoryAssociation",
+      "path": "DeleteDataInFileSystem",
+      "value": false,
+      "evidence": "The files stay in the file system, and only the link to the repository is removed."
+    }
+  ],
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "ImportedFileChunkSize": {
+      "clear": 1024,
+      "default": 1024
+    },
+    "S3": {
+      "rejectClear": "AWS doesn't document how to remove the import and export policies. Set Events to an empty list instead."
+    }
+  }
+}

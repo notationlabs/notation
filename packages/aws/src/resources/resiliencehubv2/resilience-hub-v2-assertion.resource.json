@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/resiliencehubv2/assertion",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken", "source"],
+  "fields": {
+    "serviceArn": {
+      "external": true
+    }
+  },
+  "name": "ResilienceHubV2Assertion"
+}
