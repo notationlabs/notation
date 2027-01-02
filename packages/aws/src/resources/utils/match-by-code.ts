@@ -64,11 +64,29 @@ const MISSING: Record<
   },
 };
 
+/**
+ * The codes of a request that AWS refused because the account sent too many.
+ * Any call can get one, but many blueprints don't list it. Codes that can also
+ * mean a quota or a conflict, such as `LimitExceededException`, are left out.
+ */
+const THROTTLED = new Set([
+  "EC2ThrottledException",
+  "RequestLimitExceeded",
+  "RequestThrottled",
+  "RequestThrottledException",
+  "SlowDown",
+  "ThrottledException",
+  "Throttling",
+  "ThrottlingException",
+  "TooManyRequestsException",
+]);
+
 const entriesOf = new Map<string, Entry[]>();
 
 /**
  * Sets what an error of a Blueprints client means, if the client doesn't know
- * it because the status or the ending of the code differs from the blueprint.
+ * it because the status or the ending of the code differs from the blueprint,
+ * or because the blueprint doesn't list a code for too many requests.
  *
  * The blueprints take the status from AWS's documentation, and the client only
  * recognises an error with the same code and status. But DAX, MemoryDB and
@@ -87,6 +105,15 @@ export function matchByCode(service: string, error: unknown): void {
     message?.test(error.message)
   ) {
     failure!.matched = { kind: "not found", code };
+    return;
+  }
+  if (
+    error instanceof Error &&
+    failure?.code &&
+    failure.matched === undefined &&
+    THROTTLED.has(failure.code)
+  ) {
+    failure.matched = { kind: "retry", code: failure.code };
     return;
   }
   if (

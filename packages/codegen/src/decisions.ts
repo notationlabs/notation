@@ -11,6 +11,7 @@ const field = z.strictObject({
   text: z.literal(true).optional(),
   external: z.literal(true).optional(),
   default: z.json().optional(),
+  omittedWhenUnset: text.optional(),
   clear: z.json().optional(),
   clearByOmission: z.literal(true).optional(),
   rejectClear: text.optional(),

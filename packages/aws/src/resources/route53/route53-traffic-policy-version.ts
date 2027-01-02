@@ -5,13 +5,14 @@ import { matchError } from "@notation/blueprints-core";
 import type {
   CreateTrafficPolicyVersionInput,
   UpdateTrafficPolicyCommentInput,
-  GetTrafficPolicyOutput,
+  ListTrafficPolicyVersionsOutput,
 } from "@notation/blueprints-aws-route53";
 import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { amazonRoute53Client } from "src/resources/route53/client";
+import { findEntry } from "src/resources/utils/find-entry";
 
 export type Route53TrafficPolicyVersionKey = {
   Id: string;
@@ -21,11 +22,11 @@ export type Route53TrafficPolicyVersionKey = {
 export type Route53TrafficPolicyVersionCreateParams = {
   Id: string;
   Document: string;
-  Comment: string;
+  Comment?: string;
 };
 
 export type Route53TrafficPolicyVersionUpdateParams = {
-  Comment: string;
+  Comment?: string;
 };
 
 export type Route53TrafficPolicyVersionReadResult = {};
@@ -42,7 +43,6 @@ const route53TrafficPolicyVersion = resource<Route53TrafficPolicyVersionSchema>(
     type: "aws/route53/Route53TrafficPolicyVersion",
     provider: "@notation/aws/resources/route53",
     deletes: false,
-    untested: true,
   },
 );
 
@@ -69,10 +69,15 @@ const route53TrafficPolicyVersionItems = {
     immutable: true,
     value: v.string(),
   },
-  /** Constraint: Length 0 to 1024. */
+  /**
+   * Constraint: Length 0 to 1024.
+   *
+   * Default: `""`.
+   */
   Comment: {
     propertyType: "param",
-    presence: "required",
+    presence: "optional",
+    default: "",
     value: v.string(),
   },
 } as const;
@@ -91,21 +96,60 @@ const updateRequest = (
 ): UpdateTrafficPolicyCommentInput => ({
   Id: key.Id,
   Version: key.Version,
-  Comment: params.Comment,
+  Comment: params.Comment ?? "",
 });
 
-const keyRequest = (key: Route53TrafficPolicyVersionKey) => ({
+const readRequest = (key: Route53TrafficPolicyVersionKey) => ({ Id: key.Id });
+
+const deleteRequest = (key: Route53TrafficPolicyVersionKey) => ({
   Id: key.Id,
   Version: key.Version,
 });
 
-const readParams = (output: NonNullable<GetTrafficPolicyOutput>) => ({
-  Comment: output.TrafficPolicy?.Comment,
+const readParams = (
+  output: NonNullable<
+    ListTrafficPolicyVersionsOutput["TrafficPolicies"]
+  >[number],
+) => ({
+  Comment: output.Comment ?? "",
 });
 
+const readOutput = async (key: Route53TrafficPolicyVersionKey) => {
+  let output:
+    | NonNullable<ListTrafficPolicyVersionsOutput["TrafficPolicies"]>[number]
+    | undefined;
+  const amazonRoute53 = amazonRoute53Client();
+  try {
+    output = await findEntry(
+      async (token) => {
+        const page = await amazonRoute53.listTrafficPolicyVersions({
+          ...readRequest(key),
+          TrafficPolicyVersionMarker: token,
+        });
+        return {
+          entries: page.TrafficPolicies,
+          next: page.TrafficPolicyVersionMarker,
+        };
+      },
+      (entry) => [entry.Id, entry.Version],
+      [key.Id, key.Version],
+    );
+  } catch (error) {
+    const known = matchError(error, amazonRoute53.listTrafficPolicyVersions);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "Route53TrafficPolicyVersion was not found",
+    );
+  }
+  return output;
+};
+
 /**
- * Untested. Replacement is disabled. A numbered policy document and its comment
- * within a traffic policy series.
+ * A numbered policy document and its comment within a traffic policy series.
  *
  * Follows the blueprint `aws/route53/traffic-policy-version` at version 1.0.2.
  */
@@ -132,21 +176,7 @@ export const Route53TrafficPolicyVersion = route53TrafficPolicyVersion
     },
 
     read: async (key) => {
-      let output: GetTrafficPolicyOutput | undefined;
-      const amazonRoute53 = amazonRoute53Client();
-      try {
-        output = await amazonRoute53.getTrafficPolicy(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, amazonRoute53.getTrafficPolicy);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "Route53TrafficPolicyVersion was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -164,13 +194,18 @@ export const Route53TrafficPolicyVersion = route53TrafficPolicyVersion
     delete: async (key) => {
       const amazonRoute53 = amazonRoute53Client();
       try {
-        await amazonRoute53.deleteTrafficPolicy(keyRequest(key));
+        await amazonRoute53.deleteTrafficPolicy(deleteRequest(key));
       } catch (error) {
         const known = matchError(error, amazonRoute53.deleteTrafficPolicy);
         if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this version would delete it before the new one exists, and Route 53 deletes a traffic policy with its last version. Declare another version with its own ID, point the traffic policy instances at it, then remove this one."
+        : undefined,
   });
 
 export type Route53TrafficPolicyVersionInstance = InstanceType<

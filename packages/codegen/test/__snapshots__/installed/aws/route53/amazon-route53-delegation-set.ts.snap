@@ -1,0 +1,167 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateReusableDelegationSetInput,
+  GetReusableDelegationSetOutput,
+} from "@notation/blueprints-aws-route53";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { amazonRoute53Client } from "src/resources/route53/client";
+import type { AmazonRoute53HostedZoneInstance } from "src/resources/route53/amazon-route53-hosted-zone";
+
+export type AmazonRoute53DelegationSetKey = {
+  Id: string;
+};
+
+export type AmazonRoute53DelegationSetCreateParams = {
+  CallerReference: string;
+  HostedZoneId?: string;
+};
+
+export type AmazonRoute53DelegationSetUpdateParams = {};
+
+export type AmazonRoute53DelegationSetReadResult = {
+  NameServers?: Array<string>;
+};
+
+export type AmazonRoute53DelegationSetSchema = {
+  Key: AmazonRoute53DelegationSetKey;
+  CreateParams: AmazonRoute53DelegationSetCreateParams;
+  UpdateParams: AmazonRoute53DelegationSetUpdateParams;
+  ReadResult: AmazonRoute53DelegationSetReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AmazonRoute53DelegationSetDependencies = {
+  hostedZone: AmazonRoute53HostedZoneInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Caller reference replay, reusable name server selection and overlap,
+//   listing, quota counts and the in-use deletion barrier remain untested.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+const amazonRoute53DelegationSet = resource<AmazonRoute53DelegationSetSchema>({
+  type: "aws/route53/AmazonRoute53DelegationSet",
+  provider: "@notation/aws/resources/route53",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const amazonRoute53DelegationSetItems = {
+  // TODO: check: Length min 0, max 32.
+  /** Constraint: Length min 0, max 32. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Length min 1, max 128.
+  /** Constraint: Length min 1, max 128. */
+  CallerReference: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Length min 1.
+  /** Constraint: Length min 1. */
+  NameServers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: Length min 0, max 32.
+  // TODO: GetReusableDelegationSet doesn't return it.
+  /** Constraint: Length min 0, max 32. */
+  HostedZoneId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AmazonRoute53DelegationSetCreateParams,
+): CreateReusableDelegationSetInput => ({
+  CallerReference: params.CallerReference,
+  HostedZoneId: params.HostedZoneId,
+});
+
+const keyRequest = (key: AmazonRoute53DelegationSetKey) => ({ Id: key.Id });
+
+const readParams = (output: GetReusableDelegationSetOutput) => ({
+  CallerReference: output.DelegationSet?.CallerReference,
+  NameServers: output.DelegationSet?.NameServers,
+});
+
+/**
+ * A set of Route 53 name servers that can be reused across public hosted zones.
+ *
+ * Follows the blueprint `aws/route53/reusable-delegation-set` at version 1.0.1.
+ */
+export const AmazonRoute53DelegationSet = amazonRoute53DelegationSet
+  .defineSchema(amazonRoute53DelegationSetItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        const output = await amazonRoute53.createReusableDelegationSet(
+          createRequest(params),
+        );
+        return { Id: output.DelegationSet.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetReusableDelegationSetOutput | undefined;
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        output = await amazonRoute53.getReusableDelegationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, amazonRoute53.getReusableDelegationSet);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AmazonRoute53DelegationSet was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        await amazonRoute53.deleteReusableDelegationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          amazonRoute53.deleteReusableDelegationSet,
+        );
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AmazonRoute53DelegationSetDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    HostedZoneId: deps.hostedZone.output.Id,
+  }));
+
+export type AmazonRoute53DelegationSetInstance = InstanceType<
+  typeof AmazonRoute53DelegationSet
+>;

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -83,7 +83,7 @@ export type AmazonRoute53ResourceRecordSetKey = {
   HostedZoneId: string;
   Name: string;
   Type: (typeof values)["Type"][number];
-  SetIdentifier: string;
+  SetIdentifier?: string;
 };
 
 export type AmazonRoute53ResourceRecordSetUpdateParams = {
@@ -118,7 +118,6 @@ const amazonRoute53ResourceRecordSet =
     provider: "@notation/aws/resources/route53",
     deletes: false,
     requireCreateResult: true,
-    untested: true,
     // Route 53 deletes only a zone without records.
     blocksDeleteOf: [AmazonRoute53HostedZone.type],
   });
@@ -169,7 +168,7 @@ const amazonRoute53ResourceRecordSetSchema =
      */
     SetIdentifier: {
       propertyType: "param",
-      presence: "required",
+      presence: "optional",
       immutable: true,
       secondaryKey: true,
       value: v.pipe(v.string(), v.maxLength(128)),
@@ -261,9 +260,9 @@ const amazonRoute53ResourceRecordSetSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. The DNS records of a hosted zone with the
- * same name and type. With a routing policy, each `SetIdentifier` has its own
- * record set.
+ * The DNS records of a hosted zone with the same name and type. With a routing
+ * policy, each `SetIdentifier` has its own record set. Deploy refuses to
+ * replace a record set, because its name would stop resolving.
  *
  * Create fails when the record set exists, and deploy doesn't take it over.
  * Deploy doesn't wait until all name servers have a change.
@@ -273,10 +272,10 @@ const amazonRoute53ResourceRecordSetSchema =
 export const AmazonRoute53ResourceRecordSet =
   amazonRoute53ResourceRecordSetSchema.defineOperations({
     // A key needs all of its fields, so that a read can tell the record sets
-    // of a routing policy apart.
-    deriveParams: ({ config }) => ({
-      SetIdentifier: config.SetIdentifier ?? "",
-    }),
+    // of a routing policy apart. The type is empty, because config would
+    // otherwise not take SetIdentifier.
+    deriveParams: ({ config }) =>
+      ({ SetIdentifier: config.SetIdentifier ?? "" }) as {},
 
     create: async (params) => {
       if (await findRecordSet(params)) throw new Error(existsMessage(params));
@@ -370,6 +369,11 @@ export const AmazonRoute53ResourceRecordSet =
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this record set would delete it, so its name would stop resolving. Declare another record set with its own ID, and remove this one once nothing needs it."
+        : undefined,
   });
 
 export type AmazonRoute53ResourceRecordSetInstance = InstanceType<
@@ -410,7 +414,7 @@ const recordSet = (
 });
 
 const describe = (key: AmazonRoute53ResourceRecordSetKey) =>
-  `${key.Name} ${key.Type}${key.SetIdentifier && ` ${key.SetIdentifier}`} of the hosted zone ${key.HostedZoneId}`;
+  `${key.Name} ${key.Type}${key.SetIdentifier ? ` ${key.SetIdentifier}` : ""} of the hosted zone ${key.HostedZoneId}`;
 
 const existsMessage = (key: AmazonRoute53ResourceRecordSetKey) =>
   `The record set ${describe(key)} already exists, and Notation can't confirm that this deployment created it. If you changed the ID of the resource in your code, change it back. If an earlier deploy was interrupted, it may have made the record set. Delete it in Route 53 and deploy again only if nothing else needs it.`;
@@ -455,7 +459,7 @@ async function findRecordSet(
     const found = page.ResourceRecordSets.find(
       (entry) =>
         named(entry.Name, entry.Type) &&
-        (entry.SetIdentifier ?? "") === key.SetIdentifier,
+        (entry.SetIdentifier ?? "") === (key.SetIdentifier ?? ""),
     );
     if (found) return found;
     const next =

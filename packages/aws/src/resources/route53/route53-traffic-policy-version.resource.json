@@ -1,9 +1,16 @@
 {
   "blueprint": "aws/route53/traffic-policy-version",
-  "level": "untested",
+  "level": "standard",
   "name": "Route53TrafficPolicyVersion",
   "deletes": false,
+  "rejectReplacement": "Replacing this version would delete it before the new one exists, and Route 53 deletes a traffic policy with its last version. Declare another version with its own ID, point the traffic policy instances at it, then remove this one.",
+  "readCall": "ListTrafficPolicyVersions",
   "fields": {
-    "Id": { "external": true }
+    "Id": { "external": true },
+    "Comment": {
+      "default": "",
+      "omittedWhenUnset": "ListTrafficPolicyVersions leaves out Comment after UpdateTrafficPolicyComment or CreateTrafficPolicyVersion sends an empty one. Checked on AWS on 2027-01-02.",
+      "clear": ""
+    }
   }
 }
