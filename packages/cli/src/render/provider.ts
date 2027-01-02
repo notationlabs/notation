@@ -1,4 +1,5 @@
 const names: Record<string, string> = {
+  sprites: "Sprites",
   // `pok provider add` adds a line here.
   aws: "AWS",
   cloudflare: "Cloudflare",
