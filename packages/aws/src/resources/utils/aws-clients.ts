@@ -23,6 +23,8 @@ export const dynamoDbClient = checked(
   "dynamodb",
   () => new DynamoDB(options()),
 );
+// Generated resources use the name that codegen derives from the service.
+export const dynamoDBClient = dynamoDbClient;
 export const iamClient = checked("iam", () => new IAM(options()));
 export const eventBridgeClient = checked(
   "eventbridge",

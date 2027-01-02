@@ -30,13 +30,17 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `readList`                                           | For AWS, the list that has the resource, such as `MetricAlarms`, if the read returns several kinds of resources in separate lists. See [reads](#reads-of-aws-resources)                                                                                                                   |
 | `laterReadCalls`                                     | For AWS, calls that read fields which `readCall` doesn't return. Some need `laterReadEvidence` too. See [several calls](#several-calls-for-an-operation)                                                                                                                                  |
 | `updateCalls`                                        | The calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                                        |
+| `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
 | `leftOutCalls`                                       | For AWS, the calls that an update can need first, but that the resource doesn't make, each with evidence. See [several calls](#several-calls-for-an-operation)                                                                                                                            |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
+| `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
+| `sendValues`                                         | For AWS, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                                                |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
+| `beforeDelete`                                       | For AWS, a call that the delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                               |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
 | `completeList`                                       | For providers other than AWS and Cloudflare, the evidence that deploy sees every entry of the list, such as a sentence of the provider's documentation. See [providers](#add-a-provider)                                                                                                  |
@@ -104,11 +108,44 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 
 A read can return each kind of resource in its own list, as `DescribeAlarms` does for metric, composite and log alarms. Set `readList` to the list of the kind that the resource has, and choose the calls of the same kind in `createCall` and `updateCalls`. The read asks for every kind, and fails if the key belongs to another kind. An update and a delete read the resource first, and fail if another kind has the key by then. Codegen can send only a list option that has known values, such as `AlarmTypes`. Check that the service needs no other option to return every list. Check its permissions too, and cover them in `readEvidence`. For example, `DescribeAlarms` returns composite alarms only to a role that may call it on `*`. With less, the read might miss a composite alarm, and the create might overwrite it. Say in the resource's docs which permission the read needs.
 
+Some reads return the tags or other parts of the resource only on request, such as `DescribeServices` of ECS with `include: ["TAGS"]`. The generated read asks for every value of `include`, and sets an option such as `IncludeTags` if deploy compares that part. It never asks for a secret, or for an input that no update changes, so add an option such as `includeValue` of `GetApiKey` to `omitRequests`. The options that codegen sends can't be in `omitRequests`.
+
 A read that takes a list can answer without an error and list what it couldn't read, such as `failures` of `DescribeServices`. Codegen then asks for `missingReasons`, the values that mean that the resource doesn't exist. With any other failure, the read throws, because deploy would otherwise take the resource for missing and create it again. Use only a value that the provider's docs give this meaning. If a value is missing here, a read of a deleted resource throws, and a delete can't finish. Use `{}` if the service leaves a missing resource out of the failures, or doesn't say how it reports one.
 
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
+
+## Calls that need more than the key
+
+Some AWS calls need an input that the blueprint's key doesn't contain. `keyFields` adds such an input to the key. The config must then contain it, each call that can take it sends it, and a change replaces the resource.
+
+For example, an ECS service has an ARN, but its calls look for it in the default cluster unless they also get `clusterArn`. Without the cluster, the service could look missing. Codegen asks for a field like this if it refers to another resource, and both the read and the delete take it. It doesn't accept the field in `omitRequests`. It refuses a field that an update can change, such as the task definition of the service, because that doesn't identify the resource.
+
+## Fixed values in a request
+
+Some AWS calls have an option that isn't a field of the resource. For example, `DeleteService` refuses an ECS service that still has tasks, unless the request has `force`. `sendValues` gives such an option the same value in every request:
+
+```json
+"sendValues": [
+  {
+    "call": "DeleteService",
+    "path": "force",
+    "value": true,
+    "evidence": "It stops only the tasks of the service."
+  }
+]
+```
+
+`evidence` says why the value affects only this resource. Codegen can't check that, so think about what each call does with the value:
+
+- A delete must not remove something that deploy didn't create, as `DeleteOdbNetwork` does with `deleteAssociatedResources`.
+- A create must not overwrite an existing resource, as `PutParameter` does with `Overwrite`. What the blueprint says about a taken name doesn't count for a create with a fixed value, so codegen asks for `acceptCreateRace`, or for `newKeyEvidence` if the service assigns the key.
+- A read must return the resource in every state, and must not return the resource of someone else. Otherwise deploy could create it again, or take it over.
+
+If a call is both the create and the update, set `operation` to the one that sends the value, such as `"update"` for `Overwrite`.
+
+Codegen refuses a value of another type, an option that a call maps to a field of the resource, and the options that it sets itself, such as `ClientToken`.
 
 ## AWS resources in a list
 
@@ -124,7 +161,7 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 - An update can need another call first, such as `UpdateCrawler`, which fails while the crawler runs, and `StopCrawler`. Codegen can't make a call that changes no field of the resource, so it refuses `updateCalls` if a call in it needs such a call. If the other call is conditional, you can name it in `leftOutCalls`, with the evidence that the update usually works without it and otherwise fails with an error. For example, `{ "StopCrawler": "…" }`. Write the resource by hand if the call is usually needed, such as `DetachVolume` before `AttachVolume`.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `laterReadCalls` lists read calls for fields that `readCall` doesn't return, such as `GetKeyPolicy` for the policy of a KMS key. Each of them must take the full key and return a single resource. If such a call doesn't find the resource, the deploy fails, because `readCall` has found it. If the blueprint has a condition for such a call, set `laterReadEvidence` to the evidence, for each such call, that it succeeds for every resource that the config can describe, such as `{ "DescribeFleetPortSettings": "…" }`. For example, `GetGroupConfiguration` of Resource Groups fails for a group with a query, so a resource that can describe such a group can't use it. Deploy waits only for a state that `readCall` returns. If a later call can still return old values after an update, `readLagSeconds` must cover that delay too. If it can't find a new resource at first, the deploy fails after the create, and the next deploy continues.
-- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
+- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource [before a delete](#calls-before-a-delete). The resource then has no field for a value that only the left-out calls can set.
 - A create can have different calls for different kinds of a resource, such as `CreateKey` for a KMS key and `ReplicateKey` for a replica. Choose one of them with `createCall`. First check that the conditions of the calls exclude each other, because codegen leaves out the other calls. The generated resource then creates only that kind, so give it a `name` that says so if needed. If the service assigns the key, codegen also asks for `newKeyEvidence`, because such a call can take something from another resource. For example, `CreateCapacityReservationBySplitting` makes another reservation smaller.
 
 An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
@@ -139,9 +176,30 @@ Codegen refuses an update that only adds to or removes from a value, such as `Ad
 
 If an update takes a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource. Codegen repeats an object only if the update requires it, because the update might not take all of its members. It repeats a token, a version or a condition only if the update requires it, because such a value belongs to a single request.
 
-A repeated field can select where the service looks for the resource, such as the cluster of an ECS service. The read and the delete send only the key. Without the field, they could miss the resource, which deploy would then create again, or find another one. If one of these calls can also take the field, codegen asks for `keyOnlyEvidence` in its decisions. This is the evidence that the key is enough for every value of the field. Write the resource by hand if the key isn't enough.
+A repeated field can select where the service looks for the resource, such as the cluster of an ECS service. The read and the delete send only the key. Without the field, they could miss the resource, which deploy would then create again, or find another one. If one of these calls can also take the field, codegen asks for `keyOnlyEvidence` in its decisions. This is the evidence that the key is enough for every value of the field. If the key isn't enough, add the field to [`keyFields`](#calls-that-need-more-than-the-key) instead.
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
+
+## Calls before a delete
+
+Some resources can be deleted only after another call. For example, ECS deletes a revision of a task definition only if it is deregistered. If the blueprint says that the delete depends on such a call, codegen asks for `beforeDelete`:
+
+```json
+"deleteCall": "DeleteTaskDefinitions",
+"beforeDelete": {
+  "call": "DeregisterTaskDefinition",
+  "when": { "status": ["ACTIVE"] },
+  "evidence": "It deregisters only this revision, and a running task doesn't prevent the delete."
+}
+```
+
+The delete reads the resource, and makes the call if the field in `when` has one of the values. For a boolean field, use `"true"` or `"false"`. If the blueprint says how to poll the call, the delete waits for its result. The call gets the key, and the values in `send`, such as `{ "state": "DISABLED" }` for `UpdateJobQueue`.
+
+`evidence` says why the call affects only this resource, and why the service doesn't then refuse the delete for another reason. Otherwise a failed delete would leave the resource stopped. For example, an accelerator with a listener is disabled first, and then can't be deleted. Take extra care with a call that can't be undone, such as `DeregisterTaskDefinition`.
+
+The resource still exists after the call, so its state then, such as `INACTIVE`, can't be in `deletedStates`. Codegen checks this only if the blueprint says how to poll the call. With the wrong state there, an interrupted delete would leave the resource behind.
+
+Use `false` if the call would stop or remove something that a person should decide about. The delete then fails in these states. Codegen refuses a call that turns off a protection against deletion, because the protection is there to make a delete fail.
 
 ## Secrets
 
@@ -154,6 +212,20 @@ If an update or a delete requires an output of the resource, such as `LockToken`
 Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, its key and its `outputs`, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
 
 Deploy protects only a field that is a secret as a whole. Codegen refuses an object with a secret inside. For AWS, leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, if the secret is an optional map, or if it is a Cloudflare resource with a secret inside an object.
+
+## JSON without a known shape
+
+A blueprint gives an AWS input the type `json` in two cases. Some services accept any JSON there, such as the `hookDetails` of an ECS service. More often, the value has a shape that the blueprint doesn't describe, such as the `ShiftCoverages` of an on-call rotation. The AWS client drops a mistyped member of such a shape without an error, and the generated type can't warn about it.
+
+So codegen asks about each of these inputs. If the service accepts any JSON, say in `documents` how you know that:
+
+```json
+"documents": {
+  "deploymentConfiguration.lifecycleHooks[].hookDetails": "The ECS API reference says that it can be any JSON object."
+}
+```
+
+Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
 ## Objects with a member that the resource can't manage
 

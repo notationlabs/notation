@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/networkmonitor/monitor",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "probes": {
+      "external": true,
+      "rejectReplace": "Declare each probe as a NetworkMonitorProbe instead"
+    }
+  }
+}

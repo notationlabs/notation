@@ -651,6 +651,105 @@ it("finds an AWS resource in one of the lists that a read returns", () => {
   expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
 });
 
+it("gives AWS JSON inside an object a type that the client accepts", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  const member = (name: string, type: string) => ({ ...rest, name, type });
+  const fields = [
+    member("Details", "json"),
+    member("Steps", "list<json>"),
+    member("Hours", "map<string, json>"),
+    member("Color", "string"),
+  ];
+  b.fields.push({ ...member("Hook", "object"), fields } as typeof name);
+  const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
+  create.sends.push({ path: "Hook", field: "Hook" });
+  const evidence = "The guide says that it can be any JSON.";
+  const choose = (documents: object, omitFields: string[] = []) =>
+    generate(b, { ...groupSpec, documents, omitFields }).code;
+
+  // The client would drop a mistyped member of a shape that it knows.
+  expect(() => choose({})).toThrow(
+    "doesn't give the shape of Hook.Details. To leave out what the resource can't manage, add Hook.Details, Hook.Steps, Hook.Hours to omitFields. If the service accepts any JSON in Hook.Details, Hook.Steps, Hook.Hours, set documents",
+  );
+  const all = {
+    "Hook.Details": evidence,
+    "Hook.Steps": evidence,
+    "Hook.Hours": evidence,
+  };
+  const code = choose(all);
+  expect(code).toContain("Details: v.optional(v.any())");
+  expect(code).toContain("Steps: v.optional(v.array(v.any()))");
+  expect(code).toContain("Hours: v.optional(v.record(v.string(), v.any()))");
+  expect(code).not.toContain("v.unknown()");
+  const some = choose({ "Hook.Details": evidence }, [
+    "Hook.Steps",
+    "Hook.Hours",
+  ]);
+  expect(some).toContain("doesn't support Steps");
+  expect(some).not.toContain("Steps: v.optional");
+
+  expect(() => choose(all, ["Hook.Steps"])).toThrow("Remove Hook.Steps");
+  expect(() => choose({ ...all, "Hook.Color": evidence })).toThrow(
+    "Remove Hook.Color from documents",
+  );
+});
+
+it("asks about a top-level AWS field whose JSON has no known shape", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  b.fields.push({ ...rest, name: "Filters", type: "map<string, json>" });
+  const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
+  create.sends.push({ path: "Filters", field: "Filters" });
+  expect(() => generate(b, groupSpec)).toThrow("any JSON in Filters");
+  const documents = { Filters: "The guide says that it can be any JSON." };
+  expect(generate(b, { ...groupSpec, documents }).code).toContain(
+    "Filters?: Record<string, any>;",
+  );
+});
+
+it("asks an AWS read for the parts that it leaves out by default", () => {
+  const b = structuredClone(scheduleGroup);
+  const read = b.calls.find((call) => call.name === "GetScheduleGroup")!;
+  const values = ["SETTINGS", "TAGS"];
+  read.sends.push(
+    { path: "include", type: "list<enum>", values } as never,
+    { path: "IncludeTags", type: "boolean" } as never,
+    { path: "IncludeDeleted", type: "boolean" } as never,
+  );
+  expect(() => generate(b, groupSpec)).toThrow("request field IncludeDeleted");
+  const omitRequests = ["ClientToken", "IncludeDeleted"];
+  const { code } = generate(b, { ...groupSpec, omitRequests });
+  expect(code).toMatch(
+    /readRequest = [^;]+include: \["SETTINGS" as const, "TAGS" as const\], IncludeTags: true/,
+  );
+  expect(code).not.toMatch(/deleteRequest = [^;]+include/);
+  expect(() =>
+    generate(b, { ...groupSpec, omitRequests: [...omitRequests, "include"] }),
+  ).toThrow("Remove include from omitRequests");
+});
+
+it("doesn't ask an AWS read for a value that deploy doesn't compare", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  call("CreateScheduleGroup").sends.push({ path: "Value", field: "Value" });
+  call("GetScheduleGroup").returns.push({ path: "Value", field: "Value" });
+  const option = { path: "IncludeValue", type: "boolean" };
+  call("GetScheduleGroup").sends.push(option as never);
+  for (const field of [{ sensitive: true as const }, { createOnly: true }]) {
+    b.fields = b.fields.filter((field) => field.name !== "Value");
+    b.fields.push({ ...rest, name: "Value", ...field } as typeof name);
+    expect(() => generate(b, groupSpec)).toThrow("request field IncludeValue");
+    const omitRequests = ["ClientToken", "IncludeValue"];
+    const { code } = generate(b, { ...groupSpec, omitRequests });
+    expect(code).not.toContain("IncludeValue");
+  }
+});
+
 it("takes an AWS resource in a deleted state for missing", () => {
   const b = structuredClone(scheduleGroup);
   const state = b.fields.find((field) => field.name === "State")!;
@@ -867,6 +966,95 @@ it("finds an AWS resource by a key that the request and the list share", () => {
   expect(() => generate(b, spec)).toThrow("entries of the read lack");
 });
 
+it("sends a fixed value that the decisions give to an AWS call", () => {
+  const b = structuredClone(scheduleGroup);
+  const call = "DeleteScheduleGroup";
+  const remove = b.calls.find(({ name }) => name === call)!;
+  const force = { path: "Force", type: "boolean", required: true };
+  const modes = { path: "Modes", type: "list<enum>", values: ["ALL"] };
+  remove.sends.push(force as never, modes as never);
+  const omitRequests = ["ClientToken", "Modes"];
+  const send = (path: string, value: unknown, omit = omitRequests) =>
+    generate(b, {
+      ...groupSpec,
+      omitRequests: omit,
+      sendValues: [{ call, path, value, evidence: "It stops only schedules." }],
+    }).code;
+  expect(() => generate(b, { ...groupSpec, omitRequests })).toThrow(
+    "DeleteScheduleGroup requires it, so if every resource needs the same value",
+  );
+  expect(send("Force", true)).toMatch(/deleteRequest = [^;]+Force: true/);
+  expect(send("Force", true)).not.toMatch(/readRequest = [^;]+Force/);
+  expect(() => send("Force", "yes")).toThrow("isn't of the type boolean");
+  expect(() => send("Modes", ["ALL"])).toThrow("from omitRequests");
+  expect(() => send("Modes", ["SOME"], ["ClientToken"])).toThrow("one of ALL");
+  Object.assign(force, { required: false });
+  expect(send("Modes", ["ALL"], ["ClientToken", "Force"])).toContain(
+    'Modes: ["ALL" as const]',
+  );
+  expect(() => send("Name", "default")).toThrow("it sets Name");
+  expect(() => send("ClientToken", "a")).toThrow("codegen decides");
+  expect(() => send("Color", "red")).toThrow("doesn't take it");
+
+  // A call can take a field of the resource without saying so.
+  Object.assign(force, { required: true });
+  const create = b.calls.find(({ name }) => name === "CreateScheduleGroup")!;
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  b.fields.push({ ...rest, name: "Forced", type: "boolean" } as typeof name);
+  create.sends.push({ path: "Force", field: "Forced" });
+  expect(() => send("Force", true)).toThrow("it sets Forced of the resource");
+  expect(() => generate(b, { ...groupSpec, omitRequests })).toThrow(
+    "Force. Only optional fields",
+  );
+});
+
+it("sends a fixed value in an AWS create only with evidence", () => {
+  const b = structuredClone(scheduleGroup);
+  const call = "CreateScheduleGroup";
+  const create = b.calls.find(({ name }) => name === call)!;
+  create.sends = create.sends.filter(({ path }) => !path.startsWith("Tags"));
+  create.sends.push({ path: "Overwrite", type: "boolean" } as never);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, createOnly: __, ...rest } = structuredClone(name);
+  b.fields.push({ ...rest, name: "Size", updatedBy: [call] } as typeof name);
+  create.sends.push({ path: "Size", field: "Size" });
+  const read = b.calls.find(({ name }) => name === "GetScheduleGroup")!;
+  read.returns.push({ path: "Size", field: "Size" });
+  b.operations.push({
+    ...structuredClone(b.operations.find((op) => op.name === "create")!),
+    name: "update",
+    steps: [{ oneOfCalls: [call] }],
+  } as never);
+  const choose = (operation?: string, choice: object = {}) => {
+    const evidence = "It changes only this group.";
+    const value = { call, operation, path: "Overwrite", value: true, evidence };
+    return generate(b, {
+      ...groupSpec,
+      tags: false,
+      omitRequests: ["ClientToken", "Overwrite"],
+      fields: { Size: { required: true } },
+      sendValues: [value],
+      ...choice,
+    }).code;
+  };
+  expect(() => choose()).toThrow(
+    "CreateScheduleGroup is the create and the update call. In sendValues, set operation",
+  );
+  const code = choose("update");
+  expect(code).toMatch(/updateRequest = [^;]+Overwrite: true/);
+  expect(code).not.toMatch(/createRequest = [^;]+Overwrite/);
+
+  // The blueprint's answer to a taken name is for a request without the value.
+  expect(() => choose("create")).toThrow(
+    "With Overwrite, CreateScheduleGroup might overwrite or return an existing resource",
+  );
+  const acceptCreateRace = { createEvidence: "a", readEvidence: "b" };
+  expect(choose("create", { acceptCreateRace })).toMatch(
+    /createRequest = [^;]+Overwrite: true/,
+  );
+});
+
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
@@ -934,6 +1122,26 @@ describe("a create that can return the resource with the same unique name", () =
     b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
     expect(() => generate(b, { ...spec, omitRequests: ["stage"] })).toThrow(
       "can't look for an existing resource without stage",
+    );
+  });
+
+  it("searches in the place that an added key field selects", () => {
+    const b = structuredClone(activity);
+    const scope = { path: "scope", field: "scope" };
+    const { requiredBy: _, ...name } = structuredClone(
+      b.fields.find((field) => field.name === "name")!,
+    );
+    b.fields.push({ ...name, name: "scope" });
+    for (const call of b.calls) {
+      if (/Activit(y|ies)$/.test(call.name)) call.sends.push(scope);
+    }
+    b.calls
+      .find((call) => call.name === "ListActivities")!
+      .returns.push({ path: "activities[].scope", field: "scope" });
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "scope"] }];
+    // The entry can have the ARN of a scope that the config names.
+    expect(generate(b, { ...spec, keyFields: ["scope"] }).code).toMatch(
+      /listActivities\(\{ \.\.\.\{\s*scope: params\.Scope,?\s*\}, nextToken: token \}\)[^]+\(entry\) => \[entry\.name\], \[params\.Title\]/,
     );
   });
 
@@ -1442,6 +1650,97 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, spec)).toThrow("Expected a single delete call");
   });
 
+  it("makes the call that a delete depends on, in the states that need it", () => {
+    const b = structuredClone(scheduleGroup);
+    const state = b.fields.find((field) => field.name === "State")!;
+    state.values = ["ACTIVE", "STOPPING", "STOPPED"];
+    const { steps } = b.operations.find((op) => op.name === "delete")!;
+    const [remove] = steps;
+    delete remove!.poll;
+    remove!.dependsOn = { calls: ["StopGroup"] } as never;
+    const stop = { oneOfCalls: ["StopGroup"] as [string], when: "It runs." };
+    steps.unshift(stop);
+    const call = structuredClone(
+      b.calls.find((c) => c.name === "DeleteScheduleGroup")!,
+    );
+    b.calls.push({ ...call, name: "StopGroup" });
+    const choose = (beforeDelete?: unknown, choice: object = {}) =>
+      generate(b, {
+        ...groupSpec,
+        deleteCall: "DeleteScheduleGroup",
+        waitForDelete: false,
+        beforeDelete,
+        ...choice,
+      }).code;
+    expect(() => choose()).toThrow(
+      "needs StopGroup first. The blueprint says when: It runs. Set beforeDelete",
+    );
+    expect(choose(false)).not.toContain("stopGroup");
+    const when = { State: ["ACTIVE"] };
+    expect(() => choose({ call: "StopGroup", when })).toThrow("evidence");
+    const evidence = "It stops only this group.";
+    const chosen = { call: "StopGroup", when, evidence };
+    expect(choose(chosen)).toMatch(
+      /if \(!current\) return;\s+const needed = \["ACTIVE"\][^;]+current.State\)\);\s+if \(needed\) \{[^]+stopGroup\(\{ Name: key.Name, [^]+deleteScheduleGroup\(/,
+    );
+    expect(choose(chosen)).not.toContain("preparing");
+    // The delete is made even if the first call finds nothing to stop.
+    expect(choose(chosen)).toMatch(
+      /stopGroup\([^]+?if \(known\?\.kind !== "not found"\)\s+throw[^]+deleteScheduleGroup\(/,
+    );
+
+    // The delete waits until the service has stopped the group.
+    Object.assign(steps[0]!, {
+      poll: {
+        call: "GetScheduleGroup",
+        field: "State",
+        succeedsWhen: ["STOPPED"],
+        failsWhen: ["STOP_FAILED"],
+      },
+    });
+    const code = choose(chosen);
+    expect(code).toContain("{ preparing: true }");
+    expect(code).toContain('needed || !["STOPPED"].includes(state)');
+    expect(code).toContain('"failed":["STOP_FAILED"]');
+    // A stopped group still exists, and an earlier deploy can have stopped it.
+    expect(code).not.toContain('["STOPPED"].includes(String(output');
+    expect(code).toMatch(
+      /else\s+checkState\([^]+?"changing":\["STOPPING"\],"failed":\[\][^]+deleteScheduleGroup\(/,
+    );
+    for (const gone of ["ACTIVE", "STOPPED"]) {
+      const deletedStates = { State: [gone] };
+      expect(() => choose(chosen, { deletedStates })).toThrow(
+        `Remove ${gone} from deletedStates`,
+      );
+    }
+
+    expect(() => choose({ ...chosen, when: { State: ["GONE"] } })).toThrow(
+      "State can't be GONE",
+    );
+    expect(() => choose({ ...chosen, when: { Color: ["RED"] } })).toThrow(
+      "one field that the read returns",
+    );
+    expect(() => choose({ ...chosen, call: "GetScheduleGroup" })).toThrow(
+      "a conditional call of the delete",
+    );
+    b.calls.at(-1)!.sends.push({
+      path: "Mode",
+      type: "string",
+      required: true,
+    } as never);
+    expect(() => choose(chosen)).toThrow("needs a value for Mode");
+    const send = { Mode: "soft" };
+    expect(choose({ ...chosen, send })).toContain('Mode: "soft" as const');
+    b.calls.at(-1)!.sends.push({
+      path: "DeletionProtection",
+      type: "boolean",
+    } as never);
+    const off = { ...send, DeletionProtection: false };
+    expect(() => choose({ ...chosen, send: off })).toThrow(
+      "must not turn off a protection",
+    );
+  });
+
   it("sends the lock token of the last read", () => {
     const b = structuredClone(scheduleGroup);
     const arn = b.fields.find((field) => field.name === "Arn")!;
@@ -1457,6 +1756,87 @@ describe("an AWS resource with several calls for an operation", () => {
     const { code } = generate(b, groupSpec);
     expect(code).toContain("LockToken: output.LockToken");
     expect(code).toContain("deleteRequest(key, await readOutput(key))");
+  });
+});
+
+describe("an AWS resource whose calls need more than its key", () => {
+  /** Gives the group an assigned ID as its key. */
+  function byArn() {
+    const b = structuredClone(scheduleGroup);
+    b.identity.fields = ["Arn"];
+    return b;
+  }
+  const spec = { ...groupSpec, newKeyEvidence: "A repeated name fails." };
+  const calls = ["CreateScheduleGroup", "GetScheduleGroup"];
+  calls.push("DeleteScheduleGroup");
+
+  it("sends the parent in every call, and doesn't find the resource by it", () => {
+    const b = byArn();
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, ...rest } = structuredClone(name);
+    const references = { resource: "aws/ecs/cluster", field: "clusterArn" };
+    b.fields.push({ ...rest, name: "Cluster", references } as never);
+    for (const call of b.calls.filter(({ name }) => calls.includes(name))) {
+      if (call.name !== calls[0]) call.sends = [{ path: "Arn", field: "Arn" }];
+      call.sends.push({ path: "Cluster", field: "Cluster" });
+    }
+    // Without the cluster, each call would use the default one.
+    for (const omitRequests of [["ClientToken"], ["ClientToken", "Cluster"]]) {
+      const choices = { ...spec, omitRequests, fields: {} };
+      expect(() => generate(b, choices)).toThrow("Add Cluster to keyFields");
+    }
+    const fields = { Cluster: { external: true } };
+    const keyFields = ["Cluster"];
+    const { code } = generate(b, { ...spec, fields, keyFields });
+    expect(code).toMatch(/Key = \{\s+Cluster: string;\s+Arn: string;/);
+    expect(code).toContain("Arn: key.Arn, Cluster: key.Cluster");
+    expect(code).toContain("Cluster: params.Cluster");
+
+    // A list can return the cluster's ARN for a cluster that the config names.
+    const read = b.operations.find((op) => op.name === "read")!;
+    read.steps[0]!.oneOfCalls = ["ListScheduleGroups"];
+    const list = b.calls.find((call) => call.name === "ListScheduleGroups")!;
+    list.sends.push({ path: "Cluster", field: "Cluster" });
+    list.returns.push({ path: "ScheduleGroups[].Cluster", field: "Cluster" });
+    const omitRequests = ["ClientToken", "NamePrefix"];
+    const listed = { ...spec, omitRequests };
+    expect(() => generate(b, listed)).toThrow("Add Cluster to keyFields");
+    expect(generate(b, { ...listed, fields, keyFields }).code).toContain(
+      "(entry) => [entry.Arn], [key.Arn]",
+    );
+    // A list that doesn't take the cluster has the entries of the others too.
+    list.sends = list.sends.filter(({ path }) => path !== "Cluster");
+    expect(generate(b, { ...listed, fields, keyFields }).code).toMatch(
+      /\(entry\) => \[entry\.Cluster, entry\.Arn\], \[key\.Cluster, key\.Arn\]/,
+    );
+  });
+
+  it("accepts only a fixed input that a later call sends", () => {
+    const b = byArn();
+    const choose = (...keyFields: string[]) =>
+      generate(b, { ...spec, keyFields });
+    expect(() => choose("Color")).toThrow("Unknown top-level field Color");
+    expect(() => choose("State")).toThrow("Remove State from keyFields");
+  });
+
+  it("refuses a field that an update can change", () => {
+    const b = byArn();
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, ...rest } = structuredClone(name);
+    b.fields.push({ ...rest, name: "Scope" });
+    for (const call of b.calls.filter(({ name }) => calls.includes(name))) {
+      if (call.name !== calls[0]) call.sends = [{ path: "Arn", field: "Arn" }];
+      call.sends.push({ path: "Scope", field: "Scope" });
+    }
+    const scoped = { ...spec, keyFields: ["Scope"] };
+    expect(() => generate(b, spec)).toThrow(
+      "If GetScheduleGroup looks in another place without it, add Scope to keyFields",
+    );
+    expect(generate(b, scoped).code).toContain("Scope: key.Scope");
+    b.fields.at(-1)!.updatedBy = ["UpdateScheduleGroup"];
+    expect(() => generate(b, scoped)).toThrow(
+      "Remove Scope from keyFields, because UpdateScheduleGroup can change it",
+    );
   });
 });
 
@@ -2037,8 +2417,13 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(nested, omitted)).toThrow(
       "Login.Steps might be a secret",
     );
+    const documents = { "Login.Steps": "It can be any JSON." };
     expect(
-      choose(nested, { ...omitted, ...choice("Login.Steps", false) }),
+      choose(nested, {
+        ...omitted,
+        ...choice("Login.Steps", false),
+        documents,
+      }),
     ).toContain("Steps:");
 
     // The author knows another secret, which the steps can repeat too.
@@ -2156,6 +2541,13 @@ describe("what an AWS service does without a word", () => {
     // Deploy must not take a resource for missing because of this call.
     expect(code).toMatch(
       /getGroupConfigRead = [^]+?catch \(error\) \{\s+const known = [^\n]+\s+throw mapToStandardError\(error, \{ known \}\)/,
+    );
+
+    const withTags = structuredClone(b);
+    const include = { path: "include", type: "list<enum>", values: ["TAGS"] };
+    called(withTags, "GetGroupConfig").sends.push(include as never);
+    expect(choose(withTags, choice("GetGroupConfig"))).toMatch(
+      /getGroupConfigRequest = [^;]+include: \["TAGS" as const\]/,
     );
 
     expect(() => choose(b, choice("UpdateGroup"))).toThrow(
