@@ -88,7 +88,7 @@ Deploy refuses these changes, because MSK can't make them or because they can lo
 - `StorageMode` from `TIERED` back to `LOCAL`
 - `NetworkType` from `DUAL` back to `IPV4`
 - A change between Standard and Express brokers, which are instance types that start with `kafka.` and `express.`
-- The removal of a setting other than `ConnectivityInfo` and `Tags`. Set the value that you want instead
+- The removal of a setting, except for `Tags`, and for `ConnectivityInfo` if it has only `PublicAccess`. Set the value that you want instead
 
 Deploy accepts larger disks and a newer Kafka version than your code has, because MSK can change both by itself. It can't see a change to a fixed parameter.
 

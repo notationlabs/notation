@@ -84,6 +84,61 @@ pub fn delete_monitor(input: blueprints.cloudflare.load_balancers.DeleteMonitorI
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.load_balancers.DeleteMonitorOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/load_balancers/monitor_groups`
+pub fn create_monitor_group(input: blueprints.cloudflare.load_balancers.CreateMonitorGroupInput) -> blueprints.Reply<blueprints.cloudflare.load_balancers.CreateMonitorGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "description", input.description)
+    blueprints.runtime.put(mut body, "members", input.members)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/load_balancers/monitor_groups",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.load_balancers.CreateMonitorGroupOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}`
+pub fn get_monitor_group(input: blueprints.cloudflare.load_balancers.GetMonitorGroupInput) -> blueprints.Reply<blueprints.cloudflare.load_balancers.GetMonitorGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}",
+        path: [
+            ("monitor_group_id", blueprints.runtime.Encode.encode(input.monitor_group_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.load_balancers.GetMonitorGroupOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}`
+pub fn replace_monitor_group(input: blueprints.cloudflare.load_balancers.ReplaceMonitorGroupInput) -> blueprints.Reply<blueprints.cloudflare.load_balancers.ReplaceMonitorGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "description", input.description)
+    blueprints.runtime.put(mut body, "members", input.members)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}",
+        path: [
+            ("monitor_group_id", blueprints.runtime.Encode.encode(input.monitor_group_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.load_balancers.ReplaceMonitorGroupOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}`
+pub fn delete_monitor_group(input: blueprints.cloudflare.load_balancers.DeleteMonitorGroupInput) -> blueprints.Reply<blueprints.cloudflare.load_balancers.DeleteMonitorGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}",
+        path: [
+            ("monitor_group_id", blueprints.runtime.Encode.encode(input.monitor_group_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.load_balancers.DeleteMonitorGroupOutput>(answer, true)
+}
+
 /// `POST /user/load_balancers/monitors`
 pub fn create_user_monitor(input: blueprints.cloudflare.load_balancers.CreateUserMonitorInput) -> blueprints.Reply<blueprints.cloudflare.load_balancers.CreateUserMonitorOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
     let body = std.json.object()
@@ -418,6 +473,249 @@ impl blueprints.runtime.Decode for DeleteMonitorOutput {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeleteMonitorOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+pub struct CreateMonitorGroupInputMembers {
+    pub enabled: bool
+    pub monitor_id: str
+    pub monitoring_only: bool
+    pub must_be_healthy: bool
+}
+
+impl blueprints.runtime.Encode for CreateMonitorGroupInputMembers {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "enabled", x.enabled)
+        blueprints.runtime.put(mut out, "monitor_id", x.monitor_id)
+        blueprints.runtime.put(mut out, "monitoring_only", x.monitoring_only)
+        blueprints.runtime.put(mut out, "must_be_healthy", x.must_be_healthy)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateMonitorGroupInput {
+    pub account_id: str
+    pub description: str
+    pub members: Vec<blueprints.cloudflare.load_balancers.CreateMonitorGroupInputMembers>
+}
+
+@derive(Eq)
+pub struct CreateMonitorGroupOutputMembers {
+    pub enabled: Option<bool>
+    pub monitor_id: Option<str>
+    pub monitoring_only: Option<bool>
+    pub must_be_healthy: Option<bool>
+    pub created_at: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateMonitorGroupOutputMembers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateMonitorGroupOutputMembers {
+            enabled: blueprints.runtime.expected<bool>(value, "enabled", path, mut unexpected),
+            monitor_id: blueprints.runtime.expected<str>(value, "monitor_id", path, mut unexpected),
+            monitoring_only: blueprints.runtime.expected<bool>(value, "monitoring_only", path, mut unexpected),
+            must_be_healthy: blueprints.runtime.expected<bool>(value, "must_be_healthy", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateMonitorGroupOutput {
+    pub created_on: Option<str>
+    pub description: Option<str>
+    pub id: Option<str>
+    pub members: Option<Vec<blueprints.cloudflare.load_balancers.CreateMonitorGroupOutputMembers>>
+    pub modified_on: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateMonitorGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateMonitorGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            members: blueprints.runtime.expected<Vec<blueprints.cloudflare.load_balancers.CreateMonitorGroupOutputMembers>>(value, "members", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetMonitorGroupInput {
+    pub monitor_group_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct GetMonitorGroupOutputMembers {
+    pub enabled: Option<bool>
+    pub monitor_id: Option<str>
+    pub monitoring_only: Option<bool>
+    pub must_be_healthy: Option<bool>
+    pub created_at: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetMonitorGroupOutputMembers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetMonitorGroupOutputMembers {
+            enabled: blueprints.runtime.expected<bool>(value, "enabled", path, mut unexpected),
+            monitor_id: blueprints.runtime.expected<str>(value, "monitor_id", path, mut unexpected),
+            monitoring_only: blueprints.runtime.expected<bool>(value, "monitoring_only", path, mut unexpected),
+            must_be_healthy: blueprints.runtime.expected<bool>(value, "must_be_healthy", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetMonitorGroupOutput {
+    pub created_on: Option<str>
+    pub description: Option<str>
+    pub id: Option<str>
+    pub members: Option<Vec<blueprints.cloudflare.load_balancers.GetMonitorGroupOutputMembers>>
+    pub modified_on: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetMonitorGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetMonitorGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            members: blueprints.runtime.expected<Vec<blueprints.cloudflare.load_balancers.GetMonitorGroupOutputMembers>>(value, "members", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+        })
+    }
+}
+
+pub struct ReplaceMonitorGroupInputMembers {
+    pub enabled: bool
+    pub monitor_id: str
+    pub monitoring_only: bool
+    pub must_be_healthy: bool
+}
+
+impl blueprints.runtime.Encode for ReplaceMonitorGroupInputMembers {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "enabled", x.enabled)
+        blueprints.runtime.put(mut out, "monitor_id", x.monitor_id)
+        blueprints.runtime.put(mut out, "monitoring_only", x.monitoring_only)
+        blueprints.runtime.put(mut out, "must_be_healthy", x.must_be_healthy)
+        .Some(out.finish())
+    }
+}
+
+pub struct ReplaceMonitorGroupInput {
+    pub monitor_group_id: str
+    pub account_id: str
+    pub description: str
+    pub members: Vec<blueprints.cloudflare.load_balancers.ReplaceMonitorGroupInputMembers>
+}
+
+@derive(Eq)
+pub struct ReplaceMonitorGroupOutputMembers {
+    pub enabled: Option<bool>
+    pub monitor_id: Option<str>
+    pub monitoring_only: Option<bool>
+    pub must_be_healthy: Option<bool>
+    pub created_at: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceMonitorGroupOutputMembers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceMonitorGroupOutputMembers {
+            enabled: blueprints.runtime.expected<bool>(value, "enabled", path, mut unexpected),
+            monitor_id: blueprints.runtime.expected<str>(value, "monitor_id", path, mut unexpected),
+            monitoring_only: blueprints.runtime.expected<bool>(value, "monitoring_only", path, mut unexpected),
+            must_be_healthy: blueprints.runtime.expected<bool>(value, "must_be_healthy", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceMonitorGroupOutput {
+    pub created_on: Option<str>
+    pub description: Option<str>
+    pub id: Option<str>
+    pub members: Option<Vec<blueprints.cloudflare.load_balancers.ReplaceMonitorGroupOutputMembers>>
+    pub modified_on: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceMonitorGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceMonitorGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            members: blueprints.runtime.expected<Vec<blueprints.cloudflare.load_balancers.ReplaceMonitorGroupOutputMembers>>(value, "members", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteMonitorGroupInput {
+    pub monitor_group_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct DeleteMonitorGroupOutputMembers {
+    pub enabled: Option<bool>
+    pub monitor_id: Option<str>
+    pub monitoring_only: Option<bool>
+    pub must_be_healthy: Option<bool>
+    pub created_at: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteMonitorGroupOutputMembers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteMonitorGroupOutputMembers {
+            enabled: blueprints.runtime.expected<bool>(value, "enabled", path, mut unexpected),
+            monitor_id: blueprints.runtime.expected<str>(value, "monitor_id", path, mut unexpected),
+            monitoring_only: blueprints.runtime.expected<bool>(value, "monitoring_only", path, mut unexpected),
+            must_be_healthy: blueprints.runtime.expected<bool>(value, "must_be_healthy", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct DeleteMonitorGroupOutput {
+    pub created_on: Option<str>
+    pub description: Option<str>
+    pub id: Option<str>
+    pub members: Option<Vec<blueprints.cloudflare.load_balancers.DeleteMonitorGroupOutputMembers>>
+    pub modified_on: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteMonitorGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteMonitorGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            members: blueprints.runtime.expected<Vec<blueprints.cloudflare.load_balancers.DeleteMonitorGroupOutputMembers>>(value, "members", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
         })
     }
 }

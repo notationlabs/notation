@@ -2,12 +2,13 @@
 
 Cloudflare can check a request before it reaches your application. Notation manages rules that block visitors by their address or their browser, the rules that limit which scripts a page can load, and where Cloudflare finds the passwords in a login request.
 
-> **These resources are Untested.** Notation hasn't run them against Cloudflare, so the resources only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+> **All resources except `FirewallZoneAccessRule` are Untested.** Notation hasn't run them against Cloudflare, so they only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`firewall.FirewallAccountAccessRule`](#access-rules) | An IP, ASN or country rule for every zone of the account | **Untested** |
 | [`firewall.FirewallUserAccessRule`](#access-rules) | The same for every zone of your Cloudflare user | **Untested** |
+| [`firewall.FirewallZoneAccessRule`](#rule-for-one-zone) | The same for one zone | Tested |
 | [`firewall.FirewallUserAgentRule`](#user-agent-rule) | A rule for an exact `User-Agent` header | **Untested** |
 | [`firewall.FirewallZoneLockdown`](#zone-lockdown) | URLs that only some addresses can open | **Untested** |
 | [`pageShield.PageShieldPolicy`](#page-shield-policy) | Which scripts and other resources a page can load | **Untested** |
@@ -17,8 +18,8 @@ Deploying these resources requires a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Ove
 
 | Permission | Needed for |
 | :--- | :--- |
-| **Account Firewall Access Rules Write** | Access rules |
-| **Firewall Services Write** on the zone | User agent rules and Zone Lockdown |
+| **Account Firewall Access Rules Write** | The other access rules |
+| **Firewall Services Write** on the zone | `FirewallZoneAccessRule`, user agent rules and Zone Lockdown |
 | **Page Shield** or **Domain Page Shield** | Page Shield policies |
 | **Zone WAF Write** | Leaked credential detection |
 
@@ -56,6 +57,28 @@ Deploy changes `Mode` and `Notes` in place. To match something else, declare a s
 
 - For a `FirewallUserAccessRule`, deploy refuses a new `Configuration`. It also doesn't notice if the live rule matches something else.
 - For a `FirewallAccountAccessRule`, deploy sends a new `Configuration`, but Cloudflare's documentation isn't clear about whether that changes what the rule matches.
+
+### Rule for one zone
+
+`FirewallZoneAccessRule` takes the same parameters and the ID of a zone. Its rule applies only to that zone:
+
+```ts [infra/firewall.ts]
+export const shopScraper = new firewall.FirewallZoneAccessRule(
+  "firewall:shop-scraper",
+  {
+    config: {
+      ZoneId: "<zone ID>",
+      Configuration: { target: "ip", value: "203.0.113.10" },
+      Mode: "managed_challenge",
+      Notes: "Scraped the price list",
+    },
+  },
+);
+```
+
+Deploy changes `Mode` and `Notes` in place. **A new `Configuration` or `ZoneId` replaces the rule** with a new one. Deploy doesn't notice if the live rule matches something else. To find the rule, deploy reads the list of the zone's rules.
+
+If you remove the rule from your code, deploy deletes it without asking, and the requests that it blocked reach the zone again.
 
 ## User agent rule
 
@@ -150,11 +173,12 @@ Deploy never searches for an existing resource to take over. If a deploy stops w
 
 ## Reference
 
-The access rules derive their scope from your credentials. `FirewallAccountAccessRule` outputs `AccountAccessRuleId`, and `FirewallUserAccessRule` outputs `UserAccessRuleId`. Every parameter is required:
+`FirewallAccountAccessRule` outputs `AccountAccessRuleId`, and `FirewallUserAccessRule` outputs `UserAccessRuleId`. Both derive their scope from your credentials. `FirewallZoneAccessRule` outputs `ZoneAccessRuleId`. Every parameter is required:
 
 | Parameter | Description |
 | :--- | :--- |
-| `Configuration` | `{ target, value }`. Immutable for a user rule |
+| `ZoneId` | `FirewallZoneAccessRule` only. Immutable ID of the zone |
+| `Configuration` | `{ target, value }`. Immutable for a user rule and a zone rule |
 | `Mode` | `"block"`, `"challenge"`, `"js_challenge"`, `"managed_challenge"` or `"whitelist"` |
 | `Notes` | Why the rule exists |
 

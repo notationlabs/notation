@@ -17,7 +17,8 @@ let secrets: string[];
 let topic: Record<string, any> | undefined;
 /** What DescribeTopic returns for the next reads, which lags. */
 let staleTopics: (object | undefined)[];
-let failures: Record<string, Error[]>;
+/** The errors of the next calls. A call without one succeeds. */
+let failures: Record<string, (Error | undefined)[]>;
 /** The results of the next operations. Others are successful. */
 let results: object[];
 let operations: Record<string, any>;
@@ -213,6 +214,7 @@ beforeEach(() => {
       // Two pages, to check that the read takes both.
       ListScramSecrets({ NextToken }) {
         live();
+        failing("ListScramSecrets");
         return NextToken
           ? { SecretArnList: secrets.slice(8) }
           : {
@@ -229,6 +231,7 @@ beforeEach(() => {
         secrets.push(
           ...SecretArnList.filter((entry: string) => !bad.includes(entry)),
         );
+        failing("BatchAssociateScramSecret after it took effect");
         return {
           UnprocessedScramSecrets: bad.map((SecretArn: string) => ({
             SecretArn,
@@ -661,6 +664,24 @@ it("goes on with a create after a server error", async () => {
   ];
   await deploySecrets("a");
   expect(secrets).toEqual([secret("a")]);
+});
+
+it("keeps its own create when the next read is throttled", async () => {
+  existing();
+  failures["BatchAssociateScramSecret after it took effect"] = [
+    awsError("ServiceUnavailableException", "", 503),
+  ];
+  // The first read, before the associate call, succeeds.
+  failures.ListScramSecrets = [
+    undefined,
+    awsError("TooManyRequestsException", "", 429),
+  ];
+  await deploySecrets("a");
+  expect(failures.ListScramSecrets).toEqual([]);
+  expect(calls()).toEqual(["BatchAssociateScramSecret"]);
+  expect(secrets).toEqual([secret("a")]);
+  await fake.destroy();
+  expect(secrets).toEqual([]);
 });
 
 it("doesn't take over secrets that it didn't associate", async () => {

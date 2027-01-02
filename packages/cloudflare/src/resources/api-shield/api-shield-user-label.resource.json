@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/api-shield/user-label",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["PUT /zones/{zone_id}/api_gateway/labels/user/{name}"],
+  "omitRequests": ["with_mapped_resource_counts"],
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

@@ -442,30 +442,31 @@ export const EMRCluster = emrClusterSchema.defineOperations({
   },
 
   // The params that can't change are left out.
-  read: async ({ Id }, context) => {
-    const live = await findCluster(Id);
-    if (isTerminated(live)) {
-      // The cluster was there when this deploy began to wait, so it failed to
-      // start. The next deploy starts another one.
-      if (live && context?.waits) throw new Error(terminatedMessage(live));
-      throw new ResourceNotFoundError("EMRCluster was not found");
-    }
-    const { State } = live!.Status;
-    if (CHANGING.includes(State)) {
-      throw waiting(`the cluster ${live!.Name}, which is ${State}`, context);
-    }
-    return {
-      Id,
-      // The schema refuses false, and deploy then sets true again.
-      KeepJobFlowAliveWhenNoSteps: !live!.AutoTerminate as true,
-      TerminationProtected: live!.TerminationProtected ?? false,
-      UnhealthyNodeReplacement: live!.UnhealthyNodeReplacement,
-      StepConcurrencyLevel: live!.StepConcurrencyLevel ?? 1,
-      Tags: tagsOfList(live!.Tags, "Key", "Value"),
-      ClusterArn: live!.ClusterArn,
-      MasterPublicDnsName: live!.MasterPublicDnsName,
-    };
-  },
+  read: async ({ Id }, context) =>
+    keepContext(context, async () => {
+      const live = await findCluster(Id);
+      if (isTerminated(live)) {
+        // The cluster was there when this deploy began to wait, so it failed to
+        // start. The next deploy starts another one.
+        if (live && context?.waits) throw new Error(terminatedMessage(live));
+        throw new ResourceNotFoundError("EMRCluster was not found");
+      }
+      const { State } = live!.Status;
+      if (CHANGING.includes(State)) {
+        throw waiting(`the cluster ${live!.Name}, which is ${State}`, context);
+      }
+      return {
+        Id,
+        // The schema refuses false, and deploy then sets true again.
+        KeepJobFlowAliveWhenNoSteps: !live!.AutoTerminate as true,
+        TerminationProtected: live!.TerminationProtected ?? false,
+        UnhealthyNodeReplacement: live!.UnhealthyNodeReplacement,
+        StepConcurrencyLevel: live!.StepConcurrencyLevel ?? 1,
+        Tags: tagsOfList(live!.Tags, "Key", "Value"),
+        ClusterArn: live!.ClusterArn,
+        MasterPublicDnsName: live!.MasterPublicDnsName,
+      };
+    }),
 
   update: async ({ Id }, patch, params) => {
     const emr = emrClient();

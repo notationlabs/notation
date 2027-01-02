@@ -10,7 +10,8 @@ let clusters: Record<string, any>[];
 let configurations: Record<string, string>;
 /** The states that the next reads of a cluster return before its own. */
 let states: string[];
-let failures: Record<string, Error[]>;
+/** The errors of the next calls. A call without one succeeds. */
+let failures: Record<string, (Error | undefined)[]>;
 let fake: ReturnType<typeof fakeDeploys>;
 
 const invalid = (message: string) =>
@@ -288,6 +289,12 @@ it("doesn't start a second cluster after a lost answer", async () => {
 });
 
 it("says why a cluster didn't start, and then starts another", async () => {
+  // Deploy reads STARTING and BOOTSTRAPPING, and then gets a server error.
+  failures.DescribeCluster = [
+    undefined,
+    undefined,
+    awsError("InternalServerException", "Oops", 500),
+  ];
   const deployed = deploy(base);
   while (clusters.length === 0) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -297,6 +304,7 @@ it("says why a cluster didn't start, and then starts another", async () => {
     StateChangeReason: { Code: "VALIDATION_ERROR", Message: "No such subnet" },
   });
   await expect(deployed).rejects.toThrow("VALIDATION_ERROR: No such subnet");
+  expect(failures.DescribeCluster).toEqual([]);
   await deploy(base);
   expect(clusters.map(({ State }) => State)).toEqual([
     "TERMINATED_WITH_ERRORS",

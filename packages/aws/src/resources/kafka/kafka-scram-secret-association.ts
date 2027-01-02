@@ -11,7 +11,7 @@ import {
   awsCallMayHaveTakenEffect,
   mapToStandardError,
 } from "src/resources/utils/errors";
-import { waiting } from "src/resources/utils/wait";
+import { keepContext, waiting } from "src/resources/utils/wait";
 import { kafkaClient } from "./client";
 import { KafkaCluster } from "./kafka-cluster";
 import { clusterArn, messageOf } from "./shared";
@@ -76,33 +76,34 @@ export const KafkaScramSecretAssociation = kafkaScramSecretAssociation
     },
   } as const)
   .defineOperations({
-    create: async ({ ClusterArn, SecretArnList }, context) => {
-      const live = (await listSecrets(ClusterArn)) ?? [];
-      // The context says that an earlier attempt of this create began.
-      if (!context?.started && live.length > 0) {
-        throw new Error(
-          `The cluster ${ClusterArn} already has ${live.length} SCRAM secrets, and Notation can't confirm that this deployment associated them. Disassociate them in MSK, or manage them there.`,
-        );
-      }
-      try {
-        await associate(
-          ClusterArn,
-          SecretArnList.filter((arn) => !live.includes(arn)),
-        );
-      } catch (error) {
-        if (
-          matchError(error)?.kind === "retry" ||
-          awsCallMayHaveTakenEffect(error)
-        ) {
-          throw waiting(
-            `MSK to associate the SCRAM secrets of ${ClusterArn}`,
-            context,
-            { started: true },
+    create: async ({ ClusterArn, SecretArnList }, context) =>
+      keepContext(context, async () => {
+        const live = (await listSecrets(ClusterArn)) ?? [];
+        // The context says that an earlier attempt of this create began.
+        if (!context?.started && live.length > 0) {
+          throw new Error(
+            `The cluster ${ClusterArn} already has ${live.length} SCRAM secrets, and Notation can't confirm that this deployment associated them. Disassociate them in MSK, or manage them there.`,
           );
         }
-        throw await undoCreate(ClusterArn, SecretArnList, error);
-      }
-    },
+        try {
+          await associate(
+            ClusterArn,
+            SecretArnList.filter((arn) => !live.includes(arn)),
+          );
+        } catch (error) {
+          if (
+            matchError(error)?.kind === "retry" ||
+            awsCallMayHaveTakenEffect(error)
+          ) {
+            throw waiting(
+              `MSK to associate the SCRAM secrets of ${ClusterArn}`,
+              context,
+              { started: true },
+            );
+          }
+          throw await undoCreate(ClusterArn, SecretArnList, error);
+        }
+      }),
 
     // The list has no order.
     read: async ({ ClusterArn }, _context, params) => {
