@@ -13,6 +13,7 @@ import {
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
   validateValues,
+  type AnswerRequest,
   type BaseResource,
   type DurableObject,
   type NameScope,
@@ -437,6 +438,16 @@ function stopwatch(): () => number {
   return () => Math.max(Date.now() - wall, performance.now() - uptime);
 }
 
+/**
+ * The terminal belongs to Blood, so a `create` in this process can't ask a
+ * person for a value.
+ */
+const cannotAsk: AnswerRequest = async () => ({
+  kind: "declined",
+  reason:
+    "The Blood engine can't ask for this value. Run the command again with --live --engine typescript.",
+});
+
 function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
   const entries = Object.entries(resource.schema);
   const keys = entries
@@ -682,6 +693,7 @@ async function operation(
               await resource.create(
                 revealCredentials(params, resource),
                 context,
+                cannotAsk,
               ),
             );
             const fields = resource.toResult(key ?? {});

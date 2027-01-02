@@ -1027,23 +1027,36 @@ describe("what an AWS service does without a word", () => {
     b.fields.push({ ...named(b, "Arn"), name: "Failures" });
     remove.returns = [{ path: "Failures", field: "Failures" }];
     expect(choose(b, required)).toContain(check);
+    // The failures of the read aren't about the delete.
+    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
+    remove.returns = [{ path: "Failures" } as never];
+    expect(choose(b, required)).toContain(check);
+    // Some blueprints have only the members of the list's entries. One of them
+    // can be the key, which the read returns too.
+    remove.returns = [
+      { path: "Failures[].Name", field: "Name" },
+      { path: "Failures[].Reason" } as never,
+    ];
+    expect(choose(b, required)).toContain(`${check}, output.Failures);`);
   });
 
-  it("keeps a resource whose create answers with its ID and failures", () => {
+  it("refuses a create that can answer with a new ID and failures", () => {
     const b = structuredClone(scheduleGroup);
     b.identity.fields = ["Arn"];
     delete b.identity.lookups;
     for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
       called(b, name).sends = [{ path: "Name", field: "Arn" }];
     }
-    called(b, "CreateScheduleGroup").returns = [
-      { path: "Arn", field: "Arn" },
-      { path: "FailedItems[]" } as never,
-    ];
-    const code = choose(b, { newKeyEvidence: "A conflict is an error." });
-    expect(code).toMatch(
-      /output = await eventBridgeScheduler.createScheduleGroup\([^;]+;\s+if \(output == null \|\| output.Arn == null[^{]+\{\s+checkFailures\("CreateScheduleGroup", output.FailedItems\);/,
-    );
+    const create = called(b, "CreateScheduleGroup");
+    create.returns = [{ path: "Arn", field: "Arn" }];
+    const choice = { newKeyEvidence: "A conflict is an error." };
+    expect(choose(b, choice)).toContain("Create did not return Arn");
+    for (const path of ["FailedItems[]", "FailedItems[].Reason"]) {
+      create.returns[1] = { path } as never;
+      expect(() => choose(b, choice)).toThrow(
+        "can make the resource and list what it failed for in FailedItems",
+      );
+    }
   });
 
   it("asks whether an update finishes later", () => {
@@ -1083,6 +1096,102 @@ describe("what an AWS service does without a word", () => {
     expect(later).toContain("A change can wait for the maintenance window.");
     expect(() => choose(scheduleGroup, { applyImmediately: true })).toThrow(
       "No call takes applyImmediately",
+    );
+  });
+
+  it("reads the key before a create that overwrites or returns an existing resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const race = {
+      acceptCreateRace: {
+        createEvidence: "The name is the whole key.",
+        readEvidence: "Both calls accept only a name.",
+      },
+    };
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, race)).toThrow("Leave out acceptCreateRace");
+
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    expect(() => choose(b)).toThrow(
+      /can adopt or change an existing resource. If .+ set acceptCreateRace/,
+    );
+    const code = choose(b, race);
+    expect(code).toMatch(
+      /const existing = await readOutput\(params\)[^]+Refusing to take over an existing[^]+createScheduleGroup\(createRequest/,
+    );
+    expect(code).toContain("requireCreateResult: true");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the read and the create, deploy overwrites it or takes it over.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created in the last 45 seconds",
+    );
+
+    const lagging = { ...race, readLagsCreate: true };
+    create.readLag = undefined;
+    expect(choose(b, lagging).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created a short time before.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(
+      choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
+    ).toContain("created in the last 60 seconds");
+
+    // The read can't find a resource with another key.
+    const lookup = { fields: ["State"], unique: true };
+    b.identity.lookups = [lookup as never];
+    expect(() => choose(b, race)).toThrow("another key and the same State");
+    delete b.identity.lookups;
+    create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
+    expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
+
+    // The blueprint doesn't say what a repeated create does.
+    create.onCreateIfExists = { differentInput: "refused" };
+    create.notes = [];
+    called(b, "CreateScheduleGroup").notes = [];
+    expect(choose(b)).not.toContain("takes it over");
+    expect(choose(b, race)).toContain("requireCreateResult: true");
+    create.notes = [
+      { behaviour: "It may be idempotent.", conflicts: ["S1, S2"] } as never,
+    ];
+    expect(() => choose(b)).toThrow("set acceptCreateRace.createEvidence");
+    create.notes = [];
+
+    delete create.onCreateIfExists;
+    called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
+    create.steps[0]!.oneOfCalls = ["PutScheduleGroup"];
+    expect(() => choose(b)).toThrow(
+      /with an upsert. If .+ set acceptCreateRace/,
+    );
+    expect(choose(b, race)).toContain("Refusing to take over an existing");
+
+    b.identity.fields = ["Arn"];
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    expect(() => choose(b, race)).toThrow(
+      "needs a key that the config contains",
+    );
+  });
+
+  it("refuses to overwrite a setting of a whole account, or to delete by creating", () => {
+    const acceptCreateRace = { createEvidence: "One.", readEvidence: "Two." };
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    const account: typeof b = JSON.parse(
+      JSON.stringify(b).replaceAll('"Name"', '"AccountId"'),
+    );
+    expect(() => choose(account, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership of a shared setting",
+    );
+    b.operations.find((op) => op.name === "delete")!.steps = create.steps;
+    expect(() => choose(b, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership with an upsert.",
     );
   });
 
@@ -1138,67 +1247,6 @@ describe("what an AWS service does without a word", () => {
     answer(token);
     b.identity.conflicts = ["A name belongs to one group."] as never;
     expect(() => choose(b, choice)).toThrow(/change an existing resource\.$/);
-  });
-
-  it("reads the key before a create that overwrites or returns an existing resource", () => {
-    const b = structuredClone(scheduleGroup);
-    const create = b.operations.find((op) => op.name === "create")!;
-    const race = {
-      acceptCreateRace: {
-        createEvidence: "The name is the whole key.",
-        readEvidence: "Both calls accept only a name.",
-      },
-    };
-    create.onCreateIfExists = {
-      sameInput: "refused",
-      differentInput: "refused",
-    };
-    expect(() => choose(b, race)).toThrow("Leave out acceptCreateRace");
-
-    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
-    expect(() => choose(b)).toThrow(
-      /can adopt or change an existing resource. If .+ set acceptCreateRace/,
-    );
-    const code = choose(b, race);
-    expect(code).toMatch(
-      /const existing = await readOutput\(params\)[^]+Refusing to take over an existing[^]+createScheduleGroup\(createRequest/,
-    );
-    expect(code).toContain("requireCreateResult: true");
-    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
-      "If someone else creates it between the read and the create, deploy overwrites it or takes it over.",
-    );
-    create.readLag = { seconds: 45 } as never;
-    expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
-      "created in the last 45 seconds",
-    );
-
-    expect(
-      choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
-    ).toContain("created in the last 60 seconds");
-
-    // The read can't find a resource with another key.
-    const lookup = { fields: ["State"], unique: true };
-    b.identity.lookups = [lookup as never];
-    expect(() => choose(b, race)).toThrow("another key and the same State");
-    delete b.identity.lookups;
-    create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
-    expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
-
-    delete create.onCreateIfExists;
-    called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
-    create.steps[0]!.oneOfCalls = ["PutScheduleGroup"];
-    expect(() => choose(b)).toThrow(
-      /with an upsert. If .+ set acceptCreateRace/,
-    );
-    expect(choose(b, race)).toContain("Refusing to take over an existing");
-
-    b.identity.fields = ["Arn"];
-    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
-      called(b, name).sends = [{ path: "Name", field: "Arn" }];
-    }
-    expect(() => choose(b, race)).toThrow(
-      "needs a key that the config contains",
-    );
   });
 
   it("requires evidence that a create with another verb makes a new resource", () => {

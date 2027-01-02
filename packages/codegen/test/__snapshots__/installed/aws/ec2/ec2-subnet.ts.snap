@@ -1,0 +1,474 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateSubnetInput,
+  ModifySubnetAttributeInput,
+  DescribeSubnetsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/subnet"),
+  )
+).values;
+
+export type EC2SubnetKey = {
+  SubnetId: string;
+};
+
+export type EC2SubnetCreateParams = {
+  AvailabilityZone?: string;
+  AvailabilityZoneId?: string;
+  CidrBlock?: string;
+  Ipv6CidrBlock?: string;
+  OutpostArn?: string;
+  VpcId: string;
+  Ipv6Native?: boolean;
+  Ipv4IpamPoolId?: string;
+  Ipv4NetmaskLength?: number;
+  Ipv6IpamPoolId?: string;
+  Ipv6NetmaskLength?: number;
+};
+
+export type EC2SubnetUpdateParams = {};
+
+export type EC2SubnetReadResult = {
+  OwnerId?: string;
+  Ipv6CidrBlockAssociationSet?: v.InferOutput<
+    (typeof ec2SubnetItems)["Ipv6CidrBlockAssociationSet"]["value"]
+  >;
+  SubnetArn?: string;
+  BlockPublicAccessStates?: v.InferOutput<
+    (typeof ec2SubnetItems)["BlockPublicAccessStates"]["value"]
+  >;
+  State?: (typeof values)["State"][number];
+  AvailableIpAddressCount?: number;
+  DefaultForAz?: boolean;
+};
+
+export type EC2SubnetSchema = {
+  Key: EC2SubnetKey;
+  CreateParams: EC2SubnetCreateParams;
+  UpdateParams: EC2SubnetUpdateParams;
+  ReadResult: EC2SubnetReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2SubnetDependencies = {
+  vPC: EC2VpcInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns SubnetId.
+// TODO: AssignIpv6AddressOnCreation is not a param, since CreateSubnet doesn't
+//   send it. It is set by ModifySubnetAttribute.
+// TODO: MapPublicIpOnLaunch is not a param, since CreateSubnet doesn't send it.
+//   It is set by ModifySubnetAttribute.
+// TODO: MapCustomerOwnedIpOnLaunch is not a param, since CreateSubnet doesn't
+//   send it. It is set by ModifySubnetAttribute.
+// TODO: CustomerOwnedIpv4Pool is not a param, since CreateSubnet doesn't send
+//   it. It is set by ModifySubnetAttribute.
+// TODO: EnableDns64 is not a param, since CreateSubnet doesn't send it. It is
+//   set by ModifySubnetAttribute.
+// TODO: PrivateDnsHostnameTypeOnLaunch is not a param, since CreateSubnet
+//   doesn't send it. It is set by ModifySubnetAttribute.
+// TODO: EnableResourceNameDnsARecordOnLaunch is not a param, since CreateSubnet
+//   doesn't send it. It is set by ModifySubnetAttribute.
+// TODO: EnableResourceNameDnsAAAARecordOnLaunch is not a param, since
+//   CreateSubnet doesn't send it. It is set by ModifySubnetAttribute.
+// TODO: EnableLniAtDeviceIndex is not a param, since CreateSubnet doesn't send
+//   it. It is set by ModifySubnetAttribute.
+// TODO: Tags is not a param, since CreateSubnet doesn't send it. It is set by
+//   CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2Subnet = resource<EC2SubnetSchema>({
+  type: "aws/ec2/EC2Subnet",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2SubnetItems = {
+  /** The ID of the subnet. */
+  SubnetId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The Availability Zone or Local Zone for the subnet. */
+  AvailabilityZone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The AZ ID or the Local Zone ID of the subnet. */
+  AvailabilityZoneId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The IPv4 network range for the subnet, in CIDR notation. */
+  CidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeSubnets doesn't return it.
+  /** The IPv6 network range for the subnet, in CIDR notation. */
+  Ipv6CidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the Outpost. */
+  OutpostArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Indicates whether to create an IPv6 only subnet. */
+  Ipv6Native: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: DescribeSubnets doesn't return it.
+  /** An IPv4 IPAM pool ID for the subnet. */
+  Ipv4IpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeSubnets doesn't return it.
+  /** An IPv4 netmask length for the subnet. */
+  Ipv4NetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DescribeSubnets doesn't return it.
+  /** An IPv6 IPAM pool ID for the subnet. */
+  Ipv6IpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeSubnets doesn't return it.
+  /** An IPv6 netmask length for the subnet. */
+  Ipv6NetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The ID of the Amazon Web Services account that owns the subnet. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AssociateSubnetCidrBlock manages the related subnet ipv6 cidr block
+  //   association.
+  // TODO: DisassociateSubnetCidrBlock manages the related subnet ipv6 cidr
+  //   block association.
+  /** Information about the IPv6 CIDR blocks associated with the subnet. */
+  Ipv6CidrBlockAssociationSet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the association. */
+        AssociationId: v.optional(v.string()),
+        /** The IPv6 CIDR block. */
+        Ipv6CidrBlock: v.optional(v.string()),
+        /** The state of the CIDR block. */
+        Ipv6CidrBlockState: v.optional(
+          v.object({
+            /** The state of a CIDR block. */
+            State: v.optional(
+              v.picklist(
+                values[
+                  "Ipv6CidrBlockAssociationSet[].Ipv6CidrBlockState.State"
+                ],
+              ),
+            ),
+            /** A message about the status of the CIDR block, if applicable. */
+            StatusMessage: v.optional(v.string()),
+          }),
+        ),
+        /** Public IPv6 addresses are those advertised on the internet from Amazon Web Services. */
+        Ipv6AddressAttribute: v.optional(
+          v.picklist(
+            values["Ipv6CidrBlockAssociationSet[].Ipv6AddressAttribute"],
+          ),
+        ),
+        /** The source that allocated the IP address space. byoip or amazon indicates public IP address space allocated by Amazon or space that you have allocated with Bring your own IP (BYOIP). none indicates private space. */
+        IpSource: v.optional(
+          v.picklist(values["Ipv6CidrBlockAssociationSet[].IpSource"]),
+        ),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the subnet. */
+  SubnetArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of VPC Block Public Access (BPA). */
+  BlockPublicAccessStates: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The mode of VPC BPA. */
+      InternetGatewayBlockMode: v.optional(
+        v.picklist(values["BlockPublicAccessStates.InternetGatewayBlockMode"]),
+      ),
+    }),
+  },
+  /** The current state of the subnet. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The number of unused private IPv4 addresses in the subnet. */
+  AvailableIpAddressCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Indicates whether this is the default subnet for the Availability Zone. */
+  DefaultForAz: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (params: EC2SubnetCreateParams): CreateSubnetInput => ({
+  AvailabilityZone: params.AvailabilityZone,
+  AvailabilityZoneId: params.AvailabilityZoneId,
+  CidrBlock: params.CidrBlock,
+  Ipv6CidrBlock: params.Ipv6CidrBlock,
+  OutpostArn: params.OutpostArn,
+  VpcId: params.VpcId,
+  Ipv6Native: params.Ipv6Native,
+  Ipv4IpamPoolId: params.Ipv4IpamPoolId,
+  Ipv4NetmaskLength: params.Ipv4NetmaskLength,
+  Ipv6IpamPoolId: params.Ipv6IpamPoolId,
+  Ipv6NetmaskLength: params.Ipv6NetmaskLength,
+});
+
+const updateRequest = (
+  key: EC2SubnetKey,
+  params: EC2SubnetUpdateParams,
+): ModifySubnetAttributeInput => ({ SubnetId: key.SubnetId });
+
+const readRequest = (key: EC2SubnetKey) => ({});
+
+const deleteRequest = (key: EC2SubnetKey) => ({ SubnetId: key.SubnetId });
+
+const readParams = (
+  output: NonNullable<DescribeSubnetsOutput["Subnets"]>[number],
+) => ({
+  AvailabilityZone: output.AvailabilityZone,
+  AvailabilityZoneId: output.AvailabilityZoneId,
+  CidrBlock: output.CidrBlock,
+  OutpostArn: output.OutpostArn,
+  VpcId: output.VpcId,
+  Ipv6Native: output.Ipv6Native,
+  OwnerId: output.OwnerId,
+  Ipv6CidrBlockAssociationSet: output.Ipv6CidrBlockAssociationSet,
+  SubnetArn: output.SubnetArn,
+  BlockPublicAccessStates: output.BlockPublicAccessStates,
+  State: output.State,
+  AvailableIpAddressCount: output.AvailableIpAddressCount,
+  DefaultForAz: output.DefaultForAz,
+});
+
+/**
+ * Manages a VPC subnet and its instance launch attributes.
+ *
+ * Follows the blueprint `aws/ec2/subnet` at version 1.1.0.
+ */
+export const EC2Subnet = ec2Subnet
+  .defineSchema(ec2SubnetItems)
+  .defineOperations({
+    // TODO: CreateDefaultSubnet can make the step instead of CreateSubnet.
+    // TODO: A subnet belongs to one Availability Zone. If you omit both
+    //   Availability Zone selectors, EC2 chooses a zone. The IPv4 CIDR must lie
+    //   within the VPC range and cannot overlap another subnet.
+    // TODO: CreateDefaultSubnet creates a /20 IPv4 subnet in the default VPC.
+    //   EC2 allows one default subnet per Availability Zone.
+    // TODO: Wait for the default subnet to become available.
+    // TODO: the request of CreateSubnet leaves out TagSpecifications, which no
+    //   field maps. The tags to assign to the subnet.
+    // TODO: the request of CreateSubnet leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateSubnet leaves out TagSpecifications[].Tags,
+    //   which no field maps. The tags to apply to the resource.
+    // TODO: the request of CreateSubnet leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateSubnet leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateSubnet leaves out DryRun, which no field maps.
+    //   Checks whether you have the required permissions for the action, without
+    //   actually making the request, and provides an error response.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createSubnet(createRequest(params));
+        return { SubnetId: output.Subnet.SubnetId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeSubnets leaves out Filters, which no field
+    //   maps. The filters.
+    // TODO: the request of DescribeSubnets leaves out Filters[].Name, which no
+    //   field maps. The name of the filter.
+    // TODO: the request of DescribeSubnets leaves out Filters[].Values, which
+    //   no field maps. The filter values.
+    // TODO: the request of DescribeSubnets leaves out SubnetIds, which no field
+    //   maps. The IDs of the subnets.
+    // TODO: the request of DescribeSubnets leaves out NextToken, which no field
+    //   maps. The token returned from a previous paginated request.
+    // TODO: the request of DescribeSubnets leaves out MaxResults, which no
+    //   field maps. The maximum number of items to return for this request.
+    // TODO: the request of DescribeSubnets leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    // TODO: DescribeSubnets sends no field of the key, so the request doesn't
+    //   name the resource.
+    // TODO: DescribeSubnets returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeSubnetsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeSubnets(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeSubnets);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Subnets?.find(
+        (entry) => entry.SubnetId === key.SubnetId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2Subnet was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Modify one subnet attribute per request, except that enabling
+    //   customer-owned IP assignment requires both MapCustomerOwnedIpOnLaunch and
+    //   CustomerOwnedIpv4Pool.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   DisableLniAtDeviceIndex, which no field maps.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   DisableLniAtDeviceIndex.Value, which no field maps.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   AssignIpv6AddressOnCreation.Value, since the create doesn't send
+    //   AssignIpv6AddressOnCreation. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   MapPublicIpOnLaunch.Value, since the create doesn't send
+    //   MapPublicIpOnLaunch. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   MapCustomerOwnedIpOnLaunch.Value, since the create doesn't send
+    //   MapCustomerOwnedIpOnLaunch. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   CustomerOwnedIpv4Pool, since the create doesn't send
+    //   CustomerOwnedIpv4Pool. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out EnableDns64.Value,
+    //   since the create doesn't send EnableDns64. The blueprint doesn't record
+    //   whether ModifySubnetAttribute keeps the value of a field that it leaves
+    //   out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   PrivateDnsHostnameTypeOnLaunch, since the create doesn't send
+    //   PrivateDnsHostnameTypeOnLaunch. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   EnableResourceNameDnsARecordOnLaunch.Value, since the create doesn't send
+    //   EnableResourceNameDnsARecordOnLaunch. The blueprint doesn't record
+    //   whether ModifySubnetAttribute keeps the value of a field that it leaves
+    //   out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   EnableResourceNameDnsAAAARecordOnLaunch.Value, since the create doesn't
+    //   send EnableResourceNameDnsAAAARecordOnLaunch. The blueprint doesn't
+    //   record whether ModifySubnetAttribute keeps the value of a field that it
+    //   leaves out.
+    // TODO: the request of ModifySubnetAttribute leaves out
+    //   EnableLniAtDeviceIndex, since the create doesn't send
+    //   EnableLniAtDeviceIndex. The blueprint doesn't record whether
+    //   ModifySubnetAttribute keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifySubnetAttribute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Terminate all running instances in the subnet before deleting the
+    //   subnet.
+    // TODO: the request of DeleteSubnet leaves out DryRun, which no field maps.
+    //   Checks whether you have the required permissions for the action, without
+    //   actually making the request, and provides an error response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteSubnet(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteSubnet);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2SubnetDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VpcId: deps.vPC.output.VpcId,
+  }));
+
+export type EC2SubnetInstance = InstanceType<typeof EC2Subnet>;
