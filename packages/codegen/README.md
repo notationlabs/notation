@@ -39,7 +39,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                                                                      |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                                                              |
 
-A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If only a call of another blueprint can change a field, a change replaces the resource. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
+A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If codegen can't make the call that changes a field, a change replaces the resource. This happens if the call is in another blueprint, or if the blueprint doesn't say where the call takes the value. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Codegen refuses both if `updateCalls` could name a call that sends the field. If the blueprint names an update that the resource makes for other fields, first check that the update keeps this field when a request leaves it out. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
 For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
 
@@ -47,7 +47,7 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
 
 ## Included and optional AWS services
 
@@ -67,11 +67,13 @@ An idempotency token that a call requires gets a new random value for each reque
 
 The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
 
-- `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if a field of the config is changed only by a call that isn't in it.
+- `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
+
+If an update requires a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource.
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 
