@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type Macie2AllowListKey = {
   AllowListId: string;
@@ -221,10 +225,16 @@ export const Macie2AllowList = macie2AllowList
         );
       const macie2 = macie2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
-          await macie2.updateAllowList(updateRequest(key, params));
+          await macie2.updateAllowList(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

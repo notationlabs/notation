@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type LocationKeyKey = {
   KeyName: string;
@@ -234,7 +238,8 @@ const readOutput = async (key: LocationKeyKey) => {
 
 /**
  * Untested. Replacement is disabled. Grants a bearer access to selected Amazon
- * Location actions and resources.
+ * Location actions and resources. An update might remove a value that someone
+ * sets outside deploy for NoExpiry, if the config leaves it out.
  *
  * Follows the blueprint `aws/location/key` at version 1.0.0.
  */
@@ -267,10 +272,18 @@ export const LocationKey = locationKey
     update: async (key, patch, params) => {
       const location = locationClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          ["Description", "ExpireTime"],
+          [["NoExpiry", "ExpireTime"]],
+        );
         try {
-          await location.updateKey(updateRequest(key, params));
+          await location.updateKey(updateRequest(key, { ...params, ...unset }));
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

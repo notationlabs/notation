@@ -33,5 +33,6 @@
     }
   },
   "outputs": ["Arn"],
-  "newKeyEvidence": "The blueprint says that CreateConnector creates the connector, and AWS assigns its ID. The blueprint lists ResourceExistsException for the create if the resource already exists. The request has no idempotency token. SecurityPolicyName is the name of a policy, not of the connector."
+  "newKeyEvidence": "The blueprint says that CreateConnector creates the connector, and AWS assigns its ID. The blueprint lists ResourceExistsException for the create if the resource already exists. The request has no idempotency token. SecurityPolicyName is the name of a policy, not of the connector.",
+  "exclusive": [["As2Config", "SftpConfig"]]
 }

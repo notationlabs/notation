@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DocDBEventSubscriptionKey = {
   SubscriptionName: string;
@@ -289,10 +293,18 @@ export const DocDBEventSubscription = docDBEventSubscription
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "SourceType",
+              "EventCategories",
+              "Enabled",
+            ]);
             try {
-              await docDB.modifyEventSubscription(updateRequest(key, params));
+              await docDB.modifyEventSubscription(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update DocDBEventSubscription",

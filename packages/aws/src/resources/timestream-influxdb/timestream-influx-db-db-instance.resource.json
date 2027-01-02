@@ -35,7 +35,8 @@
       "clear": 8086
     },
     "dbStorageType": {
-      "rejectClear": "AWS doesn't document how to remove the storage type. Set another value instead."
+      "rejectClear": "AWS doesn't document how to remove the storage type. Set another value instead.",
+      "notSentBack": "AWS's guide says that it can't change on an existing instance."
     },
     "deploymentType": {
       "rejectClear": "AWS doesn't document how to remove the deployment type. Set another value instead."

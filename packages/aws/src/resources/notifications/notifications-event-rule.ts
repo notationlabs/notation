@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { notificationsClient } from "src/resources/notifications/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type NotificationsEventRuleKey = {
   Arn: string;
@@ -195,11 +199,17 @@ export const NotificationsEventRule = notificationsEventRule
         throw new Error(
           "AWS doesn't document how an update removes the event pattern. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "EventPattern",
+      ]);
       const notifications = notificationsClient();
       try {
-        await notifications.updateEventRule(updateRequest(key, params));
+        await notifications.updateEventRule(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

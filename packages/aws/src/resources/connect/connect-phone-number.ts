@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectPhoneNumberKey = {
   PhoneNumberId: string;
@@ -246,12 +250,16 @@ export const ConnectPhoneNumber = connectPhoneNumber
         const done = typeof context?.done === "number" ? context.done : 0;
         if ("TargetArn" in patch || "InstanceId" in patch) {
           if (done < 1) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "TargetArn",
+            ]);
             try {
               await connect.updatePhoneNumber(
-                updatePhoneNumberRequest(key, params),
+                updatePhoneNumberRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update ConnectPhoneNumber", context, {
               done: 1,
@@ -269,12 +277,16 @@ export const ConnectPhoneNumber = connectPhoneNumber
         }
         if ("PhoneNumberDescription" in patch) {
           if (done < 2) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "PhoneNumberDescription",
+            ]);
             try {
               await connect.updatePhoneNumberMetadata(
-                updatePhoneNumberMetadataRequest(key, params),
+                updatePhoneNumberMetadataRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update ConnectPhoneNumber", context, {
               done: 2,

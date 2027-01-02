@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CleanRoomsConfiguredAudienceModelAssociationKey = {
   MembershipId: string;
@@ -263,12 +267,16 @@ export const CleanRoomsConfiguredAudienceModelAssociation =
           );
         const cleanRooms = cleanRoomsClient();
         if (Object.keys(patch).some((name) => name !== "Tags")) {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+          ]);
           try {
             await cleanRooms.updateConfiguredAudienceModelAssociation(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
         }
         if (!("Tags" in patch)) return;

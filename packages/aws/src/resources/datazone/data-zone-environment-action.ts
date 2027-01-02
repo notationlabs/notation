@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneEnvironmentActionKey = {
   DomainId: string;
@@ -145,6 +149,23 @@ const readParams = (output: NonNullable<GetEnvironmentActionOutput>) => ({
   Description: output.description,
 });
 
+const readOutput = async (key: DataZoneEnvironmentActionKey) => {
+  let output: GetEnvironmentActionOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getEnvironmentAction(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getEnvironmentAction);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneEnvironmentAction was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A named entry point for a tool or
  * application in an environment.
@@ -174,30 +195,22 @@ export const DataZoneEnvironmentAction = dataZoneEnvironmentAction
     },
 
     read: async (key) => {
-      let output: GetEnvironmentActionOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getEnvironmentAction(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getEnvironmentAction);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DataZoneEnvironmentAction was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateEnvironmentAction(updateRequest(key, params));
+        await dataZone.updateEnvironmentAction(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

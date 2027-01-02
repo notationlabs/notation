@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudWatchClient } from "src/resources/cloudwatch/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudWatchResourceMetricsConfigurationKey = {
   ResourceArn: string;
@@ -107,6 +111,25 @@ const readParams = (
   MetricSelections: output.ResourceMetricsConfiguration?.MetricSelections,
 });
 
+const readOutput = async (key: CloudWatchResourceMetricsConfigurationKey) => {
+  let output: GetResourceMetricsConfigurationOutput | undefined;
+  const cloudWatch = cloudWatchClient();
+  try {
+    output = await cloudWatch.getResourceMetricsConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, cloudWatch.getResourceMetricsConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "CloudWatchResourceMetricsConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Enables detailed metric collection for an
  * AWS resource and optionally selects the metrics to collect.
@@ -118,21 +141,16 @@ export const CloudWatchResourceMetricsConfiguration =
     .defineSchema(cloudWatchResourceMetricsConfigurationItems)
     .defineOperations({
       create: async (params) => {
-        const cloudWatch = cloudWatchClient();
-        try {
-          await cloudWatch.getResourceMetricsConfiguration(keyRequest(params));
+        const existing = await readOutput(params).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (existing) {
           throw new Error(
             "Refusing to take over an existing CloudWatchResourceMetricsConfiguration.",
           );
-        } catch (error) {
-          const known = matchError(
-            error,
-            cloudWatch.getResourceMetricsConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
         }
+        const cloudWatch = cloudWatchClient();
         try {
           await cloudWatch.createResourceMetricsConfiguration(
             createRequest(params),
@@ -145,37 +163,22 @@ export const CloudWatchResourceMetricsConfiguration =
       },
 
       read: async (key) => {
-        let output: GetResourceMetricsConfigurationOutput | undefined;
-        const cloudWatch = cloudWatchClient();
-        try {
-          output = await cloudWatch.getResourceMetricsConfiguration(
-            keyRequest(key),
-          );
-        } catch (error) {
-          const known = matchError(
-            error,
-            cloudWatch.getResourceMetricsConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "CloudWatchResourceMetricsConfiguration was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "MetricSelections",
+        ]);
         const cloudWatch = cloudWatchClient();
         try {
           await cloudWatch.updateResourceMetricsConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

@@ -18,6 +18,10 @@ import {
 import { gameLiftClient } from "src/resources/gamelift/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -360,11 +364,23 @@ export const GameLiftScalingPolicy = gameLiftScalingPolicy
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "ScalingAdjustment",
+            "ScalingAdjustmentType",
+            "Threshold",
+            "ComparisonOperator",
+            "EvaluationPeriods",
+            "PolicyType",
+            "TargetConfiguration",
+          ]);
           const gameLift = gameLiftClient();
           try {
-            await gameLift.putScalingPolicy(updateRequest(key, params));
+            await gameLift.putScalingPolicy(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update GameLiftScalingPolicy",

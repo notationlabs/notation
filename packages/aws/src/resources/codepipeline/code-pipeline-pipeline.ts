@@ -24,6 +24,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
+import { settingsToSend } from "src/resources/utils/settings";
 import {
   allTags,
   replaceTags,
@@ -150,9 +151,26 @@ export const CodePipelinePipeline = codePipelinePipelineSchema.defineOperations(
           }),
           ...(!("Triggers" in patch) && { triggers: pipeline.triggers }),
         };
+        // Plan doesn't show what someone else has added to a store, such as a
+        // key for its encryption.
+        const stores = settingsToSend<Params>(
+          (["ArtifactStore", "ArtifactStores"] as const).filter(
+            (name) => params[name],
+          ),
+          {
+            ...params,
+            ArtifactStore: pipeline.artifactStore,
+            ArtifactStores: pipeline.artifactStores,
+          } as Params,
+          patch,
+          params,
+        );
         try {
           await codePipelineClient().updatePipeline({
-            pipeline: { ...kept, ...definition(Name, params) },
+            pipeline: {
+              ...kept,
+              ...definition(Name, { ...params, ...stores }),
+            },
           });
         } catch (error) {
           throw mapToStandardError(error);

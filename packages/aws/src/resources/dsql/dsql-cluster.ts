@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -297,7 +301,8 @@ const readOutput = async (key: DSQLClusterKey) => {
 /**
  * Untested. Replacement is disabled. An Aurora DSQL database cluster in an AWS
  * Region. A multi-Region cluster has separate cluster resources in its peer
- * Regions.
+ * Regions. An update might remove a value that someone sets outside deploy for
+ * KmsEncryptionKey, RecoveryPeriodInDays, if the config leaves it out.
  *
  * Follows the blueprint `aws/dsql/cluster` at version 1.0.0.
  */
@@ -374,10 +379,16 @@ export const DSQLCluster = dsqlCluster
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "MetricGroups",
+            ]);
             try {
-              await dsql.updateCluster(updateRequest(key, params));
+              await dsql.updateCluster(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update DSQLCluster", context, {
               updated: true,

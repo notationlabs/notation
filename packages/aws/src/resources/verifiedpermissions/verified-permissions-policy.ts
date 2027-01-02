@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { verifiedPermissionsClient } from "src/resources/verifiedpermissions/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type VerifiedPermissionsPolicyKey = {
   PolicyStoreId: string;
@@ -139,6 +143,23 @@ const readParams = (output: NonNullable<GetPolicyOutput>) => ({
   PolicyName: output.name,
 });
 
+const readOutput = async (key: VerifiedPermissionsPolicyKey) => {
+  let output: GetPolicyOutput | undefined;
+  const verifiedPermissions = verifiedPermissionsClient();
+  try {
+    output = await verifiedPermissions.getPolicy(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, verifiedPermissions.getPolicy);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("VerifiedPermissionsPolicy was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A static Cedar policy or an instance of a
  * policy template.
@@ -172,30 +193,22 @@ export const VerifiedPermissionsPolicy = verifiedPermissionsPolicy
     },
 
     read: async (key) => {
-      let output: GetPolicyOutput | undefined;
-      const verifiedPermissions = verifiedPermissionsClient();
-      try {
-        output = await verifiedPermissions.getPolicy(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, verifiedPermissions.getPolicy);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "VerifiedPermissionsPolicy was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "PolicyName",
+      ]);
       const verifiedPermissions = verifiedPermissionsClient();
       try {
-        await verifiedPermissions.updatePolicy(updateRequest(key, params));
+        await verifiedPermissions.updatePolicy(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

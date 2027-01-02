@@ -19,6 +19,10 @@ import {
 import { codeConnectionsClient } from "src/resources/codeconnections/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -266,10 +270,16 @@ export const CodeConnectionsHost = codeConnectionsHost
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "VpcConfiguration",
+            ]);
             try {
-              await codeConnections.updateHost(updateRequest(key, params));
+              await codeConnections.updateHost(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update CodeConnectionsHost",

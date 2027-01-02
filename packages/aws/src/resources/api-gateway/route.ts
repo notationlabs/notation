@@ -317,11 +317,17 @@ function updateRequest(
   current: GetRouteOutput | undefined,
 ): UpdateRouteInput {
   const value = withCleared(patch, params);
+  const AuthorizationType = value("AuthorizationType", "NONE");
+  const losesJwt = "AuthorizationType" in patch && AuthorizationType !== "JWT";
   return {
     ...key,
     ApiKeyRequired: value("ApiKeyRequired", false),
-    AuthorizationScopes: params.AuthorizationScopes ?? [],
-    AuthorizationType: value("AuthorizationType", "NONE"),
+    // Only a JWT has scopes. Otherwise, the scopes that someone else has added
+    // stay, because without them the route accepts more tokens.
+    AuthorizationScopes: losesJwt
+      ? (params.AuthorizationScopes ?? [])
+      : value("AuthorizationScopes", []),
+    AuthorizationType,
     AuthorizerId: params.AuthorizerId,
     ModelSelectionExpression: value("ModelSelectionExpression", ""),
     OperationName: value("OperationName", ""),

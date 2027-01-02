@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { athenaClient } from "src/resources/athena/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AthenaNamedQueryKey = {
   NamedQueryId: string;
@@ -143,6 +147,27 @@ const readParams = (output: NonNullable<GetNamedQueryOutput>) => ({
   QueryString: output.NamedQuery?.QueryString,
 });
 
+const readOutput = async (key: AthenaNamedQueryKey) => {
+  let output: GetNamedQueryOutput | undefined;
+  const athena = athenaClient();
+  try {
+    output = await athena.getNamedQuery(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, athena.getNamedQuery) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AthenaNamedQuery was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Stores a SQL query and its name in an
  * Athena workgroup.
@@ -174,23 +199,7 @@ export const AthenaNamedQuery = athenaNamedQuery
     },
 
     read: async (key) => {
-      let output: GetNamedQueryOutput | undefined;
-      const athena = athenaClient();
-      try {
-        output = await athena.getNamedQuery(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, athena.getNamedQuery) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AthenaNamedQuery was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -199,11 +208,17 @@ export const AthenaNamedQuery = athenaNamedQuery
         throw new Error(
           "AWS doesn't document how an update removes the description. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const athena = athenaClient();
       try {
-        await athena.updateNamedQuery(updateRequest(key, params));
+        await athena.updateNamedQuery(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -1,0 +1,831 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFirewallInput,
+  DescribeFirewallOutput,
+} from "@notation/blueprints-aws-network-firewall";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { networkFirewallClient } from "src/resources/network-firewall/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2TransitGatewayInstance } from "src/resources/ec2/ec2-transit-gateway";
+import type { NetworkFirewallFirewallPolicyInstance } from "src/resources/network-firewall/network-firewall-firewall-policy";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "network-firewall",
+    () => import("@notation/blueprints-aws-network-firewall/firewall"),
+  )
+).values;
+
+export type NetworkFirewallFirewallKey = {
+  FirewallArn: string;
+};
+
+export type NetworkFirewallFirewallCreateParams = {
+  FirewallName: string;
+  FirewallPolicyArn: string;
+  VpcId?: string;
+  SubnetMappings?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["SubnetMappings"]["value"]
+  >;
+  DeleteProtection?: boolean;
+  SubnetChangeProtection?: boolean;
+  FirewallPolicyChangeProtection?: boolean;
+  Description?: string;
+  Tags?: v.InferOutput<(typeof networkFirewallFirewallItems)["Tags"]["value"]>;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["EncryptionConfiguration"]["value"]
+  >;
+  EnabledAnalysisTypes?: Array<(typeof values)["EnabledAnalysisTypes"][number]>;
+  TransitGatewayId?: string;
+  AvailabilityZoneMappings?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["AvailabilityZoneMappings"]["value"]
+  >;
+  AvailabilityZoneChangeProtection?: boolean;
+  IgwFirewallConfiguration?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["IgwFirewallConfiguration"]["value"]
+  >;
+  NatGatewayCreateMappings?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["NatGatewayCreateMappings"]["value"]
+  >;
+  ProxySettings?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["ProxySettings"]["value"]
+  >;
+  VpcEndpoint?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["VpcEndpoint"]["value"]
+  >;
+  TransparentFilteringNatScope?: (typeof values)["TransparentFilteringNatScope"][number];
+};
+
+export type NetworkFirewallFirewallUpdateParams = {};
+
+export type NetworkFirewallFirewallReadResult = {
+  UpdateToken?: string;
+  FirewallStatus?: v.InferOutput<
+    (typeof networkFirewallFirewallItems)["FirewallStatus"]["value"]
+  >;
+  FirewallId?: string;
+  NumberOfAssociations?: number;
+  TransitGatewayOwnerAccountId?: string;
+  ContextStoreId?: string;
+  ContextStoreOwnerAccountId?: string;
+  TransitGatewayAttachmentId?: string;
+};
+
+export type NetworkFirewallFirewallSchema = {
+  Key: NetworkFirewallFirewallKey;
+  CreateParams: NetworkFirewallFirewallCreateParams;
+  UpdateParams: NetworkFirewallFirewallUpdateParams;
+  ReadResult: NetworkFirewallFirewallReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type NetworkFirewallFirewallDependencies = {
+  vpc: EC2VpcInstance;
+  subnet: EC2SubnetInstance;
+  transitGateway: EC2TransitGatewayInstance;
+  firewallPolicy: NetworkFirewallFirewallPolicyInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   AssociateSubnets, DisassociateSubnets, AssociateAvailabilityZones,
+//   DisassociateAvailabilityZones, AssociateFirewallPolicy,
+//   UpdateAvailabilityZoneChangeProtection, UpdateFirewallAnalysisSettings,
+//   UpdateFirewallDeleteProtection, UpdateFirewallDescription,
+//   UpdateFirewallEncryptionConfiguration, UpdateFirewallPolicyChangeProtection,
+//   UpdateProxySettings, UpdateSubnetChangeProtection.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: The read resolves a name using FirewallType, which defaults to
+//   FIREWALL. For an internet gateway firewall, use IGW_FIREWALL for a name
+//   lookup. When sending the ARN, any supplied type must match the ARN.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns FirewallArn.
+// TODO: depend on aws/acm/certificate, which has no resource in the package
+//   yet.
+const networkFirewallFirewall = resource<NetworkFirewallFirewallSchema>({
+  type: "aws/network-firewall/NetworkFirewallFirewall",
+  provider: "@notation/aws/resources/network-firewall",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const networkFirewallFirewallItems = {
+  /** The Amazon Resource Name (ARN) of the firewall. */
+  FirewallArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$.
+  /**
+   * The descriptive name of the firewall.
+   *
+   * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$
+   */
+  FirewallName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AssociateFirewallPolicy, which the
+  //   update doesn't make.
+  // TODO: check: 1 to 256 characters, matching ^arn:aws.
+  // TODO: A firewall can use a Classic or Next Generation policy. Specify the
+  //   policy ARN for the type in use.
+  /**
+   * The Amazon Resource Name (ARN) of the FirewallPolicy that you want to use for the firewall.
+   *
+   * Constraint: 1 to 256 characters, matching ^arn:aws
+   */
+  FirewallPolicyArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^vpc-[0-9a-f]+$.
+  /**
+   * The unique identifier of the VPC where Network Firewall should create the firewall.
+   *
+   * Constraint: 1 to 128 characters, matching ^vpc-[0-9a-f]+$
+   */
+  VpcId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AssociateSubnets,
+  //   DisassociateSubnets, which the update doesn't make.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Disable SubnetChangeProtection before changing these associations
+  //   when protection is enabled.
+  /** The public subnets to use for your Network Firewall firewalls. */
+  SubnetMappings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The unique identifier for the subnet. */
+        SubnetId: v.string(),
+        /** The subnet's IP address type. */
+        IPAddressType: v.optional(
+          v.picklist(values["SubnetMappings[].IPAddressType"]),
+        ),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateFirewallDeleteProtection,
+  //   which the update doesn't make.
+  /**
+   * A flag indicating whether it is possible to delete the firewall.
+   *
+   * Default: `true`.
+   */
+  DeleteProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by UpdateSubnetChangeProtection, which
+  //   the update doesn't make.
+  /**
+   * A setting indicating whether the firewall is protected against changes to the subnet associations.
+   *
+   * Default: `true`.
+   */
+  SubnetChangeProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by
+  //   UpdateFirewallPolicyChangeProtection, which the update doesn't make.
+  /**
+   * A setting indicating whether the firewall is protected against a change to the firewall policy association.
+   *
+   * Default: `true`.
+   */
+  FirewallPolicyChangeProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by UpdateFirewallDescription, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 512 characters, matching ^.*$.
+  /**
+   * A description of the firewall.
+   *
+   * Constraint: 0 to 512 characters, matching ^.*$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/network-firewall/tags, UntagResource of aws/network-firewall/tags,
+  //   which the update doesn't make.
+  // TODO: check: 1 to 200 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching ^.*$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching ^.*$.
+  /**
+   * The key:value pairs to associate with the resource.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The part of the key:value pair that defines a tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^.*$
+         */
+        Key: v.string(),
+        /**
+         * The part of the key:value pair that defines a tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^.*$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by
+  //   UpdateFirewallEncryptionConfiguration, which the update doesn't make.
+  // TODO: EncryptionConfiguration.KeyId: check: 1 to 2048 characters, matching
+  //   \S.
+  /** A complex type that contains settings for encryption of your firewall resources. */
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ID of the Amazon Web Services Key Management Service (KMS) customer managed key.
+       *
+       * Constraint: 1 to 2048 characters, matching \S
+       */
+      KeyId: v.optional(v.string()),
+      /** The type of Amazon Web Services KMS key to use for encryption of your Network Firewall resources. */
+      Type: v.picklist(values["EncryptionConfiguration.Type"]),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateFirewallAnalysisSettings,
+  //   which the update doesn't make.
+  /** An optional setting indicating the specific traffic analysis types to enable on the firewall. */
+  EnabledAnalysisTypes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.EnabledAnalysisTypes)),
+  },
+  // TODO: check: 1 to 128 characters, matching ^tgw-[0-9a-z]+$.
+  /**
+   * Required when creating a transit gateway-attached firewall.
+   *
+   * Constraint: 1 to 128 characters, matching ^tgw-[0-9a-z]+$
+   */
+  TransitGatewayId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AssociateAvailabilityZones,
+  //   DisassociateAvailabilityZones, which the update doesn't make.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Disable AvailabilityZoneChangeProtection before changing these
+  //   associations when protection is enabled.
+  // TODO: AvailabilityZoneMappings[].AvailabilityZone: check: 1 to 128
+  //   characters, matching ^\S+$.
+  /** Required. */
+  AvailabilityZoneMappings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The ID of the Availability Zone where the firewall endpoint is located.
+         *
+         * Constraint: 1 to 128 characters, matching ^\S+$
+         */
+        AvailabilityZone: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by
+  //   UpdateAvailabilityZoneChangeProtection, which the update doesn't make.
+  /**
+   * Optional.
+   *
+   * Default: `false`.
+   */
+  AvailabilityZoneChangeProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: AWS Network Security Manager manages internet gateway firewalls.
+  //   Internet gateway configuration requires the firewall name to equal the VPC
+  //   ID and Availability Zone mappings to use zone IDs. Standard subnet mappings
+  //   and transit gateway settings are incompatible with this configuration.
+  /** Settings that make this firewall an internet gateway firewall. */
+  IgwFirewallConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** How the internet gateway firewall enforces its rules. */
+      EnforcementMode: v.picklist(
+        values["IgwFirewallConfiguration.EnforcementMode"],
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by AssociateSubnets,
+  //   DisassociateSubnets, which the update doesn't make.
+  // TODO: check: 1 to 20 entries.
+  // TODO: NatGatewayCreateMappings[].AllocationIds: check: 1 to 32 entries.
+  // TODO: NatGatewayCreateMappings[].AllocationIds: These allocation IDs
+  //   identify EC2 Elastic IP addresses for the NAT gateway.
+  // TODO: NatGatewayCreateMappings[].PrivateIps: check: 1 to 32 entries.
+  /**
+   * The NAT gateways that Network Firewall creates for a proxy mode firewall, one for each Availability Zone.
+   *
+   * Constraint: 1 to 20 entries
+   */
+  NatGatewayCreateMappings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The ID of the subnet where Network Firewall creates the NAT gateway. */
+        SubnetId: v.string(),
+        /**
+         * The allocation IDs of the Elastic IP addresses for a public NAT gateway, from 1 to 8.
+         *
+         * Constraint: 1 to 32 entries
+         */
+        AllocationIds: v.optional(v.array(v.string())),
+        /**
+         * The private IPv4 addresses of the NAT gateway.
+         *
+         * Constraint: 1 to 32 entries
+         */
+        PrivateIps: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateProxySettings, which the
+  //   update doesn't make.
+  // TODO: The request replaces proxy settings. The HTTP and HTTPS defaults at
+  //   creation are ports 3128 and 8443 when listeners are omitted.
+  // TODO: ProxySettings.CertificateArn: check: 1 to 256 characters, matching
+  //   ^arn:aws.
+  // TODO: ProxySettings.DomainName: check: 1 to 253 characters, matching
+  //   ^[A-Za-z0-9][A-Za-z0-9.-]*$.
+  /** The proxy settings for a proxy mode firewall: the ports and protocols on which the firewall's proxy listens for traffic, and optionally your own domain name and certificate. */
+  ProxySettings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The listeners of the firewall's proxy. */
+      ListenerProperties: v.array(
+        v.object({
+          /** Port for processing traffic. */
+          Port: v.optional(v.pipe(v.number(), v.integer())),
+          /** Selection of HTTP or HTTPS traffic. */
+          Type: v.optional(
+            v.picklist(values["ProxySettings.ListenerProperties[].Type"]),
+          ),
+        }),
+      ),
+      /**
+       * The Amazon Resource Name (ARN) of the certificate that the firewall's HTTPS proxy listener presents to clients.
+       *
+       * Constraint: 1 to 256 characters, matching ^arn:aws
+       */
+      CertificateArn: v.optional(v.string()),
+      /**
+       * The domain name that your clients use to reach the firewall's proxy.
+       *
+       * Constraint: 1 to 253 characters, matching ^[A-Za-z0-9][A-Za-z0-9.-]*$
+       */
+      DomainName: v.optional(v.string()),
+    }),
+  },
+  // TODO: VpcEndpoint.VpcId: check: 1 to 128 characters, matching
+  //   ^vpc-[0-9a-f]+$.
+  /** The VPC and subnets for the endpoints of a proxy mode firewall. */
+  VpcEndpoint: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ID of the VPC where Network Firewall creates the endpoints and NAT gateways of a proxy mode firewall.
+       *
+       * Constraint: 1 to 128 characters, matching ^vpc-[0-9a-f]+$
+       */
+      VpcId: v.string(),
+      /** The subnets where Network Firewall creates the firewall endpoints of a proxy mode firewall. */
+      SubnetMappings: v.array(
+        v.object({
+          /** The unique identifier for the subnet. */
+          SubnetId: v.string(),
+          /** The subnet's IP address type. */
+          IPAddressType: v.optional(
+            v.picklist(values["VpcEndpoint.SubnetMappings[].IPAddressType"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  /**
+   * How a proxy mode firewall handles traffic that isn't sent to its proxy listener.
+   *
+   * Default: `NAT_ALL`.
+   */
+  TransparentFilteringNatScope: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.TransparentFilteringNatScope),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^([0-9a-f]{8})-([0-9a-f]{4}-){3}([0-9a-f]{12})$.
+  // TODO: a precondition of AssociateSubnets, DisassociateSubnets,
+  //   AssociateAvailabilityZones, DisassociateAvailabilityZones,
+  //   AssociateFirewallPolicy, UpdateAvailabilityZoneChangeProtection,
+  //   UpdateFirewallAnalysisSettings, UpdateFirewallDeleteProtection,
+  //   UpdateFirewallDescription, UpdateFirewallEncryptionConfiguration,
+  //   UpdateFirewallPolicyChangeProtection, UpdateProxySettings,
+  //   UpdateSubnetChangeProtection.
+  /**
+   * An optional token that you can use for optimistic locking.
+   *
+   * Constraint: 1 to 1024 characters, matching ^([0-9a-f]{8})-([0-9a-f]{4}-){3}([0-9a-f]{12})$
+   */
+  UpdateToken: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: READY requires IN_SYNC configuration and READY endpoints in the
+  //   configured subnets. The detailed sync states identify which endpoint or
+  //   configuration is still pending.
+  /** Detailed information about the current status of a Firewall. */
+  FirewallStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The readiness of the configured firewall to handle network traffic across all of the Availability Zones where you have it configured. */
+      Status: v.optional(v.picklist(values["FirewallStatus.Status"])),
+      /** The configuration sync state for the firewall. */
+      ConfigurationSyncStateSummary: v.optional(
+        v.picklist(values["FirewallStatus.ConfigurationSyncStateSummary"]),
+      ),
+      /** Status for the subnets that you've configured in the firewall. */
+      SyncStates: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /** The configuration and status for a single firewall subnet. */
+            Attachment: v.optional(
+              v.object({
+                /** The unique identifier of the subnet that you've specified to be used for a firewall endpoint. */
+                SubnetId: v.optional(v.string()),
+                /** The identifier of the firewall endpoint that Network Firewall has instantiated in the subnet. */
+                EndpointId: v.optional(v.string()),
+                /** The current status of the firewall endpoint instantiation in the subnet. */
+                Status: v.optional(
+                  v.picklist(
+                    values["FirewallStatus.SyncStates[].Attachment.Status"],
+                  ),
+                ),
+                /** If Network Firewall fails to create or delete the firewall endpoint in the subnet, it populates this with the reason for the error or failure and how to resolve it. */
+                StatusMessage: v.optional(v.string()),
+                /** The proxy DNS name of a proxy mode firewall. */
+                DnsName: v.optional(v.string()),
+              }),
+            ),
+            /** The configuration status of the firewall endpoint in a single VPC subnet. */
+            Config: v.optional(
+              v.record(
+                v.string(),
+                v.object({
+                  /** Indicates whether this object is in sync with the version indicated in the update token. */
+                  SyncStatus: v.optional(
+                    v.picklist(
+                      values["FirewallStatus.SyncStates[].Config[].SyncStatus"],
+                    ),
+                  ),
+                  /** The current version of the object that is either in sync or pending synchronization. */
+                  UpdateToken: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** The public IP addresses that an internet gateway firewall uses for network address translation in this Availability Zone. */
+            AddressTranslations: v.optional(
+              v.object({
+                /** The public IPv6 addresses that the internet gateway firewall uses for network address translation in this Availability Zone. */
+                PublicIPv6Addresses: v.optional(v.array(v.string())),
+                /** The public IPv4 addresses that the internet gateway firewall uses for network address translation in this Availability Zone. */
+                PublicIPv4Addresses: v.optional(v.array(v.string())),
+              }),
+            ),
+            /** The NAT gateway that's attached to a proxy mode firewall in the Availability Zone, and the status of the attachment. */
+            NatGatewayAttachments: v.optional(
+              v.array(
+                v.object({
+                  /** The ID of the NAT gateway. */
+                  NatGatewayId: v.optional(v.string()),
+                  /** The status of the NAT gateway attachment. */
+                  Status: v.optional(
+                    v.picklist(
+                      values[
+                        "FirewallStatus.SyncStates[].NatGatewayAttachments[].Status"
+                      ],
+                    ),
+                  ),
+                  /** The reason that Network Firewall couldn't create or attach the NAT gateway, if it couldn't. */
+                  StatusMessage: v.optional(v.string()),
+                  /** The proxy DNS name of the firewall in this Availability Zone. */
+                  DnsName: v.optional(v.string()),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** Describes the capacity usage of the resources contained in a firewall's reference sets. */
+      CapacityUsageSummary: v.optional(
+        v.object({
+          /** Describes the capacity usage of the CIDR blocks used by the IP set references in a firewall. */
+          CIDRs: v.optional(
+            v.object({
+              /** The number of CIDR blocks available for use by the IP set references in a firewall. */
+              AvailableCIDRCount: v.optional(v.pipe(v.number(), v.integer())),
+              /** The number of CIDR blocks used by the IP set references in a firewall. */
+              UtilizedCIDRCount: v.optional(v.pipe(v.number(), v.integer())),
+              /** The list of the IP set references used by a firewall. */
+              IPSetReferences: v.optional(
+                v.record(
+                  v.string(),
+                  v.object({
+                    /** Describes the total number of CIDR blocks currently in use by the IP set references in a firewall. */
+                    ResolvedCIDRCount: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** The synchronization state of the transit gateway attachment. */
+      TransitGatewayAttachmentSyncState: v.optional(
+        v.object({
+          /** The unique identifier of the transit gateway attachment. */
+          AttachmentId: v.optional(v.string()),
+          /** The current status of the transit gateway attachment. */
+          TransitGatewayAttachmentStatus: v.optional(
+            v.picklist(
+              values[
+                "FirewallStatus.TransitGatewayAttachmentSyncState.TransitGatewayAttachmentStatus"
+              ],
+            ),
+          ),
+          /** A message providing additional information about the current status, particularly useful when the transit gateway attachment is in a non-READY state. */
+          StatusMessage: v.optional(v.string()),
+        }),
+      ),
+      /** The synchronization state of the context sets in the firewall's rule groups with the firewall's context store. */
+      ContextStoreSyncState: v.optional(
+        v.object({
+          /** The synchronization status of the firewall's context sets. */
+          SyncStatus: v.optional(
+            v.picklist(
+              values["FirewallStatus.ContextStoreSyncState.SyncStatus"],
+            ),
+          ),
+          /** A message that provides additional information about the synchronization status, particularly when the status is not FULLY_RESOLVED. */
+          StatusMessage: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The unique identifier for the firewall. */
+  FirewallId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of VpcEndpointAssociation resources that use this firewall. */
+  NumberOfAssociations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Amazon Web Services account ID that owns the transit gateway. */
+  TransitGatewayOwnerAccountId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The unique identifier of the context store that the firewall uses to resolve context sets in its rule groups. */
+  ContextStoreId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Web Services account ID that owns the context store. */
+  ContextStoreOwnerAccountId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeFirewall doesn't return it.
+  /** The unique identifier of the transit gateway attachment associated with this firewall. */
+  TransitGatewayAttachmentId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: NetworkFirewallFirewallCreateParams,
+): CreateFirewallInput => ({
+  FirewallName: params.FirewallName,
+  FirewallPolicyArn: params.FirewallPolicyArn,
+  VpcId: params.VpcId,
+  SubnetMappings: params.SubnetMappings,
+  DeleteProtection: params.DeleteProtection,
+  SubnetChangeProtection: params.SubnetChangeProtection,
+  FirewallPolicyChangeProtection: params.FirewallPolicyChangeProtection,
+  Description: params.Description,
+  Tags: params.Tags,
+  EncryptionConfiguration: params.EncryptionConfiguration,
+  EnabledAnalysisTypes: params.EnabledAnalysisTypes,
+  TransitGatewayId: params.TransitGatewayId,
+  AvailabilityZoneMappings: params.AvailabilityZoneMappings,
+  AvailabilityZoneChangeProtection: params.AvailabilityZoneChangeProtection,
+  IgwFirewallConfiguration: params.IgwFirewallConfiguration,
+  NatGatewayCreateMappings: params.NatGatewayCreateMappings,
+  ProxySettings: params.ProxySettings,
+  VpcEndpoint: params.VpcEndpoint,
+  TransparentFilteringNatScope: params.TransparentFilteringNatScope,
+});
+
+const keyRequest = (key: NetworkFirewallFirewallKey) => ({
+  FirewallArn: key.FirewallArn,
+});
+
+const readParams = (output: DescribeFirewallOutput) => ({
+  FirewallName: output.Firewall?.FirewallName,
+  FirewallPolicyArn: output.Firewall?.FirewallPolicyArn,
+  VpcId: output.Firewall?.VpcId,
+  SubnetMappings: output.Firewall?.SubnetMappings,
+  DeleteProtection: output.Firewall?.DeleteProtection,
+  SubnetChangeProtection: output.Firewall?.SubnetChangeProtection,
+  FirewallPolicyChangeProtection:
+    output.Firewall?.FirewallPolicyChangeProtection,
+  Description: output.Firewall?.Description,
+  Tags: output.Firewall?.Tags,
+  EncryptionConfiguration: output.Firewall?.EncryptionConfiguration,
+  EnabledAnalysisTypes: output.Firewall?.EnabledAnalysisTypes,
+  TransitGatewayId: output.Firewall?.TransitGatewayId,
+  AvailabilityZoneMappings: output.Firewall?.AvailabilityZoneMappings,
+  AvailabilityZoneChangeProtection:
+    output.Firewall?.AvailabilityZoneChangeProtection,
+  IgwFirewallConfiguration: output.Firewall?.IgwFirewallConfiguration,
+  NatGatewayCreateMappings: output.Firewall?.NatGatewayCreateMappings,
+  ProxySettings: output.Firewall?.ProxySettings,
+  VpcEndpoint: output.Firewall?.VpcEndpoint,
+  TransparentFilteringNatScope: output.Firewall?.TransparentFilteringNatScope,
+  UpdateToken: output.UpdateToken,
+  FirewallStatus: output.FirewallStatus,
+  FirewallId: output.Firewall?.FirewallId,
+  NumberOfAssociations: output.Firewall?.NumberOfAssociations,
+  TransitGatewayOwnerAccountId: output.Firewall?.TransitGatewayOwnerAccountId,
+  ContextStoreId: output.Firewall?.ContextStoreId,
+  ContextStoreOwnerAccountId: output.Firewall?.ContextStoreOwnerAccountId,
+});
+
+/**
+ * Creates Network Firewall endpoints and applies a firewall policy to traffic
+ * in the configured Availability Zones.
+ *
+ * Follows the blueprint `aws/network-firewall/firewall` at version 1.0.0.
+ */
+export const NetworkFirewallFirewall = networkFirewallFirewall
+  .defineSchema(networkFirewallFirewallItems)
+  .defineOperations({
+    // TODO: In proxy mode, provide VpcEndpoint and NatGatewayCreateMappings in
+    //   place of VpcId and SubnetMappings. Use one endpoint subnet and a
+    //   different NAT gateway subnet in each selected Availability Zone, all in
+    //   the same VPC. AWS removes a zone that fails to provision and deletes its
+    //   newly created NAT gateway. The firewall fails if AWS cannot set up any
+    //   requested zone.
+    // TODO: A transit gateway firewall requires a transit gateway and at least
+    //   one Availability Zone. Unless automatic acceptance is enabled, the
+    //   attachment must be accepted before the firewall can become ready.
+    create: async (params) => {
+      const networkFirewall = networkFirewallClient();
+      try {
+        const output = await networkFirewall.createFirewall(
+          createRequest(params),
+        );
+        return { FirewallArn: output.Firewall.FirewallArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeFirewall leaves out FirewallType, which no
+    //   field maps.
+    // TODO: the request of DescribeFirewall leaves out FirewallName, since the
+    //   request is built from the key.
+    read: async (key) => {
+      let output: DescribeFirewallOutput | undefined;
+      const networkFirewall = networkFirewallClient();
+      try {
+        output = await networkFirewall.describeFirewall(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, networkFirewall.describeFirewall);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "NetworkFirewallFirewall was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: before DeleteFirewall, make UpdateFirewallDeleteProtection when
+    //   DeleteProtection is true. Set it to false.
+    // TODO: Disable logging and delete endpoint associations before deleting
+    //   the firewall. Remove routes that point to its endpoints before deletion
+    //   to avoid interrupting traffic. For proxy mode firewalls the default is to
+    //   detach the NAT gateways and keep them. Deleting those gateways with the
+    //   firewall requires ec2:DeleteNatGateway.
+    // TODO: the request of DeleteFirewall leaves out
+    //   DeleteAssociatedNatGateways, which no field maps. Specifies whether to
+    //   delete the NAT gateways that Network Firewall created for a proxy mode
+    //   firewall when you delete the firewall.
+    // TODO: the request of DeleteFirewall leaves out FirewallType, which no
+    //   field maps.
+    // TODO: the request of DeleteFirewall leaves out FirewallName, since the
+    //   request is built from the key.
+    delete: async (key) => {
+      const networkFirewall = networkFirewallClient();
+      try {
+        await networkFirewall.deleteFirewall(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, networkFirewall.deleteFirewall);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<NetworkFirewallFirewallDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VpcId: deps.vpc.output.VpcId,
+    TransitGatewayId: deps.transitGateway.output.TransitGatewayId,
+    FirewallPolicyArn: deps.firewallPolicy.output.FirewallPolicyArn,
+  }));
+
+export type NetworkFirewallFirewallInstance = InstanceType<
+  typeof NetworkFirewallFirewall
+>;

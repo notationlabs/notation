@@ -44,5 +44,13 @@
     "Whitelist": {
       "rejectClear": "AWS does not document how to remove the allowed addresses. Set it to another value instead."
     }
-  }
+  },
+  "exclusive": [
+    ["CmafPackage", "DashPackage"],
+    ["CmafPackage", "HlsPackage"],
+    ["CmafPackage", "MssPackage"],
+    ["DashPackage", "HlsPackage"],
+    ["DashPackage", "MssPackage"],
+    ["HlsPackage", "MssPackage"]
+  ]
 }

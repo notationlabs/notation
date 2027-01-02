@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -276,11 +280,20 @@ export const DataZoneDomain = dataZoneDomain
         throw new Error(
           "AWS doesn't say how an update removes ServiceRole. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "SingleSignOn",
+        "DomainExecutionRole",
+        "ServiceRole",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateDomain(updateRequest(key, params));
+        await dataZone.updateDomain(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

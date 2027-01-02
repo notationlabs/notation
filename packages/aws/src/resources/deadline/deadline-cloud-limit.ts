@@ -152,7 +152,8 @@ const readParams = (output: NonNullable<GetLimitOutput>) => ({
 /**
  * Untested. Replacement is disabled. A farm-wide count of a shared resource,
  * such as floating licences, that queues draw on once they are associated with
- * it.
+ * it. An update might remove a value that someone sets outside deploy for
+ * Description, if the config leaves it out.
  *
  * Follows the blueprint `aws/deadline/limit` at version 1.0.0.
  */

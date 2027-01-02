@@ -242,9 +242,7 @@ it("generates the installed schedule with typed targets and explicit transport o
     ),
   };
   const { code } = generate(b, input);
-  expect(code).toContain(
-    "eventBridgeScheduler.getSchedule(keyRequest(params))",
-  );
+  expect(code).toContain("eventBridgeScheduler.getSchedule(keyRequest(key))");
   expect(code).toContain("eventBridgeScheduler.updateSchedule(");
   expect(code).toContain('default: "ENABLED"');
   expect(code).not.toMatch(/TODO|ClientToken/);
@@ -816,11 +814,12 @@ it("finds an AWS resource in one of the lists that a read returns", () => {
       `...(page.${kind} ?? []).map((entry) => [entry.AlarmName])`,
     );
   }
-  for (const call of ["putMetricAlarm(update", "deleteAlarms("]) {
-    expect(code.split(call)[0]!.slice(-140)).toContain(
-      "await readOutput(key);",
-    );
-  }
+  expect(code).toMatch(
+    /update: async [^]*?await readOutput\(key\)[^]*?putMetricAlarm\(update/,
+  );
+  expect(code.split("deleteAlarms(")[0]!.slice(-140)).toContain(
+    "await readOutput(key);",
+  );
   // The client's type needs one of several fields.
   expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
 });
@@ -3464,6 +3463,151 @@ describe("what an AWS service does without a word", () => {
       expect(() => choose(b, proven)).toThrow("Leave out omitEvidence.Config");
       update.onOmittedFields = "removed";
       expect(() => choose(b, proven)).toThrow("UpdateGroup removes Config");
+    });
+
+    describe("sends back what the config leaves out", () => {
+      const sized = (extra: object = {}) => {
+        const updatedBy = ["UpdateGroup"];
+        const b = config({ updatedBy }, [{ updatedBy }]);
+        for (const name of ["Size", "Color"]) {
+          const returnedBy = ["GetScheduleGroup"];
+          const own = name === "Size" ? extra : {};
+          const field = { ...member, name, updatedBy, returnedBy, ...own };
+          b.fields.push(field as never);
+          const at = { path: name, field: name };
+          for (const call of ["CreateScheduleGroup", "UpdateGroup"]) {
+            called(b, call).sends.push(at);
+          }
+          called(b, "GetScheduleGroup").returns.push(at);
+        }
+        return b;
+      };
+      const reject = { rejectClear: "AWS can't remove it." };
+      const choices = {
+        fields: { Config: { required: true }, Size: reject, Color: reject },
+      };
+      const sentBack = (code: string) =>
+        /unsetSettings\(\s*patch,\s*params,\s*readParams\(current\),\s*([^]*?),?\s*\);/
+          .exec(code)?.[1]!
+          .replace(/\s+/g, "");
+
+      it("reads the resource first", () => {
+        const code = choose(sized(), choices);
+        expect(sentBack(code)).toBe('["Size","Color"]');
+        expect(code).toMatch(
+          /updateRequest\(key, \{ \.\.\.params, \.\.\.unset \}\)/,
+        );
+        expect(code).toContain(
+          "explainUnsetSettings(mapToStandardError(error), unset)",
+        );
+        expect(code).not.toContain("An update might remove");
+      });
+
+      it("doesn't if the update keeps it", () => {
+        const b = sized();
+        called(b, "UpdateGroup").onOmittedFields = "kept";
+        expect(choose(b, choices)).not.toContain("unsetSettings");
+      });
+
+      it("leaves a setting with a default to the plan", () => {
+        const code = choose(sized(), {
+          fields: { ...choices.fields, Size: { default: "S", clear: "S" } },
+        });
+        expect(sentBack(code)).toBe('["Color"]');
+      });
+
+      it.each([
+        ["isn't known to be read", { returnedBy: undefined }],
+        ["has a part that no read returns", { neverReturned: { claims: {} } }],
+      ])("never sends back what %s", (_, extra) => {
+        const code = choose(sized(extra), choices);
+        expect(sentBack(code)).toBe('["Color"]');
+        expect(code.replace(/\s*\n \* /g, " ")).toContain(
+          "An update might remove a value that someone sets outside deploy for Size",
+        );
+      });
+
+      it("never sends back a value without a part that the resource can't manage", () => {
+        const withParts = (sent: string[], choice: object = {}) => {
+          const parts = {
+            updatedBy: ["UpdateGroup"],
+            returnedBy: ["GetScheduleGroup"],
+          };
+          const b = sized({
+            type: "object",
+            fields: [
+              { ...member, ...parts, name: "Width" },
+              // The blueprint doesn't give the shape of this one.
+              { ...member, ...parts, name: "Tool", type: "json" },
+            ],
+          });
+          const call = called(b, "UpdateGroup");
+          call.sends = [
+            ...call.sends.filter(({ path }) => path !== "Size"),
+            ...sent.map((field) => ({ path: field, field })),
+          ];
+          const Size = { ...reject, ...choice };
+          return choose(b, {
+            fields: { ...choices.fields, Size },
+            omitFields: ["Size.Tool"],
+          });
+        };
+        expect(sentBack(withParts(["Size"]))).toBe('["Color"]');
+        const replaced = { membersEvidence: "It replaces Size." };
+        const all = ["Size.Width", "Size.Tool"];
+        expect(sentBack(withParts(all, replaced))).toBe('["Color"]');
+        // The update doesn't take the part, so it can't lose it.
+        expect(sentBack(withParts(["Size.Width"], replaced))).toBe(
+          '["Size","Color"]',
+        );
+      });
+
+      it("never sends back a secret", () => {
+        const code = choose(sized({ sensitive: true }), choices);
+        expect(sentBack(code)).toBe('["Color"]');
+      });
+
+      it("sends back a setting only with the values of another one that AWS accepts", () => {
+        const acceptedWhen = { field: "Color", is: ["red"], claims: {} };
+        const code = choose(sized({ acceptedWhen }), choices);
+        expect(sentBack(code)).toBe(
+          '["Size","Color"],[],{"Size":["Color",["red"]]}',
+        );
+      });
+
+      it("takes the config's choice of two settings", () => {
+        const exclusive: [string, string][] = [["Size", "Color"]];
+        const code = choose(sized(), { ...choices, exclusive });
+        expect(sentBack(code)).toBe('["Size","Color"],[["Size","Color"]]');
+        expect(() =>
+          choose(sized(), { ...choices, exclusive: [["Size", "Config"]] }),
+        ).not.toThrow();
+        expect(() =>
+          choose(sized(), { ...choices, exclusive: [["Size", "Shape"]] }),
+        ).toThrow("Remove Size and Shape from exclusive");
+      });
+
+      it("leaves out the empty members of a read", () => {
+        const emptyWhenUnset = { Config: "Each read returns them." };
+        const code = choose(sized(), { ...choices, emptyWhenUnset });
+        expect(code).toContain("Config: withoutEmpty(output.Config)");
+        expect(() =>
+          choose(sized(), { ...choices, emptyWhenUnset: { Size: "No." } }),
+        ).toThrow("Remove Size from emptyWhenUnset");
+      });
+
+      it("leaves out a setting for a reason", () => {
+        const notSentBack = "AWS refuses it.";
+        const size = { ...reject, notSentBack };
+        const code = choose(sized(), {
+          fields: { ...choices.fields, Size: size },
+        });
+        expect(sentBack(code)).toBe('["Color"]');
+        const config = { required: true as const, notSentBack };
+        expect(() =>
+          choose(sized(), { fields: { ...choices.fields, Config: config } }),
+        ).toThrow("Remove notSentBack from fields.Config");
+      });
     });
 
     describe("sends back an object that is left out", () => {

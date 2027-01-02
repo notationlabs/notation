@@ -18,6 +18,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1200,6 +1204,23 @@ const readParams = (output: NonNullable<DescribeAnalyticsWidgetOutput>) => ({
   TemplateVersion: output.Widget?.TemplateVersion,
 });
 
+const readOutput = async (key: ConnectAnalyticsWidgetKey) => {
+  let output: DescribeAnalyticsWidgetOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.describeAnalyticsWidget(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.describeAnalyticsWidget);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ConnectAnalyticsWidget was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates an analytics widget for the
  * specified Amazon Connect instance. A widget defines the metrics, groupings,
@@ -1234,19 +1255,7 @@ export const ConnectAnalyticsWidget = connectAnalyticsWidget
     },
 
     read: async (key) => {
-      let output: DescribeAnalyticsWidgetOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.describeAnalyticsWidget(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, connect.describeAnalyticsWidget);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("ConnectAnalyticsWidget was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -1270,21 +1279,30 @@ export const ConnectAnalyticsWidget = connectAnalyticsWidget
         "TemplateType" in patch ||
         "TemplateVersion" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "TemplateType",
+          "TemplateVersion",
+        ]);
         try {
           await connect.updateAnalyticsWidgetContent(
-            updateAnalyticsWidgetContentRequest(key, params),
+            updateAnalyticsWidgetContentRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("Name" in patch || "Description" in patch || "Status" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await connect.updateAnalyticsWidgetMetadata(
-            updateAnalyticsWidgetMetadataRequest(key, params),
+            updateAnalyticsWidgetMetadataRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
     },

@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { workMailClient } from "src/resources/workmail/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -192,6 +196,23 @@ const readParams = (output: NonNullable<GetImpersonationRoleOutput>) => ({
   Rules: output.Rules,
 });
 
+const readOutput = async (key: WorkMailImpersonationRoleKey) => {
+  let output: GetImpersonationRoleOutput | undefined;
+  const workMail = workMailClient();
+  try {
+    output = await workMail.getImpersonationRole(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, workMail.getImpersonationRole);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("WorkMailImpersonationRole was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Controls which WorkMail users a role can
  * impersonate over Exchange Web Services.
@@ -225,21 +246,7 @@ export const WorkMailImpersonationRole = workMailImpersonationRole
     },
 
     read: async (key) => {
-      let output: GetImpersonationRoleOutput | undefined;
-      const workMail = workMailClient();
-      try {
-        output = await workMail.getImpersonationRole(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, workMail.getImpersonationRole);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "WorkMailImpersonationRole was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -248,11 +255,17 @@ export const WorkMailImpersonationRole = workMailImpersonationRole
         throw new Error(
           "AWS doesn't document how to remove the description. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const workMail = workMailClient();
       try {
-        await workMail.updateImpersonationRole(updateRequest(key, params));
+        await workMail.updateImpersonationRole(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

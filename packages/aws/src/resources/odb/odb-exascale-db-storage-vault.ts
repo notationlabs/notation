@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type OdbExascaleDbStorageVaultKey = {
   ExascaleDbStorageVaultId: string;
@@ -373,12 +377,19 @@ export const OdbExascaleDbStorageVault = odbExascaleDbStorageVault
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "AdditionalFlashCacheInPercent",
+              "AutoscaleLimitInGBs",
+              "Description",
+              "IsAutoscaleEnabled",
+            ]);
             try {
               await odb.updateExascaleDbStorageVault(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update OdbExascaleDbStorageVault",

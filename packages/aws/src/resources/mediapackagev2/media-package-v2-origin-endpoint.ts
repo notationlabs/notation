@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1161,12 +1165,22 @@ export const MediaPackageV2OriginEndpoint = mediaPackageV2OriginEndpoint
         );
       const elementalMediaPackageV2 = elementalMediaPackageV2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "StartoverWindowSeconds",
+          "HlsManifests",
+          "LowLatencyHlsManifests",
+          "DashManifests",
+          "MssManifests",
+          "ForceEndpointErrorConfiguration",
+        ]);
         try {
           await elementalMediaPackageV2.updateOriginEndpoint(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

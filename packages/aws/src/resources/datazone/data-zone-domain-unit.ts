@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneDomainUnitKey = {
   DomainId: string;
@@ -128,6 +132,23 @@ const readParams = (output: NonNullable<GetDomainUnitOutput>) => ({
   Description: output.description,
 });
 
+const readOutput = async (key: DataZoneDomainUnitKey) => {
+  let output: GetDomainUnitOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getDomainUnit(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getDomainUnit);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneDomainUnit was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A governance boundary in a domain
  * hierarchy. Projects can belong to a domain unit and owners can delegate
@@ -156,28 +177,22 @@ export const DataZoneDomainUnit = dataZoneDomainUnit
     },
 
     read: async (key) => {
-      let output: GetDomainUnitOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getDomainUnit(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getDomainUnit);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneDomainUnit was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateDomainUnit(updateRequest(key, params));
+        await dataZone.updateDomainUnit(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

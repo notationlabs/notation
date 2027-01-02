@@ -1,0 +1,520 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutLoggingConfigurationInput,
+  GetLoggingConfigurationOutput,
+} from "@notation/blueprints-aws-wafv2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { wafv2Client } from "src/resources/wafv2/client";
+import type { WAFV2WebACLInstance } from "src/resources/wafv2/wafv2-web-acl";
+
+const values = (
+  await optionalPackage(
+    "wafv2",
+    () => import("@notation/blueprints-aws-wafv2/logging-configuration"),
+  )
+).values;
+
+export type WAFV2LoggingConfigurationKey = {
+  ResourceArn: string;
+};
+
+export type WAFV2LoggingConfigurationCreateParams = {
+  ResourceArn: string;
+  LogDestinationConfigs: Array<string>;
+  RedactedFields?: v.InferOutput<
+    (typeof wafv2LoggingConfigurationItems)["RedactedFields"]["value"]
+  >;
+  LoggingFilter?: v.InferOutput<
+    (typeof wafv2LoggingConfigurationItems)["LoggingFilter"]["value"]
+  >;
+  LogType?: (typeof values)["LogType"][number];
+  LogScope?: (typeof values)["LogScope"][number];
+};
+
+export type WAFV2LoggingConfigurationUpdateParams = {
+  LogDestinationConfigs: Array<string>;
+  RedactedFields?: v.InferOutput<
+    (typeof wafv2LoggingConfigurationItems)["RedactedFields"]["value"]
+  >;
+  LoggingFilter?: v.InferOutput<
+    (typeof wafv2LoggingConfigurationItems)["LoggingFilter"]["value"]
+  >;
+};
+
+export type WAFV2LoggingConfigurationReadResult = {
+  ManagedByFirewallManager?: boolean;
+};
+
+export type WAFV2LoggingConfigurationSchema = {
+  Key: WAFV2LoggingConfigurationKey;
+  CreateParams: WAFV2LoggingConfigurationCreateParams;
+  UpdateParams: WAFV2LoggingConfigurationUpdateParams;
+  ReadResult: WAFV2LoggingConfigurationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type WAFV2LoggingConfigurationDependencies = {
+  webACL: WAFV2WebACLInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const wafv2LoggingConfiguration = resource<WAFV2LoggingConfigurationSchema>({
+  type: "aws/wafv2/WAFV2LoggingConfiguration",
+  provider: "@notation/aws/resources/wafv2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const wafv2LoggingConfigurationItems = {
+  // TODO: check: 20 to 2048 characters, matching \S.
+  /**
+   * The Amazon Resource Name (ARN) of the web ACL that you want to associate with LogDestinationConfigs.
+   *
+   * Constraint: 20 to 2048 characters, matching \S
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 100 entries, each entry 20 to 2048 characters, each entry
+  //   matching \S.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Use an ARN for a CloudWatch Logs log group, S3 bucket, or Firehose
+  //   delivery stream whose name starts with aws-waf-logs-. CloudWatch Logs and
+  //   Firehose destinations must be in the same Region and account as the web
+  //   ACL. For S3, the bucket owner can configure delivery permissions for the
+  //   log creator when AWS cannot attach the bucket policy automatically.
+  // TODO: For Firehose, configure a Direct PUT source. CloudFront web ACL logs
+  //   use a delivery stream in us-east-1.
+  /**
+   * The logging destination configuration that you want to associate with the web ACL.
+   *
+   * Constraint: 1 to 100 entries, each entry 20 to 2048 characters, each entry matching \S
+   */
+  LogDestinationConfigs: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 100 entries.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Redaction supports URI path, query string, single header, and method.
+  //   It applies to log records for rules matching the corresponding field
+  //   selection. Use web ACL data protection to affect logging and other data
+  //   collection such as sampled requests.
+  // TODO: RedactedFields[].SingleHeader.Name: check: 1 to 64 characters,
+  //   matching \S.
+  // TODO: RedactedFields[].SingleQueryArgument.Name: check: 1 to 64 characters,
+  //   matching \S.
+  // TODO: RedactedFields[].JsonBody.MatchPattern.IncludedPaths: check: at least
+  //   1 entries, each entry 1 to 512 characters, each entry matching
+  //   ^([/])|([/](([^~])|(~[01]))+)$.
+  // TODO: RedactedFields[].Headers.MatchPattern.IncludedHeaders: check: 1 to
+  //   199 entries, each entry 1 to 64 characters, each entry matching \S.
+  // TODO: RedactedFields[].Headers.MatchPattern.ExcludedHeaders: check: 1 to
+  //   199 entries, each entry 1 to 64 characters, each entry matching \S.
+  // TODO: RedactedFields[].Cookies.MatchPattern.IncludedCookies: check: 1 to
+  //   199 entries, each entry 1 to 60 characters, each entry matching \S.
+  // TODO: RedactedFields[].Cookies.MatchPattern.ExcludedCookies: check: 1 to
+  //   199 entries, each entry 1 to 60 characters, each entry matching \S.
+  /**
+   * The parts of the request that you want to keep out of the logs.
+   *
+   * Constraint: 0 to 100 entries
+   */
+  RedactedFields: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Inspect a single header. */
+        SingleHeader: v.optional(
+          v.object({
+            /**
+             * The name of the query header to inspect.
+             *
+             * Constraint: 1 to 64 characters, matching \S
+             */
+            Name: v.string(),
+          }),
+        ),
+        /** Inspect a single query argument. */
+        SingleQueryArgument: v.optional(
+          v.object({
+            /**
+             * The name of the query argument to inspect.
+             *
+             * Constraint: 1 to 64 characters, matching \S
+             */
+            Name: v.string(),
+          }),
+        ),
+        /** Inspect all query arguments. */
+        AllQueryArguments: v.optional(v.object({})),
+        /** Inspect the request URI path. */
+        UriPath: v.optional(v.object({})),
+        /** Inspect the query string. */
+        QueryString: v.optional(v.object({})),
+        /** Inspect the request body as plain text. */
+        Body: v.optional(
+          v.object({
+            /** What WAF should do if the body is larger than WAF can inspect. */
+            OversizeHandling: v.optional(
+              v.picklist(values["RedactedFields[].Body.OversizeHandling"]),
+            ),
+          }),
+        ),
+        /** Inspect the HTTP method. */
+        Method: v.optional(v.object({})),
+        /** Inspect the request body as JSON. */
+        JsonBody: v.optional(
+          v.object({
+            /** The patterns to look for in the JSON body. */
+            MatchPattern: v.object({
+              /** Match all of the elements. */
+              All: v.optional(v.object({})),
+              /**
+               * Match only the specified include paths.
+               *
+               * Constraint: at least 1 entries, each entry 1 to 512 characters, each entry matching ^([/])|([/](([^~])|(~[01]))+)$
+               */
+              IncludedPaths: v.optional(v.array(v.string())),
+            }),
+            /** The parts of the JSON to match against using the MatchPattern. */
+            MatchScope: v.picklist(
+              values["RedactedFields[].JsonBody.MatchScope"],
+            ),
+            /** What WAF should do if it fails to completely parse the JSON body. */
+            InvalidFallbackBehavior: v.optional(
+              v.picklist(
+                values["RedactedFields[].JsonBody.InvalidFallbackBehavior"],
+              ),
+            ),
+            /** What WAF should do if the body is larger than WAF can inspect. */
+            OversizeHandling: v.optional(
+              v.picklist(values["RedactedFields[].JsonBody.OversizeHandling"]),
+            ),
+          }),
+        ),
+        /** Inspect the request headers. */
+        Headers: v.optional(
+          v.object({
+            /** The filter to use to identify the subset of headers to inspect in a web request. */
+            MatchPattern: v.object({
+              /** Inspect all headers. */
+              All: v.optional(v.object({})),
+              /**
+               * Inspect only the headers that have a key that matches one of the strings specified here.
+               *
+               * Constraint: 1 to 199 entries, each entry 1 to 64 characters, each entry matching \S
+               */
+              IncludedHeaders: v.optional(v.array(v.string())),
+              /**
+               * Inspect only the headers whose keys don't match any of the strings specified here.
+               *
+               * Constraint: 1 to 199 entries, each entry 1 to 64 characters, each entry matching \S
+               */
+              ExcludedHeaders: v.optional(v.array(v.string())),
+            }),
+            /** The parts of the headers to match with the rule inspection criteria. */
+            MatchScope: v.picklist(
+              values["RedactedFields[].Headers.MatchScope"],
+            ),
+            /** What WAF should do if the headers determined by your match scope are more numerous or larger than WAF can inspect. */
+            OversizeHandling: v.picklist(
+              values["RedactedFields[].Headers.OversizeHandling"],
+            ),
+          }),
+        ),
+        /** Inspect the request cookies. */
+        Cookies: v.optional(
+          v.object({
+            /** The filter to use to identify the subset of cookies to inspect in a web request. */
+            MatchPattern: v.object({
+              /** Inspect all cookies. */
+              All: v.optional(v.object({})),
+              /**
+               * Inspect only the cookies that have a key that matches one of the strings specified here.
+               *
+               * Constraint: 1 to 199 entries, each entry 1 to 60 characters, each entry matching \S
+               */
+              IncludedCookies: v.optional(v.array(v.string())),
+              /**
+               * Inspect only the cookies whose keys don't match any of the strings specified here.
+               *
+               * Constraint: 1 to 199 entries, each entry 1 to 60 characters, each entry matching \S
+               */
+              ExcludedCookies: v.optional(v.array(v.string())),
+            }),
+            /** The parts of the cookies to inspect with the rule inspection criteria. */
+            MatchScope: v.picklist(
+              values["RedactedFields[].Cookies.MatchScope"],
+            ),
+            /** What WAF should do if the cookies of the request are more numerous or larger than WAF can inspect. */
+            OversizeHandling: v.picklist(
+              values["RedactedFields[].Cookies.OversizeHandling"],
+            ),
+          }),
+        ),
+        /** Inspect a string containing the list of the request's header names, ordered as they appear in the web request that WAF receives for inspection. */
+        HeaderOrder: v.optional(
+          v.object({
+            /** What WAF should do if the headers determined by your match scope are more numerous or larger than WAF can inspect. */
+            OversizeHandling: v.picklist(
+              values["RedactedFields[].HeaderOrder.OversizeHandling"],
+            ),
+          }),
+        ),
+        /** Available for use with Amazon CloudFront distributions, Application Load Balancers, and Elastic Load Balancing for Envoy proxies. */
+        JA3Fingerprint: v.optional(
+          v.object({
+            /** The match status to assign to the web request if the request doesn't have a JA3 fingerprint. */
+            FallbackBehavior: v.picklist(
+              values["RedactedFields[].JA3Fingerprint.FallbackBehavior"],
+            ),
+          }),
+        ),
+        /** Available for use with Amazon CloudFront distributions, Application Load Balancers, and Elastic Load Balancing for Envoy proxies. */
+        JA4Fingerprint: v.optional(
+          v.object({
+            /** The match status to assign to the web request if the request doesn't have a JA4 fingerprint. */
+            FallbackBehavior: v.picklist(
+              values["RedactedFields[].JA4Fingerprint.FallbackBehavior"],
+            ),
+          }),
+        ),
+        /** Inspect fragments of the request URI. */
+        UriFragment: v.optional(
+          v.object({
+            /** What WAF should do if it fails to completely parse the JSON body. */
+            FallbackBehavior: v.optional(
+              v.picklist(
+                values["RedactedFields[].UriFragment.FallbackBehavior"],
+              ),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Whether Firewall Manager created the logging configuration. Only Firewall Manager can change or delete a configuration it manages. */
+  ManagedByFirewallManager: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: LoggingFilter.Filters: check: at least 1 entries.
+  // TODO: LoggingFilter.Filters[].Conditions: check: at least 1 entries.
+  // TODO: LoggingFilter.Filters[].Conditions[].LabelNameCondition.LabelName:
+  //   check: 1 to 1024 characters, matching ^[0-9A-Za-z_\-:]+$.
+  /** Filtering that specifies which web requests are kept in the logs and which are dropped. */
+  LoggingFilter: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The filters that you want to apply to the logs.
+       *
+       * Constraint: at least 1 entries
+       */
+      Filters: v.array(
+        v.object({
+          /** How to handle logs that satisfy the filter's conditions and requirement. */
+          Behavior: v.picklist(values["LoggingFilter.Filters[].Behavior"]),
+          /** Logic to apply to the filtering conditions. */
+          Requirement: v.picklist(
+            values["LoggingFilter.Filters[].Requirement"],
+          ),
+          /**
+           * Match conditions for the filter.
+           *
+           * Constraint: at least 1 entries
+           */
+          Conditions: v.array(
+            v.object({
+              /** A single action condition. */
+              ActionCondition: v.optional(
+                v.object({
+                  /** The action setting that a log record must contain in order to meet the condition. */
+                  Action: v.picklist(
+                    values[
+                      "LoggingFilter.Filters[].Conditions[].ActionCondition.Action"
+                    ],
+                  ),
+                }),
+              ),
+              /** A single label name condition. */
+              LabelNameCondition: v.optional(
+                v.object({
+                  /**
+                   * The label name that a log record must contain in order to meet the condition.
+                   *
+                   * Constraint: 1 to 1024 characters, matching ^[0-9A-Za-z_\-:]+$
+                   */
+                  LabelName: v.string(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** Default handling for logs that don't match any of the specified filtering conditions. */
+      DefaultBehavior: v.picklist(values["LoggingFilter.DefaultBehavior"]),
+    }),
+  },
+  // TODO: PutLoggingConfiguration sends it, and the update leaves it out, since
+  //   PutLoggingConfiguration doesn't change it.
+  /** Used to distinguish between various logging options. */
+  LogType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.LogType),
+  },
+  // TODO: PutLoggingConfiguration sends it, and the update leaves it out, since
+  //   PutLoggingConfiguration doesn't change it.
+  /** The owner of the logging configuration, which must be set to CUSTOMER for the configurations that you manage. */
+  LogScope: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.LogScope),
+  },
+} as const;
+
+const createRequest = (
+  params: WAFV2LoggingConfigurationCreateParams,
+): PutLoggingConfigurationInput => ({
+  LoggingConfiguration: {
+    ResourceArn: params.ResourceArn,
+    LogDestinationConfigs: params.LogDestinationConfigs,
+    RedactedFields: params.RedactedFields,
+    LoggingFilter: params.LoggingFilter,
+    LogType: params.LogType,
+    LogScope: params.LogScope,
+  },
+});
+
+const updateRequest = (
+  key: WAFV2LoggingConfigurationKey,
+  params: WAFV2LoggingConfigurationUpdateParams,
+): PutLoggingConfigurationInput => ({
+  LoggingConfiguration: {
+    ResourceArn: key.ResourceArn,
+    LogDestinationConfigs: params.LogDestinationConfigs,
+    RedactedFields: params.RedactedFields,
+    LoggingFilter: params.LoggingFilter,
+  },
+});
+
+const keyRequest = (key: WAFV2LoggingConfigurationKey) => ({
+  ResourceArn: key.ResourceArn,
+});
+
+const readParams = (output: GetLoggingConfigurationOutput) => ({
+  LogDestinationConfigs: output.LoggingConfiguration?.LogDestinationConfigs,
+  RedactedFields: output.LoggingConfiguration?.RedactedFields,
+  ManagedByFirewallManager:
+    output.LoggingConfiguration?.ManagedByFirewallManager,
+  LoggingFilter: output.LoggingConfiguration?.LoggingFilter,
+  LogType: output.LoggingConfiguration?.LogType,
+  LogScope: output.LoggingConfiguration?.LogScope,
+});
+
+/**
+ * Configures delivery, filtering, and redaction of AWS WAF traffic logs for a
+ * web ACL.
+ *
+ * Follows the blueprint `aws/wafv2/logging-configuration` at version 1.0.0.
+ */
+export const WAFV2LoggingConfiguration = wafv2LoggingConfiguration
+  .defineSchema(wafv2LoggingConfigurationItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: the request of PutLoggingConfiguration leaves out
+    //   LoggingConfiguration.ManagedByFirewallManager, since
+    //   ManagedByFirewallManager is an output, which the params don't have.
+    create: async (params) => {
+      const wafv2 = wafv2Client();
+      try {
+        await wafv2.putLoggingConfiguration(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetLoggingConfiguration leaves out LogType, since
+    //   the request is built from the key.
+    // TODO: the request of GetLoggingConfiguration leaves out LogScope, since
+    //   the request is built from the key.
+    read: async (key) => {
+      let output: GetLoggingConfigurationOutput | undefined;
+      const wafv2 = wafv2Client();
+      try {
+        output = await wafv2.getLoggingConfiguration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, wafv2.getLoggingConfiguration);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "WAFV2LoggingConfiguration was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutLoggingConfiguration leaves out
+    //   LoggingConfiguration.ManagedByFirewallManager, since
+    //   ManagedByFirewallManager is an output, which the params don't have.
+    // TODO: the request of PutLoggingConfiguration leaves out
+    //   LoggingConfiguration.LogType, since the param is immutable, and
+    //   PutLoggingConfiguration doesn't change it.
+    // TODO: the request of PutLoggingConfiguration leaves out
+    //   LoggingConfiguration.LogScope, since the param is immutable, and
+    //   PutLoggingConfiguration doesn't change it.
+    update: async (key, _patch, params) => {
+      const wafv2 = wafv2Client();
+      try {
+        await wafv2.putLoggingConfiguration(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteLoggingConfiguration leaves out LogType, since
+    //   the request is built from the key.
+    // TODO: the request of DeleteLoggingConfiguration leaves out LogScope,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      const wafv2 = wafv2Client();
+      try {
+        await wafv2.deleteLoggingConfiguration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, wafv2.deleteLoggingConfiguration);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<WAFV2LoggingConfigurationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ResourceArn: deps.webACL.output.ARN,
+  }));
+
+export type WAFV2LoggingConfigurationInstance = InstanceType<
+  typeof WAFV2LoggingConfiguration
+>;

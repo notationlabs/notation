@@ -19,6 +19,10 @@ import {
 import { kendraClient } from "src/resources/kendra/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -3133,7 +3137,8 @@ const readOutput = async (key: KendraDataSourceKey) => {
 
 /**
  * Untested. Replacement is disabled. Connects a document repository to an index
- * and configures its sync schedule.
+ * and configures its sync schedule. An update might remove a value that someone
+ * sets outside deploy for Configuration, if the config leaves it out.
  *
  * Follows the blueprint `aws/kendra/data-source` at version 1.0.0.
  */
@@ -3213,11 +3218,22 @@ export const KendraDataSource = kendraDataSource
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "VpcConfiguration",
+            "Description",
+            "Schedule",
+            "RoleArn",
+            "LanguageCode",
+            "CustomDocumentEnrichmentConfiguration",
+          ]);
           const kendra = kendraClient();
           try {
-            await kendra.updateDataSource(updateRequest(key, params));
+            await kendra.updateDataSource(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update KendraDataSource", context, {
             updated: true,

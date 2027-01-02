@@ -20,6 +20,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -266,12 +270,16 @@ export const WAFV2IPSet = wafv2IPSet
     update: async (key, patch, params) => {
       const wafv2 = wafv2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await wafv2.updateIPSet(
-            updateRequest(key, params, await readOutput(key)),
+            updateRequest(key, { ...params, ...unset }, current),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

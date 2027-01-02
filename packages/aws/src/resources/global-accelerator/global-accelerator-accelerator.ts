@@ -21,6 +21,10 @@ import {
 import { globalAcceleratorClient } from "src/resources/global-accelerator/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -207,6 +211,8 @@ const readTags = async (target: string) => {
 /**
  * Untested. Replacement is disabled. Routes traffic through static public IP
  * addresses to regional endpoints based on location, health and configuration.
+ * An update might remove a value that someone sets outside deploy for
+ * IpAddresses, if the config leaves it out.
  *
  * Follows the blueprint `aws/global-accelerator/accelerator` at version 1.0.0.
  */
@@ -272,12 +278,16 @@ export const GlobalAcceleratorAccelerator = globalAcceleratorAccelerator
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "IpAddressType",
+            ]);
             try {
               await globalAccelerator.updateAccelerator(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update GlobalAcceleratorAccelerator",

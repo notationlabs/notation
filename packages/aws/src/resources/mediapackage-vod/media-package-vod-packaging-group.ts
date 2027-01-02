@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaPackageVodPackagingGroupKey = {
   Id: string;
@@ -240,21 +244,29 @@ export const MediaPackageVodPackagingGroup = mediaPackageVodPackagingGroup
         );
       const elementalMediaPackageVOD = elementalMediaPackageVODClient();
       if ("Authorization" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Authorization",
+        ]);
         try {
           await elementalMediaPackageVOD.updatePackagingGroup(
-            updatePackagingGroupRequest(key, params),
+            updatePackagingGroupRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("EgressAccessLogs" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "EgressAccessLogs",
+        ]);
         try {
           await elementalMediaPackageVOD.configureLogs(
-            configureLogsRequest(key, params),
+            configureLogsRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

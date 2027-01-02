@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectWorkspacePageKey = {
   InstanceId: string;
@@ -222,12 +226,19 @@ export const ConnectWorkspacePage = connectWorkspacePage
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Slug",
+        "InputData",
+      ]);
       const connect = connectClient();
       try {
-        await connect.updateWorkspacePage(updateRequest(key, params));
+        await connect.updateWorkspacePage(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

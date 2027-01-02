@@ -312,7 +312,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a template either from a
- * TemplateDefinition or from an existing Quick Sight analysis or template.
+ * TemplateDefinition or from an existing Quick Sight analysis or template. An
+ * update might remove a value that someone sets outside deploy for
+ * ValidationStrategy, if the config leaves it out.
  *
  * Follows the blueprint `aws/quicksight/template` at version 1.0.0.
  */

@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -292,6 +296,25 @@ const readParams = (
   OverrideType: output.HoursOfOperationOverride?.OverrideType,
 });
 
+const readOutput = async (key: ConnectHoursOfOperationOverrideKey) => {
+  let output: DescribeHoursOfOperationOverrideOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.describeHoursOfOperationOverride(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.describeHoursOfOperationOverride);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "ConnectHoursOfOperationOverride was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates an hours of operation override in
  * a Amazon Connect hours of operation resource.
@@ -327,26 +350,7 @@ export const ConnectHoursOfOperationOverride = connectHoursOfOperationOverride
     },
 
     read: async (key) => {
-      let output: DescribeHoursOfOperationOverrideOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.describeHoursOfOperationOverride(
-          keyRequest(key),
-        );
-      } catch (error) {
-        const known = matchError(
-          error,
-          connect.describeHoursOfOperationOverride,
-        );
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ConnectHoursOfOperationOverride was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -363,13 +367,19 @@ export const ConnectHoursOfOperationOverride = connectHoursOfOperationOverride
         throw new Error(
           "Connect might keep the old type. Set another one instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "RecurrenceConfig",
+        "OverrideType",
+      ]);
       const connect = connectClient();
       try {
         await connect.updateHoursOfOperationOverride(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

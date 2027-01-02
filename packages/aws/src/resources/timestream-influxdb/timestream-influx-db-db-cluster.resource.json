@@ -46,10 +46,12 @@
       "rejectClear": "AWS doesn't document how to remove the port. Set another value instead."
     },
     "dbInstanceType": {
-      "rejectClear": "AWS doesn't document how to remove the instance type. Set another value instead."
+      "rejectClear": "AWS doesn't document how to remove the instance type. Set another value instead.",
+      "notSentBack": "AWS returns this and deploymentConfiguration, but refuses a request with both. So the update must keep the one that a request leaves out."
     },
     "deploymentConfiguration": {
-      "rejectClear": "AWS doesn't document how to remove the deployment configuration. Set another value instead."
+      "rejectClear": "AWS doesn't document how to remove the deployment configuration. Set another value instead.",
+      "notSentBack": "AWS returns this and dbInstanceType, but refuses a request with both. So the update must keep the one that a request leaves out."
     },
     "failoverMode": {
       "rejectClear": "AWS doesn't document how to remove the failover mode. Set another value instead."

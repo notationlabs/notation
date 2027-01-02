@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { workMailClient } from "src/resources/workmail/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -315,12 +319,25 @@ export const WorkMailAccessControlRule = workMailAccessControlRule
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "IpRanges",
+        "NotIpRanges",
+        "Actions",
+        "NotActions",
+        "UserIds",
+        "NotUserIds",
+        "ImpersonationRoleIds",
+        "NotImpersonationRoleIds",
+      ]);
       const workMail = workMailClient();
       try {
-        await workMail.putAccessControlRule(updateRequest(key, params));
+        await workMail.putAccessControlRule(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

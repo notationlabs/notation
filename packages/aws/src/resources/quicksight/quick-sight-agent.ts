@@ -19,6 +19,10 @@ import {
 import { quickSightClient } from "src/resources/quicksight/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { checkFailures } from "src/resources/utils/failures";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -321,7 +325,9 @@ const readOutput = async (key: QuickSightAgentKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Creates an agent in Amazon QuickSight.
+ * Untested. Replacement is disabled. Creates an agent in Amazon QuickSight. An
+ * update might remove a value that someone sets outside deploy for
+ * CustomPromptInput, if the config leaves it out.
  *
  * Follows the blueprint `aws/quicksight/agent` at version 1.0.0.
  */
@@ -379,17 +385,21 @@ export const QuickSightAgent = quickSightAgent
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "IconId",
+          ]);
           const quickSight = quickSightClient();
           try {
             const output = await quickSight.updateAgent(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
             checkFailures("UpdateAgent", output.FailedToAddSpaces);
             checkFailures("UpdateAgent", output.FailedToRemoveSpaces);
             checkFailures("UpdateAgent", output.FailedToAddActionConnectors);
             checkFailures("UpdateAgent", output.FailedToRemoveActionConnectors);
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update QuickSightAgent", context, {
             updated: true,

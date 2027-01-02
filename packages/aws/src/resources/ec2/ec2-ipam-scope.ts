@@ -25,6 +25,10 @@ import {
   tagSpecifications,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -271,10 +275,17 @@ export const EC2IpamScope = ec2IpamScope
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+              "ExternalAuthorityConfiguration",
+            ]);
             try {
-              await ec2.modifyIpamScope(updateRequest(key, params));
+              await ec2.modifyIpamScope(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update EC2IpamScope", context, {
               updated: true,

@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { applicationAutoScalingClient } from "src/resources/application-auto-scaling/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -971,13 +975,36 @@ export const ApplicationAutoScalingScalingPolicy =
           throw new Error(
             "AWS doesn't say how to remove the predictive scaling settings. Set it to another value instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          [
+            "StepScalingPolicyConfiguration",
+            "TargetTrackingScalingPolicyConfiguration",
+            "PredictiveScalingPolicyConfiguration",
+          ],
+          [],
+          {
+            StepScalingPolicyConfiguration: ["PolicyType", ["StepScaling"]],
+            TargetTrackingScalingPolicyConfiguration: [
+              "PolicyType",
+              ["TargetTrackingScaling"],
+            ],
+            PredictiveScalingPolicyConfiguration: [
+              "PolicyType",
+              ["PredictiveScaling"],
+            ],
+          },
+        );
         const applicationAutoScaling = applicationAutoScalingClient();
         try {
           await applicationAutoScaling.putScalingPolicy(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

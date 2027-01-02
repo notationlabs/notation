@@ -40,5 +40,6 @@
       "external": true,
       "clear": {}
     }
-  }
+  },
+  "exclusive": [["RulesetName", "ManagedRulesetName"]]
 }

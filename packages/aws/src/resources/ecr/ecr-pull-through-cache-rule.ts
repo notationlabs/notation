@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { ecrClient } from "src/resources/ecr/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -275,11 +279,19 @@ export const ECRPullThroughCacheRule = ecrPullThroughCacheRule
         throw new Error(
           "AWS doesn't document how to remove UpstreamRoleArn from a pull-through cache rule. Set it to the value that you want instead. To remove it, remove this resource and deploy, then declare it again without UpstreamRoleArn. ECR can't cache new images through the rule in between.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "CredentialArn",
+        "CustomRoleArn",
+        "UpstreamRoleArn",
+      ]);
       const ecr = ecrClient();
       try {
-        await ecr.updatePullThroughCacheRule(updateRequest(key, params));
+        await ecr.updatePullThroughCacheRule(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
