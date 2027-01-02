@@ -743,6 +743,8 @@ aws/glue/table update: UpdateTable leaves out VersionId, since the create doesn'
 aws/guardduty/detector create: CreateDetector leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/filter create: CreateFilter leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/malware-protection-plan create: CreateMalwareProtectionPlan leaves out ClientToken, which no field maps. The idempotency token for the create request.
+aws/guardduty/organization-admin-account read: ListOrganizationAdminAccounts leaves out MaxResults, which no field maps. The maximum number of results to return in the response.
+aws/guardduty/organization-admin-account read: ListOrganizationAdminAccounts leaves out NextToken, which no field maps. A token to use for paginating results that are returned in the response.
 aws/iam/policy-version create: CreatePolicyVersion leaves out SetAsDefault, which no field maps. Specifies whether to set this version as the policy's default version.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out PathPrefix, which no field maps. Returns the policies whose paths begin with the prefix. The default is `/`, which returns every policy.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out Marker, which no field maps
@@ -792,6 +794,7 @@ aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, s
 aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
 aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
+aws/macie2/account create: EnableMacie leaves out clientToken, which no field maps. A unique, case-sensitive token that you provide to ensure the idempotency of the request.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mq/broker create: CreateBroker leaves out CreatorRequestId, which no field maps. The unique ID that the requester receives for the created broker.
