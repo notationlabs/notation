@@ -774,6 +774,10 @@ describe("a provider without a layout of its own", () => {
 
     post.fields.find(({ name }) => name === "title")!.type = "list<string>";
     expect(() => generate(post, decisions)).toThrow("might add to title");
+    const fields = { title: { membersEvidence: "It overwrites the list." } };
+    expect(generate(post, { ...decisions, fields }).code).toContain(
+      "update: async",
+    );
 
     Object.assign(
       post.fields.find(({ name }) => name === "title")!,
