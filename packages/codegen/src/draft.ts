@@ -592,7 +592,12 @@ export function generate(
   if (spec.tags && !tags) unsupported("No tags need a choice");
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
+  const sent = sentFields(index, create.call);
+  const chosenKey = keys.every((path) => sent.includes(path));
   const { replayToken } = spec;
+  if (replayToken && chosenKey) {
+    unsupported("replayToken needs a key that the service assigns");
+  }
   const replayProblem =
     replayToken &&
     tokenReplayProblem(blueprint, creation, create.call, replayToken);
@@ -608,21 +613,25 @@ export function generate(
   const upserts =
     outcomes.includes(undefined) &&
     (!/^(POST |Create[A-Z])/.test(create.call.name) ||
-      updates.some((op) => op.call === create.call));
-  const sent = sentFields(index, create.call);
-  const chosenKey = keys.every((path) => sent.includes(path));
+      updates.some((op) => op.call === create.call) ||
+      // The sources disagree about a repeated create. For an assigned key,
+      // newKeyEvidence settles it.
+      (chosenKey &&
+        [...creation.notes, ...(create.call.notes ?? [])].some(
+          (note) =>
+            note.conflicts?.length &&
+            /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
+        )));
   // A call such as `AllocateAddress` can make a new resource each time. Its name
   // doesn't say so, and neither does the blueprint.
   const mayBeNew =
     upserts &&
     !chosenKey &&
     !/^(PUT |PATCH |(Put|Update|Modify|Set)[A-Z])/.test(create.call.name) &&
-    ![...updates, remove].some((op) => op.call === create.call);
-  if (mayBeNew && !spec.newKeyEvidence) {
-    unsupported(
-      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
-    );
-  }
+    create.call !== remove.call &&
+    !context.operations
+      .get("update")
+      ?.steps?.some((step) => step.oneOfCalls.includes(create.call.name));
   const disputed = Boolean(
     blueprint.identity.conflicts?.length || existing?.conflicts?.length,
   );
@@ -638,6 +647,11 @@ export function generate(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
     );
   }
+  if (mayBeNew && !spec.newKeyEvidence) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
+    );
+  }
   if (
     (upserts && !mayBeNew && !spec.acceptCreateRace) ||
     ((outcomes.includes(undefined) || spec.acceptCreateRace) &&
@@ -648,9 +662,9 @@ export function generate(
     );
   }
   if (spec.acceptCreateRace) {
-    if (!adopts && !upserts) {
+    if (!adopts && !outcomes.includes(undefined)) {
       unsupported(
-        `Leave out acceptCreateRace, because ${create.call.name} isn't known to overwrite or return an existing resource`,
+        `Leave out acceptCreateRace, because the blueprint says that ${create.call.name} refuses an existing resource`,
       );
     }
     if (!chosenKey) {
@@ -751,9 +765,6 @@ export function generate(
       `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
     );
   }
-  if (replayToken && !assigned.length) {
-    unsupported("replayToken needs a key that the service assigns");
-  }
   if (replayToken && !spec.newKeyEvidence) {
     unsupported(
       `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
@@ -829,6 +840,16 @@ export function generate(
     );
     unsupported(
       `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+    );
+  }
+  // Deploy would lose the resource if the create threw, and would report an input
+  // that the service didn't apply as made if it didn't.
+  const [failures] = assigned.length
+    ? failurePaths(blueprint, create, read)
+    : [];
+  if (failures) {
+    unsupported(
+      `${create.call.name} can make the resource and list what it failed for in ${failures}`,
     );
   }
   if (
@@ -1816,16 +1837,16 @@ function draftOperation(
 
 function raceAdvice(chosenKey: boolean): string {
   return chosenKey
-    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it for every form of the key that the create accepts"
+    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it, for every form of the key that the create accepts"
     : "";
 }
 
 /** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
 function createRace(context: Context, spec: Decisions): string {
   const lag = context.operations.get("create")?.readLag?.seconds;
-  const seconds =
-    spec.readLagsCreate === false ? undefined : (spec.readLagSeconds ?? lag);
-  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${seconds ? ` A read can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
+  const lags = spec.readLagsCreate ?? Boolean(lag);
+  const seconds = spec.readLagSeconds ?? lag;
+  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -3021,7 +3042,7 @@ function resourceModule(
     tagsCode(context, operations.read, params, shape),
     shape,
     params,
-    createdKey(context, operations.create, params, operations.read),
+    createdKey(context, operations.create, params),
   );
 
   if (spec) {
@@ -3572,32 +3593,49 @@ function tokenReplayProblem(
 type SentMapping = Mapping & { blueprintPath: string };
 
 /**
- * Returns the statements that throw if an AWS call lists entries of the request
- * that it failed for. Such a call answers without an error. A list that the read
- * returns too is a part of the resource's state.
+ * Returns the paths at which an AWS call lists the entries of the request that
+ * it failed for. Such a call answers without an error. A list that the read maps
+ * to the same field is a part of the resource's state.
  */
-function failureChecks(
-  context: CallContext,
+function failurePaths(
+  blueprint: Blueprint,
   { call }: DraftOperation,
   read: DraftOperation,
 ): string[] {
-  if (context.blueprint.provider !== "AWS" || !context.spec) return [];
-  const state = read.call.returns.flatMap((entry) =>
-    isMapped(entry) ? [entry.path, entry.field] : [entry.path],
-  );
-  const paths = call.returns
+  if (blueprint.provider !== "AWS") return [];
+  const fields = read.call.returns.filter(isMapped).map(({ field }) => field);
+  // Some blueprints have only the members of the entries, as `failed[].reason`.
+  const listOf = (path: string) => path.split("[]")[0]!;
+  // A member such as `failed[].id` can map to the key, which isn't a list.
+  const state = call.returns
+    .filter(isMapped)
     .filter(
-      (entry) => !state.includes(isMapped(entry) ? entry.field : entry.path),
+      ({ path, field }) =>
+        fields.includes(field) &&
+        (path.replace(/\[\]$/, "") === listOf(path) || field.includes("[]")),
     )
-    .map((entry) => entry.path.replace(/\[\]$/, ""))
+    .map(({ path }) => listOf(path));
+  const paths = call.returns
+    .map(({ path }) => listOf(path))
+    .filter((path) => !state.includes(path))
     .filter((path) =>
       /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
         path,
       ),
     );
-  return [...new Set(paths)].map(
+  return [...new Set(paths)];
+}
+
+/** Returns the statements that throw if an AWS call lists failures. */
+function failureChecks(
+  context: CallContext,
+  operation: DraftOperation,
+  read: DraftOperation,
+): string[] {
+  if (!context.spec) return [];
+  return failurePaths(context.blueprint, operation, read).map(
     (path) =>
-      `checkFailures(${JSON.stringify(call.name)}, output${propertyAccess(path)});`,
+      `checkFailures(${JSON.stringify(operation.call.name)}, output${propertyAccess(path)});`,
   );
 }
 
@@ -4738,7 +4776,6 @@ function createdKey(
   context: CallContext,
   create: DraftOperation,
   params: Param[],
-  read: DraftOperation,
 ): string[] | undefined {
   const { blueprint } = context;
   const assigned = params.filter(
@@ -4750,9 +4787,6 @@ function createdKey(
   // blueprint doesn't record that the answer has an entry for each entry of
   // the request, so the create checks that it has one.
   const oneEntry = sendsOneEntry(blueprint, create.call);
-  // An answer with the key and failures is for a resource that exists. Deploy
-  // would lose it if the create failed.
-  const checks = failureChecks(context, create, read);
   let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
@@ -4791,7 +4825,7 @@ function createdKey(
     const source = `${inList ? "output[0]!" : "output"}${access}`;
     if (context.spec) {
       guards.push(
-        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { ${checks.map((check) => `${check} `).join("")}throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
+        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
       );
     }
     return `${param.name}: ${source}`;

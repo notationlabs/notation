@@ -3,6 +3,7 @@ import {
   reportRun,
   deployStateless,
   type ReconcilerEventEmitter,
+  type ResourceAnswerer,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
@@ -20,6 +21,8 @@ export type DeployAppOptions = DeployRunOptions & {
   executionId: string;
   databasePath?: string;
   emit?: ReconcilerEventEmitter;
+  /** Answers the requests of a `create`. Without it, they are declined. */
+  answer?: ResourceAnswerer;
   /**
    * Aborting it releases the deployment hold, and `deployApp` then rejects with
    * the signal's reason. The CLI aborts it on SIGINT and SIGTERM.
@@ -55,6 +58,7 @@ export async function deployApp({
   databasePath,
   signal,
   emit = createLoggerReconcilerSubscriber(),
+  answer,
   approval,
   dryRun,
   driftDetection,
@@ -90,6 +94,7 @@ export async function deployApp({
       accounts,
       registry,
       emit: reporter.emit,
+      answer,
       reporter,
       workflowId: "deploy",
       params: resolveDeployRunOptions(options),
