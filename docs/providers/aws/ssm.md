@@ -6,6 +6,7 @@ Systems Manager stores the configuration values that your apps read, and runs ma
 | :--- | :--- | :--- |
 | [`SystemsManagerParameter`](#parameter) | A value in Parameter Store | |
 | [`SystemsManagerMaintenanceWindow`](#maintenance-window) | The hours in which Systems Manager can run tasks | **Untested** |
+| [`SystemsManagerMaintenanceWindowTarget`](#maintenance-window-target) | The servers that the tasks of a window run on | **Untested** |
 | [`SystemsManagerPatchBaseline`](#patch-baseline) | The rules for which patches a server gets | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production servers first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
@@ -112,7 +113,7 @@ export const sundayNight = new SystemsManagerMaintenanceWindow("sunday-night", {
 });
 ```
 
-Notation has no resources for the targets and tasks of a window yet. Register them with another tool, and use the output `WindowId`. **You lose the targets and tasks when you delete the window**, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
+Add the servers with a [maintenance window target](#maintenance-window-target). Notation has no resource for the tasks of a window yet. Register them with another tool, and use the output `WindowId`. **You lose the targets and tasks when you delete the window**, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
 
 Notation doesn't manage whether the window is enabled. An update keeps the current setting.
 
@@ -128,6 +129,43 @@ Notation doesn't manage whether the window is enabled. An update keeps the curre
 | `StartDate`, `EndDate` | The ISO 8601 times between which the window is active |
 | `Description` | Up to 128 characters |
 | `Tags` | Up to 50 tags as an object |
+
+## Maintenance window target
+
+A target names the servers that the tasks of a window can run on. This one takes every server with the tag `app: shop`:
+
+```ts [infra/maintenance.ts]
+import { SystemsManagerMaintenanceWindowTarget } from "@notation/aws/resources/ssm";
+
+export const shopServers = new SystemsManagerMaintenanceWindowTarget(
+  "shop-servers",
+  {
+    config: {
+      WindowId: sundayNight.outputRef("WindowId"),
+      ResourceType: "INSTANCE",
+      Targets: [{ Key: "tag:app", Values: ["shop"] }],
+      Name: "shop-servers",
+    },
+  },
+);
+```
+
+Use the output `WindowTargetId` when you register a task with another tool.
+
+| Parameter | Description |
+| :--- | :--- |
+| `WindowId` | Required. The maintenance window. Can't change |
+| `ResourceType` | Required. `"INSTANCE"` or `"RESOURCE_GROUP"`. Can't change |
+| `Targets` | Required. Up to 5 selectors, each with a `Key` and its `Values` |
+| `Name` | 3 to 128 letters, digits and `_-.` |
+| `Description` | Up to 128 characters |
+| `OwnerInformation` | Up to 128 characters that AWS adds to the events of the tasks |
+
+Deploy can change `Name`, `Description` and `OwnerInformation`, but refuses to remove them, because AWS would keep the old value.
+
+**AWS refuses to delete a target that a task still uses.** Change or remove the task first.
+
+If a deploy stops while it creates a target, AWS might have registered it although Notation has no record of it. Look at the targets of the window before you deploy again, and remove the one that you don't need.
 
 ## Patch baseline
 
@@ -179,9 +217,10 @@ Deploy needs these `ssm` actions for each resource that you use:
 
 | Resource | Actions |
 | :--- | :--- |
-| All | `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource` |
+| All except the maintenance window target | `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource` |
 | Parameter | `PutParameter`, `GetParameter`, `DescribeParameters`, `DeleteParameter` |
 | Maintenance window | `CreateMaintenanceWindow`, `GetMaintenanceWindow`, `UpdateMaintenanceWindow`, `DeleteMaintenanceWindow` |
+| Maintenance window target | `RegisterTargetWithMaintenanceWindow`, `DescribeMaintenanceWindowTargets`, `UpdateMaintenanceWindowTarget`, `DeregisterTargetFromMaintenanceWindow` |
 | Patch baseline | `CreatePatchBaseline`, `GetPatchBaseline`, `UpdatePatchBaseline`, `DeletePatchBaseline` |
 
 A `SecureString` with your own KMS key also needs permission to encrypt and decrypt with that key.
