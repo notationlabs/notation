@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/glue/security-configuration",
+  "level": "untested",
+  "deletes": false
+}

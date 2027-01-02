@@ -1,1 +1,1 @@
-export { findEntry } from "@notation/utils";
+export { findEntry } from "@notation/resource";

@@ -1,4 +1,4 @@
-import { findEntry } from "@notation/utils";
+import { findEntry } from "@notation/resource";
 
 export { findEntry };
 
@@ -26,6 +26,7 @@ export async function findInPages<T>(
   page: (number: number) => Promise<Page<T>>,
   keyOf: (entry: T) => unknown[],
   wanted: unknown[],
+  options?: Parameters<typeof findEntry>[3],
 ): Promise<T | undefined> {
   let several = false;
   const search = () =>
@@ -40,6 +41,7 @@ export async function findInPages<T>(
       },
       keyOf,
       wanted,
+      options,
     );
   const found = await search();
   return found ?? (several ? search() : undefined);

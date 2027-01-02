@@ -52,7 +52,9 @@ export const failures = new CodestarNotificationsNotificationRule(
 
 The policy of the SNS topic must allow `codestar-notifications.amazonaws.com` to publish to it.
 
-**Deploy can't see whether the live `EventTypeIds` and `Targets` differ from your code.** It sends them again whenever another setting of the rule changes, so declare all targets here.
+**Deploy can't see whether the live `EventTypeIds` differ from your code.** It sends them again whenever another setting of the rule changes.
+
+**Deploy removes targets that aren't in your code**, such as one that someone added in the console. Declare all targets here, each with its `TargetType`.
 
 After a delete, AWS sends no more events. The topic and the watched resource stay.
 

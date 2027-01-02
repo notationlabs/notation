@@ -3,6 +3,7 @@
   "level": "untested",
   "blood": true,
   "deletes": "edge certificate",
+  "deletedStates": { "status": ["deleted"] },
   "fields": {
     "zone_id": {
       "external": true,

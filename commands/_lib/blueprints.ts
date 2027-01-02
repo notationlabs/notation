@@ -67,7 +67,7 @@ export function followedBlueprints(base?: string): FollowedBlueprint[] {
       : readFileSync(file, "utf8");
     const text = source.replace(/\n\s*(\/\/|\*) ?/g, " ");
     for (const [, id, followed] of text.matchAll(
-      /`((?:aws|cloudflare)\/[\w/-]+)`,? at version\s+(\d+\.\d+\.\d+)/g,
+      /`([a-z0-9-]+\/[\w-]+\/[\w-]+)`,? at version\s+(\d+\.\d+\.\d+)/g,
     )) {
       const key = `${id}@${followed}`;
       const { version } = JSON.parse(

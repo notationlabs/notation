@@ -17,6 +17,7 @@ describe("the update of a Cloudflare resource", () => {
     "/accounts/{account_id}/secrets_store/stores/{store_id}/secrets";
   const secret = load("secrets-store/secret");
   const decisions = {
+    deletedStates: { status: ["deleted"] },
     newKeyEvidence: "The answer lists only the secret of the request.",
     fields: {
       store_id: { external: true },

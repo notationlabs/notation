@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/glue/integration-table-properties",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SourceTableConfig": {
+      "clearByOmission": true
+    },
+    "TargetTableConfig": {
+      "clearByOmission": true
+    }
+  }
+}

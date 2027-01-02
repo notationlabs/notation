@@ -1,1 +1,1 @@
-export { checkFailures } from "@notation/utils";
+export { checkFailures } from "@notation/resource";

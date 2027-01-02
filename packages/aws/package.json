@@ -85,6 +85,7 @@
     "@notation/blueprints-aws-bedrock": "^0.1.0",
     "@notation/blueprints-aws-bedrock-agent": "^0.1.1",
     "@notation/blueprints-aws-bedrock-agentcore-control": "^0.1.0",
+    "@notation/blueprints-aws-chatbot": "^0.1.0",
     "@notation/blueprints-aws-cleanrooms": "^0.1.1",
     "@notation/blueprints-aws-cloudformation": "^0.1.0",
     "@notation/blueprints-aws-cloudfront": "^0.4.0",
@@ -99,8 +100,10 @@
     "@notation/blueprints-aws-codestar-notifications": "^0.1.0",
     "@notation/blueprints-aws-cognito-identity": "^0.1.0",
     "@notation/blueprints-aws-cognito-identity-provider": "^0.1.0",
+    "@notation/blueprints-aws-comprehend": "^0.1.0",
     "@notation/blueprints-aws-config-service": "^0.1.0",
     "@notation/blueprints-aws-connect": "^0.1.0",
+    "@notation/blueprints-aws-cost-and-usage-report-service": "^0.1.0",
     "@notation/blueprints-aws-customer-profiles": "^0.1.0",
     "@notation/blueprints-aws-database-migration-service": "^0.1.0",
     "@notation/blueprints-aws-databrew": "^0.1.0",
@@ -109,9 +112,11 @@
     "@notation/blueprints-aws-dax": "^0.1.0",
     "@notation/blueprints-aws-deadline": "^0.1.0",
     "@notation/blueprints-aws-devops-agent": "^0.1.0",
+    "@notation/blueprints-aws-direct-connect": "^0.1.0",
     "@notation/blueprints-aws-directory-service": "^0.1.0",
     "@notation/blueprints-aws-docdb": "^0.1.0",
     "@notation/blueprints-aws-docdb-elastic": "^0.1.0",
+    "@notation/blueprints-aws-dsql": "^0.1.0",
     "@notation/blueprints-aws-ec2": "^0.4.0",
     "@notation/blueprints-aws-ecr": "^0.1.0",
     "@notation/blueprints-aws-ecr-public": "^0.1.0",
@@ -126,6 +131,7 @@
     "@notation/blueprints-aws-entityresolution": "^0.1.0",
     "@notation/blueprints-aws-evs": "^0.1.0",
     "@notation/blueprints-aws-fis": "^0.1.0",
+    "@notation/blueprints-aws-fms": "^0.1.0",
     "@notation/blueprints-aws-fsx": "^0.1.0",
     "@notation/blueprints-aws-gamelift": "^0.1.0",
     "@notation/blueprints-aws-gameliftstreams": "^0.1.0",
@@ -133,7 +139,9 @@
     "@notation/blueprints-aws-glue": "^0.1.0",
     "@notation/blueprints-aws-greengrassv2": "^0.1.0",
     "@notation/blueprints-aws-guardduty": "^0.1.0",
+    "@notation/blueprints-aws-identitystore": "^0.1.0",
     "@notation/blueprints-aws-imagebuilder": "^0.1.0",
+    "@notation/blueprints-aws-inspector2": "^0.1.0",
     "@notation/blueprints-aws-iot": "^0.1.0",
     "@notation/blueprints-aws-iot-wireless": "^0.1.0",
     "@notation/blueprints-aws-iotsitewise": "^0.1.0",
@@ -143,6 +151,7 @@
     "@notation/blueprints-aws-keyspaces": "^0.1.0",
     "@notation/blueprints-aws-kinesis": "^0.1.0",
     "@notation/blueprints-aws-kinesis-analytics-v2": "^0.1.0",
+    "@notation/blueprints-aws-kinesis-video": "^0.2.0",
     "@notation/blueprints-aws-kms": "^0.1.1",
     "@notation/blueprints-aws-lakeformation": "^0.1.0",
     "@notation/blueprints-aws-lambda-core": "^0.1.0",
@@ -163,6 +172,7 @@
     "@notation/blueprints-aws-network-firewall": "^0.1.0",
     "@notation/blueprints-aws-networkmanager": "^0.1.0",
     "@notation/blueprints-aws-networkmonitor": "^0.1.0",
+    "@notation/blueprints-aws-notifications": "^0.1.0",
     "@notation/blueprints-aws-oam": "^0.1.0",
     "@notation/blueprints-aws-observabilityadmin": "^0.1.0",
     "@notation/blueprints-aws-omics": "^0.1.0",
@@ -180,12 +190,17 @@
     "@notation/blueprints-aws-redshift": "^0.1.0",
     "@notation/blueprints-aws-redshift-serverless": "^0.1.1",
     "@notation/blueprints-aws-rekognition": "^0.1.0",
+    "@notation/blueprints-aws-resiliencehub": "^0.1.0",
     "@notation/blueprints-aws-resiliencehubv2": "^0.1.0",
     "@notation/blueprints-aws-resource-groups": "^0.1.0",
+    "@notation/blueprints-aws-rolesanywhere": "^0.1.0",
     "@notation/blueprints-aws-route53": "^0.1.0",
     "@notation/blueprints-aws-route53-recovery-readiness": "^0.1.0",
+    "@notation/blueprints-aws-route53resolver": "^0.1.0",
+    "@notation/blueprints-aws-rum": "^0.1.0",
     "@notation/blueprints-aws-s3-control": "^0.2.0",
     "@notation/blueprints-aws-s3tables": "^0.1.0",
+    "@notation/blueprints-aws-s3vectors": "^0.3.1",
     "@notation/blueprints-aws-sagemaker": "^0.1.0",
     "@notation/blueprints-aws-schemas": "^0.1.0",
     "@notation/blueprints-aws-secrets-manager": "^0.1.0",
@@ -197,6 +212,8 @@
     "@notation/blueprints-aws-sfn": "^0.2.0",
     "@notation/blueprints-aws-ssm": "^0.1.0",
     "@notation/blueprints-aws-sso-admin": "^0.1.0",
+    "@notation/blueprints-aws-storage-gateway": "^0.1.0",
+    "@notation/blueprints-aws-support-app": "^0.1.0",
     "@notation/blueprints-aws-synthetics": "^0.1.0",
     "@notation/blueprints-aws-timestream-influxdb": "^0.1.0",
     "@notation/blueprints-aws-timestream-write": "^0.1.0",
@@ -205,6 +222,7 @@
     "@notation/blueprints-aws-verifiedpermissions": "^0.1.0",
     "@notation/blueprints-aws-vpc-lattice": "^0.1.0",
     "@notation/blueprints-aws-wafv2": "^0.1.0",
+    "@notation/blueprints-aws-workmail": "^0.1.0",
     "@notation/blueprints-aws-workspaces": "^0.1.0",
     "@notation/blueprints-aws-workspaces-web": "^0.1.0",
     "@notation/blueprints-aws-xray": "^0.1.0",
@@ -232,6 +250,7 @@
     "@notation/blueprints-aws-bedrock": "^0.1.0",
     "@notation/blueprints-aws-bedrock-agent": "^0.1.1",
     "@notation/blueprints-aws-bedrock-agentcore-control": "^0.1.0",
+    "@notation/blueprints-aws-chatbot": "^0.1.0",
     "@notation/blueprints-aws-cleanrooms": "^0.1.1",
     "@notation/blueprints-aws-cloudformation": "^0.1.0",
     "@notation/blueprints-aws-cloudfront": "^0.4.0",
@@ -246,8 +265,10 @@
     "@notation/blueprints-aws-codestar-notifications": "^0.1.0",
     "@notation/blueprints-aws-cognito-identity": "^0.1.0",
     "@notation/blueprints-aws-cognito-identity-provider": "^0.1.0",
+    "@notation/blueprints-aws-comprehend": "^0.1.0",
     "@notation/blueprints-aws-config-service": "^0.1.0",
     "@notation/blueprints-aws-connect": "^0.1.0",
+    "@notation/blueprints-aws-cost-and-usage-report-service": "^0.1.0",
     "@notation/blueprints-aws-customer-profiles": "^0.1.0",
     "@notation/blueprints-aws-database-migration-service": "^0.1.0",
     "@notation/blueprints-aws-databrew": "^0.1.0",
@@ -256,9 +277,11 @@
     "@notation/blueprints-aws-dax": "^0.1.0",
     "@notation/blueprints-aws-deadline": "^0.1.0",
     "@notation/blueprints-aws-devops-agent": "^0.1.0",
+    "@notation/blueprints-aws-direct-connect": "^0.1.0",
     "@notation/blueprints-aws-directory-service": "^0.1.0",
     "@notation/blueprints-aws-docdb": "^0.1.0",
     "@notation/blueprints-aws-docdb-elastic": "^0.1.0",
+    "@notation/blueprints-aws-dsql": "^0.1.0",
     "@notation/blueprints-aws-ec2": "^0.4.0",
     "@notation/blueprints-aws-ecr": "^0.1.0",
     "@notation/blueprints-aws-ecr-public": "^0.1.0",
@@ -273,6 +296,7 @@
     "@notation/blueprints-aws-entityresolution": "^0.1.0",
     "@notation/blueprints-aws-evs": "^0.1.0",
     "@notation/blueprints-aws-fis": "^0.1.0",
+    "@notation/blueprints-aws-fms": "^0.1.0",
     "@notation/blueprints-aws-fsx": "^0.1.0",
     "@notation/blueprints-aws-gamelift": "^0.1.0",
     "@notation/blueprints-aws-gameliftstreams": "^0.1.0",
@@ -280,7 +304,9 @@
     "@notation/blueprints-aws-glue": "^0.1.0",
     "@notation/blueprints-aws-greengrassv2": "^0.1.0",
     "@notation/blueprints-aws-guardduty": "^0.1.0",
+    "@notation/blueprints-aws-identitystore": "^0.1.0",
     "@notation/blueprints-aws-imagebuilder": "^0.1.0",
+    "@notation/blueprints-aws-inspector2": "^0.1.0",
     "@notation/blueprints-aws-iot": "^0.1.0",
     "@notation/blueprints-aws-iot-wireless": "^0.1.0",
     "@notation/blueprints-aws-iotsitewise": "^0.1.0",
@@ -290,6 +316,7 @@
     "@notation/blueprints-aws-keyspaces": "^0.1.0",
     "@notation/blueprints-aws-kinesis": "^0.1.0",
     "@notation/blueprints-aws-kinesis-analytics-v2": "^0.1.0",
+    "@notation/blueprints-aws-kinesis-video": "^0.2.0",
     "@notation/blueprints-aws-kms": "^0.1.1",
     "@notation/blueprints-aws-lakeformation": "^0.1.0",
     "@notation/blueprints-aws-lambda-core": "^0.1.0",
@@ -310,6 +337,7 @@
     "@notation/blueprints-aws-network-firewall": "^0.1.0",
     "@notation/blueprints-aws-networkmanager": "^0.1.0",
     "@notation/blueprints-aws-networkmonitor": "^0.1.0",
+    "@notation/blueprints-aws-notifications": "^0.1.0",
     "@notation/blueprints-aws-oam": "^0.1.0",
     "@notation/blueprints-aws-observabilityadmin": "^0.1.0",
     "@notation/blueprints-aws-omics": "^0.1.0",
@@ -327,12 +355,17 @@
     "@notation/blueprints-aws-redshift": "^0.1.0",
     "@notation/blueprints-aws-redshift-serverless": "^0.1.1",
     "@notation/blueprints-aws-rekognition": "^0.1.0",
+    "@notation/blueprints-aws-resiliencehub": "^0.1.0",
     "@notation/blueprints-aws-resiliencehubv2": "^0.1.0",
     "@notation/blueprints-aws-resource-groups": "^0.1.0",
+    "@notation/blueprints-aws-rolesanywhere": "^0.1.0",
     "@notation/blueprints-aws-route53": "^0.1.0",
     "@notation/blueprints-aws-route53-recovery-readiness": "^0.1.0",
+    "@notation/blueprints-aws-route53resolver": "^0.1.0",
+    "@notation/blueprints-aws-rum": "^0.1.0",
     "@notation/blueprints-aws-s3-control": "^0.2.0",
     "@notation/blueprints-aws-s3tables": "^0.1.0",
+    "@notation/blueprints-aws-s3vectors": "^0.3.1",
     "@notation/blueprints-aws-sagemaker": "^0.1.0",
     "@notation/blueprints-aws-schemas": "^0.1.0",
     "@notation/blueprints-aws-secrets-manager": "^0.1.0",
@@ -344,6 +377,8 @@
     "@notation/blueprints-aws-sfn": "^0.2.0",
     "@notation/blueprints-aws-ssm": "^0.1.0",
     "@notation/blueprints-aws-sso-admin": "^0.1.0",
+    "@notation/blueprints-aws-storage-gateway": "^0.1.0",
+    "@notation/blueprints-aws-support-app": "^0.1.0",
     "@notation/blueprints-aws-synthetics": "^0.1.0",
     "@notation/blueprints-aws-timestream-influxdb": "^0.1.0",
     "@notation/blueprints-aws-timestream-write": "^0.1.0",
@@ -352,6 +387,7 @@
     "@notation/blueprints-aws-verifiedpermissions": "^0.1.0",
     "@notation/blueprints-aws-vpc-lattice": "^0.1.0",
     "@notation/blueprints-aws-wafv2": "^0.1.0",
+    "@notation/blueprints-aws-workmail": "^0.1.0",
     "@notation/blueprints-aws-workspaces": "^0.1.0",
     "@notation/blueprints-aws-workspaces-web": "^0.1.0",
     "@notation/blueprints-aws-xray": "^0.1.0"
@@ -414,6 +450,9 @@
     "@notation/blueprints-aws-bedrock-agentcore-control": {
       "optional": true
     },
+    "@notation/blueprints-aws-chatbot": {
+      "optional": true
+    },
     "@notation/blueprints-aws-cleanrooms": {
       "optional": true
     },
@@ -456,10 +495,16 @@
     "@notation/blueprints-aws-cognito-identity-provider": {
       "optional": true
     },
+    "@notation/blueprints-aws-comprehend": {
+      "optional": true
+    },
     "@notation/blueprints-aws-config-service": {
       "optional": true
     },
     "@notation/blueprints-aws-connect": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-cost-and-usage-report-service": {
       "optional": true
     },
     "@notation/blueprints-aws-customer-profiles": {
@@ -486,6 +531,9 @@
     "@notation/blueprints-aws-devops-agent": {
       "optional": true
     },
+    "@notation/blueprints-aws-direct-connect": {
+      "optional": true
+    },
     "@notation/blueprints-aws-directory-service": {
       "optional": true
     },
@@ -493,6 +541,9 @@
       "optional": true
     },
     "@notation/blueprints-aws-docdb-elastic": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-dsql": {
       "optional": true
     },
     "@notation/blueprints-aws-ec2": {
@@ -537,6 +588,9 @@
     "@notation/blueprints-aws-fis": {
       "optional": true
     },
+    "@notation/blueprints-aws-fms": {
+      "optional": true
+    },
     "@notation/blueprints-aws-fsx": {
       "optional": true
     },
@@ -558,7 +612,13 @@
     "@notation/blueprints-aws-guardduty": {
       "optional": true
     },
+    "@notation/blueprints-aws-identitystore": {
+      "optional": true
+    },
     "@notation/blueprints-aws-imagebuilder": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-inspector2": {
       "optional": true
     },
     "@notation/blueprints-aws-iot": {
@@ -586,6 +646,9 @@
       "optional": true
     },
     "@notation/blueprints-aws-kinesis-analytics-v2": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-kinesis-video": {
       "optional": true
     },
     "@notation/blueprints-aws-kms": {
@@ -648,6 +711,9 @@
     "@notation/blueprints-aws-networkmonitor": {
       "optional": true
     },
+    "@notation/blueprints-aws-notifications": {
+      "optional": true
+    },
     "@notation/blueprints-aws-oam": {
       "optional": true
     },
@@ -699,10 +765,16 @@
     "@notation/blueprints-aws-rekognition": {
       "optional": true
     },
+    "@notation/blueprints-aws-resiliencehub": {
+      "optional": true
+    },
     "@notation/blueprints-aws-resiliencehubv2": {
       "optional": true
     },
     "@notation/blueprints-aws-resource-groups": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-rolesanywhere": {
       "optional": true
     },
     "@notation/blueprints-aws-route53": {
@@ -711,10 +783,19 @@
     "@notation/blueprints-aws-route53-recovery-readiness": {
       "optional": true
     },
+    "@notation/blueprints-aws-route53resolver": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-rum": {
+      "optional": true
+    },
     "@notation/blueprints-aws-s3-control": {
       "optional": true
     },
     "@notation/blueprints-aws-s3tables": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-s3vectors": {
       "optional": true
     },
     "@notation/blueprints-aws-sagemaker": {
@@ -750,6 +831,12 @@
     "@notation/blueprints-aws-sso-admin": {
       "optional": true
     },
+    "@notation/blueprints-aws-storage-gateway": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-support-app": {
+      "optional": true
+    },
     "@notation/blueprints-aws-synthetics": {
       "optional": true
     },
@@ -772,6 +859,9 @@
       "optional": true
     },
     "@notation/blueprints-aws-wafv2": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-workmail": {
       "optional": true
     },
     "@notation/blueprints-aws-workspaces": {

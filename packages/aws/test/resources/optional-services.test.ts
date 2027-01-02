@@ -27,22 +27,19 @@ it("lists the package of an optional service as an optional peer", () => {
 });
 
 it("loads an optional service only from its own directory", () => {
+  const load = new RegExp(
+    `^(?:${prefix}|src/resources/|\\./|\\.\\./)(${services.join("|")})(?:/|$)`,
+  );
   for (const file of globSync("src/**/*.ts", { cwd: root })) {
-    const own = services.find((service) =>
-      file.startsWith(`src/resources/${service}/`),
-    );
+    const own = /^src\/resources\/([^/]+)\//.exec(file)?.[1];
     const specifiers = [
       ...read(file).matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g),
     ].map(([, specifier]) => specifier!);
-    for (const service of services) {
-      if (service === own) continue;
-      const loads = specifiers.filter((specifier) =>
-        new RegExp(
-          `^(${prefix}|src/resources/|\\./|\\.\\./)${service}(/|$)`,
-        ).test(specifier),
-      );
-      expect(loads, file).toEqual([]);
-    }
+    const loads = specifiers.filter((specifier) => {
+      const service = load.exec(specifier)?.[1];
+      return service !== undefined && service !== own;
+    });
+    expect(loads, file).toEqual([]);
   }
 });
 
@@ -85,8 +82,8 @@ describe("optionalPackage", () => {
 
   it("keeps the error of a package that is installed but broken", async () => {
     const message = `Cannot find package '@aws-sdk/x' imported from /app/${name}/dist/index.js`;
-    await expect(
-      optionalPackage("codedeploy", fails(message)),
-    ).rejects.toThrow(message);
+    await expect(optionalPackage("codedeploy", fails(message))).rejects.toThrow(
+      message,
+    );
   });
 });

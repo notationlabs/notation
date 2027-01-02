@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/glue/table-optimizer",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetTableOptimizer",
+  "fields": {
+    "CatalogId": {
+      "external": true
+    },
+    "DatabaseName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "TableName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "Configuration": {
+      "external": true
+    }
+  }
+}

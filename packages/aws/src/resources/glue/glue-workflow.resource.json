@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/glue/workflow",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetWorkflow",
+  "tags": false,
+  "omitRequests": ["IncludeGraph"],
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "DefaultRunProperties": {
+      "clear": {}
+    },
+    "MaxConcurrentRuns": {
+      "required": true
+    }
+  }
+}
