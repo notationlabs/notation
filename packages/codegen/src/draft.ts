@@ -592,7 +592,12 @@ export function generate(
   if (spec.tags && !tags) unsupported("No tags need a choice");
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
+  const sent = sentFields(index, create.call);
+  const chosenKey = keys.every((path) => sent.includes(path));
   const { replayToken } = spec;
+  if (replayToken && chosenKey) {
+    unsupported("replayToken needs a key that the service assigns");
+  }
   const replayProblem =
     replayToken &&
     tokenReplayProblem(blueprint, creation, create.call, replayToken);
@@ -602,30 +607,66 @@ export function generate(
   const outcomes = replayToken
     ? [undefined, undefined]
     : [existing?.sameInput, existing?.differentInput];
-  const disputed = Boolean(
-    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  const adopts = outcomes.some(
+    (answer) => answer === "kept" || answer === "changed",
   );
-  if (
-    disputed ||
-    outcomes.some((answer) => answer === "kept" || answer === "changed")
-  ) {
-    const token = disputed
-      ? undefined
-      : create.call.sends.find(
-          ({ path }) =>
-            !tokenReplayProblem(blueprint, creation, create.call, path),
-        );
-    unsupported(
-      `Create can adopt or change an existing resource${token ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}` : ""}`,
-    );
-  }
-  if (
+  const upserts =
     outcomes.includes(undefined) &&
     (!/^(POST |Create[A-Z])/.test(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
+      // The sources disagree about a repeated create. For an assigned key,
+      // newKeyEvidence settles it.
+      (chosenKey &&
+        [...creation.notes, ...(create.call.notes ?? [])].some(
+          (note) =>
+            note.conflicts?.length &&
+            /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
+        )));
+  const disputed = Boolean(
+    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  );
+  if (disputed || (adopts && !spec.acceptCreateRace)) {
+    const token = create.call.sends.find(
+      ({ path }) => !tokenReplayProblem(blueprint, creation, create.call, path),
+    );
+    const advice =
+      token && !chosenKey
+        ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}`
+        : raceAdvice(chosenKey);
+    unsupported(
+      `Create can adopt or change an existing resource${disputed ? "" : advice}`,
+    );
+  }
+  if (
+    (upserts && !spec.acceptCreateRace) ||
+    ((outcomes.includes(undefined) || spec.acceptCreateRace) &&
       create.call === remove.call)
   ) {
-    unsupported("Cannot establish ownership with an upsert");
+    unsupported(
+      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
+    );
+  }
+  if (spec.acceptCreateRace) {
+    if (!adopts && !outcomes.includes(undefined)) {
+      unsupported(
+        `Leave out acceptCreateRace, because the blueprint says that ${create.call.name} refuses an existing resource`,
+      );
+    }
+    if (!chosenKey) {
+      unsupported("acceptCreateRace needs a key that the config contains");
+    }
+    // The read before the create looks for the whole key only.
+    const other = blueprint.identity.lookups?.find(
+      (lookup) =>
+        (lookup.unique || lookup.conflicts?.length) &&
+        (lookup.fields.some((path) => !keys.includes(path)) ||
+          keys.some((path) => !lookup.fields.includes(path))),
+    );
+    if (other) {
+      unsupported(
+        `${create.call.name} might overwrite or return a resource with another key and the same ${other.fields.join(" and ")}`,
+      );
+    }
   }
   const shape =
     blueprint.provider === "AWS"
@@ -662,8 +703,10 @@ export function generate(
   const inputs = sentFields(index, create.call);
   const assigned = keys.filter((path) => !inputs.includes(path));
   if (
-    outcomes.includes(undefined) &&
-    keys.every((key) => key === "account_id" || key === "zone_id")
+    (outcomes.includes(undefined) &&
+      keys.every((key) => key === "account_id" || key === "zone_id")) ||
+    (spec.acceptCreateRace &&
+      keys.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
@@ -706,9 +749,6 @@ export function generate(
     unsupported(
       `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
     );
-  }
-  if (replayToken && !assigned.length) {
-    unsupported("replayToken needs a key that the service assigns");
   }
   if (replayToken && !spec.newKeyEvidence) {
     unsupported(
@@ -1743,6 +1783,20 @@ function draftOperation(
     call: index.call(call),
     todos,
   };
+}
+
+function raceAdvice(chosenKey: boolean): string {
+  return chosenKey
+    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it, for every form of the key that the create accepts"
+    : "";
+}
+
+/** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
+function createRace(context: Context, spec: Decisions): string {
+  const lag = context.operations.get("create")?.readLag?.seconds;
+  const lags = spec.readLagsCreate ?? Boolean(lag);
+  const seconds = spec.readLagSeconds ?? lag;
+  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -2921,7 +2975,8 @@ function resourceModule(
       blueprint.summary +
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
-        : ""),
+        : "") +
+      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
     77,
   )
     .map((line) => ` * ${line}`)
