@@ -52,6 +52,8 @@ const refused: Record<string, string> = {
   "aws/cloudwatch/insight-rule": "The blueprint has no read operation",
   "aws/cloudwatch/tags":
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudfront/function":
+    "DeleteFunction sends ETag, which the request can't set",
   "aws/cloudfront/key-value-store":
     "DescribeKeyValueStore sends Name, which the request can't set",
   "aws/codebuild/project":
@@ -481,6 +483,10 @@ const typeErrors: Record<string, string[]> = {
   "aws/athena/workgroup": [
     "TS2322 Type '{ EngineVersion: ",
     "TS2322 Type '{ EnforceWorkGroupConfiguration: ",
+  ],
+  // A create takes exactly one destination, and the draft sends all of them.
+  "aws/firehose/delivery-stream": [
+    "TS2322 Type '{ DeliveryStreamName: string;",
   ],
   // The client requires the name in each format of a classifier, and the draft
   // has one name next to them.

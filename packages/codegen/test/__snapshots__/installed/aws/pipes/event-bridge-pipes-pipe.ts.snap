@@ -1,0 +1,1681 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePipeInput,
+  UpdatePipeInput,
+  DescribePipeOutput,
+} from "@notation/blueprints-aws-pipes";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgePipesClient } from "src/resources/pipes/client";
+import { IAMRole, type IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "pipes",
+    () => import("@notation/blueprints-aws-pipes/pipe"),
+  )
+).values;
+
+export type EventBridgePipesPipeKey = {
+  Name: string;
+};
+
+export type EventBridgePipesPipeCreateParams = {
+  Name: string;
+  Description?: string;
+  DesiredState?: (typeof values)["DesiredState"][number];
+  Source: string;
+  SourceParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["SourceParameters"]["value"]
+  >;
+  Enrichment?: string;
+  EnrichmentParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["EnrichmentParameters"]["value"]
+  >;
+  Target: string;
+  TargetParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["TargetParameters"]["value"]
+  >;
+  RoleArn: string;
+  Tags?: Record<string, string>;
+  LogConfiguration?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["LogConfiguration"]["value"]
+  >;
+  KmsKeyIdentifier?: string;
+};
+
+export type EventBridgePipesPipeUpdateParams = {
+  Description?: string;
+  DesiredState?: (typeof values)["DesiredState"][number];
+  SourceParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["SourceParameters"]["value"]
+  >;
+  Enrichment?: string;
+  EnrichmentParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["EnrichmentParameters"]["value"]
+  >;
+  Target: string;
+  TargetParameters?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["TargetParameters"]["value"]
+  >;
+  RoleArn: string;
+  LogConfiguration?: v.InferOutput<
+    (typeof eventBridgePipesPipeItems)["LogConfiguration"]["value"]
+  >;
+  KmsKeyIdentifier?: string;
+};
+
+export type EventBridgePipesPipeReadResult = {
+  Arn?: string;
+  CurrentState?: (typeof values)["CurrentState"][number];
+  StateReason?: string;
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+};
+
+export type EventBridgePipesPipeSchema = {
+  Key: EventBridgePipesPipeKey;
+  CreateParams: EventBridgePipesPipeCreateParams;
+  UpdateParams: EventBridgePipesPipeUpdateParams;
+  ReadResult: EventBridgePipesPipeReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgePipesPipeDependencies = {
+  role: IAMRoleInstance;
+};
+
+// TODO: The name identifies a pipe in an account and region and can't be
+//   changed. The ARN is arn:aws:pipes:{region}:{account}:pipe/{name}.
+// TODO: A deleted name can be used again as soon as the pipe is gone.
+const eventBridgePipesPipe = resource<EventBridgePipesPipeSchema>({
+  type: "aws/pipes/EventBridgePipesPipe",
+  provider: "@notation/aws/resources/pipes",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  // Deleting the role leaves the pipe RUNNING, but it delivers nothing and
+  // can't be stopped. Delivery resumes once a role with the same name and
+  // permissions exists.
+  blocksDeleteOf: [IAMRole.type],
+});
+
+const eventBridgePipesPipeItems = {
+  // TODO: check: 1 to 64 letters, digits, periods, hyphens and underscores.
+  //   Case sensitive.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: a
+  //   name of 65 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: a
+  //   name with a space or a slash.
+  /** Constraint: 1 to 64 letters, digits, periods, hyphens and underscores. Case sensitive. */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 512 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: 513
+  //   characters.
+  /**
+   * Constraint: Up to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A delete answers with STOPPED, though the model also lists DELETED
+  //   for this field. DELETED can't be sent.
+  /** Default: `RUNNING`. */
+  DesiredState: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.DesiredState),
+  },
+  // TODO: check: The ARN of an SQS queue, DynamoDB stream, Kinesis stream or
+  //   stream consumer, MQ broker or MSK cluster, or smk://host:port for a
+  //   self-managed Kafka cluster. Up to 1600 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: an
+  //   SNS topic ARN.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: a
+  //   resource in another region.
+  // TODO: A source that doesn't exist is accepted by CreatePipe. The pipe then
+  //   ends in CREATE_FAILED.
+  // TODO: A queue that is deleted and created again under the same name is read
+  //   again without a change to the pipe.
+  // TODO: Two pipes can read one queue. Each message goes to one of them.
+  // TODO: A source encrypted with a customer managed key needs kms:Decrypt on
+  //   that key in the pipe's role. An SQS pipe without it stayed RUNNING and
+  //   delivered nothing, and the messages went in flight.
+  /** Constraint: The ARN of an SQS queue, DynamoDB stream, Kinesis stream or stream consumer, MQ broker or MSK cluster, or smk://host:port for a self-managed Kafka cluster. Up to 1600 characters. */
+  Source: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Send only the parameter object for the kind of source, plus
+  //   FilterCriteria.
+  // TODO: An update that leaves SourceParameters out, or sends {}, keeps what
+  //   is stored.
+  // TODO: A DynamoDB or Kinesis source requires its parameter object, and a
+  //   self-managed Kafka source requires SelfManagedKafkaParameters. A queue
+  //   source needs none.
+  // TODO: The role also needs permission to read the source. A queue needs
+  //   sqs:ReceiveMessage, sqs:DeleteMessage and sqs:GetQueueAttributes. Streams
+  //   need the describe, get records and get shard iterator actions, and MQ and
+  //   Kafka sources need access to their secrets and networks.
+  // TODO: SourceParameters.FilterCriteria: Sending {} or an empty Filters list
+  //   in an update removes the filter. Leaving FilterCriteria out keeps it.
+  // TODO: SourceParameters.FilterCriteria.Filters: check: 0 to 5 items.
+  // TODO: SourceParameters.FilterCriteria.Filters: AWS refuses in CreatePipe
+  //   with ValidationException invalid input: 6 filters.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: check: 0 to 4096
+  //   characters.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: AWS refuses in
+  //   CreatePipe with ValidationException invalid input: a value that isn't a
+  //   JSON event pattern, such as text, an empty string or {}.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: AWS refuses in
+  //   CreatePipe with ValidationException invalid input: 4097 characters.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: The pattern is
+  //   stored exactly as sent.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: A queue message
+  //   that matches no filter is removed from the queue.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: The documentation
+  //   says eventName and eventSource can't be used in filters. A DynamoDB pipe
+  //   filtered on them, and a queue pipe accepted an eventSource filter that
+  //   matched no message.
+  // TODO: SourceParameters.FilterCriteria.Filters[].Pattern: With Kafka and MQ
+  //   sources, a new filter can take 15 minutes to apply. If the pattern and a
+  //   message aren't both JSON or both plain strings, only the metadata is
+  //   filtered.
+  // TODO: SourceParameters.KinesisStreamParameters: BatchSize and
+  //   StartingPosition read back on a new pipe. Other settings are absent until
+  //   sent.
+  // TODO: SourceParameters.KinesisStreamParameters: An update that sends the
+  //   object removes the settings it leaves out. StartingPosition,
+  //   StartingPositionTimestamp and BatchSize are kept.
+  // TODO: SourceParameters.KinesisStreamParameters.BatchSize: check: 1 to
+  //   10000.
+  // TODO: SourceParameters.KinesisStreamParameters.DeadLetterConfig.Arn: check:
+  //   1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.KinesisStreamParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.KinesisStreamParameters.MaximumRecordAgeInSeconds:
+  //   check: -1 to 604800.
+  // TODO: SourceParameters.KinesisStreamParameters.MaximumRecordAgeInSeconds: A
+  //   record older than this goes to the dead-letter target without being
+  //   processed. Set the age below the stream's retention period.
+  // TODO: SourceParameters.KinesisStreamParameters.MaximumRetryAttempts: check:
+  //   -1 to 10000.
+  // TODO: SourceParameters.KinesisStreamParameters.ParallelizationFactor:
+  //   check: 1 to 10.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPosition: A LATEST
+  //   pipe can miss records written while it is created or updated. Use
+  //   TRIM_HORIZON or AT_TIMESTAMP to avoid this.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPosition: An update
+  //   can't change it. A value added to the update body is ignored.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPositionTimestamp:
+  //   required when SourceParameters.KinesisStreamParameters.StartingPosition is
+  //   AT_TIMESTAMP, which the schema may not check.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPositionTimestamp:
+  //   accepted only when
+  //   SourceParameters.KinesisStreamParameters.StartingPosition is AT_TIMESTAMP.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPositionTimestamp:
+  //   With a position other than AT_TIMESTAMP, a pipe with a timestamp is
+  //   accepted and ends in CREATE_FAILED.
+  // TODO: SourceParameters.KinesisStreamParameters.StartingPositionTimestamp:
+  //   An update can't change it. A value added to the update body is ignored.
+  // TODO: SourceParameters.DynamoDBStreamParameters: An update that sends the
+  //   object replaces the stream settings. BatchSize and StartingPosition are
+  //   kept when left out, and every other setting is removed. An update that
+  //   leaves the object out keeps them all.
+  // TODO: SourceParameters.DynamoDBStreamParameters: Disabling the source
+  //   stream breaks the pipe. StopPipe ends in STOP_FAILED and StartPipe in
+  //   START_FAILED. The documentation says updates also fail, but an update of a
+  //   pipe that had stayed STOPPED succeeded.
+  // TODO: SourceParameters.DynamoDBStreamParameters: A stream that is disabled
+  //   and enabled again has a new ARN. The pipe can't use it, so replace the
+  //   pipe.
+  // TODO: SourceParameters.DynamoDBStreamParameters.BatchSize: check: 1 to
+  //   10000.
+  // TODO: SourceParameters.DynamoDBStreamParameters.BatchSize: The default read
+  //   back is 10 for a queue target and 100 for a function target.
+  // TODO: SourceParameters.DynamoDBStreamParameters.DeadLetterConfig: A queue
+  //   that doesn't exist, or a FIFO queue, is accepted by CreatePipe and the pipe
+  //   ends in CREATE_FAILED. Send {} to remove the dead-letter target.
+  // TODO: SourceParameters.DynamoDBStreamParameters.DeadLetterConfig: Deleting
+  //   the dead-letter queue of a running pipe leaves it RUNNING, and StopPipe
+  //   then ends in STOP_FAILED.
+  // TODO: SourceParameters.DynamoDBStreamParameters.DeadLetterConfig: A record
+  //   that exhausts its retries is described to the dead-letter target, with the
+  //   pipe ARN and the condition RetryAttemptsExhausted.
+  // TODO: SourceParameters.DynamoDBStreamParameters.DeadLetterConfig.Arn:
+  //   check: 1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.DynamoDBStreamParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.DynamoDBStreamParameters.MaximumRecordAgeInSeconds:
+  //   check: -1, or 60 to 604800.
+  // TODO: SourceParameters.DynamoDBStreamParameters.MaximumRecordAgeInSeconds:
+  //   AWS refuses in CreatePipe with ValidationException invalid input: 0 to 59.
+  // TODO: SourceParameters.DynamoDBStreamParameters.MaximumRecordAgeInSeconds:
+  //   A record older than this goes to the dead-letter target without being
+  //   processed. Set the age below the stream's retention period.
+  // TODO: SourceParameters.DynamoDBStreamParameters.MaximumRetryAttempts:
+  //   check: -1 to 10000.
+  // TODO: SourceParameters.DynamoDBStreamParameters.MaximumRetryAttempts: The
+  //   console offers 0 to 185, but the API accepts -1 to 10000.
+  // TODO: SourceParameters.DynamoDBStreamParameters.ParallelizationFactor:
+  //   check: 1 to 10.
+  // TODO: SourceParameters.DynamoDBStreamParameters.StartingPosition: An update
+  //   can't change it. A value added to the update body is ignored.
+  // TODO: SourceParameters.DynamoDBStreamParameters.StartingPosition: The
+  //   position is not carried to a new pipe. A pipe that replaces another with
+  //   TRIM_HORIZON reads the stream's records again.
+  // TODO: SourceParameters.DynamoDBStreamParameters.StartingPosition: A LATEST
+  //   pipe can miss records written while it is created or updated. Use
+  //   TRIM_HORIZON to avoid this.
+  // TODO: SourceParameters.DynamoDBStreamParameters.StartingPosition: Don't
+  //   rely on a restarted LATEST pipe either delivering or skipping the records
+  //   written while it was stopped. Two runs delivered such a record and an
+  //   earlier run lost it.
+  // TODO: SourceParameters.SqsQueueParameters: An update replaces the object,
+  //   with one exception. A batch size left out is kept, but a batching window
+  //   left out is removed.
+  // TODO: SourceParameters.SqsQueueParameters: Set the source queue's
+  //   visibility timeout to at least six times the run time of the enrichment and
+  //   target together, and maxReceiveCount of its redrive policy to at least 5.
+  // TODO: SourceParameters.SqsQueueParameters.BatchSize: check: 1 to 10000.
+  // TODO: SourceParameters.SqsQueueParameters.BatchSize: The default is 10 for
+  //   a target that takes batches and 1 for a Batch job queue.
+  // TODO: SourceParameters.SqsQueueParameters.BatchSize: A batch over 10 needs
+  //   a batching window of at least 1 second. The batch can't exceed what the
+  //   target or enrichment accepts: 10 for SQS, SNS and event bus targets, 500
+  //   for Kinesis and Firehose, 10,000 for CloudWatch Logs, and 1 for API Gateway
+  //   and API destinations.
+  // TODO: SourceParameters.SqsQueueParameters.BatchSize: API Gateway and API
+  //   destination targets take one event at a time.
+  // TODO: SourceParameters.SqsQueueParameters.BatchSize: A FIFO queue takes at
+  //   most 10.
+  // TODO: SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds: A
+  //   FIFO queue source takes no batching window.
+  // TODO: SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds:
+  //   With a batching window, a failed message stays hidden for about 7.5 minutes
+  //   plus the window, whatever visibility timeout the queue has.
+  // TODO: SourceParameters.ActiveMQBrokerParameters: The behaviour of a running
+  //   pipe with this source, and of updates to these parameters, was not tested.
+  // TODO: SourceParameters.ActiveMQBrokerParameters: No update can change
+  //   QueueName. Replace the pipe to change it.
+  // TODO: SourceParameters.ActiveMQBrokerParameters: For a private broker, give
+  //   the pipe a route out through a NAT gateway or a pipes-data VPC endpoint.
+  // TODO: SourceParameters.ActiveMQBrokerParameters.Credentials.BasicAuth:
+  //   check: 1 to 1600 characters.
+  // TODO: SourceParameters.ActiveMQBrokerParameters.QueueName: check: 1 to 1000
+  //   characters.
+  // TODO: SourceParameters.ActiveMQBrokerParameters.BatchSize: check: 1 to
+  //   10000.
+  // TODO:
+  //   SourceParameters.ActiveMQBrokerParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.RabbitMQBrokerParameters: The behaviour of a running
+  //   pipe with this source, and of updates to these parameters, was not tested.
+  // TODO: SourceParameters.RabbitMQBrokerParameters: No update can change
+  //   QueueName and VirtualHost. Replace the pipe to change them.
+  // TODO: SourceParameters.RabbitMQBrokerParameters: For a private broker, give
+  //   the pipe a route out through a NAT gateway or a pipes-data VPC endpoint.
+  // TODO: SourceParameters.RabbitMQBrokerParameters.Credentials.BasicAuth:
+  //   check: 1 to 1600 characters.
+  // TODO: SourceParameters.RabbitMQBrokerParameters.QueueName: check: 1 to 1000
+  //   characters.
+  // TODO: SourceParameters.RabbitMQBrokerParameters.VirtualHost: check: 1 to
+  //   200 characters.
+  // TODO: SourceParameters.RabbitMQBrokerParameters.BatchSize: check: 1 to
+  //   10000.
+  // TODO:
+  //   SourceParameters.RabbitMQBrokerParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters: The behaviour of a
+  //   running pipe with this source, and of updates to these parameters, was not
+  //   tested.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters: A Kafka source
+  //   takes no dead-letter queue.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters: No update can
+  //   change TopicName, StartingPosition and ConsumerGroupID. Replace the pipe to
+  //   change them.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters: For a private
+  //   broker, give the pipe a route out through a NAT gateway or a pipes-data VPC
+  //   endpoint.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters.TopicName: check: 1
+  //   to 249 characters.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters.BatchSize: check: 1
+  //   to 10000.
+  // TODO:
+  //   SourceParameters.ManagedStreamingKafkaParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.ManagedStreamingKafkaParameters.ConsumerGroupID:
+  //   check: 1 to 200 characters.
+  // TODO:
+  //   SourceParameters.ManagedStreamingKafkaParameters.Credentials.SaslScram512Auth:
+  //   check: 1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.ManagedStreamingKafkaParameters.Credentials.ClientCertificateTlsAuth:
+  //   check: 1 to 1600 characters.
+  // TODO: SourceParameters.SelfManagedKafkaParameters: Network access or a
+  //   secret is required. A pipe with neither is accepted and ends in
+  //   CREATE_FAILED.
+  // TODO: SourceParameters.SelfManagedKafkaParameters: The behaviour of a
+  //   running pipe with this source, and of updates to these parameters, was not
+  //   tested.
+  // TODO: SourceParameters.SelfManagedKafkaParameters: No update can change
+  //   TopicName, StartingPosition, ConsumerGroupID and
+  //   AdditionalBootstrapServers. Replace the pipe to change them.
+  // TODO: SourceParameters.SelfManagedKafkaParameters: For a private broker,
+  //   give the pipe a route out through a NAT gateway or a pipes-data VPC
+  //   endpoint.
+  // TODO: SourceParameters.SelfManagedKafkaParameters: A new pipe reads
+  //   BatchSize 10 and, when none is sent, no StartingPosition.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.TopicName: check: 1 to
+  //   249 characters.
+  // TODO:
+  //   SourceParameters.SelfManagedKafkaParameters.AdditionalBootstrapServers:
+  //   check: 0 to 2 items.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.BatchSize: check: 1 to
+  //   10000.
+  // TODO:
+  //   SourceParameters.SelfManagedKafkaParameters.MaximumBatchingWindowInSeconds:
+  //   check: 0 to 300.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.ConsumerGroupID: check: 1
+  //   to 200 characters.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.Credentials.BasicAuth:
+  //   check: 1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.SelfManagedKafkaParameters.Credentials.SaslScram512Auth:
+  //   check: 1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.SelfManagedKafkaParameters.Credentials.SaslScram256Auth:
+  //   check: 1 to 1600 characters.
+  // TODO:
+  //   SourceParameters.SelfManagedKafkaParameters.Credentials.ClientCertificateTlsAuth:
+  //   check: 1 to 1600 characters.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.ServerRootCaCertificate:
+  //   check: 1 to 1600 characters.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.Vpc.Subnets: check: 1 to
+  //   16 items.
+  // TODO: SourceParameters.SelfManagedKafkaParameters.Vpc.SecurityGroup: check:
+  //   1 to 5 items.
+  SourceParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      FilterCriteria: v.optional(
+        v.object({
+          /** Constraint: 0 to 5 items. */
+          Filters: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 0 to 4096 characters. */
+                Pattern: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+      KinesisStreamParameters: v.optional(
+        v.variant("StartingPosition", [
+          v.object({
+            /** Constraint: 1 to 10000. */
+            BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+            DeadLetterConfig: v.optional(
+              v.object({
+                /** Constraint: 1 to 1600 characters. */
+                Arn: v.optional(v.string()),
+              }),
+            ),
+            OnPartialBatchItemFailure: v.optional(
+              v.picklist(
+                values[
+                  "SourceParameters.KinesisStreamParameters.OnPartialBatchItemFailure"
+                ],
+              ),
+            ),
+            /** Constraint: 0 to 300. */
+            MaximumBatchingWindowInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 604800. */
+            MaximumRecordAgeInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 10000. */
+            MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+            /** Constraint: 1 to 10. */
+            ParallelizationFactor: v.optional(v.pipe(v.number(), v.integer())),
+            StartingPosition: v.literal("TRIM_HORIZON"),
+          }),
+          v.object({
+            /** Constraint: 1 to 10000. */
+            BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+            DeadLetterConfig: v.optional(
+              v.object({
+                /** Constraint: 1 to 1600 characters. */
+                Arn: v.optional(v.string()),
+              }),
+            ),
+            OnPartialBatchItemFailure: v.optional(
+              v.picklist(
+                values[
+                  "SourceParameters.KinesisStreamParameters.OnPartialBatchItemFailure"
+                ],
+              ),
+            ),
+            /** Constraint: 0 to 300. */
+            MaximumBatchingWindowInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 604800. */
+            MaximumRecordAgeInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 10000. */
+            MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+            /** Constraint: 1 to 10. */
+            ParallelizationFactor: v.optional(v.pipe(v.number(), v.integer())),
+            StartingPosition: v.literal("LATEST"),
+          }),
+          v.object({
+            /** Constraint: 1 to 10000. */
+            BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+            DeadLetterConfig: v.optional(
+              v.object({
+                /** Constraint: 1 to 1600 characters. */
+                Arn: v.optional(v.string()),
+              }),
+            ),
+            OnPartialBatchItemFailure: v.optional(
+              v.picklist(
+                values[
+                  "SourceParameters.KinesisStreamParameters.OnPartialBatchItemFailure"
+                ],
+              ),
+            ),
+            /** Constraint: 0 to 300. */
+            MaximumBatchingWindowInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 604800. */
+            MaximumRecordAgeInSeconds: v.optional(
+              v.pipe(v.number(), v.integer()),
+            ),
+            /** Constraint: -1 to 10000. */
+            MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+            /** Constraint: 1 to 10. */
+            ParallelizationFactor: v.optional(v.pipe(v.number(), v.integer())),
+            StartingPosition: v.literal("AT_TIMESTAMP"),
+            StartingPositionTimestamp: v.date(),
+          }),
+        ]),
+      ),
+      DynamoDBStreamParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          DeadLetterConfig: v.optional(
+            v.object({
+              /** Constraint: 1 to 1600 characters. */
+              Arn: v.optional(v.string()),
+            }),
+          ),
+          OnPartialBatchItemFailure: v.optional(
+            v.picklist(
+              values[
+                "SourceParameters.DynamoDBStreamParameters.OnPartialBatchItemFailure"
+              ],
+            ),
+          ),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Constraint: -1, or 60 to 604800. */
+          MaximumRecordAgeInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Constraint: -1 to 10000. */
+          MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 1 to 10. */
+          ParallelizationFactor: v.optional(v.pipe(v.number(), v.integer())),
+          StartingPosition: v.picklist(
+            values[
+              "SourceParameters.DynamoDBStreamParameters.StartingPosition"
+            ],
+          ),
+        }),
+      ),
+      /** Default: `{"BatchSize":10}`. */
+      SqsQueueParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      ActiveMQBrokerParameters: v.optional(
+        v.object({
+          Credentials: v.strictObject({
+            /** Constraint: 1 to 1600 characters. */
+            BasicAuth: v.string(),
+          }),
+          /** Constraint: 1 to 1000 characters. */
+          QueueName: v.string(),
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      RabbitMQBrokerParameters: v.optional(
+        v.object({
+          Credentials: v.strictObject({
+            /** Constraint: 1 to 1600 characters. */
+            BasicAuth: v.string(),
+          }),
+          /** Constraint: 1 to 1000 characters. */
+          QueueName: v.string(),
+          /** Constraint: 1 to 200 characters. */
+          VirtualHost: v.optional(v.string()),
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      ManagedStreamingKafkaParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 249 characters. */
+          TopicName: v.string(),
+          StartingPosition: v.optional(
+            v.picklist(
+              values[
+                "SourceParameters.ManagedStreamingKafkaParameters.StartingPosition"
+              ],
+            ),
+          ),
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Constraint: 1 to 200 characters. */
+          ConsumerGroupID: v.optional(v.string()),
+          Credentials: v.optional(
+            v.union([
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                SaslScram512Auth: v.string(),
+              }),
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                ClientCertificateTlsAuth: v.string(),
+              }),
+            ]),
+          ),
+        }),
+      ),
+      SelfManagedKafkaParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 249 characters. */
+          TopicName: v.string(),
+          StartingPosition: v.optional(
+            v.picklist(
+              values[
+                "SourceParameters.SelfManagedKafkaParameters.StartingPosition"
+              ],
+            ),
+          ),
+          /** Constraint: 0 to 2 items. */
+          AdditionalBootstrapServers: v.optional(v.array(v.string())),
+          /** Constraint: 1 to 10000. */
+          BatchSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Constraint: 0 to 300. */
+          MaximumBatchingWindowInSeconds: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /** Constraint: 1 to 200 characters. */
+          ConsumerGroupID: v.optional(v.string()),
+          Credentials: v.optional(
+            v.union([
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                BasicAuth: v.string(),
+              }),
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                SaslScram512Auth: v.string(),
+              }),
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                SaslScram256Auth: v.string(),
+              }),
+              v.strictObject({
+                /** Constraint: 1 to 1600 characters. */
+                ClientCertificateTlsAuth: v.string(),
+              }),
+            ]),
+          ),
+          /** Constraint: 1 to 1600 characters. */
+          ServerRootCaCertificate: v.optional(v.string()),
+          Vpc: v.optional(
+            v.object({
+              /** Constraint: 1 to 16 items. */
+              Subnets: v.optional(v.array(v.string())),
+              /** Constraint: 1 to 5 items. */
+              SecurityGroup: v.optional(v.array(v.string())),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: The ARN of a Lambda function, Step Functions Express state
+  //   machine, API Gateway REST API stage or EventBridge API destination. Up to
+  //   1600 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input:
+  //   `""` on create.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: an
+  //   SQS queue ARN.
+  // TODO: The response of the enrichment is what the target receives. The
+  //   documentation says an empty string, object or array skips the target. An
+  //   empty array and an empty object did, but an empty string was delivered as
+  //   two quote characters.
+  // TODO: A Standard state machine can't be an enrichment. The pipe is accepted
+  //   and runs, and Pipes stops it when an event arrives.
+  // TODO: Pipes does not retry part of a batch when the enrichment fails.
+  // TODO: With one message, a running pipe stayed `RUNNING` for the two minutes
+  //   observed after its enrichment was deleted, and the message stayed with the
+  //   source. The pipe can still be updated, stopped and deleted. See `Target`
+  //   about pipes that keep getting 4xx errors.
+  /**
+   * Constraint: The ARN of a Lambda function, Step Functions Express state machine, API Gateway REST API stage or EventBridge API destination. Up to 1600 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Enrichment: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The call is refused if these parameters are sent without an
+  //   Enrichment. Sending {} in an update keeps what is stored.
+  // TODO: An update that sends HttpParameters replaces it as a whole, and keeps
+  //   InputTemplate. An update that sends only InputTemplate keeps
+  //   HttpParameters.
+  // TODO: EnrichmentParameters.InputTemplate: check: 0 to 8192 characters.
+  // TODO: EnrichmentParameters.HttpParameters: Path parameters fill the *
+  //   wildcards of the endpoint in order. Header and query values are sent too.
+  // TODO: EnrichmentParameters.HttpParameters: A JSON path as a whole value is
+  //   resolved, in headers too, though the documentation excludes
+  //   HeaderParameters. A path inside other text is sent as it is.
+  // TODO: EnrichmentParameters.HttpParameters: For an API Gateway enrichment,
+  //   send a path parameter value for each * wildcard of the endpoint. CreatePipe
+  //   refuses a request with none when the path has wildcards.
+  /** Default: `{}`. */
+  EnrichmentParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Constraint: 0 to 8192 characters. */
+      InputTemplate: v.optional(v.string()),
+      HttpParameters: v.optional(
+        v.object({
+          PathParameterValues: v.optional(v.array(v.string())),
+          HeaderParameters: v.optional(v.record(v.string(), v.string())),
+          QueryStringParameters: v.optional(v.record(v.string(), v.string())),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: The ARN of the target. Up to 1600 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: an
+  //   SNS FIFO topic ARN.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: an
+  //   event-busv2 ARN.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: a
+  //   resource in another region.
+  // TODO: Pipes does not check that the target exists or that the role can
+  //   write to it.
+  // TODO: With a missing target, a pipe stayed RUNNING for the two minutes
+  //   observed, and the message it couldn't deliver stayed with the source.
+  // TODO: A message that can't reach the target returns to the queue, and the
+  //   queue's redrive policy applies. With one such message the pipe stayed
+  //   RUNNING for a few minutes.
+  // TODO: Targets can be in Lambda, Step Functions, Kinesis, SQS, SNS,
+  //   EventBridge, CloudWatch Logs, ECS, Batch, Redshift, SageMaker, Firehose,
+  //   Timestream, API Gateway or API destinations.
+  // TODO: A target that takes no batches allows no batching on the source.
+  // TODO: Pipes can disable a pipe that keeps getting 4xx errors, such as for
+  //   missing permissions or a missing target or enrichment. Read StateReason.
+  /** Constraint: The ARN of the target. Up to 1600 characters. */
+  Target: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Send only the parameter object that matches the target, plus
+  //   InputTemplate. Another object, even an empty one, is refused.
+  // TODO: A new target drops the stored parameters of another kind of target.
+  //   Send the new target's parameters in the same update if it requires them.
+  //   Moving from a FIFO queue to a standard queue kept the message group ID.
+  // TODO: Sending {} in an update keeps what is stored.
+  // TODO: A string parameter that isn't an enum can hold a JSON path into the
+  //   event, such as $.body.id. The path must be the whole value. The
+  //   documentation excludes LogStreamName, EndpointId and HeaderParameters of
+  //   HTTP targets, but an API Gateway target resolved a path in a header.
+  // TODO: An update that sends a service's object replaces it as a whole. An
+  //   update that sends only InputTemplate keeps the object, and one that sends
+  //   only the object keeps the template.
+  // TODO: TargetParameters.InputTemplate: check: 0 to 8192 characters.
+  // TODO: TargetParameters.InputTemplate: AWS refuses in CreatePipe with
+  //   ValidationException invalid input: 8193 characters.
+  // TODO: TargetParameters.InputTemplate: The template is stored exactly as
+  //   sent. It need not be JSON: static text is delivered as it is, though the
+  //   documentation calls it JSON text.
+  // TODO: TargetParameters.InputTemplate: <$.path> takes a value from the
+  //   event, and a missing path becomes an empty string. The reserved variables
+  //   are <aws.pipes.pipe-arn>, pipe-name, source-arn, enrichment-arn,
+  //   target-arn, event.ingestion-time, event and event.json under the same
+  //   prefix. event.json has a value only for a JSON payload, and can only be the
+  //   value of a JSON field.
+  // TODO: TargetParameters.LambdaFunctionParameters.InvocationType:
+  //   REQUEST_RESPONSE is the default. The pipe waits for the function, and a
+  //   failed event stays with the source. With FIRE_AND_FORGET the event is
+  //   removed even if the function fails.
+  // TODO: TargetParameters.LambdaFunctionParameters.InvocationType: A FIFO
+  //   queue or DynamoDB stream source accepts FIRE_AND_FORGET. A failed event is
+  //   then not retried by the pipe or sent to the pipe's dead-letter target.
+  // TODO: TargetParameters.StepFunctionStateMachineParameters.InvocationType:
+  //   An Express state machine is run synchronously by default, and a failed
+  //   execution keeps the event.
+  // TODO: TargetParameters.StepFunctionStateMachineParameters.InvocationType: A
+  //   Standard state machine needs FIRE_AND_FORGET. Without it CreatePipe
+  //   succeeds and Pipes stops the pipe when an event arrives.
+  // TODO: TargetParameters.KinesisStreamParameters: CreatePipe requires this
+  //   object for its kind of target.
+  // TODO: TargetParameters.KinesisStreamParameters.PartitionKey: check: 0 to
+  //   256 characters.
+  // TODO: TargetParameters.EcsTaskParameters: CreatePipe requires this object
+  //   for its kind of target.
+  // TODO: TargetParameters.EcsTaskParameters.TaskDefinitionArn: check: 1 to
+  //   1600 characters.
+  // TODO: TargetParameters.EcsTaskParameters.TaskCount: check: At least 1.
+  // TODO:
+  //   TargetParameters.EcsTaskParameters.NetworkConfiguration.awsvpcConfiguration.Subnets:
+  //   check: 0 to 16 items.
+  // TODO:
+  //   TargetParameters.EcsTaskParameters.NetworkConfiguration.awsvpcConfiguration.SecurityGroups:
+  //   check: 0 to 5 items.
+  // TODO: TargetParameters.EcsTaskParameters.CapacityProviderStrategy: check: 0
+  //   to 6 items.
+  // TODO:
+  //   TargetParameters.EcsTaskParameters.CapacityProviderStrategy[].capacityProvider:
+  //   check: 1 to 255 characters.
+  // TODO: TargetParameters.EcsTaskParameters.CapacityProviderStrategy[].weight:
+  //   check: 0 to 1000.
+  // TODO: TargetParameters.EcsTaskParameters.CapacityProviderStrategy[].base:
+  //   check: 0 to 100000.
+  // TODO: TargetParameters.EcsTaskParameters.PlacementConstraints: check: 0 to
+  //   10 items.
+  // TODO: TargetParameters.EcsTaskParameters.PlacementConstraints[].expression:
+  //   check: 0 to 2000 characters.
+  // TODO: TargetParameters.EcsTaskParameters.PlacementStrategy: check: 0 to 5
+  //   items.
+  // TODO: TargetParameters.EcsTaskParameters.PlacementStrategy[].field: check:
+  //   0 to 255 characters.
+  // TODO: TargetParameters.EcsTaskParameters.ReferenceId: check: 0 to 1024
+  //   characters.
+  // TODO:
+  //   TargetParameters.EcsTaskParameters.Overrides.EphemeralStorage.sizeInGiB:
+  //   check: 21 to 200.
+  // TODO: TargetParameters.EcsTaskParameters.Overrides.ExecutionRoleArn: check:
+  //   1 to 1600 characters.
+  // TODO: TargetParameters.EcsTaskParameters.Overrides.TaskRoleArn: check: 1 to
+  //   1600 characters.
+  // TODO: TargetParameters.EcsTaskParameters.Tags[].Key: check: 1 to 128
+  //   characters.
+  // TODO: TargetParameters.EcsTaskParameters.Tags[].Value: check: 0 to 256
+  //   characters.
+  // TODO: TargetParameters.BatchJobParameters: CreatePipe requires this object
+  //   for its kind of target.
+  // TODO: TargetParameters.BatchJobParameters.ArrayProperties.Size: check: 2 to
+  //   10000.
+  // TODO: TargetParameters.BatchJobParameters.RetryStrategy.Attempts: check: 1
+  //   to 10.
+  // TODO: TargetParameters.BatchJobParameters.DependsOn: check: 0 to 20 items.
+  // TODO: TargetParameters.SqsQueueParameters: A FIFO queue target requires
+  //   MessageGroupId. MessageDeduplicationId is refused for a standard queue, but
+  //   a message group ID is stored.
+  // TODO: TargetParameters.SqsQueueParameters.MessageGroupId: check: 0 to 100
+  //   characters.
+  // TODO: TargetParameters.SqsQueueParameters.MessageDeduplicationId: check: 0
+  //   to 100 characters.
+  // TODO: TargetParameters.HttpParameters: Path parameters fill the * wildcards
+  //   of the endpoint in order.
+  // TODO: TargetParameters.HttpParameters: A JSON path must be the whole value.
+  //   A path inside other text is sent as it is.
+  // TODO: TargetParameters.RedshiftDataParameters: CreatePipe requires this
+  //   object for its kind of target.
+  // TODO: TargetParameters.RedshiftDataParameters: Send SecretManagerArn or
+  //   DbUser.
+  // TODO: TargetParameters.RedshiftDataParameters.SecretManagerArn: check: 1 to
+  //   1600 characters.
+  // TODO: TargetParameters.RedshiftDataParameters.Database: check: 1 to 64
+  //   characters.
+  // TODO: TargetParameters.RedshiftDataParameters.DbUser: check: 1 to 128
+  //   characters.
+  // TODO: TargetParameters.RedshiftDataParameters.StatementName: check: 1 to
+  //   500 characters.
+  // TODO: TargetParameters.RedshiftDataParameters.Sqls: check: 1 to 40 items.
+  // TODO: TargetParameters.SageMakerPipelineParameters.PipelineParameterList:
+  //   check: 0 to 200 items.
+  // TODO:
+  //   TargetParameters.SageMakerPipelineParameters.PipelineParameterList[].Name:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   TargetParameters.SageMakerPipelineParameters.PipelineParameterList[].Value:
+  //   check: 0 to 1024 characters.
+  // TODO: TargetParameters.EventBridgeEventBusParameters.EndpointId: check: 1
+  //   to 50 characters.
+  // TODO: TargetParameters.EventBridgeEventBusParameters.DetailType: check: 1
+  //   to 128 characters.
+  // TODO: TargetParameters.EventBridgeEventBusParameters.Source: check: 1 to
+  //   256 characters.
+  // TODO: TargetParameters.EventBridgeEventBusParameters.Resources: check: 0 to
+  //   10 items.
+  // TODO: TargetParameters.EventBridgeEventBusParameters.Time: check: 1 to 256
+  //   characters.
+  // TODO: TargetParameters.CloudWatchLogsParameters.LogStreamName: check: 1 to
+  //   256 characters.
+  // TODO: TargetParameters.CloudWatchLogsParameters.Timestamp: check: A JSON
+  //   path into the event. A fixed value is refused.
+  // TODO: TargetParameters.TimestreamParameters: CreatePipe requires this
+  //   object for its kind of target.
+  // TODO: TargetParameters.TimestreamParameters: A Kafka source can't use this
+  //   target, and a stream source must set MaximumRetryAttempts.
+  // TODO: TargetParameters.TimestreamParameters.TimeValue: check: 1 to 256
+  //   characters.
+  // TODO: TargetParameters.TimestreamParameters.TimestampFormat: check: 1 to
+  //   256 characters.
+  // TODO: TargetParameters.TimestreamParameters.VersionValue: check: 1 to 256
+  //   characters.
+  // TODO: TargetParameters.TimestreamParameters.DimensionMappings: check: 1 to
+  //   128 items.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.DimensionMappings[].DimensionValue:
+  //   check: 1 to 2048 characters.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.DimensionMappings[].DimensionName:
+  //   check: 1 to 256 characters.
+  // TODO: TargetParameters.TimestreamParameters.SingleMeasureMappings: check: 0
+  //   to 8192 items.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.SingleMeasureMappings[].MeasureValue:
+  //   check: 1 to 2048 characters.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.SingleMeasureMappings[].MeasureName:
+  //   check: 1 to 1024 characters.
+  // TODO: TargetParameters.TimestreamParameters.MultiMeasureMappings: check: 0
+  //   to 1024 items.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.MultiMeasureMappings[].MultiMeasureName:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.MultiMeasureMappings[].MultiMeasureAttributeMappings:
+  //   check: 1 to 256 items.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.MultiMeasureMappings[].MultiMeasureAttributeMappings[].MeasureValue:
+  //   check: 1 to 2048 characters.
+  // TODO:
+  //   TargetParameters.TimestreamParameters.MultiMeasureMappings[].MultiMeasureAttributeMappings[].MultiMeasureAttributeName:
+  //   check: 1 to 256 characters.
+  /** Default: `{}`. */
+  TargetParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Constraint: 0 to 8192 characters. */
+      InputTemplate: v.optional(v.string()),
+      LambdaFunctionParameters: v.optional(
+        v.object({
+          /** Default: the read leaves it out. */
+          InvocationType: v.optional(
+            v.picklist(
+              values[
+                "TargetParameters.LambdaFunctionParameters.InvocationType"
+              ],
+            ),
+          ),
+        }),
+      ),
+      StepFunctionStateMachineParameters: v.optional(
+        v.object({
+          InvocationType: v.optional(
+            v.picklist(
+              values[
+                "TargetParameters.StepFunctionStateMachineParameters.InvocationType"
+              ],
+            ),
+          ),
+        }),
+      ),
+      KinesisStreamParameters: v.optional(
+        v.object({
+          /** Constraint: 0 to 256 characters. */
+          PartitionKey: v.string(),
+        }),
+      ),
+      EcsTaskParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 1600 characters. */
+          TaskDefinitionArn: v.string(),
+          /** Constraint: At least 1. */
+          TaskCount: v.optional(v.pipe(v.number(), v.integer())),
+          LaunchType: v.optional(
+            v.picklist(values["TargetParameters.EcsTaskParameters.LaunchType"]),
+          ),
+          NetworkConfiguration: v.optional(
+            v.object({
+              awsvpcConfiguration: v.optional(
+                v.object({
+                  /** Constraint: 0 to 16 items. */
+                  Subnets: v.array(v.string()),
+                  /** Constraint: 0 to 5 items. */
+                  SecurityGroups: v.optional(v.array(v.string())),
+                  AssignPublicIp: v.optional(
+                    v.picklist(
+                      values[
+                        "TargetParameters.EcsTaskParameters.NetworkConfiguration.awsvpcConfiguration.AssignPublicIp"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          PlatformVersion: v.optional(v.string()),
+          Group: v.optional(v.string()),
+          /** Constraint: 0 to 6 items. */
+          CapacityProviderStrategy: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 255 characters. */
+                capacityProvider: v.string(),
+                /** Constraint: 0 to 1000. */
+                weight: v.optional(v.pipe(v.number(), v.integer())),
+                /** Constraint: 0 to 100000. */
+                base: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+          ),
+          EnableECSManagedTags: v.optional(v.boolean()),
+          EnableExecuteCommand: v.optional(v.boolean()),
+          /** Constraint: 0 to 10 items. */
+          PlacementConstraints: v.optional(
+            v.array(
+              v.object({
+                type: v.optional(
+                  v.picklist(
+                    values[
+                      "TargetParameters.EcsTaskParameters.PlacementConstraints[].type"
+                    ],
+                  ),
+                ),
+                /** Constraint: 0 to 2000 characters. */
+                expression: v.optional(v.string()),
+              }),
+            ),
+          ),
+          /** Constraint: 0 to 5 items. */
+          PlacementStrategy: v.optional(
+            v.array(
+              v.object({
+                type: v.optional(
+                  v.picklist(
+                    values[
+                      "TargetParameters.EcsTaskParameters.PlacementStrategy[].type"
+                    ],
+                  ),
+                ),
+                /** Constraint: 0 to 255 characters. */
+                field: v.optional(v.string()),
+              }),
+            ),
+          ),
+          PropagateTags: v.optional(
+            v.picklist(
+              values["TargetParameters.EcsTaskParameters.PropagateTags"],
+            ),
+          ),
+          /** Constraint: 0 to 1024 characters. */
+          ReferenceId: v.optional(v.string()),
+          Overrides: v.optional(
+            v.object({
+              ContainerOverrides: v.optional(
+                v.array(
+                  v.object({
+                    Command: v.optional(v.array(v.string())),
+                    Cpu: v.optional(v.pipe(v.number(), v.integer())),
+                    Environment: v.optional(
+                      v.array(
+                        v.object({
+                          name: v.optional(v.string()),
+                          value: v.optional(v.string()),
+                        }),
+                      ),
+                    ),
+                    EnvironmentFiles: v.optional(
+                      v.array(
+                        v.object({
+                          type: v.picklist(
+                            values[
+                              "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides[].EnvironmentFiles[].type"
+                            ],
+                          ),
+                          value: v.string(),
+                        }),
+                      ),
+                    ),
+                    Memory: v.optional(v.pipe(v.number(), v.integer())),
+                    MemoryReservation: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    Name: v.optional(v.string()),
+                    ResourceRequirements: v.optional(
+                      v.array(
+                        v.object({
+                          type: v.picklist(
+                            values[
+                              "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides[].ResourceRequirements[].type"
+                            ],
+                          ),
+                          value: v.string(),
+                        }),
+                      ),
+                    ),
+                  }),
+                ),
+              ),
+              Cpu: v.optional(v.string()),
+              EphemeralStorage: v.optional(
+                v.object({
+                  /** Constraint: 21 to 200. */
+                  sizeInGiB: v.pipe(v.number(), v.integer()),
+                }),
+              ),
+              /** Constraint: 1 to 1600 characters. */
+              ExecutionRoleArn: v.optional(v.string()),
+              InferenceAcceleratorOverrides: v.optional(
+                v.array(
+                  v.object({
+                    deviceName: v.optional(v.string()),
+                    deviceType: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              Memory: v.optional(v.string()),
+              /** Constraint: 1 to 1600 characters. */
+              TaskRoleArn: v.optional(v.string()),
+            }),
+          ),
+          Tags: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 128 characters. */
+                Key: v.string(),
+                /** Constraint: 0 to 256 characters. */
+                Value: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      BatchJobParameters: v.optional(
+        v.object({
+          JobDefinition: v.string(),
+          JobName: v.string(),
+          ArrayProperties: v.optional(
+            v.object({
+              /** Constraint: 2 to 10000. */
+              Size: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          RetryStrategy: v.optional(
+            v.object({
+              /** Constraint: 1 to 10. */
+              Attempts: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          ContainerOverrides: v.optional(
+            v.object({
+              Command: v.optional(v.array(v.string())),
+              Environment: v.optional(
+                v.array(
+                  v.object({
+                    Name: v.optional(v.string()),
+                    Value: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              InstanceType: v.optional(v.string()),
+              ResourceRequirements: v.optional(
+                v.array(
+                  v.object({
+                    Type: v.picklist(
+                      values[
+                        "TargetParameters.BatchJobParameters.ContainerOverrides.ResourceRequirements[].Type"
+                      ],
+                    ),
+                    Value: v.string(),
+                  }),
+                ),
+              ),
+            }),
+          ),
+          /** Constraint: 0 to 20 items. */
+          DependsOn: v.optional(
+            v.array(
+              v.object({
+                JobId: v.optional(v.string()),
+                Type: v.optional(
+                  v.picklist(
+                    values[
+                      "TargetParameters.BatchJobParameters.DependsOn[].Type"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          ),
+          Parameters: v.optional(v.record(v.string(), v.string())),
+        }),
+      ),
+      SqsQueueParameters: v.optional(
+        v.object({
+          /** Constraint: 0 to 100 characters. */
+          MessageGroupId: v.optional(v.string()),
+          /** Constraint: 0 to 100 characters. */
+          MessageDeduplicationId: v.optional(v.string()),
+        }),
+      ),
+      HttpParameters: v.optional(
+        v.object({
+          PathParameterValues: v.optional(v.array(v.string())),
+          HeaderParameters: v.optional(v.record(v.string(), v.string())),
+          QueryStringParameters: v.optional(v.record(v.string(), v.string())),
+        }),
+      ),
+      RedshiftDataParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 1600 characters. */
+          SecretManagerArn: v.optional(v.string()),
+          /** Constraint: 1 to 64 characters. */
+          Database: v.string(),
+          /** Constraint: 1 to 128 characters. */
+          DbUser: v.optional(v.string()),
+          /** Constraint: 1 to 500 characters. */
+          StatementName: v.optional(v.string()),
+          WithEvent: v.optional(v.boolean()),
+          /** Constraint: 1 to 40 items. */
+          Sqls: v.array(v.string()),
+        }),
+      ),
+      SageMakerPipelineParameters: v.optional(
+        v.object({
+          /** Constraint: 0 to 200 items. */
+          PipelineParameterList: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 256 characters. */
+                Name: v.string(),
+                /** Constraint: 0 to 1024 characters. */
+                Value: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      EventBridgeEventBusParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 50 characters. */
+          EndpointId: v.optional(v.string()),
+          /** Constraint: 1 to 128 characters. */
+          DetailType: v.optional(v.string()),
+          /** Constraint: 1 to 256 characters. */
+          Source: v.optional(v.string()),
+          /** Constraint: 0 to 10 items. */
+          Resources: v.optional(v.array(v.string())),
+          /** Constraint: 1 to 256 characters. */
+          Time: v.optional(v.string()),
+        }),
+      ),
+      CloudWatchLogsParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 256 characters. */
+          LogStreamName: v.optional(v.string()),
+          /** Constraint: A JSON path into the event. A fixed value is refused. */
+          Timestamp: v.optional(v.string()),
+        }),
+      ),
+      TimestreamParameters: v.optional(
+        v.object({
+          /** Constraint: 1 to 256 characters. */
+          TimeValue: v.string(),
+          /** Default: `MILLISECONDS`. */
+          EpochTimeUnit: v.optional(
+            v.picklist(
+              values["TargetParameters.TimestreamParameters.EpochTimeUnit"],
+            ),
+          ),
+          /** Default: `EPOCH`. */
+          TimeFieldType: v.optional(
+            v.picklist(
+              values["TargetParameters.TimestreamParameters.TimeFieldType"],
+            ),
+          ),
+          /** Constraint: 1 to 256 characters. */
+          TimestampFormat: v.optional(v.string()),
+          /** Constraint: 1 to 256 characters. */
+          VersionValue: v.string(),
+          /** Constraint: 1 to 128 items. */
+          DimensionMappings: v.array(
+            v.object({
+              /** Constraint: 1 to 2048 characters. */
+              DimensionValue: v.string(),
+              DimensionValueType: v.picklist(
+                values[
+                  "TargetParameters.TimestreamParameters.DimensionMappings[].DimensionValueType"
+                ],
+              ),
+              /** Constraint: 1 to 256 characters. */
+              DimensionName: v.string(),
+            }),
+          ),
+          /** Constraint: 0 to 8192 items. */
+          SingleMeasureMappings: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 2048 characters. */
+                MeasureValue: v.string(),
+                MeasureValueType: v.picklist(
+                  values[
+                    "TargetParameters.TimestreamParameters.SingleMeasureMappings[].MeasureValueType"
+                  ],
+                ),
+                /** Constraint: 1 to 1024 characters. */
+                MeasureName: v.string(),
+              }),
+            ),
+          ),
+          /** Constraint: 0 to 1024 items. */
+          MultiMeasureMappings: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 256 characters. */
+                MultiMeasureName: v.string(),
+                /** Constraint: 1 to 256 items. */
+                MultiMeasureAttributeMappings: v.array(
+                  v.object({
+                    /** Constraint: 1 to 2048 characters. */
+                    MeasureValue: v.string(),
+                    MeasureValueType: v.picklist(
+                      values[
+                        "TargetParameters.TimestreamParameters.MultiMeasureMappings[].MultiMeasureAttributeMappings[].MeasureValueType"
+                      ],
+                    ),
+                    /** Constraint: 1 to 256 characters. */
+                    MultiMeasureAttributeName: v.string(),
+                  }),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: The ARN of an IAM role that pipes.amazonaws.com can assume.
+  // TODO: when the aws/iam/role doesn't exist, AWS accepts the call.
+  // TODO: Pipes checks that it can assume the role and read the source after
+  //   CreatePipe or UpdatePipe returns. It does not check access to the target or
+  //   the enrichment.
+  // TODO: A trust policy limited by aws:SourceArn to the pipe ARN works.
+  /** Constraint: The ARN of an IAM role that pipes.amazonaws.com can assume. */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: check: Up to 50 tags. Keys have 1 to 128 characters and can't start
+  //   with aws:. Values have 0 to 256 characters.
+  // TODO: CreatePipe refuses an empty Tags map. Leave it out to create a pipe
+  //   without tags.
+  // TODO: UpdatePipe takes no Tags. Change them with TagResource and
+  //   UntagResource.
+  /**
+   * Constraint: Up to 50 tags. Keys have 1 to 128 characters and can't start with aws:. Values have 0 to 256 characters.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: An update replaces the whole object, except that IncludeExecutionData
+  //   is kept when left out. An update can remove every destination while the
+  //   level stays ERROR, which CreatePipe refuses.
+  // TODO: Set Level to OFF to stop logging.
+  // TODO: LogConfiguration.S3LogDestination.BucketName: check: 3 to 63
+  //   characters.
+  // TODO: LogConfiguration.S3LogDestination.BucketName: A bucket that doesn't
+  //   exist is accepted by CreatePipe and the pipe ends in CREATE_FAILED.
+  // TODO: LogConfiguration.S3LogDestination.BucketOwner: check: 12 digits.
+  // TODO: LogConfiguration.S3LogDestination.OutputFormat: AWS refuses in
+  //   CreatePipe with ValidationException invalid input: plain.
+  // TODO: LogConfiguration.S3LogDestination.OutputFormat: AWS refuses in
+  //   CreatePipe with ValidationException invalid input: w3c.
+  // TODO: LogConfiguration.S3LogDestination.OutputFormat: Only json is
+  //   accepted, though the model lists plain and w3c.
+  // TODO: LogConfiguration.S3LogDestination.Prefix: check: Up to 256
+  //   characters.
+  // TODO: LogConfiguration.FirehoseLogDestination: Delivery to Firehose was not
+  //   tested.
+  // TODO: LogConfiguration.FirehoseLogDestination.DeliveryStreamArn: check: 1
+  //   to 1600 characters.
+  // TODO: LogConfiguration.CloudwatchLogsLogDestination.LogGroupArn: check: 1
+  //   to 1600 characters.
+  // TODO: LogConfiguration.CloudwatchLogsLogDestination.LogGroupArn: A log
+  //   group that doesn't exist is accepted by CreatePipe and the pipe ends in
+  //   CREATE_FAILED.
+  // TODO: LogConfiguration.Level: A level other than OFF requires a destination
+  //   on create.
+  // TODO: LogConfiguration.IncludeExecutionData: ALL adds event payloads to the
+  //   records. An update keeps the value when it is left out.
+  /** Default: the read leaves it out. */
+  LogConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      S3LogDestination: v.optional(
+        v.object({
+          /** Constraint: 3 to 63 characters. */
+          BucketName: v.string(),
+          /** Constraint: 12 digits. */
+          BucketOwner: v.string(),
+          /** Default: `json`. */
+          OutputFormat: v.optional(
+            v.picklist(
+              values["LogConfiguration.S3LogDestination.OutputFormat"],
+            ),
+          ),
+          /** Constraint: Up to 256 characters. */
+          Prefix: v.optional(v.string()),
+        }),
+      ),
+      FirehoseLogDestination: v.optional(
+        v.object({
+          /** Constraint: 1 to 1600 characters. */
+          DeliveryStreamArn: v.string(),
+        }),
+      ),
+      CloudwatchLogsLogDestination: v.optional(
+        v.object({
+          /** Constraint: 1 to 1600 characters. */
+          LogGroupArn: v.string(),
+        }),
+      ),
+      Level: v.picklist(values["LogConfiguration.Level"]),
+      IncludeExecutionData: v.optional(
+        v.array(v.picklist(values["LogConfiguration.IncludeExecutionData"])),
+      ),
+    }),
+  },
+  // TODO: check: A key ID, key ARN, alias name or alias ARN of a symmetric key.
+  //   Up to 2048 characters.
+  // TODO: AWS refuses in CreatePipe with ValidationException invalid input: a
+  //   key that doesn't exist.
+  // TODO: The pipe's role needs kms:DescribeKey, kms:GenerateDataKey and
+  //   kms:Decrypt on the key. Without kms:GenerateDataKey the pipe ends in
+  //   CREATE_FAILED.
+  // TODO: A key policy that restricts the role by encryption context uses the
+  //   key aws:pipe:arn. Another page of the documentation names aws:pipes:arn,
+  //   which doesn't match.
+  // TODO: While the key is disabled the pipe delivers nothing, and updates,
+  //   stops and starts fail. The pipe can still be deleted.
+  // TODO: DescribePipe by a caller without KMS permissions leaves out the
+  //   filter and the input template. A tool that reads the pipe as that caller
+  //   sees them as unset.
+  // TODO: The pipe keeps using the key that an alias named when the pipe was
+  //   given it. Moving the alias does not move the pipe.
+  // TODO: A caller without KMS permissions on the key can't create or update
+  //   the pipe. If the pipe has filters or input templates, StartPipe and
+  //   StopPipe by that caller end in START_FAILED and STOP_FAILED. It can still
+  //   describe and delete the pipe.
+  // TODO: To log execution data for an encrypted pipe, the key policy must give
+  //   delivery.logs.amazonaws.com kms:Decrypt and kms:GenerateDataKey, and the
+  //   pipe's role also needs kms:GenerateDataKey with the logs encryption
+  //   context.
+  /**
+   * Constraint: A key ID, key ARN, alias name or alias ARN of a symmetric key. Up to 2048 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsKeyIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: CREATING, UPDATING, STARTING, STOPPING and DELETING are transient.
+  //   While a pipe is in one of the first four, UpdatePipe, StartPipe, StopPipe
+  //   and DeletePipe are refused. A DELETING pipe accepts DeletePipe again.
+  // TODO: A _FAILED state stays until a caller acts. StartPipe or UpdatePipe
+  //   can recover a CREATE_FAILED pipe once the cause is fixed. It does not
+  //   recover on its own.
+  CurrentState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.CurrentState),
+  },
+  // TODO: The text explains a failure. In a healthy pipe it can be
+  //   USER_INITIATED, User initiated, No records processed or a note about the
+  //   update workflow. Match on CurrentState instead.
+  StateReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: CreationTime is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: Tag changes don't move it.
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: EventBridgePipesPipeCreateParams,
+): CreatePipeInput => ({
+  Name: params.Name,
+  Description: params.Description,
+  DesiredState: params.DesiredState,
+  Source: params.Source,
+  SourceParameters: params.SourceParameters,
+  Enrichment: params.Enrichment,
+  EnrichmentParameters: params.EnrichmentParameters,
+  Target: params.Target,
+  TargetParameters: params.TargetParameters,
+  RoleArn: params.RoleArn,
+  Tags: params.Tags,
+  LogConfiguration: params.LogConfiguration,
+  KmsKeyIdentifier: params.KmsKeyIdentifier,
+});
+
+const updateRequest = (
+  key: EventBridgePipesPipeKey,
+  params: EventBridgePipesPipeUpdateParams,
+): UpdatePipeInput => ({
+  Name: key.Name,
+  Description: params.Description ?? "",
+  DesiredState: params.DesiredState,
+  SourceParameters: params.SourceParameters,
+  Enrichment: params.Enrichment ?? "",
+  EnrichmentParameters: params.EnrichmentParameters,
+  Target: params.Target,
+  TargetParameters: params.TargetParameters,
+  RoleArn: params.RoleArn,
+  LogConfiguration: params.LogConfiguration,
+  KmsKeyIdentifier: params.KmsKeyIdentifier ?? "",
+});
+
+const keyRequest = (key: EventBridgePipesPipeKey) => ({ Name: key.Name });
+
+const readParams = (output: DescribePipeOutput) => ({
+  Description: output.Description,
+  DesiredState: output.DesiredState,
+  Source: output.Source,
+  SourceParameters: output.SourceParameters,
+  Enrichment: output.Enrichment,
+  EnrichmentParameters: output.EnrichmentParameters,
+  Target: output.Target,
+  TargetParameters: output.TargetParameters,
+  RoleArn: output.RoleArn,
+  Tags: output.Tags,
+  LogConfiguration: output.LogConfiguration,
+  KmsKeyIdentifier: output.KmsKeyIdentifier,
+  Arn: output.Arn,
+  CurrentState: output.CurrentState,
+  StateReason: output.StateReason,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+});
+
+/**
+ * A point to point integration that reads events from one source, filters and
+ * enriches them, and sends them to one target.
+ *
+ * Follows the blueprint `aws/pipes/pipe` at version 1.0.0.
+ */
+export const EventBridgePipesPipe = eventBridgePipesPipe
+  .defineSchema(eventBridgePipesPipeItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException already exists.
+    // TODO: Creation takes a minute or two for queue and stream sources, and up
+    //   to 10 minutes for Kafka and MQ sources.
+    // TODO: CREATE_ROLLBACK_FAILED is also a failed state. No test reached it.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const eventBridgePipes = eventBridgePipesClient();
+      try {
+        await eventBridgePipes.createPipe(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribePipe, make ListTagsForResource when Only the tags are
+    //   needed.
+    read: async (key) => {
+      let output: DescribePipeOutput | undefined;
+      const eventBridgePipes = eventBridgePipesClient();
+      try {
+        output = await eventBridgePipes.describePipe(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridgePipes.describePipe);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EventBridgePipesPipe was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdatePipe, make StartPipe when A stopped or failed pipe is
+    //   to be started without other changes.
+    // TODO: after UpdatePipe, make StopPipe when A running pipe is to be
+    //   stopped without other changes.
+    // TODO: after UpdatePipe, make TagResource when Tags are added or changed.
+    // TODO: after UpdatePipe, make UntagResource when Tags are removed.
+    // TODO: Wait for a stable state before the update, and send RoleArn each
+    //   time.
+    // TODO: UPDATE_ROLLBACK_FAILED is also a failed state. No test reached it.
+    update: async (key, _patch, params) => {
+      const eventBridgePipes = eventBridgePipesClient();
+      try {
+        await eventBridgePipes.updatePipe(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A running pipe can be deleted without stopping it first.
+    // TODO: DELETE_ROLLBACK_FAILED is also a failed state. No test reached it.
+    delete: async (key) => {
+      const eventBridgePipes = eventBridgePipesClient();
+      try {
+        await eventBridgePipes.deletePipe(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridgePipes.deletePipe);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EventBridgePipesPipeDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.role.output.Arn,
+  }));
+
+export type EventBridgePipesPipeInstance = InstanceType<
+  typeof EventBridgePipesPipe
+>;

@@ -19,6 +19,7 @@ A CloudFront distribution serves your site from AWS's edge locations. It refers 
 | [`CloudFrontVpcOrigin`](#vpc-origin)                                       | An origin in a private subnet                                         | **Untested** |
 | [`CloudFrontTrustStore`](#trust-store)                                     | The certificate authorities that client certificates are checked with | **Untested** |
 | [`CloudFrontConnectionGroup`](#connection-group)                           | How viewers connect to the tenants of a multi-tenant distribution     | **Untested** |
+| [`CloudFrontFunction`](#function)                                          | JavaScript that runs at the edge for each request or response         |              |
 | [`CloudFrontKeyValueStore`](#key-value-store)                              | A store that CloudFront Functions read                                | **Untested** |
 
 > **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
@@ -33,11 +34,11 @@ Import the classes from the path of the service, `@notation/aws/resources/cloudf
 
 ## Changes and deletes
 
-Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration, a trust store, a key-value store or a connection group, and [all but the comment of a public key](#public-key). **A change of a policy, a key group or another shared resource applies to every distribution that uses it.**
+Deploy changes these resources in place, except for the monitoring subscription, the name of a [function](#function), a real-time log configuration, a trust store, a key-value store or a connection group, and [all but the comment of a public key](#public-key). **A change of a policy, a function, a key group or another shared resource applies to every distribution that uses it.**
 
 A distribution has no name. Each name of the other resources must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
 
-Deleting one of these resources deletes only settings, except for the [distribution](#change-or-delete-a-distribution) and the [key-value store](#key-value-store). CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
+Deleting one of these resources deletes only settings, except for the [distribution](#change-or-delete-a-distribution) and the [key-value store](#key-value-store). CloudFront refuses to delete a policy, a function, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
 
 ### Lists in another order
 
@@ -584,6 +585,46 @@ export const target = tenants.outputRef("RoutingEndpoint");
 
 Point the DNS records of the tenants to the output `RoutingEndpoint`. **If you delete the group, this domain name is lost**, and a new group gets another one. Deploy first disables the group and then deletes it. CloudFront refuses both while a tenant uses the group.
 
+## Function
+
+A CloudFront function is a small piece of JavaScript that runs at the edge for each request or response of a cache behavior. This one sends visitors of an old page to the new one:
+
+```ts [infra/redirect.ts]
+import { CloudFrontFunction } from "@notation/aws/resources/cloudfront";
+
+export const redirect = new CloudFrontFunction("redirect", {
+  config: {
+    Name: "shop-redirect",
+    FunctionConfig: {
+      Comment: "Redirects of the shop",
+      Runtime: "cloudfront-js-2.0",
+    },
+    FunctionCode: `
+      function handler(event) {
+        if (event.request.uri !== "/old") return event.request;
+        return {
+          statusCode: 301,
+          headers: { location: { value: "/new" } },
+        };
+      }
+    `,
+    Tags: { team: "shop" },
+  },
+});
+
+export const arn = redirect.outputRef("Arn");
+```
+
+**Deploy publishes the function after each change**, and every distribution that uses it then runs the new code. CloudFront also accepts code that doesn't compile, so test the code first. It can have up to 10,240 bytes.
+
+- Deploy compares the published function with your code, and publishes yours again if someone else has published another. An update also overwrites a change that someone saved in CloudFront but didn't publish.
+- To read a [key-value store](#key-value-store), set `KeyValueStoreAssociations: { Quantity: 1, Items: [{ KeyValueStoreARN: routes.outputRef("ARN") }] }` in `FunctionConfig`. A function can have one store, and needs the runtime `cloudfront-js-2.0`. Deploy keeps a store that someone else added, unless you change the runtime to `cloudfront-js-1.0`.
+- A new `Name` makes a new function. Deploy deletes the old one afterwards, which CloudFront refuses while a distribution uses it.
+- **Don't put a secret in the code.** The state has only a hash of `FunctionCode`, but anyone who can read the function in CloudFront can see it. Deploy refuses a credential anywhere in the config. Put the value into a key-value store instead.
+- If a deploy stops while it creates a function, the next one can refuse the name. Delete the function if that deploy made it, then deploy again.
+
+Destroying a function loses nothing that isn't in your code.
+
 ## Key-value store
 
 A key-value store has data that CloudFront Functions read at the edge, such as redirects. `CloudFrontKeyValueStore` is **Untested**, and deploy never replaces it:
@@ -618,7 +659,7 @@ The outputs are `Id` and `ARN`. A function takes the `ARN`.
 
 ## Tags
 
-The distribution and the key-value store take tags as an object, such as `{ team: "shop" }`. Deploy changes them in place, and removes a tag that isn't in your code.
+The distribution, the function and the key-value store take tags as an object, such as `{ team: "shop" }`. Deploy changes them in place, and removes a tag that isn't in your code.
 
 The VPC origin, trust store and connection group take tags as `Tags: { Items: [{ Key: "team", Value: "shop" }] }`. Deploy sets them only when it creates the resource, and refuses a later change. Change them in CloudFront instead and leave your code as it is.
 
@@ -643,5 +684,6 @@ The identity that deploys needs the `cloudfront` actions of each resource that y
 | VPC origin                                              | `CreateVpcOrigin`, `GetVpcOrigin`, `UpdateVpcOrigin`, `DeleteVpcOrigin`, and `ec2:DescribeInstances` for an EC2 instance                                                                                            |
 | Trust store                                             | `CreateTrustStore`, `GetTrustStore`, `UpdateTrustStore`, `DeleteTrustStore`, and `s3:GetObject` on the file, or `s3:GetObjectVersion` with `Version`                                                                |
 | Connection group                                        | `CreateConnectionGroup`, `GetConnectionGroup`, `UpdateConnectionGroup`, `DeleteConnectionGroup`                                                                                                                     |
+| Function                                                | `CreateFunction`, `DescribeFunction`, `GetFunction`, `UpdateFunction`, `PublishFunction`, `DeleteFunction`, `ListTagsForResource`, `TagResource`, `UntagResource`                                                   |
 | Key-value store                                         | `CreateKeyValueStore`, `DescribeKeyValueStore`, `UpdateKeyValueStore`, `DeleteKeyValueStore`, `ListTagsForResource`, `TagResource`, `UntagResource`. An import also needs `s3:GetObject` and `s3:GetBucketLocation` |
 | `Tags` of a VPC origin, trust store or connection group | `TagResource`                                                                                                                                                                                                       |
