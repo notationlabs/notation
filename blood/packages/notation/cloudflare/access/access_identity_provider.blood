@@ -221,7 +221,8 @@ pub struct AccessIdentityProvider {
 /// generic SAML or OIDC provider, or a one-time PIN.
 ///
 /// A delete loses its ID, which policies use, and its users' way to log in.
-pub fn access_identity_provider(options: AccessIdentityProviderOptions) -> AccessIdentityProvider needs { Infra } {
+// Private until a failed update can't leave a revoked client secret in use.
+priv fn access_identity_provider(options: AccessIdentityProviderOptions) -> AccessIdentityProvider needs { Infra } {
     let id = notation.resource_id("cloudflare.access_identity_provider", options.id)
     let params: Map<str, std.json.Value> = Map.new()
     params.insert("AccountId", notation.value(Provider.account_id()))

@@ -25,7 +25,8 @@
     },
     "secure_web_gateway": {
       "default": false,
-      "clear": false
+      "clear": false,
+      "refuseLoss": true
     },
     "xaa_mode": {
       "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
