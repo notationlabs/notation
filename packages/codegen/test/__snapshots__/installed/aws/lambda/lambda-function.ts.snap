@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { lambdaClient } from "src/resources/utils/aws-clients";
 import type { LambdaCodeSigningConfigInstance } from "src/resources/lambda/lambda-code-signing-config";
+import type { LambdaLayerVersionInstance } from "src/resources/lambda/lambda-layer-version";
 import type { LambdaCapacityProviderInstance } from "src/resources/lambda/lambda-capacity-provider";
 
 export type LambdaFunctionKey = {
@@ -110,6 +111,7 @@ export type LambdaFunctionSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type LambdaFunctionDependencies = {
   codeSigningConfig: LambdaCodeSigningConfigInstance;
+  layerVersion: LambdaLayerVersionInstance;
   capacityProvider: LambdaCapacityProviderInstance;
 };
 
@@ -127,8 +129,6 @@ export type LambdaFunctionDependencies = {
 // TODO: Concurrency is not a param, since CreateFunction doesn't send it. It is
 //   set by PutFunctionConcurrency, PutFunctionConcurrency.
 // TODO: depend on aws/iam/role, which has no resource in the package yet.
-// TODO: depend on aws/lambda/layer-version, which has no resource in the
-//   package yet.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 const lambdaFunction = resource<LambdaFunctionSchema>({
   type: "aws/lambda/LambdaFunction",

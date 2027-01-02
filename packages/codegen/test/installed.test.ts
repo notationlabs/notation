@@ -36,7 +36,10 @@ const refused: Record<string, string> = {
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
+  "aws/lambda/version": "The blueprint has no read operation",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -44,6 +47,8 @@ const refused: Record<string, string> = {
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/secrets-manager/resource-policy":
+    "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
