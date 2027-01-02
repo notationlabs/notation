@@ -58,7 +58,7 @@ Set the variable wherever you run `plan` or `deploy`. Pass `Secret` in the same 
 Deploy changes `WebhookName`, `Headers` and `SecretHeaders` in place, and sets them back if someone changed them outside Notation.
 
 - **A new `Url` or `Secret`** needs a new webhook with another ID, so deploy refuses it. Declare a second webhook, use it in your policies, then remove the first one. Deploy doesn't notice if they differ from your code.
-- **The value of a secret header** is never returned by Cloudflare, so deploy can't notice a change to it. If someone removed the header, deploy adds it again with its value. Deploy stops if another header changes in your code at the same time and the value comes from a source that didn't change. The error says how to continue.
+- **The value of a secret header** is never returned by Cloudflare, so deploy can't notice a change to it. If someone removed the header, deploy adds it again with its value. With `--no-drift-detection`, deploy stops instead if another header changes in your code, and the error says how to continue.
 - **A new `CLOUDFLARE_ACCOUNT_ID`** always fails. Set it back, or deploy to another stage.
 
 ## Delete a webhook

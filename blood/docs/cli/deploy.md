@@ -115,7 +115,7 @@ Keep the generated artifacts under `.notation/build` together when transferring 
 
 ## Skipping drift detection
 
-Pass `--no-drift-detection` to skip live `read` checks for resources whose desired parameters already match recorded state:
+Pass `--no-drift-detection` to skip the live `read` calls that look for changes made outside Notation. An update can then undo such a change without showing it in the plan:
 
 ```sh [Terminal]
 notation deploy --stage prod --live --no-drift-detection

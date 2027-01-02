@@ -104,7 +104,7 @@ Pass `--no-compile` to deploy an existing build in `dist/` without recompiling, 
 
 ## Skipping drift detection
 
-Pass `--no-drift-detection` to skip live `read` calls for resources whose desired parameters match persisted state while still creating new resources, applying parameter updates, and resolving credential sources:
+Pass `--no-drift-detection` to skip the live `read` calls that look for changes made outside Notation. Deploy still creates new resources, updates changed ones and resolves credential sources. An update can then undo a change from outside without showing it in the plan:
 
 ```sh [Terminal]
 @pm.run("notation", "deploy --stage prod --no-drift-detection")
