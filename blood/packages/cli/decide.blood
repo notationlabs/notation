@@ -164,11 +164,17 @@ priv fn decide(
     }
     let live = match options.observed {
         .Some(read) => read.output.clone(),
-        .None => match look(record.instance())? {
-            .Some(live) => live,
-            .None => {
+        .None => match (try look(record.instance())) {
+            .Ok(.Some(live)) => live,
+            .Ok(.None) => {
                 change.decision = .DriftRecreate
                 return change
+            },
+            .Err(error) => {
+                // An earlier update that stopped halfway can leave a resource
+                // that can't be read, and only another update repairs it.
+                if certain && !placeholder && record.pending_update.is_some() { return change }
+                fail error
             },
         },
     }

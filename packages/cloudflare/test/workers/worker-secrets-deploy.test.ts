@@ -506,16 +506,16 @@ describe("a gradual rollout", () => {
     deployments.set(name, [
       {
         versions: [
-          { version_id: "3c9e", percentage: 50 },
+          { version_id: "v1", percentage: 50 },
           { version_id: "81fa", percentage: 50 },
         ],
       },
-      { versions: [{ version_id: "3c9e", percentage: 100 }] },
+      { versions: [{ version_id: "v1", percentage: 100 }] },
     ]);
 
     await writeBundle("export default { fetch: () => new Response('v2') };\n");
     await expect(deploy("second")).rejects.toThrow(
-      `The Worker ${name} is in a gradual rollout: 50% on version 3c9e, 50% on version 81fa. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
+      `The Worker ${name} is in a gradual rollout: 50% on version v1, 50% on version 81fa. A deploy would end the rollout. Finish or cancel it in Cloudflare, then deploy again.`,
     );
     expect(log).toEqual([]);
   });
@@ -527,7 +527,7 @@ describe("a gradual rollout", () => {
     deployments.set(name, [
       {
         versions: [
-          { version_id: "3c9e", percentage: 90 },
+          { version_id: "v1", percentage: 90 },
           { version_id: "81fa", percentage: 10 },
         ],
       },
@@ -547,7 +547,7 @@ describe("a gradual rollout", () => {
       { versions: [{ version_id: deployed, percentage: 100 }] },
       {
         versions: [
-          { version_id: "3c9e", percentage: 50 },
+          { version_id: "v1", percentage: 50 },
           { version_id: deployed, percentage: 50 },
         ],
       },
@@ -677,9 +677,9 @@ describe("reads that lag behind a deploy", () => {
     expect(log).toEqual([`upload ${name}`]);
     expect(lagging.get("deployments v2")).toEqual([]);
     expect(errors()).toEqual([]);
-    // The update reads v1 for the secret that it keeps, and the read after
-    // it reads v2.
-    expect(versionReads).toEqual(["v1", "v2"]);
+    // Deploy reads v1 before the update, the update reads it for the secret
+    // that it keeps, and the read after it reads v2.
+    expect(versionReads).toEqual(["v1", "v1", "v2"]);
     expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 

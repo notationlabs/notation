@@ -79,6 +79,7 @@ import {
   getDependencyIds,
   hasSameEdges,
   keepsResource,
+  mayUpdateUnread,
   possibleEdges,
   recordedEdges,
   retiredEdges,
@@ -426,20 +427,26 @@ export async function* decideResource(
       !options.pinned &&
       (driftRead || (opts.driftDetection ?? true))
     ) {
-      action = withUndoneDrift(action, {
-        resource,
-        stateNode: session.node,
-        params,
-        driftRead:
-          driftRead ??
-          (yield* readDriftOperation(driftStep, {
-            resource,
-            resourceParams: session.node.params,
-            persistedOutput: session.node.output,
-            emit: durableEmitter(driftStep, opts.emit),
-            maxOperationAttempts: opts.maxOperationAttempts,
-          })),
-      });
+      let read = driftRead;
+      try {
+        read ??= yield* readDriftOperation(driftStep, {
+          resource,
+          resourceParams: session.node.params,
+          persistedOutput: session.node.output,
+          emit: durableEmitter(driftStep, opts.emit),
+          maxOperationAttempts: opts.maxOperationAttempts,
+        });
+      } catch (error) {
+        if (!mayUpdateUnread(session.node)) throw error;
+      }
+      if (read) {
+        action = withUndoneDrift(action, {
+          resource,
+          stateNode: session.node,
+          params,
+          driftRead: read,
+        });
+      }
     } else if (driftRead?.kind === "absent") {
       action = { decision: "drift-recreate" };
     } else if (driftRead) {

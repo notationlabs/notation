@@ -220,12 +220,13 @@ const config = {
   ParentId: UNIT,
   Tags: { team: "shop" },
 };
-const deployAccount = (more: Record<string, unknown> = {}) =>
+const deployAccount = (more: Record<string, unknown> = {}, options = {}) =>
   fake.deploy(
     () =>
       new OrganizationsAccount("org:shop", {
         config: { ...config, ...more } as typeof config,
       }),
+    options,
   );
 
 it("makes an account once, moves it, and then finds no change", async () => {
@@ -364,7 +365,7 @@ it("reports an account that someone else closed", async () => {
   await deployAccount();
   accounts[0]!.State = "CLOSED";
   await expect(deployAccount()).rejects.toThrow("Someone closed the account");
-  await deployAccount({ OnDelete: "CLOSE" });
+  await deployAccount({ OnDelete: "CLOSE" }, { driftDetection: false });
   await fake.destroy();
   expect(calls()).toEqual(["CreateAccount", "MoveAccount"]);
 });

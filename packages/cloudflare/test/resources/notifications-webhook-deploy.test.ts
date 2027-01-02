@@ -59,7 +59,10 @@ afterEach(() => {
 });
 
 /** Deploys a webhook whose headers take a credential with a fixed version. */
-async function deploy(headers: (token: any) => Partial<HeaderParams>) {
+async function deploy(
+  headers: (token: any) => Partial<HeaderParams>,
+  options: { driftDetection?: boolean } = {},
+) {
   const { resources } = await collectResourceGraph(
     () => {
       const token = new sources.Env("token", {
@@ -80,6 +83,7 @@ async function deploy(headers: (token: any) => Partial<HeaderParams>) {
     runtime,
     resources,
     registry: createResourceRegistry([NotificationsWebhook]),
+    params: options,
     emit: () => {},
     executionId: `deploy-${++executions}`,
   });
@@ -124,14 +128,17 @@ it("restores a removed secret header with its value", async () => {
   );
 });
 
-it("refuses an update without the value of a header that Cloudflare lost", async () => {
+it("refuses an update without the value of a header that Cloudflare lost, without drift detection", async () => {
   await deploy((token) => ({ SecretHeaders: { "X-Old": token } }));
   stored = [];
   await expect(
-    deploy((token) => ({
-      Headers: { "X-Stage": "dev" },
-      SecretHeaders: { "X-Old": token },
-    })),
+    deploy(
+      (token) => ({
+        Headers: { "X-Stage": "dev" },
+        SecretHeaders: { "X-Old": token },
+      }),
+      { driftDetection: false },
+    ),
   ).rejects.toThrow("Cloudflare no longer has the secret header X-Old");
   expect(updates).toEqual([]);
 
@@ -143,6 +150,18 @@ it("refuses an update without the value of a header that Cloudflare lost", async
   expect(updates.at(-1)).toEqual([
     { name: "X-Stage", value: "dev" },
     secret("X-Old"),
+  ]);
+});
+
+it("sends the value of a secret header that Cloudflare lost along with another change", async () => {
+  await deploy((token) => ({ SecretHeaders: { "X-Old": token } }));
+  stored = [];
+  await deploy((token) => ({
+    Headers: { "X-Stage": "dev" },
+    SecretHeaders: { "X-Old": token },
+  }));
+  expect(updates).toEqual([
+    [{ name: "X-Stage", value: "dev" }, secret("X-Old")],
   ]);
 });
 

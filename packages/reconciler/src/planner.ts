@@ -64,6 +64,7 @@ import {
   decideRecovery,
   getDependencyIds,
   keepsResource,
+  mayUpdateUnread,
   mergeDiffs,
   mergeChanges,
   paramsWithoutChange,
@@ -446,13 +447,19 @@ export async function planRecords(
       if (replacesPlaceholder) action = withDrift(decided, detected);
       else if (unchangedParams) action = withPossibleDrift(decided, detected);
       else if (detectDrift && resource.read) {
-        const driftRead = await readRemote(resource, stateNode!);
-        action = withUndoneDrift(decided, {
-          resource,
-          stateNode: stateNode!,
-          params,
-          driftRead,
-        });
+        const driftRead = await readRemote(resource, stateNode!).catch(
+          (error) => {
+            if (!mayUpdateUnread(stateNode!)) throw error;
+          },
+        );
+        action = driftRead
+          ? withUndoneDrift(decided, {
+              resource,
+              stateNode: stateNode!,
+              params,
+              driftRead,
+            })
+          : decided;
       } else action = decided;
     }
     if (action.decision === "drift-update") {

@@ -144,3 +144,22 @@ test "a deploy whose read before an update fails doesn't change the resource" {
         assert Lab.world().calls == ["update a"]
     }
 }
+
+test "an update after one that stopped halfway goes ahead when the resource can't be read" {
+    provide { Simulation } {
+        Lab.put(World { plain: true })
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        app[0].size = 2
+        arm(.Some((0, .StopAfter)))
+        assert !run_deploy(app).is_empty()
+        let world = Lab.world()
+        assert world.records[0].pending_update.is_some()
+        world.unreadable = "a"
+        Lab.put(world)
+        arm(.None)
+        // The read after the update fails too.
+        assert run_deploy(app).contains("cannot read a")
+        assert Lab.world().calls == ["update a"]
+    }
+}

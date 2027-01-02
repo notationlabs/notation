@@ -460,7 +460,8 @@ describe("SecurityHubConfigurationPolicyAssociation", () => {
   it("says why an update failed, and repeats it", async () => {
     await deploy(config);
     const other = { ...config, ConfigurationPolicyIdentifier: "two" };
-    states = ["SUCCESS", "PENDING", "FAILED"];
+    // The first read is the one before the update.
+    states = ["SUCCESS", "SUCCESS", "PENDING", "FAILED"];
     await expect(deploy(other)).rejects.toThrow("The account is suspended.");
     await deploy(other);
     expect(states).toEqual(["SUCCESS"]);
@@ -560,8 +561,11 @@ describe("SecurityHubAutomationRule", () => {
     await expect(deploy({ ...base, RuleOrder: 2 })).rejects.toThrow(
       "couldn't update the rule",
     );
+    await deploy(base);
     unprocessed.BatchGetAutomationRules = "No access.";
-    await expect(deploy(base)).rejects.toThrow(/couldn't read it: No access/);
+    await expect(deploy({ ...base, RuleOrder: 2 })).rejects.toThrow(
+      /couldn't read it: No access/,
+    );
     unprocessed.BatchDeleteAutomationRules = "It is busy.";
     await expect(fake.destroy()).rejects.toThrow("It is busy.");
     expect(rules).toHaveLength(1);

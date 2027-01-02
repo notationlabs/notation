@@ -64,7 +64,11 @@ export function fakeDeploys(
     return structuredClone((await answer(command.input)) ?? {});
   }) as never);
 
-  async function run(workflowId: "deploy" | "destroy", declare: () => void) {
+  async function run(
+    workflowId: "deploy" | "destroy",
+    declare: () => void,
+    params: { driftDetection?: boolean } = {},
+  ) {
     const { resources } = await collectResourceGraph(declare, { scope });
     let waiting = false;
     let done = false;
@@ -80,7 +84,7 @@ export function fakeDeploys(
     };
     const finished = (
       workflowId === "deploy"
-        ? runHoldingDeployment({ ...options, workflowId })
+        ? runHoldingDeployment({ ...options, workflowId, params })
         : runHoldingDeployment({
             ...options,
             workflowId,
@@ -109,8 +113,10 @@ export function fakeDeploys(
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
     },
-    deploy: (declare: () => BaseResource | void) =>
-      run("deploy", () => void declare()),
+    deploy: (
+      declare: () => BaseResource | void,
+      params?: { driftDetection?: boolean },
+    ) => run("deploy", () => void declare(), params),
     destroy: () => run("destroy", () => {}),
     /** Returns the calls that could change something since the last time. */
     takeWrites: () => writes.splice(0),

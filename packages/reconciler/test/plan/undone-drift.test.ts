@@ -17,6 +17,7 @@ function createWorld() {
     calls: [] as string[],
     unreadable: false,
     failAfterUpdate: false,
+    failUpdate: false,
   };
   const optional = (value: any) => ({
     propertyType: "param",
@@ -54,6 +55,7 @@ function createWorld() {
       },
       update: async (_key: unknown, patch: Params, params: Params) => {
         world.calls.push(`update ${Object.keys(patch).sort()}`);
+        if (world.failUpdate) throw new Error("the update stopped");
         if (world.failAfterUpdate) world.unreadable = true;
         world.failAfterUpdate = false;
         world.live = { ...params };
@@ -82,6 +84,7 @@ function createWorld() {
   };
   return Object.assign(world, {
     stopAfterUpdate,
+    abandonLast: () => runtime.abandon(`deploy-${deploys}`),
     deploy: (params: Params = {}, driftDetection = true) => {
       // The runtime reads the option at the start of each deploy.
       options.driftDetection = driftDetection;
@@ -208,5 +211,32 @@ describe("a change made outside after a deploy that stopped before its read", ()
       const node = await world.plan({ note });
       expect(JSON.stringify(node.changes)).toContain("added outside");
     }
+  });
+});
+
+describe("when the read before an update fails", () => {
+  it("doesn't change the resource", async () => {
+    const world = createWorld();
+    await world.deploy();
+    world.calls.length = 0;
+    world.unreadable = true;
+    await expect(world.plan({ note: "2" })).rejects.toThrow("cannot read");
+    await expect(world.deploy({ note: "2" })).rejects.toThrow("cannot read");
+    expect(world.calls).not.toContain("update note");
+  });
+
+  it("updates it anyway after an update that stopped halfway, as only that may repair it", async () => {
+    const world = createWorld();
+    await world.deploy();
+    world.failUpdate = true;
+    await expect(world.deploy({ note: "2" })).rejects.toThrow("stopped");
+    await world.abandonLast();
+    world.failUpdate = false;
+    world.unreadable = true;
+    world.calls.length = 0;
+    expect((await world.plan({ note: "2" })).decision).toBe("update");
+    // The read after the update fails too.
+    await expect(world.deploy({ note: "2" })).rejects.toThrow("cannot read");
+    expect(world.calls).toContain("update note");
   });
 });

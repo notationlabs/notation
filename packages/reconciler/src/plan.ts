@@ -718,6 +718,15 @@ export function decideDriftAction(opts: {
   return { decision: "noop", ...lag };
 }
 
+/**
+ * Returns true if deploy may update a resource although the read before the
+ * update failed. An earlier update that stopped halfway can leave a resource
+ * that the provider can't read, and only another update repairs it.
+ */
+export function mayUpdateUnread(stateNode: StateNode): boolean {
+  return stateNode.pendingUpdate !== undefined;
+}
+
 function omitFromDiff(diff: PlanDiff, names: string[]): PlanDiff {
   const omit = (values: Record<string, unknown> = {}) =>
     Object.fromEntries(
