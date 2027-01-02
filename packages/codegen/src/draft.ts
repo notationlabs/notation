@@ -424,8 +424,8 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withoutFields(source, spec.omitFields);
-  const context = draftContext(blueprint, optional);
+  const blueprint = withKey(withoutFields(source, spec.omitFields), spec.key);
+  const context = draftContext(blueprint, optional, spec.key);
   const { index, paths, keys } = context;
   const name = spec.name ?? context.name;
   const unsupported = (reason: string): never => {
@@ -435,12 +435,16 @@ export function generate(
   const calls = new Map<string, Call>();
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
-    const declared =
-      context.operations.get(lifecycle) ??
-      // An AWS read can find the resource in a list.
-      (lifecycle === "read" && blueprint.provider === "AWS"
+    // An AWS read can find the resource in a list. The decisions can choose the
+    // list if the read doesn't take the key that they choose.
+    const lists =
+      lifecycle === "read" && blueprint.provider === "AWS"
         ? context.operations.get("list" as Lifecycle)
-        : undefined);
+        : undefined;
+    const declared =
+      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+        ? lists
+        : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
       ...declared,
       steps: declared.steps.filter(
@@ -696,8 +700,25 @@ export function generate(
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
     if (!keys.length || keys.some((key) => !sent.includes(key))) {
-      unsupported(`${op.lifecycle} does not address the full key`);
+      unsupported(`${op.lifecycle} does not address the full key${advice(op)}`);
     }
+  }
+  function advice(op: DraftOperation): string {
+    if (spec.key) {
+      const [list] = context.operations.get("list" as Lifecycle)?.steps ?? [];
+      return op === read && list && !list.oneOfCalls.includes(read.call.name)
+        ? `. To find the key in a list, set readCall to ${list.oneOfCalls.join(" or ")}`
+        : "";
+    }
+    const sent = sentFields(index, op.call);
+    const name = blueprint.identity.lookups?.find(
+      (lookup) =>
+        isUniqueName(blueprint, lookup) &&
+        lookup.fields.every((path) => sent.includes(path)),
+    );
+    return name
+      ? `. To use the unique ${name.fields.join(" and ")} as the key, set key to ${JSON.stringify(name.fields)}`
+      : "";
   }
   // A path parameter can be an input on later calls even though only
   // create can supply its value. The schema has one computed primary key.
@@ -1183,6 +1204,51 @@ function refusedMember(
   return undefined;
 }
 
+type Lookup = NonNullable<Blueprint["identity"]["lookups"]>[number];
+
+/**
+ * Whether the config can give an AWS resource a value of the fields that no
+ * other resource has at the same time.
+ */
+function isUniqueName(blueprint: Blueprint, lookup: Lookup): boolean {
+  return (
+    blueprint.provider === "AWS" &&
+    lookup.unique === true &&
+    !lookup.conflicts?.length &&
+    lookup.fields.every(
+      (path) =>
+        blueprint.fields.find((field) => field.name === path)?.role === "input",
+    )
+  );
+}
+
+/**
+ * Returns the blueprint with other fields as the key, which also identify the
+ * resource. A service can give a resource an ID that its calls don't take, such
+ * as the `UserId` of an IAM user, whose calls take the `UserName`.
+ */
+function withKey(blueprint: Blueprint, key: string[] | undefined): Blueprint {
+  if (!key) return blueprint;
+  const { identity } = blueprint;
+  const same = (fields: string[]) =>
+    fields.length === key.length && fields.every((path) => key.includes(path));
+  const lookup = identity.lookups?.find(({ fields }) => same(fields));
+  const others = identity.lookups?.filter((other) => other !== lookup);
+  if (!lookup || !isUniqueName(blueprint, lookup)) {
+    throw new Error(
+      `${blueprint.id}: The blueprint doesn't say that the config can set a unique ${key.join(" and ")}.`,
+    );
+  }
+  return {
+    ...blueprint,
+    identity: {
+      ...identity,
+      fields: lookup.fields,
+      lookups: others as typeof identity.lookups,
+    },
+  };
+}
+
 /**
  * Returns the blueprint with the fields as outputs, which no request sends. A
  * read leaves out an output inside an input.
@@ -1512,7 +1578,11 @@ function applyFieldChoices(
   }
 }
 
-function draftContext(blueprint: Blueprint, optional = false): Context {
+function draftContext(
+  blueprint: Blueprint,
+  optional = false,
+  key?: string[],
+): Context {
   const paths = draftPaths(blueprint);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
@@ -1538,7 +1608,9 @@ function draftContext(blueprint: Blueprint, optional = false): Context {
     index,
     paths,
     name: resourceName(blueprint),
-    keys: keyFields(blueprint, index, operations),
+    keys: key
+      ? blueprint.identity.fields
+      : keyFields(blueprint, index, operations),
     operations,
   };
 }
