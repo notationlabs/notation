@@ -12,6 +12,7 @@ import {
   collectResourceGraph,
   diffParams,
   isCredentialSource,
+  mapCredentialMarkers,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -313,9 +314,26 @@ export async function runLifecycle<T extends Options>(
         { canUpdate: true },
       );
       const state = getOperationState(subject);
+      // Params only have a marker in place of a secret. Deploy loads the secret
+      // right before the call, so a call outside deploy has to do it too.
+      const secrets = new Map<string, unknown>();
+      for (const source of drifted.resources.filter(isCredentialSource)) {
+        const input = await source.getParams();
+        secrets.set(source.id, await source.loadCredential(input, {} as any));
+      }
+      const withSecrets = (value: object) =>
+        mapCredentialMarkers(value, ({ $credential }) =>
+          secrets.get($credential.resource),
+        ) as Record<string, unknown>;
       await settle(
         (context) =>
-          subject.update!(updated.key, changes, params, state, context),
+          subject.update!(
+            updated.key,
+            withSecrets(changes),
+            withSecrets(params),
+            state,
+            context,
+          ),
         timeout,
       );
       // A read can return a value in the form of the config it gets.
