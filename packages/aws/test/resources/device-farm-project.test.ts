@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeviceFarmProject } from "src/resources/device-farm";
 import { deviceFarmClient } from "src/resources/device-farm/client";
@@ -53,4 +54,29 @@ it("doesn't read the variables into the state", async () => {
   const state = await (project as any).read({ Arn: arn });
   expect(JSON.stringify(state)).not.toContain("API_TOKEN");
   expect(JSON.stringify(state)).not.toContain("s3cret");
+});
+
+it("sends back settings that aren't in the config", async () => {
+  const client = deviceFarmClient() as any;
+  const vpcConfig = { vpcId: "vpc-1", subnetIds: [], securityGroupIds: [] };
+  vi.spyOn(client, "getProject").mockResolvedValue({
+    project: { arn, vpcConfig, executionRoleArn: "role" },
+  });
+  const update = vi.spyOn(client, "updateProject").mockResolvedValue({});
+  await rename();
+  expect(update.mock.calls[0]![0]).toMatchObject({
+    vpcConfig,
+    executionRoleArn: "role",
+  });
+});
+
+it("hides the variables in an error", async () => {
+  const update = serve([{ name: "API_TOKEN", value: "s3cret" }]);
+  update.mockRejectedValue(new Error("Invalid value s3cret"));
+  const error = await rename().then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(inspect(error, { depth: null })).not.toContain("s3cret");
 });

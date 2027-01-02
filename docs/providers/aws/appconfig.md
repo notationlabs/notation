@@ -56,7 +56,7 @@ export const flags = new AppConfigConfigurationProfile("flags:profile", {
 
 `LocationUri: "hosted"` stores the configuration in AppConfig. Another source needs a `RetrievalRoleArn` that can read it. `ApplicationId`, `LocationUri` and `Type` can't change.
 
-**The resource has no `Validators`**, because a validator can contain sensitive text and deploy can't hide it inside an object. If you add validators elsewhere, an update from deploy keeps them.
+**The resource has no `Validators`**, because a validator can contain sensitive text and deploy can't hide it inside an object. If you add validators elsewhere, an update keeps them. This was tested on AWS with a change of `Description`.
 
 **Destroying a profile can delete its hosted configuration versions.**
 

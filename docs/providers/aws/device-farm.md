@@ -39,7 +39,7 @@ export const mobile = new DeviceFarmProject("tests:mobile", {
 
 All parameters can change. `VpcConfig` connects private devices to your VPC, and `ExecutionRoleArn` is the role that the test host uses.
 
-**The resource has no `environmentVariables`**, because they can hold secrets and Notation would store them in its [state](../../core/state.md) as text. Set them on each test run instead. If you set them on the project, deploy leaves them as they are. Each update reads them and sends them back, because AWS would otherwise remove them. If someone changes them during that update, the change can be lost.
+**The resource has no `environmentVariables`**, because they can hold secrets and Notation would store them in its [state](../../core/state.md) as text. Set them on each test run instead. If you set them on the project, deploy leaves them as they are. Each update reads them and sends them back, because AWS would otherwise remove them. If someone changes them during that update, the change can be lost. The same applies to a timeout, VPC or role that is set on the project but not in your code. To send back a role, deploy needs `iam:PassRole` for it.
 
 **Destroying a project deletes its apps, tests and results.** Device Farm refuses this during a run or session.
 

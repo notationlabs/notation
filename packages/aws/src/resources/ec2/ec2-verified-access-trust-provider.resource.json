@@ -9,9 +9,9 @@
     "NativeApplicationOidcOptions"
   ],
   "omitEvidence": {
-    "DeviceOptions": "A provider that deploy made can't have them. The other types of provider need options that this resource refuses, and the type can't change after the create.",
-    "OidcOptions": "A provider that deploy made can't have them. The other types of provider need options that this resource refuses, and the type can't change after the create.",
-    "NativeApplicationOidcOptions": "A provider that deploy made can't have them. The other types of provider need options that this resource refuses, and the type can't change after the create."
+    "DeviceOptions": "AWS documents OidcOptions as required for a create of the type oidc, and DeviceOptions for the type device. The resource has neither, so it can only make a provider for IAM Identity Center, and the type can't change after the create.",
+    "OidcOptions": "AWS documents OidcOptions as required for a create of the type oidc, and DeviceOptions for the type device. The resource has neither, so it can only make a provider for IAM Identity Center, and the type can't change after the create.",
+    "NativeApplicationOidcOptions": "AWS documents OidcOptions as required for a create of the type oidc, and DeviceOptions for the type device. The resource has neither, so it can only make a provider for IAM Identity Center, and the type can't change after the create. That such a provider can't have native application options either is an inference."
   },
   "newKeyEvidence": "AWS assigns VerifiedAccessTrustProviderId. The blueprint describes PolicyReferenceName as an identifier for policy rules, and records no unique lookup. The only recorded link to an earlier request is ClientToken, with IdempotentParameterMismatch as its error.",
   "fields": {

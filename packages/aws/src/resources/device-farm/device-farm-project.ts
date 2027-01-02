@@ -4,6 +4,7 @@ import {
   ResourceNotFoundError,
   isUnknownAfterApply,
 } from "@notation/resource";
+import { scrubError, valueScrubber } from "@notation/utils";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateProjectInput,
@@ -127,17 +128,19 @@ const createRequest = (
 const updateRequest = (
   key: DeviceFarmProjectKey,
   params: DeviceFarmProjectUpdateParams,
-  current: GetProjectOutput,
+  current: GetProjectOutput["project"],
 ): UpdateProjectInput => ({
   arn: key.Arn,
   name: params.ProjectName,
-  defaultJobTimeoutMinutes: params.DefaultJobTimeoutMinutes,
-  vpcConfig: params.VpcConfig,
-  executionRoleArn: params.ExecutionRoleArn,
-  // AWS removes the variables if an update leaves them out. They aren't in the
-  // config, so only someone else can have set them. The list can't be empty.
-  environmentVariables: current.project?.environmentVariables?.length
-    ? current.project.environmentVariables
+  // AWS removes the variables if an update leaves them out, and might do the
+  // same with the other settings. Send back what someone else has set.
+  defaultJobTimeoutMinutes:
+    params.DefaultJobTimeoutMinutes ?? current.defaultJobTimeoutMinutes,
+  vpcConfig: params.VpcConfig ?? current.vpcConfig,
+  executionRoleArn: params.ExecutionRoleArn ?? current.executionRoleArn,
+  // AWS refuses an empty list.
+  environmentVariables: current.environmentVariables?.length
+    ? current.environmentVariables
     : undefined,
 });
 
@@ -214,11 +217,15 @@ export const DeviceFarmProject = deviceFarmProject
           "AWS doesn't document how to remove the role. Set another value instead.",
         );
       const deviceFarm = deviceFarmClient();
+      let values: string[] = [];
       try {
-        const current = await deviceFarm.getProject(keyRequest(key));
-        await deviceFarm.updateProject(updateRequest(key, params, current));
+        const { project } = await deviceFarm.getProject(keyRequest(key));
+        if (!project) throw new Error("GetProject returned no project");
+        values = (project.environmentVariables ?? []).map(({ value }) => value);
+        await deviceFarm.updateProject(updateRequest(key, params, project));
       } catch (error) {
-        throw mapToStandardError(error);
+        // AWS can quote a variable of the request, and it can be a secret.
+        throw scrubError(mapToStandardError(error), valueScrubber(values));
       }
     },
 
