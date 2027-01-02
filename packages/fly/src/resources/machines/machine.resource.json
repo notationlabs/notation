@@ -28,12 +28,15 @@
       "writeOnly": true
     }
   },
-  "omitFields": ["lease_ttl", "skip_service_registration", "image_pins"],
+  "omitFields": [
+    "lease_ttl",
+    "skip_service_registration",
+    "image_pins"
+  ],
   "omitRequests": [
     "version",
     "include_leases",
-    "current_version",
-    "image_pins"
+    "current_version"
   ],
   "secrets": {
     "incomplete_config.containers[].env_from[].env_var": false,
@@ -57,7 +60,9 @@
     }
   ],
   "deletedStates": {
-    "state": ["destroyed"]
+    "state": [
+      "destroyed"
+    ]
   },
   "waitStates": {
     "state": [
@@ -73,9 +78,15 @@
     ]
   },
   "failedStates": {
-    "state": ["failed", "launch_failed"]
+    "state": [
+      "failed",
+      "launch_failed"
+    ]
   },
   "waitForDelete": true,
   "notFoundEvidence": false,
-  "parentCall": "GET /v1/apps/{app_name}/machines"
+  "parentCall": "GET /v1/apps/{app_name}/machines",
+  "omitEvidence": {
+    "image_pins": "Fly.io documents that image_pins maps image names to digests for this request, so there is no value to lose."
+  }
 }
