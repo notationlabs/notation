@@ -28,10 +28,15 @@ const refused: Record<string, string> = {
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
+  "aws/cloudwatch-logs/resource-policy":
+    "The blueprint aws/cloudwatch-logs/resource-policy has no calls",
   "aws/cloudwatch-logs/subscription-filter":
     "The blueprint has no read operation",
   "aws/cloudwatch/alarm":
     "DescribeAlarms sends AlarmNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudwatch/anomaly-detector":
+    "PutAnomalyDetector sends MetricCharacteristics, which the update can't send, since the param is immutable. The blueprint doesn't record that PutAnomalyDetector leaves MetricCharacteristics unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutAnomalyDetector would",
   "aws/cloudwatch/tags":
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/project":
@@ -42,6 +47,14 @@ const refused: Record<string, string> = {
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/cognito-identity/identity-pool-roles":
     "The blueprint has no delete operation",
+  "aws/config-service/config-rule":
+    "PutConfigRule sends RuleEvaluationVisibility, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConfigRule leaves RuleEvaluationVisibility unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConfigRule would",
+  "aws/config-service/configuration-recorder":
+    "DeleteConfigurationRecorder sends name, which the request can't set",
+  "aws/config-service/delivery-channel":
+    "DescribeDeliveryChannels sends DeliveryChannelNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/config-service/conformance-pack":
+    "PutConformancePack sends Source, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConformancePack leaves Source unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConformancePack would",
   "aws/dax/cluster":
     "DescribeClusters sends ClusterNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dynamodb/continuous-backups":
@@ -96,6 +109,7 @@ const refused: Record<string, string> = {
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
+  "aws/kms/grant": "The blueprint has no read operation",
   "aws/lambda/version": "The blueprint has no read operation",
   "aws/opensearch/package-association":
     "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
@@ -118,8 +132,11 @@ const refused: Record<string, string> = {
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
+  "aws/ssm/association":
+    "UpdateAssociation sends AssociationVersion, which the create doesn't send, and removes the value when the request leaves it out",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
+  "aws/ssm/tags": "The blueprint has no read operation",
   "aws/wafv2/web-acl":
     "DeleteWebACL sends LockToken, which the request can't set",
   "cloudflare/artifacts/token":
@@ -166,6 +183,13 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // A document can require other documents, so the draft imports
+  // `SystemsManagerDocumentInstance`, which it also declares.
+  "aws/ssm/document": ["TS2440 Import declaration conflicts"],
+  // Each update needs `enabled`, which the blueprint has no field for.
+  "aws/cloudwatch-logs/log-anomaly-detector": [
+    "TS2741 Property 'enabled' is missing",
+  ],
   // `FolderArns` is a list, and the draft derives one ARN from the folder.
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
@@ -227,6 +251,22 @@ const typeErrors: Record<string, string[]> = {
   "aws/athena/workgroup": [
     "TS2322 Type '{ EngineVersion: ",
     "TS2322 Type '{ EnforceWorkGroupConfiguration: ",
+  ],
+  // These blueprints also refer to another resource of their own kind, such as
+  // the source of a copy. The draft imports the type that it declares.
+  "aws/neptune/db-cluster-parameter-group": [
+    "TS2440 Import declaration conflicts",
+  ],
+  "aws/neptune/db-parameter-group": ["TS2440 Import declaration conflicts"],
+  "aws/neptune/db-instance": ["TS2440 Import declaration conflicts"],
+  "aws/neptune/db-cluster": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type 'Promise<{ DBClusterParameterGroup: string; ",
+  ],
+  // The drafts take one ID where the service takes a list.
+  "aws/redshift-serverless/namespace": ["TS2322 Type 'Promise<{ KmsKeyId: "],
+  "aws/redshift-serverless/workgroup": [
+    "TS2322 Type 'Promise<{ NamespaceName: string; SecurityGroupIds: string; ",
   ],
   // The draft calls DescribeVpcEndpoints without the IDs, which are a list.
   "aws/opensearch/vpc-endpoint": ["TS2769 No overload matches this call."],

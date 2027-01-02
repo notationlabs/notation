@@ -131,6 +131,66 @@ it("repeats a pending update and delete with their context and the generated nam
   ]);
 });
 
+it("waits for the create lag before it deploys again", async () => {
+  let stored: { Name: string; Size: number } | undefined;
+  let createdAt = 0;
+  let reads = 0;
+  let creates = 0;
+  const Lagging = resource<{
+    Key: { Name: string };
+    CreateParams: { Name: string; Size: number };
+    UpdateParams: { Size: number };
+    ReadResult: {};
+  }>({
+    type: "test/example/Lagging",
+    provider: "test",
+    deletes: false,
+    requireCreateResult: true,
+  })
+    .defineSchema({
+      Name: {
+        presence: "required",
+        propertyType: "param",
+        primaryKey: true,
+        immutable: true,
+        value: v.string(),
+      },
+      Size: { presence: "required", propertyType: "param", value: v.number() },
+    })
+    .defineOperations({
+      create: async (params) => {
+        creates++;
+        createdAt = Date.now();
+        stored = { ...params };
+      },
+      // The read after the create and the test's own read find the resource.
+      // Later reads miss it until the lag is over.
+      read: async () => {
+        const lagging = ++reads > 2 && Date.now() - createdAt < 300;
+        if (!stored || lagging) throw new ResourceNotFoundError("Missing");
+        return stored;
+      },
+      update: async (key, _patch, params) => {
+        stored = { Name: key.Name, Size: params.Size };
+      },
+      delete: async () => {
+        stored = undefined;
+      },
+    });
+  await runLifecycle(
+    Lagging,
+    "ne2e-lagging",
+    (prefix) => ({
+      config: { Name: prefix, Size: 1 },
+      changed: { Name: prefix, Size: 2 },
+      createLag: 0.4,
+      recreate: false,
+    }),
+    100,
+  );
+  expect(creates).toBe(1);
+});
+
 describe("a resource that refuses to be replaced", () => {
   let stored: string | undefined;
   const writes: string[] = [];

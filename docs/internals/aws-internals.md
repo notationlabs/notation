@@ -54,11 +54,11 @@ Each of these resources handles its errors in its own `try`/`catch`. A `catch` f
 
 The two kinds differ in these places:
 
-| | Included, such as SNS | Optional, such as CodeDeploy |
-| :--- | :--- | :--- |
-| Import path and `provider` | `@notation/aws/resources` | `@notation/aws/resources/codedeploy` |
-| Client | `utils/aws-clients.ts` | `codedeploy/client.ts` |
-| Loads the blueprint package | With a static import | With `optionalPackage()` |
+|                             | Included, such as SNS     | Optional, such as CodeDeploy         |
+| :-------------------------- | :------------------------ | :----------------------------------- |
+| Import path and `provider`  | `@notation/aws/resources` | `@notation/aws/resources/codedeploy` |
+| Client                      | `utils/aws-clients.ts`    | `codedeploy/client.ts`               |
+| Loads the blueprint package | With a static import      | With `optionalPackage()`             |
 
 `optionalPackage()` (`packages/aws/src/resources/utils/optional-package.ts`) imports the package dynamically at the top level of the module. Node.js resolves static imports before it runs any code, so only a dynamic import can fail with a message that says what to install.
 
@@ -78,6 +78,19 @@ The login of an optional service is the login of `@notation/aws/resources`. Depl
 - **Existing resource** – Errors matching an `alreadyExists` predicate become `ResourceAlreadyExistsError`.
 - **Uncertain creation** – Errors for which `awsCallMayHaveTakenEffect` returns true become `ResourceCreationUnknownError`. [Recovery](./recovery.md) then triggers `find` or `read` before retrying.
 
+### Calls after a create
+
+Some resources need more calls after the one that creates them, such as `StartLogging` for a trail. If `create` throws for one of these, deploy doesn't record the resource, and the next deploy refuses it as one that someone else made. `finishCreate` (`packages/aws/src/resources/utils/finish-create.ts`) therefore makes the calls like this:
+
+1. An error that can go away repeats the create, up to eight times. The callback context has the key in `created`, so the resource isn't created twice.
+2. Any other error is kept in memory, and `create` returns the key. Deploy then records the resource.
+3. The read after the create calls `checkCreated`, which throws the kept error once.
+4. The next deploy reads the resource, finds what differs from config, and updates it.
+
+`read` must show each setting that these calls make, because step 4 depends on it. For example, `AWSConfigDeliveryChannel` reads whether the recorder runs.
+
+CloudTrail's error for a missing trail has two documented statuses, 404 and 400, but the blueprint matches 404 only. `packages/aws/src/resources/cloudtrail/shared.ts` therefore knows that error, and the ones for a conflict and for throttling, by their code alone.
+
 ## Compiler stubs
 
 During runtime bundling, `@notation/build` inspects `@declaration` and `@resource` JSDoc marks (see [Transforms](./transforms.md)). It strips infra-only imports and replaces resource references with minimal runtime stubs.
@@ -86,11 +99,11 @@ During runtime bundling, `@notation/build` inspects `@declaration` and `@resourc
 
 `$lambda` (`packages/aws/src/lambda/lambda-declaration.ts`) carries `@declaration shared: id, event, env; keys: env; entry: handler`:
 
-| Option | Transform |
-| :--- | :--- |
-| `id` | Kept verbatim |
+| Option  | Transform                                                              |
+| :------ | :--------------------------------------------------------------------- |
+| `id`    | Kept verbatim                                                          |
 | `event` | Kept with bound infra resources replaced by `@resource runtime:` stubs |
-| `env` | Retains only the returned object keys mapped to `undefined` |
+| `env`   | Retains only the returned object keys mapped to `undefined`            |
 
 Bound infra resources passed to `sqs.bind()`, `apiGateway.bind()`, or `eventBridge.bind()` inside `event` are replaced by their `@resource runtime:` stubs. `createRuntimeEnv` (`packages/aws/src/lambda/declaration.ts`) reads the retained `env` keys from `process.env` at invocation time.
 
@@ -100,13 +113,13 @@ Under the `"notation-runtime"` export condition, `@notation/aws/lambda` resolves
 
 When runtime code references an infra construct inside a kept option, the compiler replaces the call result according to its `@resource` mark:
 
-| Construct | Stub |
-| :--- | :--- |
-| `api()` | `{}` |
-| `eventBus()` | `{}` |
-| `defaultEventBus()` | `{}` |
-| `queue()` | `{ schema }` |
-| `jwtAuthorizer()` | `{ claims }` |
+| Construct           | Stub         |
+| :------------------ | :----------- |
+| `api()`             | `{}`         |
+| `eventBus()`        | `{}`         |
+| `defaultEventBus()` | `{}`         |
+| `queue()`           | `{ schema }` |
+| `jwtAuthorizer()`   | `{ claims }` |
 
 `api()`, `eventBus()`, and `defaultEventBus()` carry `@resource runtime:`. `queue()` carries `@resource runtime: schema`, and `jwtAuthorizer()` carries `@resource runtime: claims` and falls back to `{}` when `claims` is omitted.
 
@@ -136,13 +149,13 @@ Each high-level construct populates deterministic child resource IDs in state (`
 
 `LambdaGroup` (`packages/aws/src/lambda/lambda.ts`) registers these child resources for a function with ID `<id>`:
 
-| Child ID | Resource |
-| :--- | :--- |
-| `aws:lambda:<id>` | `aws.lambda.LambdaFunction` |
-| `aws:lambda:<id>:role` | `aws.lambda.LambdaIamRole` |
-| `aws:lambda:<id>:role-policy` | `aws.lambda.LambdaRolePolicy` |
-| `aws:lambda:<id>:log-group` | `aws.lambda.LambdaLogGroup` |
-| `std:lambda:<id>:zip` | `std.fs.Zip` or `std.fs.File` |
+| Child ID                      | Resource                               |
+| :---------------------------- | :------------------------------------- |
+| `aws:lambda:<id>`             | `aws.lambda.LambdaFunction`            |
+| `aws:lambda:<id>:role`        | `aws.lambda.LambdaIamRole`             |
+| `aws:lambda:<id>:role-policy` | `aws.lambda.LambdaRolePolicy`          |
+| `aws:lambda:<id>:log-group`   | `aws.lambda.LambdaLogGroup`            |
+| `std:lambda:<id>:zip`         | `std.fs.Zip` or `std.fs.File`          |
 | `aws:lambda:<id>:concurrency` | `aws.lambda.LambdaFunctionConcurrency` |
 
 `aws:lambda:<id>:log-group` defaults to `retentionInDays: 30`. Its `logGroupName` is a `physicalName` param with the prefix `/aws/lambda/`, so deploy generates the name before the function exists, and a recorded name is kept. `aws:lambda:<id>:role-policy` always holds a statement that grants `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`.
@@ -160,14 +173,14 @@ So deploy creates the log group and the policy before the function, and destroy 
 
 API Gateway constructs (`packages/aws/src/api-gateway/`) register these child resources:
 
-| Child ID | Resource |
-| :--- | :--- |
-| `aws:api:<apiId>` | `aws.apiGateway.Api` |
-| `aws:api:<apiId>:stage` | `aws.apiGateway.Stage` |
-| `aws:api-authorizer:<apiId>:<authId>` | `aws.apiGateway.RouteAuth` |
-| `aws:api-route:<apiId>:<METHOD> <path>` | `aws.apiGateway.Route` |
+| Child ID                                 | Resource                           |
+| :--------------------------------------- | :--------------------------------- |
+| `aws:api:<apiId>`                        | `aws.apiGateway.Api`               |
+| `aws:api:<apiId>:stage`                  | `aws.apiGateway.Stage`             |
+| `aws:api-authorizer:<apiId>:<authId>`    | `aws.apiGateway.RouteAuth`         |
+| `aws:api-route:<apiId>:<METHOD> <path>`  | `aws.apiGateway.Route`             |
 | `aws:api-integration:<apiId>:<lambdaId>` | `aws.apiGateway.LambdaIntegration` |
-| `aws:api-permission:<apiId>:<lambdaId>` | `aws.lambda.LambdaPermission` |
+| `aws:api-permission:<apiId>:<lambdaId>`  | `aws.lambda.LambdaPermission`      |
 
 `aws:api:<apiId>` uses `ProtocolType: "HTTP"`, and `aws:api:<apiId>:stage` configures `StageName: "$default"` with `AutoDeploy: true`. `aws:api-integration:<apiId>:<lambdaId>` and `aws:api-permission:<apiId>:<lambdaId>` are added on `lambdaGroup` via `addOnce`.
 
@@ -182,14 +195,14 @@ API Gateway constructs (`packages/aws/src/api-gateway/`) register these child re
 
 EventBridge constructs (`packages/aws/src/event-bridge/`) register these child resources:
 
-| Child ID | Resource |
-| :--- | :--- |
-| `aws:eventbridge-bus:<busId>` | `aws.eventBridge.EventBus` |
-| `eventbridge-default-bus` | `aws.eventBridge.DefaultEventBus` |
-| `aws:eventbridge-pattern-rule:<ruleId>` | `aws.eventBridge.EventBridgeRule` |
-| `aws:eventbridge-pattern-permission:<ruleId>` | `aws.lambda.LambdaPermission` |
-| `aws:eventbridge-rule:<scheduleId>` | `aws.eventBridge.EventBridgeRule` |
-| `aws:eventbridge-permission:<scheduleId>` | `aws.lambda.LambdaPermission` |
+| Child ID                                      | Resource                          |
+| :-------------------------------------------- | :-------------------------------- |
+| `aws:eventbridge-bus:<busId>`                 | `aws.eventBridge.EventBus`        |
+| `eventbridge-default-bus`                     | `aws.eventBridge.DefaultEventBus` |
+| `aws:eventbridge-pattern-rule:<ruleId>`       | `aws.eventBridge.EventBridgeRule` |
+| `aws:eventbridge-pattern-permission:<ruleId>` | `aws.lambda.LambdaPermission`     |
+| `aws:eventbridge-rule:<scheduleId>`           | `aws.eventBridge.EventBridgeRule` |
+| `aws:eventbridge-permission:<scheduleId>`     | `aws.lambda.LambdaPermission`     |
 
 `eventbridge-default-bus` sets `Name: "default"` and is deduplicated per collection. Pattern rules (`rule()` and `eventBridge.bind().defineRule()`) and schedules (`schedule()` and `eventBridge.defineSchedule()`) each add their `LambdaPermission` child onto `lambdaGroup`.
 
@@ -233,12 +246,12 @@ The blueprints match `ConflictException` from `CreateRoute` and `CreateStage` as
 
 The update calls of API Gateway change only the members and entries they are given, so each update removes what config no longer sets with a call or a value of its own:
 
-| Resource | Removal |
-| :--- | :--- |
-| `Api` | `""` for `Description` and `Version`, and the value of a new API for `DisableExecuteApiEndpoint`, for the `RouteSelectionExpression` of an HTTP API, and for the `ApiKeySelectionExpression` and `DisableSchemaValidation` of a WebSocket API. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out |
-| `Stage` | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, `""` for `ClientCertificateId` and for each removed stage variable, `false` for `AutoDeploy`, the value of a new stage for each other setting that `DefaultRouteSettings` loses, and `untagResource` of the stage's ARN for each removed tag key, before `tagResource` sets the rest |
-| `Route` | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `"NONE"` for `AuthorizationType`, `false` for `ApiKeyRequired`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter |
-| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, `30000` for `TimeoutInMillis`, `""` for each removed entry of `RequestParameters` and `RequestTemplates`, and `{}` for each removed status code of `ResponseParameters`, or `""` for a mapping that a status code loses |
+| Resource            | Removal                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Api`               | `""` for `Description` and `Version`, and the value of a new API for `DisableExecuteApiEndpoint`, for the `RouteSelectionExpression` of an HTTP API, and for the `ApiKeySelectionExpression` and `DisableSchemaValidation` of a WebSocket API. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out                                                                              |
+| `Stage`             | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, `""` for `ClientCertificateId` and for each removed stage variable, `false` for `AutoDeploy`, the value of a new stage for each other setting that `DefaultRouteSettings` loses, and `untagResource` of the stage's ARN for each removed tag key, before `tagResource` sets the rest |
+| `Route`             | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `"NONE"` for `AuthorizationType`, `false` for `ApiKeyRequired`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter                                                                                                                                       |
+| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, `30000` for `TimeoutInMillis`, `""` for each removed entry of `RequestParameters` and `RequestTemplates`, and `{}` for each removed status code of `ResponseParameters`, or `""` for a mapping that a status code loses                                                                                                                                                                                   |
 
 An update reads the resource first when it needs the current members or entries. No call removes a stage's `Description` or a throttling limit of its `DefaultRouteSettings`, so `Stage.rejectChange` fails the deploy when config removes one.
 
@@ -248,11 +261,11 @@ Deleting an API deletes its stages, routes, integrations and authorizers, so eac
 
 API Gateway stores some values in another form than the one it receives. `read` returns such a value as config gives it when the two are the same, so that deploy doesn't plan an update each time:
 
-| Resource | Stored form |
-| :--- | :--- |
-| `Api` | The CORS headers and origins in lower case, the CORS methods in capitals, and no CORS list that is empty |
-| `Stage` | The `DestinationArn` of `AccessLogSettings` without `:*` at the end |
-| `Route` | The method of `RouteKey` in capitals. `Route.find` looks for the stored form |
+| Resource | Stored form                                                                                              |
+| :------- | :------------------------------------------------------------------------------------------------------- |
+| `Api`    | The CORS headers and origins in lower case, the CORS methods in capitals, and no CORS list that is empty |
+| `Stage`  | The `DestinationArn` of `AccessLogSettings` without `:*` at the end                                      |
+| `Route`  | The method of `RouteKey` in capitals. `Route.find` looks for the stored form                             |
 
 ### Legacy create token tag
 
@@ -268,18 +281,18 @@ API Gateway stores some values in another form than the one it receives. `read` 
 
 Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps any key present in `patch` with value `undefined` to its SQS default from `ATTRIBUTE_DEFAULTS`:
 
-| Attribute | Default |
-| :--- | :--- |
-| `VisibilityTimeout` | `"30"` |
-| `MessageRetentionPeriod` | `"345600"` |
-| `DelaySeconds` | `"0"` |
-| `ReceiveMessageWaitTimeSeconds` | `"0"` |
-| `MaximumMessageSize` | `"1048576"` |
-| `RedrivePolicy` | `""` |
-| `RedriveAllowPolicy` | `""` |
-| `ContentBasedDeduplication` | `"false"` |
-| `DeduplicationScope` | `"queue"` |
-| `FifoThroughputLimit` | `"perQueue"` |
+| Attribute                       | Default      |
+| :------------------------------ | :----------- |
+| `VisibilityTimeout`             | `"30"`       |
+| `MessageRetentionPeriod`        | `"345600"`   |
+| `DelaySeconds`                  | `"0"`        |
+| `ReceiveMessageWaitTimeSeconds` | `"0"`        |
+| `MaximumMessageSize`            | `"1048576"`  |
+| `RedrivePolicy`                 | `""`         |
+| `RedriveAllowPolicy`            | `""`         |
+| `ContentBasedDeduplication`     | `"false"`    |
+| `DeduplicationScope`            | `"queue"`    |
+| `FifoThroughputLimit`           | `"perQueue"` |
 
 `Queue.read` reads missing `RedrivePolicy` and `RedriveAllowPolicy` attributes as `""` so drift detection catches externally removed policies. On `CreateQueue`, `toAttributes` omits `""` values.
 

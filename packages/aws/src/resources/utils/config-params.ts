@@ -1,8 +1,4 @@
-/** Whether the config sets a param, without reading it. */
-export function isSet(config: object, name: string): boolean {
-  const property = Object.getOwnPropertyDescriptor(config, name);
-  return Boolean(property?.get) || property?.value !== undefined;
-}
+export { isSet } from "src/resources/utils/is-set";
 
 /**
  * Returns the value of a param in the config that `deriveParams` receives, or

@@ -1,11 +1,14 @@
 # AWS GuardDuty
 
-Amazon GuardDuty watches an AWS account for threats and reports them as findings. These resources turn on its custom detection rules, give it lists of trusted and dangerous addresses, and export the findings to S3. Notation doesn't manage the detector, which turns GuardDuty on in a region. Create it outside Notation first.
+Amazon GuardDuty watches an AWS account for threats and reports them as findings. The detector turns GuardDuty on in a region. The other resources hide findings, scan new S3 objects for malware, turn on custom detection rules, give GuardDuty lists of trusted and dangerous addresses, and export the findings to S3.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them in an account without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                                                      | Manages                                             | Status       |
 | :------------------------------------------------------------------------- | :-------------------------------------------------- | :----------- |
+| [`GuardDutyDetector`](#detector)                                           | GuardDuty in a region, and its protections          | **Untested** |
+| [`GuardDutyFilter`](#filter)                                               | Which findings to hide                              | **Untested** |
+| [`GuardDutyMalwareProtectionPlan`](#malware-scans-of-s3-objects)           | Malware scans of new S3 objects                     | **Untested** |
 | [`GuardDutyCustomDetectionRuleAssociation`](#rule-in-an-account)           | A detection rule in your account                    | **Untested** |
 | [`GuardDutyCustomDetectionRuleOrgConfiguration`](#rule-in-an-organization) | A detection rule in the accounts of an organization | **Untested** |
 | [`GuardDutyPublishingDestination`](#export-to-s3)                          | The export of findings to S3                        | **Untested** |
@@ -21,6 +24,109 @@ GuardDuty is an [optional service](./overview.md#optional-services), so install 
 ```
 
 Import the classes from `@notation/aws/resources/guardduty`.
+
+## Detector
+
+`GuardDutyDetector` is **Untested**, and deploy never replaces it, because its findings would be lost. This one turns on GuardDuty and sets two of its protections:
+
+```ts [infra/security.ts]
+import { GuardDutyDetector } from "@notation/aws/resources/guardduty";
+
+export const detector = new GuardDutyDetector("security:detector", {
+  config: {
+    Enable: true,
+    FindingPublishingFrequency: "ONE_HOUR",
+    Features: [
+      { Name: "S3_DATA_EVENTS", Status: "ENABLED" },
+      {
+        Name: "RUNTIME_MONITORING",
+        Status: "ENABLED",
+        AdditionalConfiguration: [
+          { Name: "ECS_FARGATE_AGENT_MANAGEMENT", Status: "ENABLED" },
+        ],
+      },
+    ],
+  },
+});
+```
+
+Pass `detector.outputRef("DetectorId")` as the `DetectorId` of the other resources.
+
+**A region of an account can have one detector.** Deploy fails if there is one already, and doesn't take it over.
+
+**GuardDuty turns on most protections of a new detector, and bills for them.** This includes each protection that `Features` leaves out, except for Runtime Monitoring. To keep a protection off, list it with the `Status` `"DISABLED"`. Deploy only compares and changes the protections in your code.
+
+- `Enable: false` pauses GuardDuty and keeps the findings. Disassociate or delete all member accounts first.
+- What an update does to a setting that it leaves out is: Not known. Deploy therefore refuses to remove `FindingPublishingFrequency`, a feature, or a part of one. Set the value or `Status` that you want instead.
+- If GuardDuty can't turn on malware protection for EC2 on a new detector, deploy fails with the reason and keeps the detector. **Deploy reports this only once**, so look at the detector in GuardDuty before you deploy again.
+- The older parameter `DataSources` isn't available. Use `Features`.
+
+**When you remove the detector, GuardDuty deletes its findings and settings.** [Export the findings](#export-to-s3) first if you want to keep them. AWS refuses the delete while the detector has member accounts. [Malware scans of S3 objects](#malware-scans-of-s3-objects) continue.
+
+## Filter
+
+`GuardDutyFilter` is **Untested**, and deploy never replaces it. This filter archives findings with a low severity in the development account:
+
+```ts [infra/security.ts]
+import { GuardDutyFilter } from "@notation/aws/resources/guardduty";
+
+export const lowSeverity = new GuardDutyFilter("security:low-severity", {
+  config: {
+    DetectorId: detector.outputRef("DetectorId"),
+    Name: "low-severity-in-dev",
+    Action: "ARCHIVE",
+    FindingCriteria: {
+      Criterion: {
+        severity: { LessThan: 4 },
+        accountId: { Equals: ["123456789012"] },
+      },
+    },
+  },
+});
+```
+
+**With `"ARCHIVE"`, GuardDuty hides each new finding that matches.** A filter that matches too much can hide a real threat. `"NOOP"` only saves the filter. A finding has to match every condition.
+
+| Parameter             | Description                                                                                                                                    |
+| :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DetectorId`, `Name`  | Required. Can't change                                                                                                                         |
+| `Action`              | Required. `"ARCHIVE"` or `"NOOP"`                                                                                                              |
+| `FindingCriteria`     | Required. `Equals`, `NotEquals`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`, `Matches` and `NotMatches` for each field |
+| `Rank`                | 1 to 100, the place in the order of the filters                                                                                                |
+| `Description`, `Tags` |                                                                                                                                                |
+
+- What an update does to a setting that it leaves out is: Not known. Deploy therefore refuses to remove `Rank` and `Description`, and sends back their live values if your code doesn't have them.
+- Deploy might not notice that someone changed `Matches` or `NotMatches`, because AWS says that only the calls that write a filter have them.
+- The older names of the conditions, such as `Eq`, aren't available.
+
+Deploy refuses a filter that already exists. What AWS does if someone else creates the filter during the deploy is: Not known. When you remove the filter, GuardDuty no longer hides new findings that match it.
+
+## Malware scans of S3 objects
+
+`GuardDutyMalwareProtectionPlan` is **Untested**, and deploy never replaces it. GuardDuty scans each new object in the bucket. It doesn't need a detector for that:
+
+```ts [infra/security.ts]
+import { GuardDutyMalwareProtectionPlan } from "@notation/aws/resources/guardduty";
+
+export const uploads = new GuardDutyMalwareProtectionPlan("security:uploads", {
+  config: {
+    Role: "arn:aws:iam::123456789012:role/guardduty-scan",
+    ProtectedResource: {
+      S3Bucket: { BucketName: "shop-uploads", ObjectPrefixes: ["incoming/"] },
+    },
+    Actions: { Tagging: { Status: "ENABLED" } },
+  },
+});
+```
+
+- Without `ObjectPrefixes`, GuardDuty scans every new object. You can list up to five.
+- `Tagging` adds the result of the scan to the object as a tag. GuardDuty doesn't delete or block an object, so let your bucket policy or your code check the tag.
+- The bucket can't change. Declare another plan with a new resource ID instead.
+- What an update does to `Actions` if it leaves them out is: Not known. Deploy therefore refuses to remove them. Set the `Status` to `"DISABLED"` instead.
+
+Deploy waits until the plan works, and fails with the reason if GuardDuty reports an error. It keeps the plan in its state, and the next deploy sends the settings again. **GuardDuty might not report a role that you delete or change later**, so test a scan after such a change.
+
+When you remove the plan, GuardDuty stops scanning new objects. The bucket, its objects and their tags stay.
 
 ## Rule in an account
 
@@ -145,6 +251,9 @@ The identity that deploys needs these actions of `guardduty`:
 
 | Used for                | Actions                                                                                                                                                                                     |
 | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Detector                | `CreateDetector`, `ListDetectors`, `GetDetector`, `UpdateDetector`, `DeleteDetector`, `TagResource`, `UntagResource`                                                                        |
+| Filter                  | `CreateFilter`, `GetFilter`, `UpdateFilter`, `DeleteFilter`, `ListFilters`, `ListDetectors`, `TagResource`, `UntagResource`                                                                 |
+| Malware scans           | `CreateMalwareProtectionPlan`, `GetMalwareProtectionPlan`, `UpdateMalwareProtectionPlan`, `DeleteMalwareProtectionPlan`, `TagResource`, `UntagResource`, and `iam:PassRole` for the role    |
 | Rule in an account      | `CreateCustomDetectionRuleAssociation`, `GetCustomDetectionRuleAssociation`, `UpdateCustomDetectionRuleAssociation`, `DeleteCustomDetectionRuleAssociation`, `TagResource`, `UntagResource` |
 | Rule in an organization | `CreateCustomDetectionRuleOrgConfiguration`, `GetCustomDetectionRuleOrgConfiguration`, `UpdateCustomDetectionRuleOrgConfiguration`, `DeleteCustomDetectionRuleOrgConfiguration`             |
 | Export to S3            | `CreatePublishingDestination`, `DescribePublishingDestination`, `UpdatePublishingDestination`, `DeletePublishingDestination`                                                                |
