@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/cloudwatch/alarm-mute-rule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MuteTargets": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the targets. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    },
+    "StartDate": {
+      "rejectClear": "AWS doesn't document how to remove the start date. Set the value that you want instead."
+    },
+    "ExpireDate": {
+      "rejectClear": "AWS doesn't document how to remove the expiry date. Set the value that you want instead."
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that a mute rule name is unique in the account and Region, and that PutAlarmMuteRule selects the existing rule by name. The request changes no other rule.",
+    "readEvidence": "GetAlarmMuteRule takes the same Name as PutAlarmMuteRule, and answers ResourceNotFoundException if no rule has it."
+  }
+}

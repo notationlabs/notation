@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/omics/sequence-store",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"An idempotency token used to dedupe retry requests so that duplicate runs are not created.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "waitForDelete": true,
+  "tags": {
+    "resource": "arn"
+  },
+  "outputs": ["arn"],
+  "fields": {
+    "s3AccessConfig": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes S3AccessConfig. Set it to another value instead."
+    },
+    "sseConfig": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "fallbackLocation": {
+      "rejectClear": "AWS doesn't say how an update removes FallbackLocation. Set it to another value instead."
+    },
+    "propagatedSetLevelTags": {
+      "rejectClear": "AWS doesn't say how an update removes PropagatedSetLevelTags. Set it to another value instead."
+    }
+  }
+}

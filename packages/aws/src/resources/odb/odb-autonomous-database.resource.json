@@ -1,0 +1,138 @@
+{
+  "blueprint": "aws/odb/autonomous-database",
+  "level": "untested",
+  "deletes": "database",
+  "omitRequests": [
+    "clientToken",
+    "isRefreshableClone",
+    "localAdgAutoFailoverMaxDataLossLimit",
+    "longTermBackupSchedule",
+    "openMode",
+    "permissionLevel",
+    "refreshableMode",
+    "autoRefreshFrequencyInSeconds",
+    "autoRefreshPointLagInSeconds",
+    "timeOfAutoRefreshStart",
+    "isDisconnectPeer",
+    "peerDbId"
+  ],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A client-provided token to ensure the idempotency of the request.\" The resource never sends it. The name of a database must be unique in the account, and the only documented answer to a conflict is ConflictException.",
+  "omitFields": ["transportableTablespace"],
+  "deletedStates": {
+    "status": ["TERMINATED"]
+  },
+  "waitForDelete": true,
+  "secrets": {
+    "transportableTablespace.ttsBundleUrl": true,
+    "adminPassword": true
+  },
+  "fields": {
+    "encryptionKeyProvider": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionKeyProvider. Set it to another value instead."
+    },
+    "encryptionKeyConfiguration": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionKeyConfiguration. Set it to another value instead."
+    },
+    "adminPasswordSource": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes AdminPasswordSource. Set it to another value instead."
+    },
+    "adminPasswordSourceConfiguration": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes AdminPasswordSourceConfiguration. Set it to another value instead."
+    },
+    "odbNetworkId": {
+      "external": true
+    },
+    "resourcePoolLeaderId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes ResourcePoolLeaderId. Set it to another value instead."
+    },
+    "displayName": {
+      "rejectClear": "AWS doesn't say how an update removes DisplayName. Set it to another value instead."
+    },
+    "dbName": {
+      "rejectClear": "AWS doesn't say how an update removes DbName. Set it to another value instead."
+    },
+    "adminPassword": {
+      "rejectClear": "AWS doesn't say how an update removes AdminPassword. Set it to another value instead."
+    },
+    "computeCount": {
+      "rejectClear": "AWS doesn't say how an update removes ComputeCount. Set it to another value instead."
+    },
+    "dataStorageSizeInTBs": {
+      "rejectClear": "AWS doesn't say how an update removes DataStorageSizeInTBs. Set it to another value instead."
+    },
+    "dataStorageSizeInGBs": {
+      "rejectClear": "AWS doesn't say how an update removes DataStorageSizeInGBs. Set it to another value instead."
+    },
+    "dbWorkload": {
+      "rejectClear": "AWS doesn't say how an update removes DbWorkload. Set it to another value instead."
+    },
+    "isAutoScalingEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsAutoScalingEnabled. Set it to another value instead."
+    },
+    "isAutoScalingForStorageEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsAutoScalingForStorageEnabled. Set it to another value instead."
+    },
+    "licenseModel": {
+      "rejectClear": "AWS doesn't say how an update removes LicenseModel. Set it to another value instead."
+    },
+    "dbVersion": {
+      "rejectClear": "AWS doesn't say how an update removes DbVersion. Set it to another value instead."
+    },
+    "databaseEdition": {
+      "rejectClear": "AWS doesn't say how an update removes DatabaseEdition. Set it to another value instead."
+    },
+    "standbyAllowlistedIpsSource": {
+      "rejectClear": "AWS doesn't say how an update removes StandbyAllowlistedIpsSource. Set it to another value instead."
+    },
+    "autonomousMaintenanceScheduleType": {
+      "rejectClear": "AWS doesn't say how an update removes AutonomousMaintenanceScheduleType. Set it to another value instead."
+    },
+    "backupRetentionPeriodInDays": {
+      "rejectClear": "AWS doesn't say how an update removes BackupRetentionPeriodInDays. Set it to another value instead."
+    },
+    "byolComputeCountLimit": {
+      "rejectClear": "AWS doesn't say how an update removes ByolComputeCountLimit. Set it to another value instead."
+    },
+    "cpuCoreCount": {
+      "rejectClear": "AWS doesn't say how an update removes CpuCoreCount. Set it to another value instead."
+    },
+    "customerContactsToSendToOCI": {
+      "rejectClear": "AWS doesn't say how an update removes CustomerContactsToSendToOCI. Set it to another value instead."
+    },
+    "privateEndpointIp": {
+      "rejectClear": "AWS doesn't say how an update removes PrivateEndpointIp. Set it to another value instead."
+    },
+    "privateEndpointLabel": {
+      "rejectClear": "AWS doesn't say how an update removes PrivateEndpointLabel. Set it to another value instead."
+    },
+    "resourcePoolSummary": {
+      "rejectClear": "AWS doesn't say how an update removes ResourcePoolSummary. Set it to another value instead."
+    },
+    "scheduledOperations": {
+      "rejectClear": "AWS doesn't say how an update removes ScheduledOperations. Set it to another value instead."
+    },
+    "standbyAllowlistedIps": {
+      "rejectClear": "AWS doesn't say how an update removes StandbyAllowlistedIps. Set it to another value instead."
+    },
+    "allowlistedIps": {
+      "rejectClear": "AWS doesn't say how an update removes AllowlistedIps. Set it to another value instead."
+    },
+    "isBackupRetentionLocked": {
+      "rejectClear": "AWS doesn't say how an update removes IsBackupRetentionLocked. Set it to another value instead."
+    },
+    "isLocalDataGuardEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsLocalDataGuardEnabled. Set it to another value instead."
+    },
+    "isMtlsConnectionRequired": {
+      "rejectClear": "AWS doesn't say how an update removes IsMtlsConnectionRequired. Set it to another value instead."
+    },
+    "dbToolsDetails": {
+      "rejectClear": "AWS doesn't say how an update removes DbToolsDetails. Set it to another value instead."
+    }
+  }
+}
