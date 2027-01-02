@@ -49,7 +49,7 @@ export type CognitoResourceServerSchema = {
 const cognitoResourceServer = resource<CognitoResourceServerSchema>({
   type: "aws/cognito-identity-provider/CognitoResourceServer",
   provider: "@notation/aws/resources/cognito-identity-provider",
-  deletes: false,
+  deletes: "scopes that app clients use",
   requireCreateResult: true,
   // Only another identifier or pool replaces the server, so both can exist.
   replaceCreatesFirst: true,

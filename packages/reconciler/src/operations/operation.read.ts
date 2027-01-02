@@ -247,9 +247,12 @@ export async function* applyDriftDetection(
     action: ResourceAction;
     driftDetection?: boolean;
     recentUpdates?: StateNode["recentUpdates"];
+    /** See `decideDriftAction`. */
+    onlyPossible?: boolean;
   },
 ): AsyncGenerator<unknown, ResourceAction, unknown> {
-  const { action, driftDetection, recentUpdates, ...readParams } = params;
+  const { action, driftDetection, recentUpdates, onlyPossible, ...readParams } =
+    params;
   if (
     action.decision !== "noop" ||
     !(driftDetection ?? true) ||
@@ -263,6 +266,7 @@ export async function* applyDriftDetection(
     resource: readParams.resource,
     params: readParams.resourceParams,
     recentUpdates,
+    onlyPossible,
     driftRead,
   });
 }

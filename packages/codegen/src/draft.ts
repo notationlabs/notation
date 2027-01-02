@@ -1932,9 +1932,13 @@ function generatedParams(
         `The config can't give the ID of an entry of ${lost}, so ${sender!.call.name} might make the entries again with new IDs`,
       );
     }
-    if (immutable && field === tagsField(blueprint) && !field.createOnly) {
+    if (
+      immutable &&
+      field === tagsField(blueprint) &&
+      !(field.createOnly && choice?.rejectReplace)
+    ) {
       unsupported(
-        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out${field.createOnly ? `, or set rejectReplace in fields.${path} to a message that refuses the change` : ""}`,
       );
     }
     const overwriting = updates.find((op) =>
@@ -3176,6 +3180,41 @@ function filledInProblem(
     : `Leave out filledIn for ${path}, which needs an AWS object or list that a read returns`;
 }
 
+/** Returns why a decision that only Cloudflare needs doesn't fit the field, if so. */
+function cloudflareProblem(
+  index: FieldIndex,
+  { path, field, propertyType, immutable }: Param,
+  choice: Decisions["fields"][string] | undefined,
+  updates: DraftOperation[],
+): string | undefined {
+  const isInput =
+    index.blueprint.provider === "Cloudflare" && propertyType === "param";
+  if (choice?.storedAs && (!isInput || immutable || choice.writeOnly)) {
+    return `Leave out storedAs for ${path}, which needs a Cloudflare input that an update changes and a read returns`;
+  }
+  if (choice?.addedMembers) {
+    const unfit = Object.keys(choice.addedMembers).find(
+      (member) => index.has(`${path}.${member}`) || index.has(path + member),
+    );
+    if (unfit) {
+      return `Leave out ${unfit} of addedMembers for ${path}, because the blueprint has it`;
+    }
+    if (!isInput || choice.writeOnly || !/object/.test(field.type)) {
+      return `Leave out addedMembers for ${path}, which needs a Cloudflare object or list that a read returns`;
+    }
+  }
+  if (!choice?.resetByUpdate) return undefined;
+  const isReset =
+    isInput &&
+    immutable &&
+    ["string", "number", "boolean"].includes(field.type) &&
+    updates.length === 1 &&
+    !sentFields(index, updates[0]!.call).includes(path);
+  return isReset
+    ? undefined
+    : `Leave out resetByUpdate for ${path}, which needs a text, number or boolean of Cloudflare that the resource's only update doesn't send`;
+}
+
 /** Returns why the decision on a URL-encoded field is missing or wrong, if so. */
 function encodingProblem(
   index: FieldIndex,
@@ -3234,7 +3273,8 @@ function applyFieldChoices(
     param.name = choice?.name ?? param.name;
     const form =
       encodingProblem(index, param, choice, read.call) ??
-      filledInProblem(index, param, choice);
+      filledInProblem(index, param, choice) ??
+      cloudflareProblem(index, param, choice, updates);
     if (form) unsupported(form);
     if (choice?.required) {
       if (param.propertyType !== "param") {
@@ -3446,12 +3486,13 @@ function applyFieldChoices(
     ) {
       const value = field.sensitive ? undefined : field.readWhenNeverSet?.value;
       if (value !== undefined) {
-        const fallback =
-          (field.type === "string" || field.type === "enum") &&
-          !value.startsWith('"')
-            ? value
-            : JSON.parse(value);
-        spec.fields[path] = { ...spec.fields[path], default: fallback };
+        spec.fields[path] = {
+          ...spec.fields[path],
+          default: defaultOf(
+            field.type,
+            value,
+          ) as Decisions["fields"][string]["default"],
+        };
       } else if (
         !["AWS", "Cloudflare"].includes(index.blueprint.provider) &&
         !param.immutable &&
@@ -5882,6 +5923,18 @@ function resourceModule(
     params,
     createdKey(context, operations.create, params),
     read.takesConfig,
+    spec
+      ? memberDefaults(
+          context.index,
+          spec,
+          params,
+          (name) =>
+            input.readValues.has(name) ||
+            (operations.laterReads ?? []).some(({ values }) =>
+              values.has(name),
+            ),
+        )
+      : {},
   );
 
   if (spec) {
@@ -5937,6 +5990,9 @@ ${kept
       dropsFilledIn: body.code.some((code) =>
         code.includes("withoutFilledIn("),
       ),
+      dropsDefaults: body.code.some((code) =>
+        code.includes("withoutDefaults("),
+      ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
@@ -5959,6 +6015,8 @@ ${kept
       ),
       keepsUnset: body.code.join("\n").includes("unsetSettings("),
       refusesLoss: body.code.join("\n").includes("refuseLostSettings("),
+      refusesResets: body.code.join("\n").includes("refuseResets("),
+      readsOwnForm: body.code.join("\n").includes("withOwnForm("),
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
@@ -6000,6 +6058,29 @@ export function replaceRejection(param: Param, spec: Decisions) {
       ? "Restore CLOUDFLARE_ACCOUNT_ID. This resource cannot move to another account."
       : undefined)
   );
+}
+
+/**
+ * Returns the params that an update resets, because it can't send them. `live`
+ * is the path of the setting in the read's output, if the read returns it.
+ */
+export function resetParams(
+  blueprint: Blueprint,
+  params: Param[],
+  spec: Decisions | undefined,
+  read: Call,
+): (Param & { live?: string })[] {
+  return params
+    .filter(({ path }) => spec?.fields[path]?.resetByUpdate)
+    .map((param) => {
+      const returned = read.returns
+        .filter(isMapped)
+        .find(({ field }) => field === param.path);
+      return {
+        ...param,
+        live: returned && outputPath(blueprint, read)(returned.path),
+      };
+    });
 }
 
 /** Returns why deploy refuses to replace the resource, or undefined if it doesn't. */
@@ -6066,6 +6147,7 @@ type ImportedNames = {
   /** Whether the read decodes JSON. */
   decodesJson: boolean;
   dropsFilledIn: boolean;
+  dropsDefaults: boolean;
 
   /** The functions that make deploy wait. */
   waits: string[];
@@ -6074,6 +6156,8 @@ type ImportedNames = {
   checksFailures: boolean;
   keepsUnset: boolean;
   refusesLoss: boolean;
+  refusesResets: boolean;
+  readsOwnForm: boolean;
   dropsEmpty: boolean;
   /** The functions that find the resource in a list, if the read does. */
   findsEntry: string[];
@@ -6208,6 +6292,14 @@ function resourceImports(
           },
         ]
       : []),
+    ...(names.dropsDefaults
+      ? [
+          {
+            from: "src/resources/utils/member-defaults",
+            names: ["withoutDefaults"],
+          },
+        ]
+      : []),
     ...(names.tagHelpers.length > 0
       ? [{ from: "src/resources/utils/tags", names: names.tagHelpers }]
       : []),
@@ -6227,6 +6319,12 @@ function resourceImports(
             names: ["explainUnsetSettings", "unsetSettings"],
           },
         ]
+      : []),
+    ...(names.refusesResets
+      ? [{ from: "src/resources/utils/resets", names: ["refuseResets"] }]
+      : []),
+    ...(names.readsOwnForm
+      ? [{ from: "src/resources/utils/own-form", names: ["withOwnForm"] }]
       : []),
     ...(names.refusesLoss
       ? [
@@ -7443,6 +7541,61 @@ export function valueOfNull(param: Param, spec: Decisions) {
 }
 
 /**
+ * Returns the default of each optional member inside an input that an AWS read
+ * returns, by the path of the member. AWS fills these in, so a read has more
+ * members than the config.
+ */
+function memberDefaults(
+  index: FieldIndex,
+  spec: Decisions,
+  params: Param[],
+  isRead: (name: string) => boolean,
+): Record<string, unknown> {
+  if (index.blueprint.provider !== "AWS") return {};
+  const compared = params.filter(
+    ({ path, name, propertyType, immutable, tags }) =>
+      propertyType === "param" &&
+      !immutable &&
+      !tags &&
+      isRead(name) &&
+      // These decisions already leave out what AWS fills in.
+      !spec.fields[path]?.filledIn &&
+      !spec.emptyWhenUnset[path],
+  );
+  return Object.fromEntries(
+    index.paths().flatMap((path) => {
+      const param = compared.find(
+        (param) => param.path === topField(index, path),
+      );
+      const { role, sensitive, type, readWhenNeverSet } = index.get(path);
+      const value = readWhenNeverSet?.value;
+      if (
+        !param ||
+        param.path === path ||
+        role !== "input" ||
+        sensitive ||
+        value === undefined
+      ) {
+        return [];
+      }
+      return [
+        [
+          `${param.name}${path.slice(param.path.length)}`,
+          defaultOf(type, value),
+        ],
+      ];
+    }),
+  );
+}
+
+/** Returns the default of a field, which a blueprint can write without quotes if it is text. */
+function defaultOf(type: string, value: string): unknown {
+  return (type === "string" || type === "enum") && !value.startsWith('"')
+    ? value
+    : JSON.parse(value);
+}
+
+/**
  * Returns the outermost outputs inside an input, which the provider adds to the
  * value, such as the time of the next backup in the settings of a backup.
  */
@@ -7480,9 +7633,12 @@ function readParams(
         ? null
         : context.spec && valueOfNull(param, context.spec);
       const outputs = context.spec
-        ? outputsInside(context.index, param.path).map((path) =>
-            path.slice(param.path.length).replace(/^\./, ""),
-          )
+        ? [
+            ...outputsInside(context.index, param.path).map((path) =>
+              path.slice(param.path.length).replace(/^\./, ""),
+            ),
+            ...Object.keys(context.spec.fields[param.path]?.addedMembers ?? {}),
+          ]
         : [];
       const own = outputs.length
         ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
@@ -7638,6 +7794,8 @@ function operationBodies(
   created: string[] | undefined,
   /** Whether `readParams` takes the config too. */
   takesConfig: boolean,
+  /** The defaults of the members inside the params, by path. */
+  defaults: Record<string, unknown>,
 ): {
   code: string[];
   /** The functions that the operations share, if any. */
@@ -7723,6 +7881,11 @@ function operationBodies(
     unordered.length
       ? `inConfigOrder(${value}, params, ${JSON.stringify(unordered)})`
       : value;
+  const hasDefaults = Object.keys(defaults).length > 0;
+  const withoutDefaults = (value: string) =>
+    hasDefaults
+      ? `withoutDefaults(${value}, params, ${JSON.stringify(defaults)})`
+      : value;
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A GraphQL answer has no status, so a delete whose blueprint has no `not
   // found` error can't tell a missing resource from a real failure. Nor can a
@@ -7745,12 +7908,20 @@ function operationBodies(
     return choice?.urlEncoded || choice?.reformatted;
   });
   const filledIn = params.filter(({ path }) => spec?.fields[path]?.filledIn);
+  const stored = params.filter(({ path }) => spec?.fields[path]?.storedAs);
   const names = (chosen: Param[]) =>
     JSON.stringify(chosen.map(({ name }) => name));
   const inForm = (value: string) => {
     const decoded = encoded.length
       ? `withDecodedJson(${value}, params, ${names(encoded)})`
       : value;
+    if (stored.length) {
+      const forms = stored.map(({ name, path }) => [
+        name,
+        spec!.fields[path]!.storedAs!.form,
+      ]);
+      return `withOwnForm(${decoded}, params, ${JSON.stringify(Object.fromEntries(forms))})`;
+    }
     return filledIn.length
       ? `withoutFilledIn(${decoded}, params, ${names(filledIn)})`
       : decoded;
@@ -7758,8 +7929,17 @@ function operationBodies(
   const limits = params.filter((param) => spec?.fields[param.path]?.refuseLoss);
   const limitNames = JSON.stringify(limits.map(({ name }) => name));
   const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
+  const resets = resetParams(context.blueprint, params, spec, read.call).map(
+    ({ name, live }) =>
+      `${name}: [params.${name}${live ? `, current${memberOf(live)}` : ""}]`,
+  );
   const readArguments =
-    takesConfig || encoded.length || filledIn.length || unordered.length
+    takesConfig ||
+    encoded.length ||
+    filledIn.length ||
+    stored.length ||
+    unordered.length ||
+    hasDefaults
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
@@ -7773,7 +7953,10 @@ function operationBodies(
         updatesOf(operations).some(({ keeps }) => keeps?.length) ||
         encoded.length > 0 ||
         filledIn.length > 0 ||
+        stored.length > 0 ||
+        resets.length > 0 ||
         unordered.length > 0 ||
+        hasDefaults ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||
         shape.list !== undefined ||
@@ -7815,9 +7998,14 @@ function operationBodies(
   // catch can hide it.
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
     const { sendsBack = [], keeps = [] } = op;
-    const refusal = limits.length
-      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
-      : "";
+    const refusal = [
+      limits.length
+        ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
+        : "",
+      resets.length
+        ? `      refuseResets("${context.name}", { ${resets.join(", ")} });\n`
+        : "",
+    ].join("");
     if (!sendsBack.length && !keeps.length) {
       const checked = operations.laterUpdates?.length ? "" : sameKind;
       return (
@@ -7983,7 +8171,7 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(withoutDefaults(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`)))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}${config})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),

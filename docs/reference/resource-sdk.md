@@ -182,7 +182,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | `secondaryKey` | Includes an additional `"param"` in `CompoundKey` |
 | `physicalName` | Generates a scoped name and omits the param from `ConfigParams` |
 | `collect` | Makes a `"param"` optional in `config` and enables `contribute()` |
-| `rejectReplace` | Fails `plan` and `deploy` with a returned message if a param change forces replacement |
+| `rejectReplace` | Fails `plan` and `deploy` with a returned message if a param change forces replacement, also a change made outside deploy |
 | `default` | Compares an unset `"param"` as this value in plan and drift detection |
 | `hidden` | Excludes a field from state records and diffing while still passing it to `create` and `update` |
 | `sensitive` | Keeps the value, or the parts at a path, out of state, logs, plans and errors (see [`sensitive`](#schema-modifiers-sensitive)) |
@@ -256,7 +256,7 @@ Environment: {
 },
 ```
 
-State, workflow logs and events have a [salted hash](../core/state.md#secret-values) in place of the value. Plans and errors hide it. `create` and `update` receive the value from the code in `params`. A value that is only in state is lost, so the operations receive this instead:
+State, workflow logs and events have a [salted hash](../core/state.md#secret-values) in place of the value. Plans and errors hide it. [Some values can still be stored as plain text](../core/state.md#secret-values). `create` and `update` receive the value from the code in `params`. A value that is only in state is lost, so the operations receive this instead:
 
 | Argument | A sensitive value that isn't in the code |
 | :--- | :--- |

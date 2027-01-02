@@ -89,7 +89,7 @@ EFS creates `/uploads` when the first client connects. Without `CreationInfo`, c
 
 `ClientToken` and `FileSystemId` are required. The outputs are `AccessPointId` and `AccessPointArn`.
 
-Only `Tags` can change. For other changes, deploy deletes the access point and creates another with a new ID. The files stay, but new clients can't connect until the new access point exists.
+Only `Tags` can change. Deploy refuses other changes, because clients use the ID of the access point. To replace it anyway, pass both `--replace` and `--override-loss-protection` with its ID in Notation. Deploy then deletes the access point and creates another with a new ID. The files stay, but new clients can't connect until the new access point exists.
 
 ## Mount target
 

@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/ecs/cluster",
   "level": "standard",
-  "deletes": false,
+  "deletes": "ARN, which services and tasks use",
   "acceptCreateRace": {
     "createEvidence": "Tested in eu-west-2 on 2 January 2027: CreateCluster with the same arguments returns the existing cluster, and refuses other tags or settings with InvalidParameterException. The cluster stays unchanged each time.",
     "readEvidence": "DescribeClusters accepts the unique cluster name in the current account and Region.",

@@ -73,7 +73,7 @@ export type RDSDBProxySchema = {
 const rdsdbProxy = resource<RDSDBProxySchema>({
   type: "aws/rds/RDSDBProxy",
   provider: "@notation/aws/resources/rds",
-  deletes: false,
+  deletes: "endpoint, which clients connect to",
   requireCreateResult: true,
 });
 

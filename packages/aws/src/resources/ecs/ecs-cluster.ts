@@ -72,7 +72,7 @@ export type ECSClusterSchema = {
 const ecsCluster = resource<ECSClusterSchema>({
   type: "aws/ecs/ECSCluster",
   provider: "@notation/aws/resources/ecs",
-  deletes: false,
+  deletes: "ARN, which services and tasks use",
 });
 
 const ecsClusterItems = {
@@ -517,6 +517,11 @@ export const ECSCluster = ecsCluster
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this ECSCluster would delete its ARN, which services and tasks use."
+        : undefined,
   });
 
 export type ECSClusterInstance = InstanceType<typeof ECSCluster>;

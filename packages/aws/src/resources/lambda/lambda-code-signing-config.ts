@@ -51,7 +51,6 @@ const lambdaCodeSigningConfig = resource<LambdaCodeSigningConfigSchema>({
   type: "aws/lambda/LambdaCodeSigningConfig",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
 });
 
 const lambdaCodeSigningConfigItems = {
@@ -127,9 +126,8 @@ const readParams = (output: NonNullable<GetCodeSigningConfigOutput>) => ({
 });
 
 /**
- * Untested. Replacement is disabled. Selects trusted AWS Signer profile
- * versions and how Lambda responds to validation failures during code
- * deployment.
+ * Selects trusted AWS Signer profile versions and how Lambda responds to
+ * validation failures during code deployment.
  *
  * Follows the blueprint `aws/lambda/code-signing-config` at version 1.0.0.
  */

@@ -556,7 +556,10 @@ it("refuses tags that would replace the resource when they change", () => {
   expect(() => generate(b, groupSpec)).toThrow("Set tags to false");
   expect(generate(b, { ...groupSpec, tags: false }).code).not.toContain("Tags");
   field.createOnly = true;
-  expect(generate(b, groupSpec).code).toContain("Tags");
+  expect(() => generate(b, groupSpec)).toThrow("or set rejectReplace");
+  const fields = { Tags: { rejectReplace: "Change the tags in AWS." } };
+  const refusing = generate(b, { ...groupSpec, fields }).code;
+  expect(refusing).toContain('rejectReplace: () => "Change the tags in AWS."');
 });
 
 describe("tags of an AWS resource whose read returns no ARN", () => {
@@ -2056,6 +2059,31 @@ it("leaves out the members that AWS fills in", () => {
   expect(() =>
     generate(proxy, choose("RequireTLS", { filledIn }), related),
   ).toThrow("Leave out filledIn for RequireTLS");
+});
+
+it("leaves out the defaults that AWS returns inside an object", () => {
+  const policy = loadBlueprint(
+    join(repo, `${awsInstalled}cloudfront/cache-policy.json`),
+  );
+  const name = "ParametersInCacheKeyAndForwardedToOrigin";
+  const spec = {
+    blueprint: policy.id,
+    deletes: false,
+    readCall: "GetCachePolicy",
+  };
+  const code = (choice: object) =>
+    generate(policy, {
+      ...spec,
+      fields: { Comment: { default: "" }, ...choice },
+    }).code;
+  expect(code({})).toMatch(
+    new RegExp(
+      `withoutDefaults\\([^]+, params, \\{\\s*"${name}.EnableAcceptEncodingBrotli":\\s*false`,
+    ),
+  );
+  // This leaves out every member that the config doesn't have.
+  const filledIn = "The live test.";
+  expect(code({ [name]: { filledIn } })).not.toContain("withoutDefaults");
 });
 
 describe("an IAM role", () => {

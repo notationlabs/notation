@@ -1,6 +1,6 @@
 {
   "blueprint": "cloudflare/mtls-certificates/certificate",
-  "level": "untested",
+  "level": "standard",
   "name": "MtlsCertificate",
   "secrets": {
     "certificates": true

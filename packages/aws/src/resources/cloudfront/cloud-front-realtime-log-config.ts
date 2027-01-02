@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import { inConfigOrder } from "src/resources/utils/config-order";
 
 const values = (
   await optionalPackage(
@@ -155,6 +156,25 @@ const readParams = (output: NonNullable<GetRealtimeLogConfigOutput>) => ({
   EndPoints: output.RealtimeLogConfig?.EndPoints,
 });
 
+const readOutput = async (key: CloudFrontRealtimeLogConfigKey) => {
+  let output: GetRealtimeLogConfigOutput | undefined;
+  const cloudFront = cloudFrontClient();
+  try {
+    output = await cloudFront.getRealtimeLogConfig(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, cloudFront.getRealtimeLogConfig);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "CloudFrontRealtimeLogConfig was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Which fields of which share of a
  * distribution's requests CloudFront sends to a Kinesis data stream, for the
@@ -166,18 +186,16 @@ export const CloudFrontRealtimeLogConfig = cloudFrontRealtimeLogConfig
   .defineSchema(cloudFrontRealtimeLogConfigItems)
   .defineOperations({
     create: async (params) => {
-      const cloudFront = cloudFrontClient();
-      try {
-        await cloudFront.getRealtimeLogConfig(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing CloudFrontRealtimeLogConfig.",
         );
-      } catch (error) {
-        const known = matchError(error, cloudFront.getRealtimeLogConfig);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const cloudFront = cloudFrontClient();
       try {
         await cloudFront.createRealtimeLogConfig(createRequest(params));
       } catch (error) {
@@ -187,23 +205,11 @@ export const CloudFrontRealtimeLogConfig = cloudFrontRealtimeLogConfig
       }
     },
 
-    read: async (key) => {
-      let output: GetRealtimeLogConfigOutput | undefined;
-      const cloudFront = cloudFrontClient();
-      try {
-        output = await cloudFront.getRealtimeLogConfig(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, cloudFront.getRealtimeLogConfig);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "CloudFrontRealtimeLogConfig was not found",
-        );
-      }
-      return { ...key, ...readParams(output) };
+    read: async (key, _context, params) => {
+      const output = await readOutput(key);
+      return inConfigOrder({ ...key, ...readParams(output) }, params, [
+        "Fields",
+      ]);
     },
 
     update: async (key, _patch, params) => {

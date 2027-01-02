@@ -15,6 +15,7 @@ import { values } from "@notation/blueprints-cloudflare/notifications/policy";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { notifications } from "src/api/notifications";
+import { withoutOutputs } from "src/resources/utils/without-outputs";
 import {
   explainUnsetSettings,
   unsetSettings,
@@ -63,7 +64,8 @@ const notificationPolicy = resource<NotificationPolicySchema>({
   type: "cloudflare/notifications/NotificationPolicy",
   provider: "@notation/cloudflare/resources",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
+  readLag: 10,
 });
 
 const notificationPolicyItems = {
@@ -397,7 +399,7 @@ const readParams = (output: NonNullable<GetPolicyOutput>) => ({
   Description: output.description,
   Enabled: output.enabled,
   Filters: output.filters,
-  Mechanisms: output.mechanisms,
+  Mechanisms: withoutOutputs(output.mechanisms, ["webhooks[].name"]),
   PolicyName: output.name,
 });
 
@@ -422,10 +424,9 @@ const readOutput = async (key: NotificationPolicyKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Configures which account events trigger an
- * alert and where Cloudflare delivers it. An update that changes AlertType
- * removes a value that someone sets outside deploy for AlertInterval, Filters,
- * if the config leaves it out.
+ * Configures which account events trigger an alert and where Cloudflare
+ * delivers it. An update that changes AlertType removes a value that someone
+ * sets outside deploy for AlertInterval, Filters, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/notifications/policy` at version 1.0.1.
  */

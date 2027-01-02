@@ -24,7 +24,7 @@ export type EC2RouteTableSchema = {
 const ec2RouteTable = resource<EC2RouteTableSchema>({
   type: "aws/ec2/EC2RouteTable",
   provider: "@notation/aws/resources/ec2",
-  deletes: false,
+  deletes: "routes of its subnets",
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,
 });

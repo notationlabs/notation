@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { lambdaClient } from "src/resources/utils/aws-clients";
@@ -27,7 +27,6 @@ const lambdaLayerVersionPermission =
     type: "aws/lambda/LambdaLayerVersionPermission",
     provider: "@notation/aws/resources",
     deletes: false,
-    untested: true,
     requireCreateResult: true,
     // Deleting a layer version deletes its policy, as the blueprint verified.
     blocksDeleteOf: [LambdaLayerVersion.type],
@@ -95,10 +94,9 @@ const lambdaLayerVersionPermissionSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. A statement in the policy of one layer
- * version, which lets another account or an organization use the version. Create
- * fails when the policy has a statement with the ID. Functions that already use
- * the version keep it after the delete.
+ * A statement in the policy of one layer version, which lets another account or
+ * an organization use the version. Create fails when the policy has a statement
+ * with the ID. Functions that already use the version keep it after the delete.
  *
  * Follows the blueprint `aws/lambda/layer-version-permission` at version 1.0.0.
  */
@@ -144,6 +142,11 @@ export const LambdaLayerVersionPermission =
           StatementId,
         }),
       ),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this LambdaLayerVersionPermission would take the layer version away from those who can use it now. Declare another LambdaLayerVersionPermission with its own ID and StatementId, then remove this one."
+        : undefined,
   });
 
 export type LambdaLayerVersionPermissionInstance = InstanceType<

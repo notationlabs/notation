@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/iam/role",
   "level": "standard",
-  "deletes": false,
+  "deletes": "permissions, which other resources use",
   "updateCalls": [
     "UpdateRole",
     "UpdateAssumeRolePolicy",

@@ -6,6 +6,8 @@ namespace notation.cloudflare.firewall_user_agent_rule
 pub fn kind() -> notation.Kind {
     let defaults: Map<str, std.json.Value> = Map.new()
     defaults.insert("Paused", notation.value(false))
+    let keeps: Map<str, str> = Map.new()
+    keeps.insert("ZoneId", "A user agent rule can't move to another zone, because the requests that it blocks could then reach the old one. Restore ZoneId, or declare a rule for the other zone as another resource.")
     notation.Kind {
         primary: "UserAgentRuleId",
         secondary: ["ZoneId"],
@@ -13,7 +15,7 @@ pub fn kind() -> notation.Kind {
         stable: ["UserAgentRuleId"],
         updatable: ["Configuration", "Description", "Mode", "Paused"],
         defaults,
-        untested: true,
+        keeps,
     }
 }
 
@@ -38,6 +40,19 @@ priv fn update_configuration(from: std.json.Value) -> blueprints.cloudflare.fire
         target: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "target")) { value => blueprints.cloudflare.firewall.UserAgentRuleConfigurationTarget.of(notation.cloudflare.nested.text_in(value, "configuration.target")?) }?,
         value: notation.cloudflare.nested.given(notation.cloudflare.nested.member(from, "value")) { value => notation.cloudflare.nested.text_in(value, "configuration.value")? }?,
     }
+}
+
+/// Cloudflare stores some characters as HTML, such as &amp;.
+priv fn plain_text(html: str) -> str {
+    html.replace("&lt;", "<").replace("&gt;", ">").replace("&#34;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Returns the text of the app if Cloudflare stores both as the same text.
+priv fn own_form(stored: Option<str>, own: Option<str>) -> Option<str> {
+    if stored is .Some(text) && own is .Some(wanted) && plain_text(text) == plain_text(wanted) {
+        return .Some(wanted.clone())
+    }
+    stored.clone()
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints.cloudflare.Http } fails { notation.Fault } {
@@ -72,7 +87,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints
     } else if notation.cloudflare.nested.answers(reply.body, "configuration") {
         out.insert("Configuration", .Null)
     }
-    out.insert("Description", notation.value(found.description))
+    out.insert("Description", notation.value(own_form(found.description, notation.cloudflare.param(i, "Description").as_str())))
     out.insert("Mode", notation.value(found.mode.map { move x => x.text() }))
     out.insert("Paused", notation.value(found.paused))
     out

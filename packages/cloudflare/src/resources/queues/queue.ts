@@ -193,10 +193,9 @@ export const Queue = queueSchema.defineOperations({
   read: async (key) => {
     try {
       const { queue_name, settings } = await queues.getQueue(keyRequest(key));
-      // The read leaves out the jurisdiction. It is immutable, and drift in an
-      // immutable field plans a replace without calling `rejectReplace`. If
-      // Cloudflare reported the jurisdiction differently from how it was sent,
-      // the replace would delete the queue and its messages.
+      // The read leaves out the jurisdiction. It is immutable. If
+      // Cloudflare reported it differently from how it was sent, each deploy
+      // would fail with `rejectReplace`.
       return {
         AccountId: key.AccountId,
         QueueId: key.QueueId,

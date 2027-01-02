@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { mediaTailorClient } from "src/resources/mediatailor/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagMap,
@@ -706,9 +707,22 @@ export const MediaTailorPlaybackConfiguration = mediaTailorPlaybackConfiguration
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) },
+        params,
+        {
+          "AvailSuppression.Mode": "OFF",
+          "DashConfiguration.MpdLocation": "EMT_DEFAULT",
+          "DashConfiguration.OriginManifestType": "MULTI_PERIOD",
+          "AdsPersonalizationTimeouts.AdsRequestTimeoutMilliseconds": 3000,
+          "AdsPersonalizationTimeouts.LiveMaximumAdsPersonalizationTimeMilliseconds": 10000,
+          "AdsPersonalizationTimeouts.VodMaximumAdsPersonalizationTimeMilliseconds": 10000,
+          "AdsPersonalizationConcurrency.MaxConcurrentAdsRequests": 1,
+          "AdsPersonalizationConcurrency.EnableVodVastParallelization": false,
+        },
+      );
     },
 
     update: async (key, patch, params) => {

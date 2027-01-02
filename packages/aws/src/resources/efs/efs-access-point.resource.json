@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/efs/access-point",
-  "deletes": false,
+  "deletes": "ID, which clients use to mount the file system",
   "deletedStates": { "LifeCycleState": ["deleted"] },
   "fields": { "FileSystemId": { "external": true } },
   "outputs": ["AccessPointArn"]

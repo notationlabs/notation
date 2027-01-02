@@ -345,22 +345,32 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 
 Import these low-level classes from `lambda` in `@notation/aws/resources`.
 
-> **Untested resources only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`LambdaVersion`](#version) | A published copy of a function | |
-| [`LambdaLayerVersion`](#layer-version) | An archive of files that functions share | |
-| [`LambdaAlias`](#alias) | A name for a version of a function | **Untested** |
-| [`LambdaFunctionUrl`](#function-url) | An HTTPS endpoint of an alias | **Untested** |
-| [`LambdaCodeSigningConfig`](#code-signing-configuration) | Which signatures a function's code must have | **Untested** |
+| [`LambdaVersion`](#version) | A published copy of a function | Tested |
+| [`LambdaLayerVersion`](#layer-version) | An archive of files that functions share | Tested |
+| [`LambdaAlias`](#alias) | A name for a version of a function | Tested |
+| [`LambdaFunctionUrl`](#function-url) | An HTTPS endpoint of an alias | Tested |
+| [`LambdaCodeSigningConfig`](#code-signing-configuration) | Which signatures a function's code must have | Tested |
 | [`LambdaCapacityProvider`](#capacity-provider) | The EC2 capacity of Lambda Managed Instances | **Untested** |
-| [`LambdaFunctionEventInvokeConfig`](#asynchronous-calls) | Retries and destinations of asynchronous calls | **Untested** |
+| [`LambdaFunctionEventInvokeConfig`](#asynchronous-calls) | Retries and destinations of asynchronous calls | Tested |
 | [`LambdaProvisionedConcurrencyConfig`](#provisioned-concurrency) | Instances that Lambda keeps ready | **Untested** |
-| [`LambdaResourcePolicy`](#resource-policy) | The whole policy that says who else can use a function | **Untested** |
-| [`LambdaLayerVersionPermission`](#layer-version-permission) | Another account's access to a layer version | **Untested** |
+| [`LambdaResourcePolicy`](#resource-policy) | The whole policy that says who else can use a function | Tested |
+| [`LambdaLayerVersionPermission`](#layer-version-permission) | Another account's access to a layer version | Tested |
+
+The tests on AWS create, update, repair and delete the resources marked Tested. A change of a version, a layer version or a layer version permission makes a new one or is refused, so the tests don't update those. They never call a function, so they don't cover what Lambda does with a call. The sections below name what else they leave out.
 
 Names are fixed. Deploy never takes over a resource that it didn't create.
+
+Deploy refuses to replace an alias, a function URL, an asynchronous configuration, a resource policy or a layer version permission, because that would cut off callers, lose events or take access away. To move one of them, for example to another function:
+
+1. Declare a second one with a new ID, and deploy.
+2. Move what uses the first one.
+3. Remove the first one from your code, and deploy again.
+
+Deploy also refuses to replace a function that has a version or an alias.
 
 ### Version
 
@@ -461,9 +471,11 @@ export const live = new resources.LambdaAlias("shop:live", {
 
 `FunctionVersion` is the number of a published [version](#version), or `"$LATEST"`.
 
-To send part of the traffic to a second version, set `RoutingConfig: { AdditionalVersionWeights: { "2": 0.1 } }`. Both versions must be published. To stop, remove `RoutingConfig`. Don't set it to an empty object, because every deploy would then update the alias.
+To send part of the traffic to a second version, set `RoutingConfig: { AdditionalVersionWeights: { "2": 0.1 } }`. Both versions must be published. The key `"2"` is the number of a version, so publish that version in an earlier deploy. To stop, remove `RoutingConfig`. Don't set it to an empty object, because every deploy would then update the alias.
 
-**Deleting an alias also deletes its permission statements and its function URL.** An event source mapping of the alias stays enabled and keeps retrying.
+**Deleting an alias also deletes its permission statements and its function URL.** An event source mapping of the alias stays enabled and keeps retrying. So deploy refuses a change of `FunctionName` or `Name`, which would delete the alias and cut off its callers.
+
+The tests shift part of the traffic to a second version, and then all of it. They don't check which version answers.
 
 Deploy needs the permissions `CreateAlias`, `GetAlias`, `UpdateAlias` and `DeleteAlias` of `lambda`.
 
@@ -487,7 +499,9 @@ export const url = new resources.LambdaFunctionUrl("shop:url", {
 - **`Qualifier` is required**, so this resource can only make the URL of an alias, not of the function itself.
 - **The URL has no permissions of its own.** With `AuthType: "NONE"`, it answers 403 until the alias has statements that allow `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` to everyone. Add them outside Notation. With `"AWS_IAM"`, callers in the same account need both permissions in their own policy.
 - **Write `AllowHeaders` in lower case**, as Lambda returns them. `Cors` needs `AllowOrigins`. Remove `Cors` instead of setting an empty object.
-- **Deleting the URL loses its address.** A new URL has another address. Permission statements stay until you remove them.
+- **Deleting the URL loses its address.** A new URL has another address, so deploy refuses a change of `FunctionName` or `Qualifier`. Permission statements stay until you remove them.
+
+The tests use `"AWS_IAM"` and check that Lambda refuses a request without a signature. They don't cover `"NONE"`, signed requests or the CORS headers of a response.
 
 Read the address in the AWS console, because the resource has no output for it. Deploy needs the permissions `CreateFunctionUrlConfig`, `GetFunctionUrlConfig`, `UpdateFunctionUrlConfig` and `DeleteFunctionUrlConfig` of `lambda`.
 
@@ -509,7 +523,11 @@ export const signing = new lambda.LambdaCodeSigningConfig("signing", {
 });
 ```
 
-`"Warn"` allows a deployment that fails the check, and `"Enforce"` blocks it. All fields are required, because AWS doesn't document how an update clears them. The resource doesn't manage tags, and doesn't attach the configuration to a function. Lambda refuses to delete a configuration that a function uses.
+`"Warn"` allows a deployment that fails the check, and `"Enforce"` blocks it. All fields are required, because AWS doesn't document how an update clears them. Always set `UntrustedArtifactOnDeployment`. If you leave it out, Lambda returns `"Warn"`, and every deploy updates the configuration.
+
+The resource doesn't manage tags, and doesn't attach the configuration to a function. Lambda refuses to delete or replace a configuration that a function uses. Its error says that another operation is in progress, but you have to remove the configuration from the function first.
+
+**Lambda doesn't check that the signing profiles exist**, so check their ARNs. The tests use ARNs of profiles that don't exist. They don't cover the check of a signature, or a configuration that a function uses.
 
 If a create was interrupted, look for the configuration in AWS before you deploy again. It has no unique name, so deploy can't find it.
 
@@ -577,7 +595,11 @@ export const async = new resources.LambdaFunctionEventInvokeConfig("shop:async",
 - The function's role needs permission for the destination, such as `sqs:SendMessage`.
 - Deploy fails if a configuration exists. **Don't let another tool write one during a deploy**, because Lambda can't refuse the second write.
 - If you remove a setting from your code, deploy removes it in Lambda too. It keeps a `DestinationConfig` that someone else set while your code has none, but the plan doesn't show it. Destroy brings back the defaults.
+- Deploy refuses a change of `FunctionName` or `Qualifier`. It would bring back the defaults for the calls that the configuration covers now, and lose the events that fail.
+- Lambda can keep the configuration for a while after someone deletes its alias or function outside Notation. A new alias or function with the same name then has it too.
 - If a deploy is interrupted during the create, the next one refuses the configuration that it finds. Delete it if it is yours, then deploy again.
+
+The tests use an alias, and an SQS queue as the destination. Other destinations, and whether an event arrives, are untested.
 
 Deploy needs the permissions `PutFunctionEventInvokeConfig`, `GetFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` of `lambda`.
 
@@ -645,10 +667,13 @@ export const access = new resources.LambdaResourcePolicy("shop:access", {
 - Deploy fails if there is a policy already. It can't protect a statement that someone adds at the same moment.
 - Deploy puts back a statement that someone changed or removed. It never removes a statement that it didn't write. **If it finds one, an update and a destroy fail and name it.** Add the statement to your code, or remove it from the function.
 - If a deploy is interrupted during an update, a later update or destroy can also name a statement that the interrupted one added. Remove it from the function if it is yours and you don't need it.
-- Lambda refuses a policy that gives access to everyone.
+- **Lambda accepts the principal `"*"`, which lets every AWS account use the function.** Name the accounts, or limit `"*"` with a `Condition`.
+- Deploy refuses a change of `ResourceArn`, because it would take access away from those who have it now.
 - If a deploy is interrupted during the create, the next one refuses the policy that it finds. Delete it if it is yours, then deploy again.
 
 The output `StatementIds` lists the `Sid` of each statement that deploy wrote.
+
+The tests use the policy of a function, and give access only to its own account. The policy of an alias or a version, and calls from another account, are untested.
 
 Deploy needs the permissions `PutResourcePolicy`, `AddPermission`, `RemovePermission`, `GetResourcePolicy`, `GetPolicy` and `DeleteResourcePolicy` of `lambda`.
 
@@ -676,11 +701,13 @@ export const shareFonts = new lambda.LambdaLayerVersionPermission("fonts:partner
 | `OrganizationId` | With the principal `"*"`, only the accounts of this organization can use the version |
 
 - **`"*"` without `OrganizationId` shares the version with every AWS account.**
-- All parameters are fixed. To share another version or to change who can use it, add a permission with a new ID and a new `StatementId`, then remove the old one.
+- All parameters are fixed. Deploy refuses to change them, because that would take the version away from those who can use it now. To share another version or to change who can use it, add a permission with a new ID and a new `StatementId`, then remove the old one.
 - **Don't take `VersionNumber` from a `LambdaLayerVersion` whose archive changes.** Each change publishes a new version, and deploy then refuses to replace the permission.
 - After you remove the permission, functions that already use the version keep it.
 - Deploy fails if the version has a statement with the same ID. It can't see whether someone else changed who the statement is for.
 - If a deploy is interrupted during the create, the next one refuses the statement that it finds. Remove it if it is yours, then deploy again.
+
+The tests share a version with the account that owns it. Another account, `"*"` and `OrganizationId` are untested.
 
 Deploy needs the permissions `AddLayerVersionPermission`, `GetLayerVersionPolicy` and `RemoveLayerVersionPermission` of `lambda`.
 

@@ -32,7 +32,7 @@ Package {
     deps: [
         Dep {
             name: "notation"
-            source: .Git { url: "https://github.com/notationlabs/notation.git", tag: "v0.45.0", path: "blood/packages/notation" }
+            source: .Git { url: "https://github.com/notationlabs/notation.git", tag: "v0.46.0", path: "blood/packages/notation" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
         }
     ]

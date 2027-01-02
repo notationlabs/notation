@@ -140,7 +140,7 @@ export const server = new iam.IAMRole("server", {
 
 Deploy changes the trust policy, the description, the session limits, the boundary and the tags in place. AWS services can take a few seconds to see a change or a new role.
 
-**A new `RoleName` or `Path` replaces the role.** Deploy deletes the old role before it creates the new one:
+**Deploy refuses a new `RoleName` or `Path`, because only a new role can have it.** To replace the role anyway, pass both `--replace` and `--override-loss-protection` with its ID, and approve the loss. Deploy then deletes the old role before it creates the new one:
 
 - Deploy also deletes and creates again each `IAMRolePolicy` that takes its `RoleName` from the role. IAM refuses to delete a role that has any other policy or is in an instance profile. Deploy then fails and the old role stays. To move to a new name without a gap, declare a second role with another ID and name, move everything to it, and then remove the first one.
 - A role that is created again with the same name gets a new `RoleId`. Policies of other resources that name the old role stop matching, so save them again.
@@ -507,7 +507,7 @@ IAM can't swap roles in one step, so a profile has no role for a moment when `Ro
 
 If IAM doesn't find the new role, deploy tries again for about 20 seconds, and the profile has no role during that time. If IAM still doesn't accept the new role, deploy adds the old one again and fails. This needs `PassRole` for the old role too. If the old role can't be added either, the error says that the profile may have no role. Fix the cause and deploy again, or add a role to the profile yourself.
 
-Deploy never deletes the role. It refuses a change of `Path`, because IAM can't change it. A new `InstanceProfileName` creates the new profile before it deletes the old one.
+Deploy never deletes the role. It refuses a change of `Path`, because IAM can't change it. After you approve it, a new `InstanceProfileName` creates the new profile before it deletes the old one.
 
 | Parameter | Description |
 | :--- | :--- |

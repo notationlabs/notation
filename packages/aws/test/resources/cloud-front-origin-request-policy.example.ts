@@ -1,17 +1,26 @@
-// Each list has one name, because CloudFront can return several in another
-// order.
+// CloudFront can return the names in a list in another order.
 export const example = (prefix: string) => ({
   config: {
     Name: `${prefix}-origin-request`,
     Comment: "created",
     HeadersConfig: {
       HeaderBehavior: "allViewerAndWhitelistCloudFront" as const,
-      Headers: { Quantity: 1, Items: ["CloudFront-Viewer-Country"] },
+      Headers: {
+        Quantity: 3,
+        Items: [
+          "CloudFront-Viewer-Country",
+          "CloudFront-Is-Mobile-Viewer",
+          "CloudFront-Viewer-City",
+        ],
+      },
     },
     CookiesConfig: { CookieBehavior: "all" as const },
     QueryStringsConfig: {
       QueryStringBehavior: "whitelist" as const,
-      QueryStrings: { Quantity: 1, Items: ["page"] },
+      QueryStrings: {
+        Quantity: 4,
+        Items: ["page", "sort", "filter", "locale"],
+      },
     },
   },
   drift: {
@@ -27,7 +36,7 @@ export const example = (prefix: string) => ({
     HeadersConfig: { HeaderBehavior: "allViewer" as const },
     CookiesConfig: {
       CookieBehavior: "allExcept" as const,
-      Cookies: { Quantity: 1, Items: ["session"] },
+      Cookies: { Quantity: 3, Items: ["session", "theme", "basket"] },
     },
     QueryStringsConfig: { QueryStringBehavior: "all" as const },
   },

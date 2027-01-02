@@ -136,10 +136,9 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
   read: async (key) => {
     try {
       const namespace = await kv.getNamespace(keyRequest(key));
-      // The read leaves out the jurisdiction. It is immutable, and drift in
-      // an immutable field plans a replace without calling `rejectReplace`.
-      // If Cloudflare reported the jurisdiction differently from how it was
-      // sent, the replace would delete the namespace and its keys.
+      // The read leaves out the jurisdiction. It is immutable. If
+      // Cloudflare reported it differently from how it was sent, each deploy
+      // would fail with `rejectReplace`.
       return {
         AccountId: key.AccountId,
         NamespaceId: key.NamespaceId,
