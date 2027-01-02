@@ -23,7 +23,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `name`                                               | Class name, by default the service and blueprint name together                                                                                                                                                                     |
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID. Codegen asks for it when the blueprint doesn't say what a conflict does, and a unique alternate lookup or uncertain create note exists, or an AWS create takes a name |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                               |
-| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                        |
+| `updateCalls`                                        | The calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                        |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                 |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                              |
@@ -68,6 +68,9 @@ Before you release the package, do these by hand:
 The generator reads these facts from the blueprints of such a provider:
 
 - The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
+- A resource can be read from a list, such as `$[]`, `volumes` or `edges[].node`. The generated code reads every page, and fails if the list has more entries than the call can return. The generator refuses a list that takes a field outside the key, because it could hide the resource.
+- An output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
+- If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
 - If the read has `nullWhen` for an optional input that an update can change, `default` is `null` unless the decisions set it.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.

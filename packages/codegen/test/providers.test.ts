@@ -130,6 +130,61 @@ const withCall = (source: Blueprint, name: string, change: Partial<Call>) => {
   return copy;
 };
 
+/** A volume that only the connection of its project returns. */
+const volume = blueprint({
+  id: "railway/storage/volume",
+  provider: "Railway",
+  service: "Storage",
+  name: "Volume",
+  summary: "A volume.",
+  identity: { fields: ["projectId", "id"], notes: [] },
+  fields: [
+    field("projectId", "input", "string", {
+      requiredBy: [{ call: "Mutation.volumeCreate" }],
+    }),
+    field("region", "input", "string"),
+    field("name", "input", "string", { updatedBy: ["Mutation.volumeUpdate"] }),
+    field("id", "output", "string"),
+    field("deletedAt", "output", "string"),
+  ],
+  calls: [
+    {
+      name: "Mutation.volumeCreate",
+      sends: [map("input.projectId"), map("input.region")],
+      returns: [map("id")],
+    },
+    {
+      name: "Query.project",
+      sends: [{ path: "id", field: "projectId" }],
+      returns: [
+        { path: "volumes.pageInfo.hasNextPage" },
+        { path: "volumes.pageInfo.endCursor" },
+        ...["id", "projectId", "deletedAt"].map((name) => ({
+          path: `volumes.edges[].node.${name}`,
+          field: name,
+        })),
+      ],
+    },
+    {
+      name: "Mutation.volumeUpdate",
+      sends: [map("id"), map("input.name")],
+      returns: [],
+    },
+    { name: "Mutation.volumeDelete", sends: [map("id")], returns: [] },
+  ],
+  operations: [
+    operation("create", "Mutation.volumeCreate"),
+    operation("list", "Query.project"),
+    operation("update", "Mutation.volumeUpdate"),
+    operation("delete", "Mutation.volumeDelete"),
+  ],
+});
+const volumeDecisions = {
+  blueprint: volume.id,
+  deletes: "the files on the volume",
+  omitRequests: ["input.name"],
+};
+
 describe("a provider without a layout of its own", () => {
   it("uses its Blueprints package and the shared error mapper", () => {
     const { code, path } = generate(milestone, {
@@ -162,6 +217,94 @@ describe("a provider without a layout of its own", () => {
     });
     expect(code).toContain("default: null");
     expect(code).toContain("title: params.Title ?? undefined");
+  });
+
+  it("reads a resource from the connection of its parent", () => {
+    const { code } = generate(volume, volumeDecisions);
+    expect(code).toMatch(
+      /import \{[^}]*findEntry[^}]*\} from "@notation\/resource"/,
+    );
+    expect(code).toContain("entries: page.volumes?.edges");
+    expect(code).toContain("more: page.volumes?.pageInfo?.hasNextPage");
+    expect(code).toContain("[entry.node?.projectId, entry.node?.id]");
+    expect(code).toContain("output.node?.deletedAt != null");
+    // The list settles whether a failed delete left the resource.
+    expect(code).toMatch(
+      /volumeDelete\([^]*catch \(error\)[^]*readOutput\(key\)[^]*if \(!existing\) return;/,
+    );
+    expect(code).not.toContain("update:");
+  });
+
+  it("reads every page of a connection", () => {
+    const paged = withCall(volume, "Query.project", {
+      pageParameter: "after",
+      sends: [
+        { path: "id", field: "projectId" },
+        { path: "after" },
+        { path: "first" },
+      ],
+    } as Partial<Call>);
+    const { code } = generate(paged, volumeDecisions);
+    expect(code).toContain("findEntry(async (token)");
+    expect(code).toContain("after: token");
+    expect(code).toContain(
+      "next: page.volumes?.pageInfo?.hasNextPage ? page.volumes?.pageInfo?.endCursor : undefined",
+    );
+  });
+
+  it("refuses a list that can lack the resource", () => {
+    const filtered = withCall(volume, "Query.project", {
+      sends: [{ path: "id", field: "projectId" }, map("region")],
+    });
+    expect(() => generate(filtered, volumeDecisions)).toThrow(
+      "A list without it can lack the resource",
+    );
+    const numbered = withCall(milestone, calls.read, {
+      sends: [...repo, { path: "page" }],
+      returns: ["number", "title"].map((name) => ({
+        path: `$[].${name}`,
+        field: name,
+      })),
+    } as Partial<Call>);
+    expect(() =>
+      generate(numbered, { blueprint: numbered.id, deletes: false }),
+    ).toThrow("Cannot tell how to read every page");
+  });
+
+  it("makes several update calls", () => {
+    const source = withCall(milestone, calls.create, {
+      sends: [...repo, map("title"), map("state")],
+    });
+    source.fields.push(
+      field("state", "input", "string", {
+        updatedBy: ["PUT /repos/{owner}/{repo}/milestones/{number}/state"],
+        requiredBy: [{ call: calls.create }],
+      }) as never,
+    );
+    source.calls
+      .find(({ name }) => name === calls.read)!
+      .returns.push(map("state") as never);
+    source.calls.push({
+      name: "PUT /repos/{owner}/{repo}/milestones/{number}/state",
+      clientFunction: "setState",
+      sends: [...repo, map("number"), map("state")],
+      returns: [],
+    } as never);
+    source.operations
+      .find(({ name }) => name === "update")!
+      .steps.push({
+        oneOfCalls: ["PUT /repos/{owner}/{repo}/milestones/{number}/state"],
+      } as never);
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+      updateCalls: [
+        calls.update,
+        "PUT /repos/{owner}/{repo}/milestones/{number}/state",
+      ],
+    });
+    expect(code).toContain('if ("Title" in patch)');
+    expect(code).toContain('if ("State" in patch)');
   });
 
   it("reads the body of an answer that has a mapped header", () => {

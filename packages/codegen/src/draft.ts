@@ -447,8 +447,8 @@ export function generate(
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     const declared =
       context.operations.get(lifecycle) ??
-      // An AWS read can find the resource in a list.
-      (lifecycle === "read" && blueprint.provider === "AWS"
+      // A read can find the resource in a list.
+      (lifecycle === "read" && blueprint.provider !== "Cloudflare"
         ? context.operations.get("list" as Lifecycle)
         : undefined);
     const op = declared && {
@@ -465,7 +465,7 @@ export function generate(
     // call that stops the resource before its delete.
     const others = op?.steps.filter((_, i) => i !== Math.max(at ?? 0, 0)) ?? [];
     const canLeaveOut =
-      blueprint.provider === "AWS" &&
+      blueprint.provider !== "Cloudflare" &&
       (lifecycle === "read" || others.every((other) => other.when));
     if (
       !op ||
@@ -484,7 +484,7 @@ export function generate(
             ? required[0]!.oneOfCalls
             : undefined;
       const choose =
-        others.length > 0 && calls && blueprint.provider === "AWS"
+        others.length > 0 && calls && blueprint.provider !== "Cloudflare"
           ? `. If the resource needs only one of its calls, set ${lifecycle}Call to ${calls.join(" or ")}`
           : op?.steps.length === 1 &&
               step &&
@@ -533,7 +533,7 @@ export function generate(
     );
     if (
       spec.updateCall ||
-      blueprint.provider !== "AWS" ||
+      blueprint.provider === "Cloudflare" ||
       order.some((at, i) => at < 0 || (i > 0 && at <= order[i - 1]!))
     ) {
       unsupported(
@@ -635,23 +635,67 @@ export function generate(
   ) {
     unsupported("The client does not expose a typed result");
   }
-  if (blueprint.provider === "AWS" && shape.list !== undefined) {
+  if (blueprint.provider !== "Cloudflare" && shape.list !== undefined) {
     const problem = listProblem(index, keys, read.call, shape);
     if (problem) unsupported(problem);
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
   }
-  for (const op of [read, remove]) {
-    if (isGraphql(op.call) && !handlesNotFound(context, op)) {
+  // A list shows that the resource is gone by not having it.
+  if (
+    isGraphql(read.call) &&
+    shape.list === undefined &&
+    !handlesNotFound(context, read)
+  ) {
+    unsupported(
+      `The blueprint has no "not found" error for ${read.call.name}, and a GraphQL answer has no status that says so`,
+    );
+  }
+  const shared = !["AWS", "Cloudflare"].includes(blueprint.provider);
+  if (shared) {
+    spec.deletedWhenSet ??= shape.members.find(
+      (entry) =>
+        /^deleted_?at$/i.test(entry.path.split(".").at(-1)!) &&
+        index.get(entry.field).role === "output",
+    )?.field;
+  }
+  if (shared && shape.list !== undefined) {
+    // Every page has to be read, so the sizes and the other direction of a
+    // connection stay at their defaults.
+    const paging = read.call.sends.filter(
+      (entry) =>
+        !isMapped(entry) &&
+        !("required" in entry && entry.required) &&
+        /^(after|before|first|last|limit|per_?page|page_?size)$/i.test(
+          entry.path,
+        ),
+    );
+    spec.omitRequests = [
+      ...new Set([...spec.omitRequests, ...paging.map(({ path }) => path)]),
+    ];
+    // Without a filter that says where the resource is, the list can lack it.
+    const given = sentFields(index, create.call);
+    const hidden = read.call.sends
+      .filter(isMapped)
+      .find(
+        (entry) => !keys.includes(entry.field) && given.includes(entry.field),
+      );
+    if (hidden) {
       unsupported(
-        `The blueprint has no "not found" error for ${op.call.name}, and a GraphQL answer has no status that says so`,
+        `${read.call.name} takes ${hidden.field}, which create sends too but isn't part of the key. A list without it can lack the resource`,
       );
     }
   }
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
-    if (!keys.length || keys.some((key) => !sent.includes(key))) {
+    // A call that takes only the ID that the provider assigned needs no parent.
+    const needed =
+      shared && op !== read
+        ? keys.filter((key) => index.get(key).role === "output")
+        : [];
+    const addressed = needed.length ? needed : keys;
+    if (!addressed.length || addressed.some((key) => !sent.includes(key))) {
       unsupported(`${op.lifecycle} does not address the full key`);
     }
   }
@@ -721,6 +765,20 @@ export function generate(
   );
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
+  if (shared) {
+    // The module doesn't make these calls, so it leaves out nothing of them.
+    for (const op of updates.filter((op) => !needed.includes(op))) {
+      for (const { path } of op.call.sends) {
+        if (
+          ![create, read, remove, ...needed].some((other) =>
+            other.call.sends.some((entry) => entry.path === path),
+          )
+        ) {
+          otherPaths.add(path);
+        }
+      }
+    }
+  }
   applyFieldChoices(index, params, spec, create, read, needed, unsupported);
   const delayed = inOrder(operations).find((op) => delayPaths(op.call).length);
   if (delayed && spec.applyImmediately === undefined) {
@@ -1303,12 +1361,16 @@ function applyFieldChoices(
       continue;
     }
     if (
+      field.references &&
+      !choice?.external &&
+      !(path === "account_id" && index.blueprint.provider === "Cloudflare")
+    ) {
+      unsupported(
+        `${path} needs custom handling, because it refers to another resource. To take its ID as a plain value, set external`,
+      );
+    }
+    if (
       (field.acceptedWhen && choice?.required) ||
-      (field.references &&
-        !choice?.external &&
-        !(
-          path === "account_id" && index.blueprint.provider === "Cloudflare"
-        )) ||
       (field.sensitive &&
         (param.role ||
           param.propertyType !== "param" ||
@@ -2760,9 +2822,37 @@ function listProblem(
   const unmatched = names.find((key) => !returned(key));
   if (unmatched) return `The entries of the read lack ${unmatched}`;
   // A missing page would make deploy create the resource again.
-  return pageOf(call) === null
+  return listPage(call) === null
     ? `Cannot tell how to read every page of ${call.name}`
     : undefined;
+}
+
+/**
+ * Returns how to read every page of a list, or null if the blueprint doesn't
+ * say. A GraphQL connection returns its cursor in `pageInfo`.
+ */
+function listPage(
+  call: Call,
+): { sent?: string; returned?: string; more?: string } | undefined | null {
+  const more = call.returns.find((entry) =>
+    /(^|\.)pageInfo\.hasNextPage$/.test(entry.path),
+  )?.path;
+  if (more) {
+    const cursor = more.replace(/hasNextPage$/, "endCursor");
+    const sent = call.pageParameter;
+    return sent && call.returns.some((entry) => entry.path === cursor)
+      ? { sent, returned: cursor, more }
+      : { more };
+  }
+  const page = pageOf(call);
+  const takesPage = call.sends.some((entry) =>
+    /^(page|offset|cursor|after|page_?token|starting_?after)$/i.test(
+      entry.path,
+    ),
+  );
+  return page === undefined && takesPage && !call.name.match(/^[A-Z][a-z]/)
+    ? null
+    : page;
 }
 
 type ResourceInput = {
@@ -3068,6 +3158,7 @@ function resourceImports(
   const blocks = input.dependencies.filter(
     (dependency) => dependency.blocksDelete,
   );
+  const sharedLayout = context.layout.errorsModule === "@notation/resource";
   return importLines([
     ...(names.makesToken
       ? [{ from: "node:crypto", names: ["randomUUID"] }]
@@ -3113,12 +3204,18 @@ function resourceImports(
             : { from: client.blueprintModule, names: ["values"] },
         ]
       : []),
-    { from: context.layout.errorsModule, names: [...names.mappers].sort() },
+    {
+      from: context.layout.errorsModule,
+      names: [
+        ...names.mappers,
+        ...(names.findsEntry && sharedLayout ? ["findEntry"] : []),
+      ].sort(),
+    },
     { from: client.clientModule, names: [client.clientName] },
     ...(names.waits.length
       ? [{ from: "src/resources/utils/wait", names: names.waits }]
       : []),
-    ...(names.findsEntry
+    ...(names.findsEntry && !sharedLayout
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
       : []),
     ...(names.leavesOutputs
@@ -3979,8 +4076,11 @@ function readLookup(
   generated = false,
 ): { check: string; value: string; todos: string[] } {
   if (generated && shape.list !== undefined) {
+    const deleted = shape.members.find(
+      (entry) => entry.field === deletedWhenSet,
+    );
     return {
-      check: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
+      check: `      if (!output${deleted ? ` || output.${deleted.path.replace(/\./g, "?.")} != null` : ""}) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
       value: "output",
       todos: [],
     };
@@ -4098,6 +4198,10 @@ function operationBodies(
   };
 
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
+  // A GraphQL answer has no status, so a delete whose blueprint has no `not
+  // found` error can't tell a missing resource from a real failure.
+  const unsettledDelete =
+    isGraphql(remove.call) && !handlesNotFound(context, remove);
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
@@ -4105,7 +4209,8 @@ function operationBodies(
       (shape.list !== undefined ||
         shape.deleted ||
         shape.waits ||
-        takesOutput.size)),
+        takesOutput.size ||
+        unsettledDelete)),
   );
   const preflight =
     spec && !created
@@ -4193,7 +4298,15 @@ function operationBodies(
     `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
       `await ${call(remove, deleteRequest)};`,
       handler(remove, [
-        `if (known?.kind === "not found") return;`,
+        ...(spec && unsettledDelete
+          ? [
+              "const existing = await readOutput(key).catch((readError) => {",
+              "  if (ResourceNotFoundError.is(readError)) return undefined;",
+              "  throw readError;",
+              "});",
+              "if (!existing) return;",
+            ]
+          : [`if (known?.kind === "not found") return;`]),
         ...(spec?.deletionRefused
           ? [
               'if (known?.kind === "refused") {',
@@ -4343,7 +4456,13 @@ function findInList(
   { list, members, deleted }: ReadShape,
   keys: Param[],
 ): string {
-  const page = pageOf(call);
+  const page = listPage(call);
+  const inPage = (path: string) => `page.${path.replace(/\./g, "?.")}`;
+  const next =
+    page?.returned &&
+    (page.more
+      ? `${inPage(page.more)} ? ${inPage(page.returned)} : undefined`
+      : `page.${page.returned}`);
   const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
   const own = keys.flatMap((param) => {
     const member = members.find((entry) => entry.field === param.path);
@@ -4351,8 +4470,8 @@ function findInList(
       ? [[`entry.${member.path.replace(/\./g, "?.")}`, `key.${param.name}`]]
       : [];
   });
-  const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  const input = page?.sent ? `{ ...${request}, ${page.sent}: token }` : request;
+  return `findEntry(async (${page?.sent ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${next ? `, next: ${next}` : ""}${page?.more ? `, more: ${inPage(page.more)}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */
