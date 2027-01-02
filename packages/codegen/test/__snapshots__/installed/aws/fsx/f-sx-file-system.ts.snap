@@ -20,6 +20,7 @@ import type { EC2RouteTableInstance } from "src/resources/ec2/ec2-route-table";
 import type { FSxVolumeInstance } from "src/resources/fsx/f-sx-volume";
 import type { FSxBackupInstance } from "src/resources/fsx/f-sx-backup";
 import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2NetworkInterfaceInstance } from "src/resources/ec2/ec2-network-interface";
 
 const values = (
   await optionalPackage(
@@ -108,6 +109,7 @@ export type FSxFileSystemDependencies = {
   volume: FSxVolumeInstance;
   backup: FSxBackupInstance;
   vpc: EC2VpcInstance;
+  networkInterface: EC2NetworkInterfaceInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
@@ -117,8 +119,6 @@ export type FSxFileSystemDependencies = {
 // TODO: BackupId is not a param, since CreateFileSystem doesn't send it. It is
 //   set by CreateFileSystemFromBackup.
 // TODO: depend on aws/directory-service/directory, which has no resource in the
-//   package yet.
-// TODO: depend on aws/ec2/network-interface, which has no resource in the
 //   package yet.
 const fSxFileSystem = resource<FSxFileSystemSchema>({
   type: "aws/fsx/FSxFileSystem",

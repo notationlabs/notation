@@ -7,9 +7,10 @@ AWS Batch runs containers that do a piece of work and then stop, such as a night
 | [`BatchComputeEnvironment`](#compute-environment)                | The Fargate, EC2 or EKS capacity that runs jobs    |
 | [`BatchJobQueue`](#job-queue)                                    | A queue that holds jobs until they start           |
 | [`BatchJobDefinition`](#job-definition)                          | One revision of a job definition                   |
+| [`BatchSchedulingPolicy`](#scheduling-policy) (**Untested**)     | How a queue divides its capacity                   |
 | [`BatchConsumableResource`](#consumable-resource) (**Untested**) | A limited supply that jobs share, such as licenses |
 
-Notation doesn't submit jobs, and it doesn't manage scheduling policies or service environments.
+Notation doesn't submit jobs, and it doesn't manage service environments.
 
 Batch is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -132,7 +133,7 @@ The output is `JobQueueArn`.
 | `ServiceEnvironmentOrder`  | The service environments of a queue for other jobs, such as SageMaker training. Use ARNs                                                                             |
 | `JobQueueType`             | Fixed. Batch derives it from the environments if you leave it out. Deploy doesn't compare it                                                                         |
 | `State`                    | With `"DISABLED"`, the queue takes no new jobs and finishes those that it has. Default `"ENABLED"`                                                                   |
-| `SchedulingPolicyArn`      | A fair-share policy. Without one, jobs start in the order in which they arrive                                                                                       |
+| `SchedulingPolicyArn`      | A [scheduling policy](#scheduling-policy). Without one, jobs start in the order in which they arrive                                                                 |
 | `JobStateTimeLimitActions` | When to cancel or end a job that waits too long at the head of the queue. `reason` must be one that Batch knows, such as `"CAPACITY:INSUFFICIENT_INSTANCE_CAPACITY"` |
 | `Tags`                     | An object. Deploy removes a tag that isn't in your code                                                                                                              |
 
@@ -179,6 +180,42 @@ Environment variables and some options can contain secrets, and Notation would s
 
 **Don't put a secret in `command`, `args`, `Parameters`, labels or annotations.** State contains them as text.
 
+## Scheduling policy
+
+> **`BatchSchedulingPolicy` is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+Without a policy, a queue runs jobs in the order in which they arrive, so one team can fill it for hours. A fair-share policy divides the capacity between shares instead. Each job names its share when you submit it:
+
+```ts [infra/reports.ts]
+import { BatchSchedulingPolicy } from "@notation/aws/resources/batch";
+
+export const shares = new BatchSchedulingPolicy("reports:shares", {
+  config: {
+    Name: "reports",
+    FairsharePolicy: {
+      shareDecaySeconds: 3600,
+      shareDistribution: [
+        { shareIdentifier: "finance", weightFactor: 0.5 }, // <- gets twice as much
+        { shareIdentifier: "marketing", weightFactor: 1 },
+      ],
+    },
+  },
+});
+```
+
+Set the output `Arn` as the `SchedulingPolicyArn` of a new [job queue](#job-queue).
+
+| Parameter          | Description                                                                                                                                                                                                                                                             |
+| :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | Required. Can't change                                                                                                                                                                                                                                                  |
+| `FairsharePolicy`  | `shareDistribution` has the weight of each share, and a lower `weightFactor` gives more capacity. `shareDecaySeconds` is the period over which Batch counts what a share has used, from 600 to 604800. `computeReservation` keeps capacity free for shares without jobs |
+| `QuotaSharePolicy` | For a queue with quota shares. Its `idleResourceAssignmentStrategy` is `"FIFO"`                                                                                                                                                                                         |
+| `Tags`             | An object. Deploy removes a tag that isn't in your code                                                                                                                                                                                                                 |
+
+Set either `FairsharePolicy` or `QuotaSharePolicy`. Deploy refuses a change from one to the other, and refuses to remove a member after you set it. Batch raises a `shareDecaySeconds` below 600 itself, so deploy refuses such a value.
+
+Deploy looks for a policy with the same name first, and fails if there is one.
+
 ## Consumable resource
 
 > **`BatchConsumableResource` is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
@@ -219,6 +256,7 @@ Deploy needs these permissions of `batch`, and `TagResource` and `UntagResource`
 | `BatchComputeEnvironment` | `CreateComputeEnvironment`, `DescribeComputeEnvironments`, `UpdateComputeEnvironment`, `DeleteComputeEnvironment`, `DescribeJobQueues`      |
 | `BatchJobQueue`           | `CreateJobQueue`, `DescribeJobQueues`, `UpdateJobQueue`, `DeleteJobQueue`                                                                   |
 | `BatchJobDefinition`      | `RegisterJobDefinition`, `DescribeJobDefinitions`, `DeregisterJobDefinition`                                                                |
+| `BatchSchedulingPolicy`   | `CreateSchedulingPolicy`, `DescribeSchedulingPolicies`, `ListSchedulingPolicies`, `UpdateSchedulingPolicy`, `DeleteSchedulingPolicy`        |
 | `BatchConsumableResource` | `CreateConsumableResource`, `DescribeConsumableResource`, `ListConsumableResources`, `UpdateConsumableResource`, `DeleteConsumableResource` |
 
 It also needs `iam:PassRole` for each role that your code names. Batch creates its service-linked role with the first compute environment of an account, which needs `iam:CreateServiceLinkedRole`.

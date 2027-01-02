@@ -1,0 +1,369 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDiskInput,
+  GetDiskOutput,
+} from "@notation/blueprints-aws-lightsail";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lightsailClient } from "src/resources/lightsail/client";
+import type { LightsailInstanceInstance } from "src/resources/lightsail/lightsail-instance";
+import type { LightsailDiskSnapshotInstance } from "src/resources/lightsail/lightsail-disk-snapshot";
+import type { LightsailDiskInstance } from "src/resources/lightsail/lightsail-disk";
+
+const values = (
+  await optionalPackage(
+    "lightsail",
+    () => import("@notation/blueprints-aws-lightsail/disk"),
+  )
+).values;
+
+export type LightsailDiskKey = {
+  DiskName: string;
+};
+
+export type LightsailDiskCreateParams = {
+  DiskName: string;
+  AvailabilityZone: string;
+  SizeInGb: number;
+  Tags?: v.InferOutput<(typeof lightsailDiskItems)["Tags"]["value"]>;
+  AddOns?: v.InferOutput<(typeof lightsailDiskItems)["AddOns"]["value"]>;
+};
+
+export type LightsailDiskUpdateParams = {};
+
+export type LightsailDiskReadResult = {
+  Arn?: string;
+  SupportCode?: string;
+  CreatedAt?: Date;
+  RegionName?: (typeof values)["regionName"][number];
+  ResourceType?: (typeof values)["resourceType"][number];
+  IsSystemDisk?: boolean;
+  Iops?: number;
+  State?: (typeof values)["state"][number];
+  IsAttached?: boolean;
+  AttachmentState?: string;
+  GbInUse?: number;
+  AutoMountStatus?: (typeof values)["autoMountStatus"][number];
+};
+
+export type LightsailDiskSchema = {
+  Key: LightsailDiskKey;
+  CreateParams: LightsailDiskCreateParams;
+  UpdateParams: LightsailDiskUpdateParams;
+  ReadResult: LightsailDiskReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type LightsailDiskDependencies = {
+  lightsailInstance: LightsailInstanceInstance;
+  lightsailDiskSnapshot: LightsailDiskSnapshotInstance;
+  lightsailDisk: LightsailDiskInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   AttachDisk, DetachDisk.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: diskSnapshotName is not a param, since CreateDisk doesn't send it. It
+//   is set by CreateDiskFromSnapshot.
+// TODO: sourceDiskName is not a param, since CreateDisk doesn't send it. It is
+//   set by CreateDiskFromSnapshot.
+// TODO: restoreDate is not a param, since CreateDisk doesn't send it. It is set
+//   by CreateDiskFromSnapshot.
+// TODO: useLatestRestorableAutoSnapshot is not a param, since CreateDisk
+//   doesn't send it. It is set by CreateDiskFromSnapshot.
+// TODO: attachedTo is not a param, since CreateDisk doesn't send it. It is set
+//   by AttachDisk.
+// TODO: path is not a param, since CreateDisk doesn't send it. It is set by
+//   AttachDisk.
+// TODO: autoMounting is not a param, since CreateDisk doesn't send it. It is
+//   set by AttachDisk.
+const lightsailDisk = resource<LightsailDiskSchema>({
+  type: "aws/lightsail/LightsailDisk",
+  provider: "@notation/aws/resources/lightsail",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lightsailDiskItems = {
+  // TODO: check: matching ^\w[\w\-]*\w$.
+  /**
+   * The unique Lightsail disk name (my-disk).
+   *
+   * Constraint: matching ^\w[\w\-]*\w$
+   */
+  DiskName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: matching \S.
+  /**
+   * The Availability Zone where you want to create the disk (us-east-2a).
+   *
+   * Constraint: matching \S
+   */
+  AvailabilityZone: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: To increase disk size, create a snapshot and create a larger disk
+  //   from it.
+  /** The size of the disk in GB (32). */
+  SizeInGb: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/lightsail/tags,
+  //   UntagResource of aws/lightsail/tags, which the update doesn't make.
+  // TODO: tags[].key: check: Tag keys accept a maximum of 128 letters, numbers,
+  //   spaces in UTF-8, or the following characters: + - = . _ : / @.
+  // TODO: tags[].value: check: Tag values accept a maximum of 256 letters,
+  //   numbers, spaces in UTF-8, or the following characters: + - = . _ : / @.
+  /** The tag keys and optional values to add to the resource during create. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key of the tag.
+         *
+         * Constraint: Tag keys accept a maximum of 128 letters, numbers, spaces in UTF-8, or the following characters: + - = . _ : / @
+         */
+        key: v.optional(v.string()),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: Tag values accept a maximum of 256 letters, numbers, spaces in UTF-8, or the following characters: + - = . _ : / @
+         */
+        value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by EnableAddOn of
+  //   aws/lightsail/add-on, DisableAddOn of aws/lightsail/add-on, which the
+  //   update doesn't make.
+  // TODO: addOns[].autoSnapshotAddOnRequest.snapshotTimeOfDay: check: matching
+  //   ^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$. Must be in HH:00 format, and in an
+  //   hourly increment. Specified in Coordinated Universal Time (UTC). The
+  //   snapshot will be automatically created between the time specified and up to
+  //   45 minutes after.
+  // TODO: addOns[].name: an output inside an input value, left out.
+  // TODO: addOns[].status: an output inside an input value, left out.
+  // TODO: addOns[].snapshotTimeOfDay: an output inside an input value, left
+  //   out.
+  // TODO: addOns[].nextSnapshotTimeOfDay: an output inside an input value, left
+  //   out.
+  // TODO: addOns[].threshold: an output inside an input value, left out.
+  // TODO: addOns[].duration: an output inside an input value, left out.
+  /** An array of objects that represent the add-ons to enable for the new disk. */
+  AddOns: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The add-on type. */
+        addOnType: v.picklist(values["addOns[].addOnType"]),
+        /** An object that represents additional parameters when enabling or modifying the automatic snapshot add-on. */
+        autoSnapshotAddOnRequest: v.optional(
+          v.object({
+            /**
+             * The daily time when an automatic snapshot will be created.
+             *
+             * Constraint: matching ^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$. Must be in HH:00 format, and in an hourly increment. Specified in Coordinated Universal Time (UTC). The snapshot will be automatically created between the time specified and up to 45 minutes after.
+             */
+            snapshotTimeOfDay: v.optional(v.string()),
+          }),
+        ),
+        /** An object that represents additional parameters when enabling or modifying the StopInstanceOnIdle add-on. */
+        stopInstanceOnIdleRequest: v.optional(
+          v.object({
+            /** The value to compare with the duration. */
+            threshold: v.optional(v.string()),
+            /** The amount of idle time in minutes after which your virtual computer will automatically stop. */
+            duration: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the disk. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The support code. */
+  SupportCode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date when the disk was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The AWS Region of this resource. */
+  RegionName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.regionName),
+  },
+  /** The Lightsail resource type (Disk). */
+  ResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.resourceType),
+  },
+  /** A Boolean value indicating whether this disk is a system disk (has an operating system loaded on it). */
+  IsSystemDisk: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The input/output operations per second (IOPS) of the disk. */
+  Iops: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Describes the status of the disk. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.state),
+  },
+  /** A Boolean value indicating whether the disk is attached. */
+  IsAttached: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** (Discontinued) The attachment state of the disk. */
+  AttachmentState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** (Discontinued) The number of GB in use by the disk. */
+  GbInUse: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The status of automatically mounting a storage disk to a virtual computer. */
+  AutoMountStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.autoMountStatus),
+  },
+} as const;
+
+const createRequest = (params: LightsailDiskCreateParams): CreateDiskInput => ({
+  diskName: params.DiskName,
+  sizeInGb: params.SizeInGb,
+  tags: params.Tags,
+  addOns: params.AddOns,
+  availabilityZone: params.AvailabilityZone,
+});
+
+const keyRequest = (key: LightsailDiskKey) => ({ diskName: key.DiskName });
+
+const readParams = (output: GetDiskOutput) => ({
+  AvailabilityZone: output.disk?.location?.availabilityZone,
+  SizeInGb: output.disk?.sizeInGb,
+  Tags: output.disk?.tags,
+  AddOns: output.disk?.addOns,
+  Arn: output.disk?.arn,
+  SupportCode: output.disk?.supportCode,
+  CreatedAt: output.disk?.createdAt,
+  RegionName: output.disk?.location?.regionName,
+  ResourceType: output.disk?.resourceType,
+  IsSystemDisk: output.disk?.isSystemDisk,
+  Iops: output.disk?.iops,
+  State: output.disk?.state,
+  IsAttached: output.disk?.isAttached,
+  AttachmentState: output.disk?.attachmentState,
+  GbInUse: output.disk?.gbInUse,
+  AutoMountStatus: output.disk?.autoMountStatus,
+});
+
+/**
+ * Creates a block storage disk that can be attached to an Amazon Lightsail
+ * instance in the same Availability Zone (us-east-2a).
+ *
+ * Follows the blueprint `aws/lightsail/disk` at version 1.0.0.
+ */
+export const LightsailDisk = lightsailDisk
+  .defineSchema(lightsailDiskItems)
+  .defineOperations({
+    // TODO: CreateDiskFromSnapshot can make the step instead of CreateDisk.
+    // TODO: For restore, choose a manual disk snapshot or an automatic snapshot
+    //   from a named disk. For an automatic snapshot select a date in YYYY-MM-DD
+    //   or use the latest snapshot.
+    create: async (params) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.createDisk(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDiskOutput | undefined;
+      const lightsail = lightsailClient();
+      try {
+        output = await lightsail.getDisk(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.getDisk);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LightsailDisk was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: before DeleteDisk, make DetachDisk when The disk is attached.
+    // TODO: Detach the disk and wait for available before deleting it. Deletion
+    //   can take several minutes.
+    // TODO: the request of DeleteDisk leaves out forceDeleteAddOns, which no
+    //   field maps. A Boolean value to indicate whether to delete all add-ons for
+    //   the disk.
+    delete: async (key) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.deleteDisk(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.deleteDisk);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<LightsailDiskDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DiskName: deps.lightsailDisk.output.DiskName,
+  }));
+
+export type LightsailDiskInstance = InstanceType<typeof LightsailDisk>;

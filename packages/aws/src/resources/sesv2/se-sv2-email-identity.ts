@@ -17,13 +17,8 @@ import {
   finishCreate,
 } from "src/resources/utils/finish-create";
 import { optionalPackage } from "src/resources/utils/optional-package";
-import { resourceArn } from "src/resources/utils/resource-arn";
-import {
-  replaceTags,
-  tagList,
-  tagsOfList,
-  type Tags,
-} from "src/resources/utils/tags";
+import { tagList, tagsOfList, type Tags } from "src/resources/utils/tags";
+import { setTags } from "./shared";
 
 const values = (
   await optionalPackage(
@@ -263,7 +258,14 @@ export const SESv2EmailIdentity = emailIdentity
       if (removed) throw new Error(removed);
       await putSigning(EmailIdentity, patch, params);
       await putSettings(EmailIdentity, patch, params);
-      if ("Tags" in patch) await setTags(EmailIdentity, params.Tags ?? {});
+      if ("Tags" in patch) {
+        await setTags(
+          NAME,
+          "arn:{partition}:ses:{region}:{account}:identity/{EmailIdentity}",
+          { EmailIdentity },
+          params.Tags,
+        );
+      }
     },
 
     delete: ({ EmailIdentity }) =>
@@ -423,25 +425,4 @@ async function putSettings(
       }),
     );
   }
-}
-
-async function setTags(EmailIdentity: string, wanted: Tags): Promise<void> {
-  const ses = seSv2Client();
-  const ResourceArn = await resourceArn(
-    "arn:{partition}:ses:{region}:{account}:identity/{EmailIdentity}",
-    { EmailIdentity },
-  );
-  const { Tags } = await readOrMissing(NAME, () =>
-    ses.listTagsForResource({ ResourceArn }),
-  );
-  await change(() =>
-    replaceTags(tagsOfList(Tags, "Key", "Value"), wanted, {
-      untag: (TagKeys) => ses.untagResource({ ResourceArn, TagKeys }),
-      tag: (tags) =>
-        ses.tagResource({
-          ResourceArn,
-          Tags: tagList(tags, "Key", "Value") ?? [],
-        }),
-    }),
-  );
 }

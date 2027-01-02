@@ -86,7 +86,10 @@ const schedule = {
       v.regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected a time such as 02:00"),
     ),
   ),
-  /** `0` turns automatic backups off. */
+  /**
+   * `0` turns automatic backups off. Deploy lowers it only with
+   * `DeleteOlderBackups`.
+   */
   AutomaticBackupRetentionDays: v.optional(whole(0, 90)),
 };
 
@@ -323,6 +326,7 @@ export type FSxFileSystemUpdateParams = {
   FsxAdminPassword?: string;
   ActiveDirectoryPassword?: string;
   SkipFinalBackup: boolean;
+  DeleteOlderBackups?: boolean;
   Tags?: Tags;
 };
 
@@ -479,6 +483,15 @@ const fSxFileSystemSchema = fSxFileSystem.defineSchema({
     value: line(256),
   },
   ...skipFinalBackup,
+  /**
+   * Lets deploy lower `AutomaticBackupRetentionDays`, which can delete automatic
+   * backups. AWS doesn't get this param.
+   */
+  DeleteOlderBackups: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
   Tags: {
     propertyType: "param",
     presence: "optional",
@@ -536,6 +549,7 @@ const CONFIGURATIONS = {
 type Configuration = (typeof CONFIGURATIONS)[Type];
 
 const DIRECTORY = "SelfManagedActiveDirectoryConfiguration";
+const RETENTION = "AutomaticBackupRetentionDays";
 
 /** The settings that AWS can change, by the param that holds them. */
 const UPDATABLE: Record<Configuration, readonly string[]> = {
@@ -744,6 +758,15 @@ export const FSxFileSystem = refuseCredentials(
               )
             : undefined);
         if (refused) return refused;
+        if ([before, after].some(isUnknownAfterApply)) continue;
+        const days = after?.[RETENTION];
+        const recorded = before?.[RETENTION];
+        // Without a recorded value, AWS can have any. The update compares the
+        // others with the live value, but 0 can only be lower or the same.
+        if (typeof recorded === "number" || days === 0) {
+          const loss = losesBackups(recorded, days, desired);
+          if (loss) return loss;
+        }
       }
       for (const name of [...SETTINGS, ...PASSWORDS]) {
         if (previous[name] !== undefined && desired[name] === undefined) {
@@ -794,6 +817,24 @@ const nameOf = ({ FileSystemId }: FSxFileSystemKey) =>
 
 const shrinks = (before: number, after: number) =>
   `StorageCapacity would go from ${before} to ${after} GiB. Deploy only makes a file system larger, because most types can't shrink and a mistake could cost files. ${MAKE_ANOTHER}`;
+
+/**
+ * Returns why deploy can't change how long AWS keeps automatic backups, or
+ * undefined if it can. AWS doesn't say whether a shorter time deletes the
+ * backups that exist, so deploy needs a choice. `before` is undefined if nobody
+ * knows the time.
+ */
+function losesBackups(
+  before: unknown,
+  after: unknown,
+  { DeleteOlderBackups }: Params,
+): string | undefined {
+  if (typeof after !== "number" || DeleteOlderBackups === true)
+    return undefined;
+  const current = typeof before === "number" ? before : undefined;
+  if (current !== undefined && after >= current) return undefined;
+  return `${RETENTION} would go from ${current ?? "an unknown value"} to ${after} days. This can delete automatic backups that exist. Keep the longer time, or set DeleteOlderBackups to true as well if you accept that.`;
+}
 
 const failure = (live: Live) =>
   live.FailureDetails?.Message ? `${live.FailureDetails.Message} ` : "";
@@ -986,6 +1027,13 @@ function updateRequest(
           ),
         )
       : {};
+  // Someone can have made the time longer since the last deploy.
+  const loss = losesBackups(
+    live[name]?.[RETENTION],
+    settings[RETENTION],
+    params,
+  );
+  if (loss) throw new Error(loss);
   if (name in patch) Object.assign(settings, routeTables(name, params, live));
   if (name === "WindowsConfiguration") {
     const directory = directoryRequest(patch, params, live);

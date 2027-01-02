@@ -89,7 +89,7 @@ Some resources need more calls after the one that creates them, such as `StartLo
 
 `read` must show each setting that these calls make, because step 4 depends on it. For example, `AWSConfigDeliveryChannel` reads whether the recorder runs.
 
-CloudTrail's error for a missing trail has two documented statuses, 404 and 400, but the blueprint matches 404 only. `packages/aws/src/resources/cloudtrail/shared.ts` therefore knows that error, and the ones for a conflict and for throttling, by their code alone.
+CloudTrail's error for a missing trail has two documented statuses, 404 and 400, but the blueprint matches 404 only. `packages/aws/src/resources/cloudtrail/shared.ts` therefore knows that error, and the ones for a conflict and for throttling, by their code alone. AWS documents two statuses for most errors of Organizations and IAM Identity Center too, so their hand-written resources make each call through `callsByCode` (`packages/aws/src/resources/utils/calls-by-code.ts`).
 
 ## Compiler stubs
 

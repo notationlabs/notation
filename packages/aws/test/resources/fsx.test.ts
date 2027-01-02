@@ -388,6 +388,112 @@ describe("FSxFileSystem", () => {
     expect(calls()).toEqual([]);
   });
 
+  describe("automatic backups", () => {
+    const keep = (
+      AutomaticBackupRetentionDays?: number,
+      DeleteOlderBackups?: boolean,
+    ) =>
+      zfs(
+        { AutomaticBackupRetentionDays },
+        DeleteOlderBackups === undefined ? {} : { DeleteOlderBackups },
+      );
+    const sent = () =>
+      fake
+        .takeWrites()
+        .map(([call, input]: any) => [
+          call,
+          input.OpenZFSConfiguration.AutomaticBackupRetentionDays,
+        ]);
+
+    it.each([0, 7])("refuses to go from 30 to %i days", async (days) => {
+      await deploy(keep(30));
+      fake.takeWrites();
+      const message = `from 30 to ${days} days`;
+      await expect(deploy(keep(days))).rejects.toThrow(message);
+      await expect(deploy(keep(days, false))).rejects.toThrow(message);
+      expect(calls()).toEqual([]);
+    });
+
+    it.each(["WINDOWS", "LUSTRE", "ONTAP"] as const)(
+      "refuses a shorter time for %s",
+      async (FileSystemType) => {
+        const typed = (AutomaticBackupRetentionDays: number): Config => ({
+          FileSystemType,
+          SubnetIds,
+          StorageCapacity: 1_200,
+          [CONFIGURATIONS[FileSystemType]]: {
+            ...(FileSystemType === "ONTAP" && {
+              DeploymentType: "SINGLE_AZ_1",
+            }),
+            ...(FileSystemType !== "LUSTRE" && { ThroughputCapacity: 128 }),
+            AutomaticBackupRetentionDays,
+          },
+          SkipFinalBackup: true,
+        });
+        await deploy(typed(30));
+        fake.takeWrites();
+        await expect(deploy(typed(0))).rejects.toThrow("from 30 to 0 days");
+        expect(calls()).toEqual([]);
+      },
+    );
+
+    it("makes the time longer without a choice", async () => {
+      await deploy(keep(30));
+      fake.takeWrites();
+      await deploy(keep(60));
+      expect(sent()).toEqual([["UpdateFileSystem", 60]]);
+    });
+
+    it.each([0, 7])(
+      "goes from 30 to %i days if config accepts the loss",
+      async (days) => {
+        await deploy(keep(30));
+        fake.takeWrites();
+        await deploy(keep(days, true));
+        const writes = fake.takeWrites();
+        expect(writes).toEqual([
+          [
+            "UpdateFileSystem",
+            {
+              FileSystemId,
+              ClientRequestToken: expect.any(String),
+              OpenZFSConfiguration: { AutomaticBackupRetentionDays: days },
+            },
+          ],
+        ]);
+        await deploy(keep(days));
+        expect(calls()).toEqual([]);
+      },
+    );
+
+    it("never sends the choice when it creates a file system", async () => {
+      await deploy(keep(30, true));
+      expect(fake.takeWrites()[0]![1]).not.toHaveProperty("DeleteOlderBackups");
+    });
+
+    it("refuses to undo a longer time that someone else set", async () => {
+      await deploy(keep(30));
+      fake.takeWrites();
+      fileSystem!.OpenZFSConfiguration.AutomaticBackupRetentionDays = 60;
+      await expect(deploy(keep(30))).rejects.toThrow("from 60 to 30 days");
+      // Longer than the last deploy, but still shorter than in AWS.
+      await expect(deploy(keep(40))).rejects.toThrow("from 60 to 40 days");
+      expect(calls()).toEqual([]);
+      await deploy(keep(30, true));
+      expect(sent()).toEqual([["UpdateFileSystem", 30]]);
+    });
+
+    it("compares a time that config never set with the one in AWS", async () => {
+      await deploy(openZFS);
+      fake.takeWrites();
+      await expect(deploy(keep(0))).rejects.toThrow("unknown value to 0 days");
+      await expect(deploy(keep(7))).rejects.toThrow("from 30 to 7 days");
+      expect(calls()).toEqual([]);
+      await deploy(keep(60));
+      expect(sent()).toEqual([["UpdateFileSystem", 60]]);
+    });
+  });
+
   it("deletes a file system with the backup that config asks for", async () => {
     await deploy(openZFS);
     volumes = [{ VolumeId: "fsvol-root", OpenZFSConfiguration: {} }];

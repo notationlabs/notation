@@ -75,11 +75,15 @@ Deploy refuses every change that could cost files:
 
 - **The storage can only grow.** AWS can shrink some types, but a mistake could cost files.
 - `FileSystemType`, `SubnetIds`, `SecurityGroupIds`, `KmsKeyId` and `BackupId` can't change, and neither can most settings that say how the file system is built, such as `DeploymentType`. Make another file system and copy the files.
-- A setting can't be removed again, because AWS doesn't document what an update without it does. Set the value that you want. To turn automatic backups off, set `AutomaticBackupRetentionDays` to `0`. **This can delete the automatic backups that exist.**
+- A setting can't be removed again, because AWS doesn't document what an update without it does. Set the value that you want.
+- This also applies inside an object. So `DiskIopsConfiguration` and `MetadataConfiguration` can't go from `USER_PROVISIONED` with `Iops` back to `AUTOMATIC`, and `ReadCacheConfiguration` can't drop its `SizeGiB` for another `SizingMode`.
+- **A lower `AutomaticBackupRetentionDays` can delete automatic backups that exist**, and `0` turns automatic backups off. Deploy refuses a lower value unless you also set `DeleteOlderBackups: true`. It also refuses if someone made the time longer in AWS, so then change your code to the longer time. Remove `DeleteOlderBackups` again after the deploy.
 
 Deploy waits until AWS has made the change, and stops with an error if AWS reports that it failed. AWS can move the data to new disks for hours after that, and accepts no other change of the storage for 6 hours.
 
 Deploy compares only the settings that your code has, because AWS fills in the others.
+
+Deploy stops with an error if AWS reports that a file system is misconfigured, for example because it can't reach your directory. Deploy can't repair it, not even with a new `ActiveDirectoryPassword`. Fix it in AWS, then deploy again. Don't delete it, because it can hold files.
 
 If a deploy stops while it creates a file system, look for an extra one in AWS before you deploy again. AWS has no way for deploy to find it.
 
@@ -159,6 +163,7 @@ An ONTAP volume takes `OntapConfiguration` with a `StorageVirtualMachineId`, and
 Changes follow the rules of a [file system](#changing-a-file-system), with these limits:
 
 - `SizeInBytes` of an ONTAP volume can only grow. `StorageCapacityQuotaGiB` of an OpenZFS volume is a limit and not a size, so it can go down.
+- `TieringPolicy` can't drop its `CoolingPeriod`, also not for a `Name` that doesn't use one.
 - `VolumeType`, `BackupId`, the SVM, the parent volume, the snapshot or volume that it was copied from, and the `SnaplockType` can't change.
 - A quota in `UserAndGroupQuotas` can change, but can't be removed from your code. Deploy ignores quotas that only AWS has.
 - A new `JunctionPath`, `NfsExports` or `ReadOnly` can cut off the clients that use the volume.
