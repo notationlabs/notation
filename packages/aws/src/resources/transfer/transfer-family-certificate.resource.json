@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/transfer/certificate",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "ActiveDate": {
+      "rejectClear": "AWS doesn't say how an update removes ActiveDate. Set it to another value instead."
+    },
+    "InactiveDate": {
+      "rejectClear": "AWS doesn't say how an update removes InactiveDate. Set it to another value instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint says that ImportCertificate creates the certificate and returns its CertificateId, and that a changed certificate needs another import. The request has no idempotency token, and the blueprint records no value that must be unique."
+}

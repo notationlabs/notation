@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/directory-service/certificate",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that RegisterCertificate assigns CertificateId, and refuses a certificate that is already registered with CertificateAlreadyExistsException.",
+  "fields": { "DirectoryId": { "external": true } }
+}

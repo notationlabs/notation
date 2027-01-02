@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/vpc-lattice/resource-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateResourceGateway makes a new resource gateway with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "fields": {
+    "vpcId": {
+      "external": true
+    },
+    "subnetIds": {
+      "external": true
+    },
+    "securityGroupIds": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes SecurityGroupIds. Set it to another value instead."
+    },
+    "resourceConfigDnsResolution": {
+      "clear": "PUBLIC"
+    }
+  }
+}

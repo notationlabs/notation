@@ -1,0 +1,269 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDeliveryInput,
+  UpdateDeliveryConfigurationInput,
+  GetDeliveryOutput,
+} from "@notation/blueprints-aws-cloudwatch-logs";
+import { values } from "@notation/blueprints-aws-cloudwatch-logs/delivery";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import type { CloudWatchLogsDeliverySourceInstance } from "src/resources/cloudwatch-logs/cloud-watch-logs-delivery-source";
+import type { CloudWatchLogsDeliveryDestinationInstance } from "src/resources/cloudwatch-logs/cloud-watch-logs-delivery-destination";
+
+export type CloudWatchLogsDeliveryKey = {
+  DeliveryId: string;
+};
+
+export type CloudWatchLogsDeliveryCreateParams = {
+  DeliverySourceName: string;
+  DeliveryDestinationArn: string;
+  RecordFields?: Array<string>;
+  FieldDelimiter?: string;
+  S3DeliveryConfiguration?: v.InferOutput<
+    (typeof cloudWatchLogsDeliveryItems)["S3DeliveryConfiguration"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type CloudWatchLogsDeliveryUpdateParams = {
+  RecordFields?: Array<string>;
+  FieldDelimiter?: string;
+  S3DeliveryConfiguration?: v.InferOutput<
+    (typeof cloudWatchLogsDeliveryItems)["S3DeliveryConfiguration"]["value"]
+  >;
+};
+
+export type CloudWatchLogsDeliveryReadResult = {
+  Arn?: string;
+  DeliveryDestinationType?: (typeof values)["deliveryDestinationType"][number];
+};
+
+export type CloudWatchLogsDeliverySchema = {
+  Key: CloudWatchLogsDeliveryKey;
+  CreateParams: CloudWatchLogsDeliveryCreateParams;
+  UpdateParams: CloudWatchLogsDeliveryUpdateParams;
+  ReadResult: CloudWatchLogsDeliveryReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudWatchLogsDeliveryDependencies = {
+  deliverySource: CloudWatchLogsDeliverySourceInstance;
+  deliveryDestination: CloudWatchLogsDeliveryDestinationInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns DeliveryId.
+const cloudWatchLogsDelivery = resource<CloudWatchLogsDeliverySchema>({
+  type: "aws/cloudwatch-logs/CloudWatchLogsDelivery",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const cloudWatchLogsDeliveryItems = {
+  /** The unique ID that identifies this delivery in your account. */
+  DeliveryId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 60 characters, matching ^[\w-]*$.
+  /**
+   * The name of the delivery source to use for this delivery.
+   *
+   * Constraint: 1 to 60 characters, matching ^[\w-]*$
+   */
+  DeliverySourceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ARN of the delivery destination to use for this delivery. */
+  DeliveryDestinationArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 128 entries, each entry 1 to 64 characters.
+  // TODO: Include every mandatory record field for the source.
+  //   DescribeConfigurationTemplates lists supported fields for source and
+  //   destination combinations.
+  /**
+   * The list of record fields to be delivered to the destination, in order.
+   *
+   * Constraint: 0 to 128 entries, each entry 1 to 64 characters
+   */
+  RecordFields: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 5 characters.
+  /**
+   * The field delimiter to use between record fields when the final output format of a delivery is in Plain, W3C, or Raw format.
+   *
+   * Constraint: 0 to 5 characters
+   */
+  FieldDelimiter: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when deliveryDestinationType is S3.
+  // TODO: s3DeliveryConfiguration.suffixPath: check: 1 to 256 characters.
+  /** This structure contains parameters that are valid only when the delivery's delivery destination is an S3 bucket. */
+  S3DeliveryConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * This string allows re-configuring the S3 object prefix to contain either static or variable sections.
+       *
+       * Constraint: 1 to 256 characters
+       */
+      suffixPath: v.optional(v.string()),
+      /** This parameter causes the S3 objects that contain delivered logs to use a prefix structure that allows for integration with Apache Hive. */
+      enableHiveCompatiblePath: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/cloudwatch-logs/log-group, UntagResource of
+  //   aws/cloudwatch-logs/log-group, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * An optional list of key-value pairs to associate with the resource.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The Amazon Resource Name (ARN) that uniquely identifies this delivery. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Displays whether the delivery destination associated with this delivery is CloudWatch Logs, Amazon S3, Firehose, or X-Ray. */
+  DeliveryDestinationType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.deliveryDestinationType),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudWatchLogsDeliveryCreateParams,
+): CreateDeliveryInput => ({
+  deliverySourceName: params.DeliverySourceName,
+  deliveryDestinationArn: params.DeliveryDestinationArn,
+  recordFields: params.RecordFields,
+  fieldDelimiter: params.FieldDelimiter,
+  s3DeliveryConfiguration: params.S3DeliveryConfiguration,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: CloudWatchLogsDeliveryKey,
+  params: CloudWatchLogsDeliveryUpdateParams,
+): UpdateDeliveryConfigurationInput => ({
+  id: key.DeliveryId,
+  recordFields: params.RecordFields,
+  fieldDelimiter: params.FieldDelimiter,
+  s3DeliveryConfiguration: params.S3DeliveryConfiguration,
+});
+
+const keyRequest = (key: CloudWatchLogsDeliveryKey) => ({ id: key.DeliveryId });
+
+const readParams = (output: GetDeliveryOutput) => ({
+  DeliverySourceName: output.delivery?.deliverySourceName,
+  DeliveryDestinationArn: output.delivery?.deliveryDestinationArn,
+  RecordFields: output.delivery?.recordFields,
+  FieldDelimiter: output.delivery?.fieldDelimiter,
+  S3DeliveryConfiguration: output.delivery?.s3DeliveryConfiguration,
+  Tags: output.delivery?.tags,
+  Arn: output.delivery?.arn,
+  DeliveryDestinationType: output.delivery?.deliveryDestinationType,
+});
+
+/**
+ * Connects a delivery source to a delivery destination.
+ *
+ * Follows the blueprint `aws/cloudwatch-logs/delivery` at version 1.0.0.
+ */
+export const CloudWatchLogsDelivery = cloudWatchLogsDelivery
+  .defineSchema(cloudWatchLogsDeliveryItems)
+  .defineOperations({
+    create: async (params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        const output = await cloudWatchLogs.createDelivery(
+          createRequest(params),
+        );
+        return { DeliveryId: output.delivery.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDeliveryOutput | undefined;
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        output = await cloudWatchLogs.getDelivery(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudWatchLogs.getDelivery);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("CloudWatchLogsDelivery was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        await cloudWatchLogs.updateDeliveryConfiguration(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        await cloudWatchLogs.deleteDelivery(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudWatchLogs.deleteDelivery);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudWatchLogsDeliveryDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DeliverySourceName: deps.deliverySource.output.DeliverySourceName,
+    DeliveryDestinationArn: deps.deliveryDestination.output.Arn,
+  }));
+
+export type CloudWatchLogsDeliveryInstance = InstanceType<
+  typeof CloudWatchLogsDelivery
+>;

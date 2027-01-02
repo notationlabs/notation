@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/service-catalog/provisioning-artifact",
+  "level": "untested",
+  "deletes": "product version",
+  "newKeyEvidence": "The blueprint says that CreateProvisioningArtifact uses IdempotencyToken to identify retries of the same request, and creates a version of the product with an assigned ID. It records no unique name.",
+  "fields": {
+    "ProductId": {
+      "external": true
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't document how an update removes the name. Set another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    }
+  },
+  "omitRequests": [
+    "AcceptLanguage",
+    "Active",
+    "Guidance",
+    "ProvisioningArtifactName",
+    "ProductName",
+    "Verbose",
+    "IncludeProvisioningArtifactParameters"
+  ]
+}

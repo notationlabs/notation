@@ -1,0 +1,230 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBClusterParameterGroupInput,
+  DescribeDBClusterParameterGroupsOutput,
+} from "@notation/blueprints-aws-docdb";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { docDBClient } from "src/resources/docdb/client";
+
+export type DocDBDBClusterParameterGroupKey = {
+  DBClusterParameterGroupName: string;
+};
+
+export type DocDBDBClusterParameterGroupCreateParams = {
+  DBClusterParameterGroupName: string;
+  DBParameterGroupFamily: string;
+  Description: string;
+  Tags?: v.InferOutput<
+    (typeof docDBDBClusterParameterGroupItems)["Tags"]["value"]
+  >;
+};
+
+export type DocDBDBClusterParameterGroupUpdateParams = {};
+
+export type DocDBDBClusterParameterGroupReadResult = {
+  DBClusterParameterGroupArn?: string;
+};
+
+export type DocDBDBClusterParameterGroupSchema = {
+  Key: DocDBDBClusterParameterGroupKey;
+  CreateParams: DocDBDBClusterParameterGroupCreateParams;
+  UpdateParams: DocDBDBClusterParameterGroupUpdateParams;
+  ReadResult: DocDBDBClusterParameterGroupReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyDBClusterParameterGroup, ResetDBClusterParameterGroup.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: SourceDBClusterParameterGroupIdentifier is not a param, since
+//   CreateDBClusterParameterGroup doesn't send it. It is set by
+//   CopyDBClusterParameterGroup.
+// TODO: Parameters is not a param, since CreateDBClusterParameterGroup doesn't
+//   send it. It is set by ModifyDBClusterParameterGroup,
+//   ResetDBClusterParameterGroup.
+// TODO: depend on aws/docdb/db-cluster-parameter-group, which has no resource
+//   in the package yet.
+const docDBDBClusterParameterGroup =
+  resource<DocDBDBClusterParameterGroupSchema>({
+    type: "aws/docdb/DocDBDBClusterParameterGroup",
+    provider: "@notation/aws/resources/docdb",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const docDBDBClusterParameterGroupItems = {
+  // TODO: check: Use 1–255 letters, numbers or hyphens, starting with a letter.
+  //   Do not use a trailing hyphen or consecutive hyphens.
+  /**
+   * The name of the cluster parameter group.
+   *
+   * Constraint: Use 1–255 letters, numbers or hyphens, starting with a letter. Do not use a trailing hyphen or consecutive hyphens.
+   */
+  DBClusterParameterGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The cluster parameter group family name. */
+  DBParameterGroupFamily: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The description for the cluster parameter group. */
+  Description: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/docdb/tags, RemoveTagsFromResource of aws/docdb/tags, which the update
+  //   doesn't make.
+  // TODO: DescribeDBClusterParameterGroups doesn't return it.
+  /** The tags to be assigned to the cluster parameter group. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The required name of the tag. */
+        Key: v.optional(v.string()),
+        /** The optional value of the tag. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) for the cluster parameter group. */
+  DBClusterParameterGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: DocDBDBClusterParameterGroupCreateParams,
+): CreateDBClusterParameterGroupInput => ({
+  DBClusterParameterGroupName: params.DBClusterParameterGroupName,
+  DBParameterGroupFamily: params.DBParameterGroupFamily,
+  Description: params.Description,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: DocDBDBClusterParameterGroupKey) => ({
+  DBClusterParameterGroupName: key.DBClusterParameterGroupName,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeDBClusterParameterGroupsOutput["DBClusterParameterGroups"]
+  >[number],
+) => ({
+  DBParameterGroupFamily: output.DBParameterGroupFamily,
+  Description: output.Description,
+  DBClusterParameterGroupArn: output.DBClusterParameterGroupArn,
+});
+
+/**
+ * A named, engine-family-specific collection of settings shared by DocumentDB
+ * clusters.
+ *
+ * Follows the blueprint `aws/docdb/db-cluster-parameter-group` at version 1.0.0.
+ */
+export const DocDBDBClusterParameterGroup = docDBDBClusterParameterGroup
+  .defineSchema(docDBDBClusterParameterGroupItems)
+  .defineOperations({
+    // TODO: CopyDBClusterParameterGroup can make the step instead of
+    //   CreateDBClusterParameterGroup.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBParameterGroupAlreadyExistsFault already exists.
+    // TODO: A new group draws its default settings from the selected engine
+    //   family. A copy takes the source parameter settings. AWS advises waiting
+    //   at least five minutes after creation before using a new group as the
+    //   default for a new cluster.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const docDB = docDBClient();
+      try {
+        await docDB.createDBClusterParameterGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDBClusterParameterGroups, make
+    //   DescribeDBClusterParameters when Read the parameter values as well as the
+    //   group metadata.
+    // TODO: DescribeDBClusterParameters lists parameter settings for the named
+    //   group. Use Source to filter results, or omit it to read all sources.
+    //   Continue while AWS returns a pagination marker.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out Filters,
+    //   which no field maps. This parameter is not currently supported.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   Filters[].Name, which no field maps, though
+    //   DescribeDBClusterParameterGroups requires it. The name of the filter.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   Filters[].Values, which no field maps, though
+    //   DescribeDBClusterParameterGroups requires it. One or more filter values.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   MaxRecords, which no field maps. The maximum number of records to include
+    //   in the response.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out Marker,
+    //   which no field maps. An optional pagination token provided by a previous
+    //   request.
+    // TODO: DescribeDBClusterParameterGroups returns its result in pages, and
+    //   the draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBClusterParameterGroupsOutput | undefined;
+      const docDB = docDBClient();
+      try {
+        output = await docDB.describeDBClusterParameterGroups(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, docDB.describeDBClusterParameterGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBClusterParameterGroups?.find(
+        (entry) =>
+          entry.DBClusterParameterGroupName === key.DBClusterParameterGroupName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "DocDBDBClusterParameterGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Detach the group from all clusters before deleting it. AWS does not
+    //   allow deletion of a default cluster parameter group.
+    delete: async (key) => {
+      const docDB = docDBClient();
+      try {
+        await docDB.deleteDBClusterParameterGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, docDB.deleteDBClusterParameterGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type DocDBDBClusterParameterGroupInstance = InstanceType<
+  typeof DocDBDBClusterParameterGroup
+>;

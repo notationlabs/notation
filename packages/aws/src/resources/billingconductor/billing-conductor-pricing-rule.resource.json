@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/billingconductor/pricing-rule",
+  "level": "untested",
+  "deletes": false,
+  "tags": { "resource": "Arn" },
+  "omitRequests": ["ClientToken", "BillingPeriod"],
+  "newKeyEvidence": "The blueprint says that the names of pricing rules must be unique, and that CreatePricingRule refuses an existing name. It lists RESOURCE_NAME_CONFLICT as a reason of ConflictException. The resource never repeats a ClientToken.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
+    },
+    "ModifierPercentage": {
+      "rejectClear": "AWS doesn't say how to remove ModifierPercentage. Set it to another value instead."
+    },
+    "Tiering": {
+      "rejectClear": "AWS doesn't say how to remove Tiering. Set it to another value instead."
+    }
+  }
+}

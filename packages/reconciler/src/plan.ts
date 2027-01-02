@@ -23,7 +23,12 @@ import {
   type StateNode,
 } from "@notation/state";
 import { isLaggingRead } from "./read-lag";
-import { messageScrubber } from "./sensitive";
+import {
+  comparedSchema,
+  maskMarkers,
+  messageScrubber,
+  revealForCheck,
+} from "./sensitive";
 import type { ReplaceOrder } from "./events";
 import type { ReplaceOverride } from "./overrides";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
@@ -66,7 +71,10 @@ export function deletionLoss(
 ): string | false {
   if (!Resource) return "data (if any)";
   const { deletes } = Resource;
-  const loss = typeof deletes === "function" ? deletes(deletedParams) : deletes;
+  const loss =
+    typeof deletes === "function"
+      ? deletes(maskMarkers(deletedParams))
+      : deletes;
   if (loss !== false && (typeof loss !== "string" || !loss.trim())) {
     const problem =
       deletes === undefined ? "has no deletes" : "has an invalid deletes value";
@@ -315,7 +323,7 @@ export function decideAction(opts: {
 
   const previous = previousParams(stateNode);
   const { patch, diff, replaceFields, changed } = diffParams(
-    resource.schema,
+    comparedSchema(resource, previous, params),
     previous,
     params,
     { canUpdate: Boolean(resource.update) },
@@ -393,7 +401,7 @@ export function decideRecovery(
   params: Record<string, unknown>,
 ): ResourceAction {
   const { patch, diff, replaceFields, changed } = diffParams(
-    resource.schema,
+    comparedSchema(resource, stateNode.params, params),
     stateNode.params,
     params,
     { canUpdate: Boolean(resource.update) },
@@ -463,7 +471,7 @@ export function paramsWithoutChange(
     ]),
   );
   const { changed } = diffParams(
-    resource.schema,
+    comparedSchema(resource, stateNode.params, settled),
     previousParams(stateNode),
     settled,
     { canUpdate: Boolean(resource.update) },
@@ -546,7 +554,10 @@ function assertReplaceAllowed(
     if (!known || item?.propertyType !== "param" || !item.rejectReplace) {
       continue;
     }
-    const message = item.rejectReplace(previous[name], desired[name]);
+    const message = item.rejectReplace(
+      revealForCheck(previous[name]),
+      revealForCheck(desired[name]),
+    );
     const scrub = messageScrubber(resource.schema, previous, desired);
     throw new Error(`${resource.id}: ${scrub(message)}`);
   }
@@ -565,7 +576,11 @@ export function assertChangeAllowed(
   hint?: string,
   schema?: Schema,
 ): void {
-  const rejection = rejectChange?.(previous, desired, context);
+  const rejection = rejectChange?.(
+    revealForCheck(previous),
+    revealForCheck(desired),
+    context,
+  );
   if (rejection === undefined) return;
   const message = messageScrubber(schema ?? {}, previous, desired)(rejection);
   throw new Error(hint ? `${id}: ${message} ${hint}` : `${id}: ${message}`);
@@ -620,7 +635,8 @@ export function decideDriftAction(opts: {
   );
   // The defaults fill the params before `pick`, so that a field that the
   // read returns is compared with the default when config leaves it unset.
-  const desired = withDefaults(resource.schema, params);
+  const schema = comparedSchema(resource, output, params);
+  const desired = withDefaults(schema, params);
   const ignored: string[] = [];
   if (opts.recentUpdates && driftRead.readAt !== undefined) {
     for (const [field, entry] of Object.entries(opts.recentUpdates)) {
@@ -640,7 +656,7 @@ export function decideDriftAction(opts: {
   const lag = ignored.length ? { ignoredDrift: ignored } : {};
   const remote = pick(output, desired);
   const { patch, diff, replaceFields, changed } = diffParams(
-    resource.schema,
+    schema,
     remote,
     pick(desired, output),
     { canUpdate },

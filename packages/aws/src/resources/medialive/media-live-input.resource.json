@@ -1,0 +1,59 @@
+{
+  "blueprint": "aws/medialive/input",
+  "level": "untested",
+  "deletes": "endpoint addresses",
+  "createCall": "CreateInput",
+  "omitRequests": [
+    "RequestId",
+    "SpecialRouterSettings",
+    "SpecialRouterSettings.RouterArn"
+  ],
+  "newKeyEvidence": "The blueprint says that MediaLive assigns an ID to each input, and that RequestId is the idempotency identifier of CreateInput. It records no unique name and no other link to an earlier request. The resource never repeats a RequestId.",
+  "deletedStates": { "State": ["DELETED"] },
+  "secrets": { "Destinations[].StreamName": true },
+  "omitFields": ["Destinations[].StreamName"],
+  "fields": {
+    "Destinations": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Destinations. Set it to another value instead."
+    },
+    "InputDevices": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes InputDevices. Set it to another value instead."
+    },
+    "SecurityGroups": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes SecurityGroups. Set it to another value instead."
+    },
+    "MediaConnectFlows": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes MediaConnectFlows. Set it to another value instead."
+    },
+    "RoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes RoleArn. Set it to another value instead."
+    },
+    "Sources": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Sources. Set it to another value instead."
+    },
+    "Vpc": { "external": true },
+    "SdiSources": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes SdiSources. Set it to another value instead."
+    },
+    "RouterSettings": { "external": true },
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "SrtSettings": {
+      "rejectClear": "AWS doesn't say how an update removes SrtSettings. Set it to another value instead."
+    },
+    "MulticastSettings": {
+      "rejectClear": "AWS doesn't say how an update removes MulticastSettings. Set it to another value instead."
+    },
+    "Smpte2110ReceiverGroupSettings": {
+      "rejectClear": "AWS doesn't say how an update removes Smpte2110ReceiverGroupSettings. Set it to another value instead."
+    }
+  }
+}

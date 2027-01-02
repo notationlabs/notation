@@ -1,0 +1,26 @@
+{
+  "blueprint": "cloudflare/load-balancers/pool",
+  "level": "untested",
+  "name": "LoadBalancerPool",
+  "newKeyEvidence": "Cloudflare's API reference says that the call creates a new pool, and the blueprint that it returns the new configuration. Pool names are unique in an account. Neither describes a create that returns an existing pool, and an existing pool changes only through a PATCH or a PUT with its ID.",
+  "deletes": "pool ID, which load balancers use",
+  "updateCall": "PUT /accounts/{account_id}/load_balancers/pools/{pool_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A pool can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "origins": {
+      "external": true
+    },
+    "monitor": {
+      "external": true
+    },
+    "monitor_group": {
+      "external": true
+    },
+    "notification_email": {
+      "notSentBack": "It is deprecated, and Cloudflare takes only an empty value."
+    }
+  },
+  "exclusive": [["monitor", "monitor_group"]]
+}

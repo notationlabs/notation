@@ -1,7 +1,9 @@
 {
   "blueprint": "aws/rds/db-cluster-endpoint",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": false,
+  "rejectReplacement": "Replacing this RDSDBClusterEndpoint would cut off its clients. Declare another one with its own ID and name, move the clients to it, then remove this one.",
   "fields": {
     "DBClusterIdentifier": {
       "external": true

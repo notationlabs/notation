@@ -1,0 +1,217 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateBasePathMappingInput,
+  UpdateBasePathMappingInput,
+  GetBasePathMappingOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayDomainNameInstance } from "src/resources/api-gateway-rest/api-gateway-domain-name";
+import type { APIGatewayStageInstance } from "src/resources/api-gateway-rest/api-gateway-stage";
+
+export type APIGatewayBasePathMappingKey = {
+  DomainName: string;
+  DomainNameId: string;
+  BasePath: string;
+};
+
+export type APIGatewayBasePathMappingCreateParams = {
+  DomainName: string;
+  DomainNameId: string;
+  BasePath: string;
+  RestApiId: string;
+  Stage?: string;
+};
+
+export type APIGatewayBasePathMappingUpdateParams = {
+  RestApiId: string;
+  Stage?: string;
+};
+
+export type APIGatewayBasePathMappingReadResult = {};
+
+export type APIGatewayBasePathMappingSchema = {
+  Key: APIGatewayBasePathMappingKey;
+  CreateParams: APIGatewayBasePathMappingCreateParams;
+  UpdateParams: APIGatewayBasePathMappingUpdateParams;
+  ReadResult: APIGatewayBasePathMappingReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayBasePathMappingDependencies = {
+  domainName: APIGatewayDomainNameInstance;
+  stage: APIGatewayStageInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const apiGatewayBasePathMapping = resource<APIGatewayBasePathMappingSchema>({
+  type: "aws/apiGatewayRest/APIGatewayBasePathMapping",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayBasePathMappingItems = {
+  /** The domain name of the BasePathMapping resource to create. */
+  DomainName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier for the domain name resource. */
+  DomainNameId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Use the literal (none) to map the empty base path.
+  /** The base path name that callers of the API must provide as part of the URL after the domain name. */
+  BasePath: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the REST API to which the base path maps. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Use the literal (none) when callers should supply the stage in the
+  //   URL.
+  /** The name of the API's stage that you want to use for this mapping. */
+  Stage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayBasePathMappingCreateParams,
+): CreateBasePathMappingInput => ({
+  domainName: params.DomainName,
+  domainNameId: params.DomainNameId,
+  basePath: params.BasePath,
+  restApiId: params.RestApiId,
+  stage: params.Stage,
+});
+
+const updateRequest = (
+  key: APIGatewayBasePathMappingKey,
+  params: APIGatewayBasePathMappingUpdateParams,
+): UpdateBasePathMappingInput => ({
+  domainName: key.DomainName,
+  domainNameId: key.DomainNameId,
+  basePath: key.BasePath,
+});
+
+const keyRequest = (key: APIGatewayBasePathMappingKey) => ({
+  domainName: key.DomainName,
+  domainNameId: key.DomainNameId,
+  basePath: key.BasePath,
+});
+
+const readParams = (output: GetBasePathMappingOutput) => ({
+  RestApiId: output.restApiId,
+  Stage: output.stage,
+});
+
+/**
+ * A mapping from a custom domain and base path to a REST API and optionally a
+ * stage.
+ *
+ * Follows the blueprint `aws/api-gateway/base-path-mapping` at version 1.0.0.
+ */
+export const APIGatewayBasePathMapping = apiGatewayBasePathMapping
+  .defineSchema(apiGatewayBasePathMappingItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.createBasePathMapping(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetBasePathMappingOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getBasePathMapping(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getBasePathMapping);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayBasePathMapping was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Replacing /basepath changes the base path used to address the
+    //   mapping in future requests.
+    // TODO: the request of UpdateBasePathMapping leaves out patchOperations,
+    //   which no field maps. For more information about supported patch
+    //   operations, see Patch Operations.
+    // TODO: the request of UpdateBasePathMapping leaves out
+    //   patchOperations[].op, which no field maps. An update operation to be
+    //   performed with this PATCH request.
+    // TODO: the request of UpdateBasePathMapping leaves out
+    //   patchOperations[].path, which no field maps. The op operation's target,
+    //   as identified by a JSON Pointer value that references a location within
+    //   the targeted resource.
+    // TODO: the request of UpdateBasePathMapping leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateBasePathMapping leaves out
+    //   patchOperations[].from, which no field maps. The copy update operation's
+    //   source as identified by a JSON-Pointer value referencing the location
+    //   within the targeted resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateBasePathMapping(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteBasePathMapping(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteBasePathMapping);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayBasePathMappingDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DomainName: deps.domainName.output.DomainName,
+    DomainNameId: deps.domainName.output.DomainNameId,
+    Stage: deps.stage.output.StageName,
+  }));
+
+export type APIGatewayBasePathMappingInstance = InstanceType<
+  typeof APIGatewayBasePathMapping
+>;

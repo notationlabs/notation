@@ -1,0 +1,60 @@
+{
+  "blueprint": "aws/timestream-influxdb/db-cluster",
+  "level": "untested",
+  "deletes": "data and automated backups",
+  "outputs": ["endpoint", "influxAuthParametersSecretArn"],
+  "omitRequests": ["retainAutomatedBackups"],
+  "waitStates": {
+    "status": [
+      "CREATING",
+      "UPDATING",
+      "DELETING",
+      "UPDATING_INSTANCE_TYPE",
+      "REBOOTING",
+      "RESTORING",
+      "PARTIALLY_AVAILABLE"
+    ]
+  },
+  "fields": {
+    "vpcSubnetIds": {
+      "external": true
+    },
+    "vpcSecurityGroupIds": {
+      "external": true
+    },
+    "dbParameterGroupIdentifier": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the parameter group. Set another group instead."
+    },
+    "kmsKeyId": {
+      "external": true
+    },
+    "logDeliveryConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the log delivery. Set enabled to false instead."
+    },
+    "influxAuthParametersSecretArn": {
+      "external": true
+    },
+    "maintenanceSchedule": {
+      "rejectClear": "AWS doesn't document how to remove the maintenance schedule. Set another window instead."
+    },
+    "dbBackupConfigurations": {
+      "rejectClear": "AWS doesn't document how to remove the backup configurations. Set enabled to false instead."
+    },
+    "port": {
+      "rejectClear": "AWS doesn't document how to remove the port. Set another value instead."
+    },
+    "dbInstanceType": {
+      "rejectClear": "AWS doesn't document how to remove the instance type. Set another value instead.",
+      "notSentBack": "AWS returns this and deploymentConfiguration, but refuses a request with both. So the update must keep the one that a request leaves out."
+    },
+    "deploymentConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the deployment configuration. Set another value instead.",
+      "notSentBack": "AWS returns this and dbInstanceType, but refuses a request with both. So the update must keep the one that a request leaves out."
+    },
+    "failoverMode": {
+      "rejectClear": "AWS doesn't document how to remove the failover mode. Set another value instead."
+    }
+  }
+}

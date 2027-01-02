@@ -1,0 +1,304 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutConfigurationInput,
+  GetConfigurationOutput,
+} from "@notation/blueprints-cloudflare/tunnels";
+import { values } from "@notation/blueprints-cloudflare/tunnels/configuration";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { tunnels } from "src/api/tunnels";
+import type { AccessApplicationInstance } from "src/resources/access/access-application";
+
+export type TunnelsConfigurationKey = {
+  AccountId: string;
+  TunnelId: string;
+};
+
+export type TunnelsConfigurationCreateParams = {
+  AccountId: string;
+  TunnelId: string;
+  Config?: v.InferOutput<(typeof tunnelsConfigurationItems)["Config"]["value"]>;
+};
+
+export type TunnelsConfigurationUpdateParams = {
+  Config?: v.InferOutput<(typeof tunnelsConfigurationItems)["Config"]["value"]>;
+};
+
+export type TunnelsConfigurationReadResult = {
+  CreatedAt?: string;
+  Source?: (typeof values)["source"][number];
+  Version?: number;
+};
+
+export type TunnelsConfigurationSchema = {
+  Key: TunnelsConfigurationKey;
+  CreateParams: TunnelsConfigurationCreateParams;
+  UpdateParams: TunnelsConfigurationUpdateParams;
+  ReadResult: TunnelsConfigurationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type TunnelsConfigurationDependencies = {
+  accessApplication: AccessApplicationInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/tunnels/tunnel, which has no resource in the
+//   package yet.
+const tunnelsConfiguration = resource<TunnelsConfigurationSchema>({
+  type: "cloudflare/tunnels/TunnelsConfiguration",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const tunnelsConfigurationItems = {
+  // TODO: check: at most 32 characters.
+  /**
+   * Identifier.
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at most 36 characters.
+  /**
+   * UUID of the tunnel.
+   *
+   * Constraint: at most 36 characters
+   */
+  TunnelId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: config.ingress: check: at least 1 entries.
+  // TODO: config.ingress: End the ingress list with a catch-all rule, such as a
+  //   rule that returns HTTP 404 for requests that did not match any earlier
+  //   rule.
+  // TODO: config.warp-routing: an output inside an input value, left out.
+  /** The tunnel configuration and ingress rules. */
+  Config: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * List of public hostname definitions.
+       *
+       * Constraint: at least 1 entries
+       */
+      ingress: v.optional(
+        v.array(
+          v.object({
+            /** Public hostname for this service. */
+            hostname: v.optional(v.string()),
+            /** Configuration parameters for the public hostname specific connection settings between cloudflared and origin server. */
+            originRequest: v.optional(
+              v.object({
+                /** For all L7 requests to this hostname, cloudflared will validate each request's Cf-Access-Jwt-Assertion request header. */
+                access: v.optional(
+                  v.object({
+                    /** Access applications that are allowed to reach this hostname for this Tunnel. */
+                    audTag: v.array(v.string()),
+                    /** Deny traffic that has not fulfilled Access authorization. */
+                    required: v.optional(v.boolean()),
+                    teamName: v.string(),
+                  }),
+                ),
+                /** Path to the certificate authority (CA) for the certificate of your origin. */
+                caPool: v.optional(v.string()),
+                /** Timeout for establishing a new TCP connection to your origin server. */
+                connectTimeout: v.optional(v.pipe(v.number(), v.integer())),
+                /** Disables chunked transfer encoding. */
+                disableChunkedEncoding: v.optional(v.boolean()),
+                /** Attempt to connect to origin using HTTP2. */
+                http2Origin: v.optional(v.boolean()),
+                /** Sets the HTTP Host header on requests sent to the local service. */
+                httpHostHeader: v.optional(v.string()),
+                /** Maximum number of idle keepalive connections between Tunnel and your origin. */
+                keepAliveConnections: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+                /** Timeout after which an idle keepalive connection can be discarded. */
+                keepAliveTimeout: v.optional(v.pipe(v.number(), v.integer())),
+                /** Auto configure the Hostname on the origin server certificate. */
+                matchSNItoHost: v.optional(v.boolean()),
+                /** Disable the “happy eyeballs” algorithm for IPv4/IPv6 fallback if your local network has misconfigured one of the protocols. */
+                noHappyEyeballs: v.optional(v.boolean()),
+                /** Disables TLS verification of the certificate presented by your origin. */
+                noTLSVerify: v.optional(v.boolean()),
+                /** Hostname that cloudflared should expect from your origin server certificate. */
+                originServerName: v.optional(v.string()),
+                /** cloudflared starts a proxy server to translate HTTP traffic into TCP when proxying, for example, SSH or RDP. */
+                proxyType: v.optional(v.string()),
+                /** The timeout after which a TCP keepalive packet is sent on a connection between Tunnel and the origin server. */
+                tcpKeepAlive: v.optional(v.pipe(v.number(), v.integer())),
+                /** Timeout for completing a TLS handshake to your origin server, if you have chosen to connect Tunnel to an HTTPS server. */
+                tlsTimeout: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+            /** Requests with this path route to this public hostname. */
+            path: v.optional(v.string()),
+            /** Protocol and address of destination server. */
+            service: v.string(),
+          }),
+        ),
+      ),
+      /** Configuration parameters for the public hostname specific connection settings between cloudflared and origin server. */
+      originRequest: v.optional(
+        v.object({
+          /** For all L7 requests to this hostname, cloudflared will validate each request's Cf-Access-Jwt-Assertion request header. */
+          access: v.optional(
+            v.object({
+              /** Access applications that are allowed to reach this hostname for this Tunnel. */
+              audTag: v.array(v.string()),
+              /** Deny traffic that has not fulfilled Access authorization. */
+              required: v.optional(v.boolean()),
+              teamName: v.string(),
+            }),
+          ),
+          /** Path to the certificate authority (CA) for the certificate of your origin. */
+          caPool: v.optional(v.string()),
+          /** Timeout for establishing a new TCP connection to your origin server. */
+          connectTimeout: v.optional(v.pipe(v.number(), v.integer())),
+          /** Disables chunked transfer encoding. */
+          disableChunkedEncoding: v.optional(v.boolean()),
+          /** Attempt to connect to origin using HTTP2. */
+          http2Origin: v.optional(v.boolean()),
+          /** Sets the HTTP Host header on requests sent to the local service. */
+          httpHostHeader: v.optional(v.string()),
+          /** Maximum number of idle keepalive connections between Tunnel and your origin. */
+          keepAliveConnections: v.optional(v.pipe(v.number(), v.integer())),
+          /** Timeout after which an idle keepalive connection can be discarded. */
+          keepAliveTimeout: v.optional(v.pipe(v.number(), v.integer())),
+          /** Auto configure the Hostname on the origin server certificate. */
+          matchSNItoHost: v.optional(v.boolean()),
+          /** Disable the “happy eyeballs” algorithm for IPv4/IPv6 fallback if your local network has misconfigured one of the protocols. */
+          noHappyEyeballs: v.optional(v.boolean()),
+          /** Disables TLS verification of the certificate presented by your origin. */
+          noTLSVerify: v.optional(v.boolean()),
+          /** Hostname that cloudflared should expect from your origin server certificate. */
+          originServerName: v.optional(v.string()),
+          /** cloudflared starts a proxy server to translate HTTP traffic into TCP when proxying, for example, SSH or RDP. */
+          proxyType: v.optional(v.string()),
+          /** The timeout after which a TCP keepalive packet is sent on a connection between Tunnel and the origin server. */
+          tcpKeepAlive: v.optional(v.pipe(v.number(), v.integer())),
+          /** Timeout for completing a TLS handshake to your origin server, if you have chosen to connect Tunnel to an HTTPS server. */
+          tlsTimeout: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates if this is a locally or remotely configured tunnel. */
+  Source: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.source),
+  },
+  /** The version of the Tunnel Configuration. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: TunnelsConfigurationCreateParams,
+): PutConfigurationInput => ({
+  account_id: params.AccountId,
+  tunnel_id: params.TunnelId,
+  config: params.Config,
+});
+
+const updateRequest = (
+  key: TunnelsConfigurationKey,
+  params: TunnelsConfigurationUpdateParams,
+): PutConfigurationInput => ({
+  account_id: key.AccountId,
+  tunnel_id: key.TunnelId,
+  config: params.Config,
+});
+
+const keyRequest = (key: TunnelsConfigurationKey) => ({
+  account_id: key.AccountId,
+  tunnel_id: key.TunnelId,
+});
+
+const readParams = (output: GetConfigurationOutput) => ({
+  Config: output.config,
+  CreatedAt: output.created_at,
+  Source: output.source,
+  Version: output.version,
+});
+
+/**
+ * Stores the ingress rules and origin settings for a remotely managed
+ * Cloudflare Tunnel.
+ *
+ * Follows the blueprint `cloudflare/tunnels/configuration` at version 1.0.0.
+ */
+export const TunnelsConfiguration = tunnelsConfiguration
+  .defineSchema(tunnelsConfigurationItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "unknown" and one with other input with "changed".
+    create: async (params) => {
+      try {
+        await tunnels.putConfiguration(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetConfigurationOutput | undefined;
+      try {
+        output = await tunnels.getConfiguration(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TunnelsConfiguration was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await tunnels.putConfiguration(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await tunnels.deleteConfiguration(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<TunnelsConfigurationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.accessApplication.output.AccountId,
+  }));
+
+export type TunnelsConfigurationInstance = InstanceType<
+  typeof TunnelsConfiguration
+>;

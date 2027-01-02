@@ -1,0 +1,52 @@
+{
+  "blueprint": "aws/ivs/channel",
+  "level": "untested",
+  "deletes": "stream key",
+  "newKeyEvidence": "The blueprint says that CreateChannel creates a channel with its first stream key, and that IVS assigns an ARN to the channel. It records no unique name and no idempotency token.",
+  "beforeDelete": false,
+  "deleteCall": "DeleteChannel",
+  "updateCalls": ["UpdateChannel"],
+  "leftOutCalls": {
+    "StopStream": "The blueprint says that only a live channel needs it. UpdateChannel works while the channel is offline, and IVS refuses it with ConflictException while the channel is live."
+  },
+  "fields": {
+    "recordingConfigurationArn": {
+      "external": true
+    },
+    "playbackRestrictionPolicyArn": {
+      "external": true
+    },
+    "failoverSlateConfigurationArn": {
+      "external": true
+    },
+    "adConfigurationArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the ad configuration. Set another value instead."
+    },
+    "name": {
+      "rejectClear": "AWS doesn't document how to remove the name. Set another value instead."
+    },
+    "preset": {
+      "rejectClear": "AWS doesn't document how to remove the preset. Set another value instead."
+    },
+    "latencyMode": {
+      "clear": "LOW"
+    },
+    "type": {
+      "clear": "STANDARD"
+    },
+    "authorized": {
+      "clear": false
+    },
+    "insecureIngest": {
+      "clear": false
+    },
+    "containerFormat": {
+      "clear": "TS"
+    },
+    "multitrackInputConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this object. Set enabled to false instead."
+    }
+  },
+  "outputs": ["ingestEndpoint", "playbackUrl"]
+}

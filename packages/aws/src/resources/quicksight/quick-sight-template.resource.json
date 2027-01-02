@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/quicksight/template",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": "versions and aliases",
+  "readCall": "DescribeTemplate",
+  "updateCalls": ["UpdateTemplate"],
+  "omitRequests": ["VersionNumber", "AliasName"],
+  "omitFields": ["Definition"],
+  "omitEvidence": {
+    "Definition": "Each update makes a new version from SourceEntity. The versions before it keep their definitions."
+  },
+  "fields": {
+    "Name": {
+      "required": true
+    },
+    "ValidationStrategy": {
+      "rejectClear": "AWS does not document how to reset the validation. Set the mode that you want instead.",
+      "writeOnly": true
+    },
+    "VersionDescription": {
+      "required": true,
+      "writeOnly": true
+    },
+    "SourceEntity": {
+      "required": true,
+      "writeOnly": true,
+      "external": true
+    },
+    "Permissions": {
+      "rejectReplace": "Change the permissions in QuickSight instead, and leave them in the code as they are"
+    }
+  }
+}

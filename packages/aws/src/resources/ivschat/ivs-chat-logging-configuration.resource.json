@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/ivschat/logging-configuration",
+  "level": "untested",
+  "outputs": ["id"],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the ARN on creation, and that the name need not be unique. The request has no idempotency token.",
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't say how to remove the name. Set it to another value instead."
+    },
+    "destinationConfiguration": {
+      "external": true
+    }
+  }
+}

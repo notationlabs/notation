@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { openSearchServerlessClient } from "src/resources/opensearchserverless/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -248,14 +252,18 @@ export const OpenSearchServerlessSecurityConfig =
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "IamFederationOptions",
+        ]);
         const openSearchServerless = openSearchServerlessClient();
         try {
           await openSearchServerless.updateSecurityConfig(
-            updateRequest(key, params, await readOutput(key)),
+            updateRequest(key, { ...params, ...unset }, current),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

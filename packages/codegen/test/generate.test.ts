@@ -1,4 +1,5 @@
 import {
+  globSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -11,7 +12,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
-import { checkGenerated, generateFile } from "../src/generate.ts";
+import {
+  checkGenerated,
+  generateFile,
+  resourceTypes,
+} from "../src/generate.ts";
 import {
   awsClientClass,
   isOptionalService,
@@ -170,10 +175,11 @@ it("counts a resource that the read returns after its delete as missing", () => 
     deletes: "credentials",
     fields: { tunnel_secret: { required: true } },
   };
-  expect(generate(tunnel, input).code).toContain("if (!output) {");
-  expect(
-    generate(tunnel, { ...input, deletedWhenSet: "deleted_at" }).code,
-  ).toContain("if (!output || output.deleted_at != null) {");
+  for (const deletedWhenSet of [undefined, "deleted_at"]) {
+    expect(generate(tunnel, { ...input, deletedWhenSet }).code).toContain(
+      "if (!output || output.deleted_at != null) {",
+    );
+  }
   for (const deletedWhenSet of ["name", "typo"]) {
     expect(() => generate(tunnel, { ...input, deletedWhenSet })).toThrow(
       `${deletedWhenSet} is not an output that the read returns`,
@@ -236,9 +242,7 @@ it("generates the installed schedule with typed targets and explicit transport o
     ),
   };
   const { code } = generate(b, input);
-  expect(code).toContain(
-    "eventBridgeScheduler.getSchedule(keyRequest(params))",
-  );
+  expect(code).toContain("eventBridgeScheduler.getSchedule(keyRequest(key))");
   expect(code).toContain("eventBridgeScheduler.updateSchedule(");
   expect(code).toContain('default: "ENABLED"');
   expect(code).not.toMatch(/TODO|ClientToken/);
@@ -368,8 +372,12 @@ it("keeps the folder and type names that a service already has", () => {
   const names = { folder: "event-bridge", type: "eventBridge" };
   expect(serviceNames("aws", "eventbridge")).toEqual(names);
   expect(serviceNames("aws", "ecr")).toEqual({ folder: "ecr", type: "ecr" });
-  // API Gateway v2 has this folder. Cloudflare has no such service.
-  expect(() => serviceNames("aws", "api-gateway")).toThrow("aws/apigatewayv2");
+  // API Gateway v2 has the folder api-gateway. Cloudflare has no such service.
+  expect(serviceNames("aws", "api-gateway")).toEqual({
+    folder: "api-gateway-rest",
+    type: "apiGatewayRest",
+  });
+  expect(() => serviceNames("aws", "event-bridge")).toThrow("aws/eventbridge");
   expect(serviceNames("cloudflare", "api-gateway").folder).toBe("api-gateway");
 });
 
@@ -394,6 +402,21 @@ it("gives an optional service its own client and subpath", () => {
   // install.
   expect(code).not.toContain("import { values }");
   expect(code).not.toContain("utils/aws-clients");
+});
+
+it("imports the values of a blueprint named index from its own module", () => {
+  // `/index` is the root of the package. Q Business has such a blueprint.
+  const index = {
+    ...loadBlueprint(
+      join(repo, `${awsInstalled}codedeploy/deployment-config.json`),
+    ),
+    id: "aws/codedeploy/index",
+  };
+  const decision = { blueprint: index.id, deletes: false };
+  const { code } = generate(index, decision, undefined, true);
+  expect(code).toContain(
+    'import("@notation/blueprints-aws-codedeploy/search-index")',
+  );
 });
 
 it("takes the kind of an AWS service from the manifest of its package", () => {
@@ -536,6 +559,155 @@ it("refuses tags that would replace the resource when they change", () => {
   expect(generate(b, groupSpec).code).toContain("Tags");
 });
 
+describe("tags of an AWS resource whose read returns no ARN", () => {
+  const load = (service: string, name: string, file: string) => {
+    const dir = join(repo, `${awsInstalled}${service}`);
+    const related = new Map(
+      globSync("*.json", { cwd: dir })
+        .filter((entry) => entry !== "package.json")
+        .map((entry) => loadBlueprint(join(dir, entry)))
+        .map((entry) => [entry.id, entry]),
+    );
+    const { tags: _, ...decisions } = JSON.parse(
+      readFileSync(
+        join(repo, `packages/aws/src/resources/${service}/${file}`),
+        "utf8",
+      ),
+    );
+    return (
+      tags?: { resource?: string; arn?: string; arnEvidence?: string } | false,
+      others = related,
+    ) => {
+      const blueprint = related.get(`aws/${service}/${name}`)!;
+      return generate(blueprint, { ...decisions, tags }, others, true).code;
+    };
+  };
+  const workflow = load("glue", "workflow", "glue-workflow.resource.json");
+  const arnEvidence = "The Service Authorization Reference lists it.";
+  const arn = "arn:{partition}:glue:{region}:{account}:workflow/{Name}";
+
+  it("takes the form of the ARN, with evidence", () => {
+    expect(() => workflow()).toThrow(
+      `set tags.arn to its form, such as ${arn}`,
+    );
+    expect(() => workflow({ arn })).toThrow("needs tags.arnEvidence");
+    expect(() => workflow({ arnEvidence })).toThrow("needs tags.arn for");
+    const code = workflow({ arn, arnEvidence });
+    expect(code).toContain(
+      `const target = await resourceArn("${arn}", { Name: key.Name })`,
+    );
+    expect(code).toContain("TagsToRemove: keys");
+    expect(code).toContain("TagsToAdd: tags");
+    // A name that the ARN can't contain is refused before the create.
+    const create = code.split("    create: async")[1]!;
+    expect(create.indexOf("checkArnParts({ Name: params.Name })")).toBeLessThan(
+      create.indexOf("createWorkflow("),
+    );
+    expect(create).toContain("checkArnParts(");
+  });
+
+  it("keeps the tags of others until the config has tags", () => {
+    const code = workflow({ arn, arnEvidence });
+    const tags = /\bTags: \{[^]+?\n  \}/.exec(code)![0];
+    expect(tags).not.toContain("default:");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "It then removes all tags that aren't in the config",
+    );
+  });
+
+  it("refuses an ARN that could be that of something else", () => {
+    for (const other of [
+      "arn:aws:glue:{region}:{account}:workflow/{Name}",
+      "arn:{partition}:glue:eu-west-1:{account}:workflow/{Name}",
+      "arn:{partition}:glue:{region}:123456789012:workflow/{Name}",
+      "arn:{partition}:glue:{region}::workflow/{Name}",
+      "arn:{partition}:glue:{region}:{account}:workflow/x{Name}",
+      "arn:{partition}:glue:{region}:{account}:workflow/*",
+      "{Name}",
+    ]) {
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        "needs a tags.arn such as",
+      );
+    }
+    for (const path of [
+      "workflow",
+      "workflow/{Name}/{Name}",
+      "{Role}/{Name}",
+    ]) {
+      const other = arn.replace("workflow/{Name}", path);
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        "needs each field of the key once",
+      );
+    }
+    for (const other of [
+      arn.replace("workflow/", "job/"),
+      arn.replace(":glue:", ":glu:"),
+      arn.replace("{region}", ""),
+    ]) {
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        `has another ARN for TagResource in the blueprint, which is ${arn}`,
+      );
+    }
+    // A catalog of another account can have a database of the same name.
+    const database = load("glue", "database", "glue-database.resource.json");
+    expect(() =>
+      database({ arn: arn.replace("workflow", "database"), arnEvidence }),
+    ).toThrow("The key is CatalogId and Name, so check CatalogId");
+  });
+
+  it("refuses the ARN of another blueprint", () => {
+    const tagging = loadBlueprint(
+      join(repo, `${awsInstalled}glue/resource-tags.json`),
+    );
+    // The blueprints then don't have the ARN of a workflow.
+    for (const call of tagging.calls) {
+      for (const entry of call.sends) {
+        if (!("template" in entry) || !entry.template) continue;
+        entry.template = entry.template.filter(
+          (form) => form.blueprintId !== "aws/glue/workflow",
+        ) as typeof entry.template;
+      }
+    }
+    const task = (arn: string) =>
+      workflow({ arn, arnEvidence }, new Map([[tagging.id, tagging]]));
+    expect(task(arn.replace("workflow", "unknown"))).toContain("resourceArn(");
+    expect(() => task(arn.replace("workflow", "job"))).toThrow(
+      "has the ARN of aws/glue/job in tags.arn",
+    );
+  });
+
+  it("refuses to build an ARN that the read returns", () => {
+    expect(() =>
+      generate(scheduleGroup, {
+        ...groupSpec,
+        tags: {
+          arn: "arn:{partition}:scheduler:{region}:{account}:schedule-group/{Name}",
+          arnEvidence,
+        },
+      }),
+    ).toThrow("needs no tags.arn, because the read returns Arn");
+  });
+
+  it("sends the name and the ARN to a service that takes both", () => {
+    const code = load(
+      "lightsail",
+      "bucket",
+      "lightsail-bucket.resource.json",
+    )();
+    expect(code).toContain('const targetArn = tagTarget(output.arn, "arn")');
+    expect(
+      code.match(/resourceName: target, resourceArn: targetArn/g),
+    ).toHaveLength(2);
+    // Its name is that of the load balancer, which has tags of its own.
+    const certificate = load(
+      "lightsail",
+      "load-balancer-tls-certificate",
+      "lightsail-load-balancer-tls-certificate.resource.json",
+    );
+    expect(() => certificate()).toThrow("Set tags to false");
+  });
+});
+
 it("prefers the tags of the resource to those of something that it makes", () => {
   const b = structuredClone(scheduleGroup);
   const tags = b.fields.find((field) => field.name === "Tags")!;
@@ -642,13 +814,35 @@ it("finds an AWS resource in one of the lists that a read returns", () => {
       `...(page.${kind} ?? []).map((entry) => [entry.AlarmName])`,
     );
   }
-  for (const call of ["putMetricAlarm(update", "deleteAlarms("]) {
-    expect(code.split(call)[0]!.slice(-140)).toContain(
-      "await readOutput(key);",
-    );
-  }
+  expect(code).toMatch(
+    /update: async [^]*?await readOutput\(key\)[^]*?putMetricAlarm\(update/,
+  );
+  expect(code.split("deleteAlarms(")[0]!.slice(-140)).toContain(
+    "await readOutput(key);",
+  );
   // The client's type needs one of several fields.
   expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
+});
+
+it("leaves out the new name of a rename that the AWS client's type requires", () => {
+  const cluster = loadBlueprint(
+    join(repo, `${awsInstalled}redshift/cluster.json`),
+  );
+  const spec = JSON.parse(
+    readFileSync(
+      join(
+        repo,
+        "packages/aws/src/resources/redshift/redshift-cluster.resource.json",
+      ),
+      "utf8",
+    ),
+  );
+  const { code } = generate(cluster, spec);
+  expect(code).not.toContain("NewClusterIdentifier");
+  expect(code).toMatch(/\}\)? as ModifyClusterInput\);/);
+  // The other requests have every argument that their types require.
+  expect(code).not.toContain("as CreateClusterInput");
+  expect(code).not.toContain("as ModifyClusterIamRolesInput");
 });
 
 it("gives AWS JSON inside an object a type that the client accepts", () => {
@@ -1842,6 +2036,154 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
+it("leaves out the members that AWS fills in", () => {
+  const proxy = loadBlueprint(join(repo, `${awsInstalled}rds/db-proxy.json`));
+  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
+  const related = new Map([[tags.id, tags]]);
+  const file = "packages/aws/src/resources/rds/rdsdb-proxy.resource.json";
+  const proxySpec = JSON.parse(readFileSync(join(repo, file), "utf8"));
+  const choose = (name: string, choice: object) => ({
+    ...proxySpec,
+    fields: {
+      ...proxySpec.fields,
+      [name]: { ...proxySpec.fields[name], ...choice },
+    },
+  });
+  const filledIn = "The live test.";
+  expect(generate(proxy, choose("Auth", { filledIn }), related).code).toMatch(
+    /withoutFilledIn\(\{[^]+\}, params, \["Auth"\]\)/,
+  );
+  expect(() =>
+    generate(proxy, choose("RequireTLS", { filledIn }), related),
+  ).toThrow("Leave out filledIn for RequireTLS");
+});
+
+describe("an IAM role", () => {
+  const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
+  const encoded = { urlEncoded: "GetRole returns it URL-encoded." };
+  const setBoundary = "PutRolePermissionsBoundary";
+  const removeBoundary = "DeleteRolePermissionsBoundary";
+  const updates = ["UpdateRole", "UpdateAssumeRolePolicy", setBoundary];
+  const fields = {
+    AssumeRolePolicyDocument: encoded,
+    Description: { default: "", clear: "" },
+    MaxSessionDuration: { clear: 3600 },
+    MaxSigninSessionDuration: { rejectClear: "It stays set." },
+    PermissionsBoundary: { external: true },
+  };
+  const roleSpec = {
+    blueprint: role.id,
+    deletes: false,
+    updateCalls: [...updates, removeBoundary],
+    omitRequests: ["ResetMaxSigninSessionDuration"],
+    fields,
+  };
+  const withField = (name: keyof typeof fields, choice: object) => ({
+    ...roleSpec,
+    fields: { ...fields, [name]: { ...fields[name], ...choice } },
+  });
+
+  it("decodes the policy that a read returns, and sends it as it is", () => {
+    const { code } = generate(role, roleSpec);
+    expect(code).toContain("read: async (key, _context, params) =>");
+    expect(code).toMatch(
+      /return withDecodedJson\(\{[^]+\}, params, \["AssumeRolePolicyDocument"\]\)/,
+    );
+    expect(code).toContain("PolicyDocument: params.AssumeRolePolicyDocument");
+  });
+
+  it("accepts a policy that a read returns with other white space", () => {
+    const answer = { urlEncoded: undefined, reformatted: "The live test." };
+    expect(
+      generate(role, withField("AssumeRolePolicyDocument", answer)).code,
+    ).toContain("return withDecodedJson(");
+    expect(() =>
+      generate(role, withField("MaxSessionDuration", answer)),
+    ).toThrow("Leave out reformatted for MaxSessionDuration");
+  });
+
+  it("asks whether a policy is URL-encoded, and never assumes it", () => {
+    const { AssumeRolePolicyDocument: _, ...others } = fields;
+    expect(() => generate(role, { ...roleSpec, fields: others })).toThrow(
+      "set urlEncoded in fields.AssumeRolePolicyDocument to the evidence",
+    );
+    const answer = { urlEncoded: false };
+    expect(
+      generate(role, withField("AssumeRolePolicyDocument", answer)).code,
+    ).not.toContain("withDecodedJson");
+    expect(() =>
+      generate(role, withField("MaxSessionDuration", encoded)),
+    ).toThrow("Leave out urlEncoded for MaxSessionDuration");
+
+    // The blueprints of the other policies say it in a note of the read.
+    const policy = loadBlueprint(
+      join(repo, `${awsInstalled}iam/group-policy.json`),
+    );
+    expect(() =>
+      generate(policy, {
+        blueprint: policy.id,
+        deletes: false,
+        acceptCreateRace: { createEvidence: "x", readEvidence: "x" },
+        fields: { GroupName: { external: true } },
+      }),
+    ).toThrow("set urlEncoded in fields.PolicyDocument to the evidence");
+  });
+
+  it("removes the permissions boundary with the call for that", () => {
+    const { code } = generate(role, roleSpec);
+    expect(code).toMatch(
+      /if \("PermissionsBoundary" in patch\) \{\s+if \(params.PermissionsBoundary == null\) \{[^]+?await iam.deleteRolePermissionsBoundary\(\{\s*RoleName: key.RoleName,?\s*\}\)[^]+?if \(readParams\(output\).PermissionsBoundary !== null\) throw[^]+?\} else \{[^]+?await iam.putRolePermissionsBoundary\(/,
+    );
+    expect(code).toContain(
+      "PermissionsBoundary: params.PermissionsBoundary!.PermissionsBoundaryArn",
+    );
+    // A read must show that someone removed the boundary.
+    expect(code).toContain('["PermissionsBoundaryType"]) ?? null');
+    expect(() =>
+      generate(role, withField("PermissionsBoundary", { required: true })),
+    ).toThrow("so leave out required");
+  });
+
+  it("can refuse to remove the permissions boundary instead", () => {
+    const choice = { rejectClear: "Keep the boundary." };
+    const { code } = generate(role, {
+      ...withField("PermissionsBoundary", choice),
+      updateCalls: updates,
+    });
+    expect(code).not.toContain("deleteRolePermissionsBoundary");
+    expect(code).toContain(
+      "PermissionsBoundary: params.PermissionsBoundary!.PermissionsBoundaryArn",
+    );
+  });
+
+  it("refuses a removing call that could do something else", () => {
+    const changed = (change: (blueprint: typeof role) => void) => () => {
+      const blueprint = structuredClone(role);
+      change(blueprint);
+      return generate(blueprint, roleSpec);
+    };
+    const fieldOf = (b: typeof role, name: string) =>
+      b.fields.find((field) => field.name === name)!;
+    const callOf = (b: typeof role) =>
+      b.calls.find(({ name }) => name === removeBoundary)!;
+    const problem =
+      "must take only the key and change only PermissionsBoundary";
+    expect(
+      changed((b) => callOf(b).sends.push({ path: "Force", type: "boolean" })),
+    ).toThrow(problem);
+    expect(
+      changed((b) => {
+        fieldOf(b, "Description").clearedBy = [removeBoundary];
+      }),
+    ).toThrow(problem);
+    expect(
+      changed((b) => {
+        delete fieldOf(b, "PermissionsBoundary").readWhenNeverSet;
+      }),
+    ).toThrow("doesn't say that a read leaves out PermissionsBoundary");
+  });
+});
+
 describe("an AWS resource whose calls need more than its key", () => {
   /** Gives the group an assigned ID as its key. */
   function byArn() {
@@ -1929,6 +2271,145 @@ describe("an AWS resource whose calls need more than its key", () => {
     expect(() => generate(b, scoped)).toThrow(
       "Remove Scope from keyFields, because UpdateScheduleGroup can change it",
     );
+  });
+});
+
+describe("a list whose order has no meaning", () => {
+  const group = loadBlueprint(
+    join(repo, `${awsInstalled}rds/db-subnet-group.json`),
+  );
+  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
+  const code = (choices: object, blueprint = group) =>
+    generate(blueprint, { ...listSpec, ...choices }, new Map([[tags.id, tags]]))
+      .code;
+  const subnets = { external: true, membersEvidence: "It sends every ID." };
+  const unordered = { Subnets: "RDS returned the subnets in its own order." };
+  const listSpec = {
+    blueprint: group.id,
+    deletes: false,
+    fields: { Subnets: subnets },
+  };
+
+  it("is read in the order of the config only with evidence", () => {
+    expect(code({})).not.toContain("inConfigOrder");
+    const ordered = code({ unordered });
+    expect(ordered).toContain("read: async (key, _context, params) =>");
+    expect(ordered).toMatch(
+      /return inConfigOrder\(\{[^]+\}, params, \["Subnets"\]\)/,
+    );
+    // Requests keep the order of the config.
+    expect(ordered.match(/SubnetIds: params.Subnets\?.map/g)).toHaveLength(2);
+    expect(() => code({ unordered: { Subnets: " " } })).toThrow();
+  });
+
+  it("has its public name, and can be inside an object", () => {
+    const named = { Subnets: { ...subnets, name: "SubnetList" } };
+    expect(code({ unordered, fields: named })).toContain(
+      'params, ["SubnetList"])',
+    );
+
+    const b = structuredClone(group);
+    const vpc = structuredClone(
+      b.fields.find(({ name }) => name === "DBSubnetGroupDescription")!,
+    );
+    vpc.name = "Vpc";
+    vpc.type = "object";
+    vpc.fields = [{ ...structuredClone(vpc), name: "Zones" }];
+    vpc.fields[0]!.type = "list<string>";
+    delete vpc.fields[0]!.fields;
+    b.fields.push(vpc);
+    for (const call of b.calls) {
+      const field = { path: "Vpc", field: "Vpc" };
+      if (/^(Create|Modify)/.test(call.name)) call.sends.push(field);
+      if (/^Describe/.test(call.name)) {
+        call.returns.push({ path: "DBSubnetGroups[].Vpc", field: "Vpc" });
+      }
+    }
+    const inside = { "Vpc.Zones": "They are a set." };
+    expect(code({ unordered: inside }, b)).toContain('params, ["Vpc.Zones"])');
+
+    vpc.type = "list<object>";
+    expect(() =>
+      code({ unordered: { "Vpc[].Zones": "They are a set." } }, b),
+    ).toThrow("Remove Vpc[].Zones from unordered");
+  });
+
+  it("must be one that deploy compares with a read", () => {
+    for (const path of ["SubnetList", "DBSubnetGroupName", "Tags"]) {
+      expect(() => code({ unordered: { [path]: "A set." } })).toThrow(
+        `Remove ${path} from unordered`,
+      );
+    }
+    const fixed = loadBlueprint(
+      join(repo, `${awsInstalled}eks/fargate-profile.json`),
+    );
+    const eksTags = loadBlueprint(join(repo, `${awsInstalled}eks/tags.json`));
+    const decisions = JSON.parse(
+      readFileSync(
+        join(
+          repo,
+          "packages/aws/src/resources/eks/eks-fargate-profile.resource.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(() =>
+      generate(
+        fixed,
+        { ...decisions, unordered: { subnets: "A set." } },
+        new Map([[eksTags.id, eksTags]]),
+      ),
+    ).toThrow("deploy doesn't compare it with a read");
+  });
+});
+
+describe("a resource that has to go before another one", () => {
+  const gateway = loadBlueprint(
+    join(repo, `${awsInstalled}ec2/egress-only-internet-gateway.json`),
+  );
+  const ec2Tags = loadBlueprint(join(repo, `${awsInstalled}ec2/tag.json`));
+  const types = resourceTypes(join(repo, "packages/aws"));
+  const evidence =
+    "AWS refuses to delete a VPC that has an egress-only internet gateway, as the user guide of Amazon VPC says.";
+  const code = (blocksDeleteOf?: Record<string, string>, known = types) =>
+    generate(
+      gateway,
+      {
+        blueprint: gateway.id,
+        deletes: false,
+        replayToken: "ClientToken",
+        newKeyEvidence: "A new token makes a new gateway.",
+        omitRequests: ["DryRun", "EgressOnlyInternetGatewayIds"],
+        fields: { VpcId: { external: true } },
+        blocksDeleteOf,
+      },
+      new Map([[ec2Tags.id, ec2Tags]]),
+      true,
+      known,
+    ).code;
+
+  it("names the type, without an import of its service", () => {
+    expect(code()).not.toContain("blocksDeleteOf");
+    const named = code({ "aws/ec2/EC2Vpc": evidence });
+    expect(named).toMatch(
+      /blocksDeleteOf: \[\n    \/\/ AWS refuses [^]+?\n    "aws\/ec2\/EC2Vpc",\n  \],/,
+    );
+    expect(named).not.toContain("EC2Vpc }");
+  });
+
+  it("needs evidence, a type of the package, and a reference to it", () => {
+    expect(() => code({ "aws/ec2/EC2Vpc": " " })).toThrow();
+    expect(() => code({ "aws/ec2/Vpc": evidence })).toThrow(
+      "aws/ec2/Vpc, which isn't the type of a resource in the package",
+    );
+    expect(() => code({ "aws/ec2/EC2Subnet": evidence })).toThrow(
+      "Remove aws/ec2/EC2Subnet from blocksDeleteOf, because the blueprint has no input that refers to it",
+    );
+  });
+
+  it("finds the blueprints of a class with another name", () => {
+    expect(types.get("aws/s3/Bucket")).toContain("aws/s3/bucket");
+    expect(types.get("aws/ec2/EC2Vpc")).toEqual(["aws/ec2/vpc"]);
   });
 });
 
@@ -2986,6 +3467,281 @@ describe("what an AWS service does without a word", () => {
         named(b, "Config").requiredBy = requiredBy as never;
         expect(() => choose(b)).toThrow("but CreateScheduleGroup requires");
       }
+    });
+
+    it("asks whether an update keeps an object that is left out", () => {
+      const b = config({ acceptedBy: ["CreateScheduleGroup"] }, []);
+      const update = called(b, "UpdateGroup");
+      b.fields.push({ ...member, name: "Size", updatedBy: ["UpdateGroup"] });
+      for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+        called(b, name).sends.push({ path: "Size", field: "Size" });
+      }
+      called(b, "GetScheduleGroup").returns.push({
+        path: "Size",
+        field: "Size",
+      });
+      const omitted = {
+        omitFields: ["Config"],
+        fields: { Size: { required: true } },
+      };
+      const proven = {
+        ...omitted,
+        omitEvidence: { Config: "UpdateGroup keeps it." },
+      };
+      expect(() => choose(b, omitted)).toThrow("UpdateGroup might remove");
+      expect(choose(b, proven)).not.toContain("Config");
+      update.onOmittedFields = "kept";
+      expect(choose(b, omitted)).not.toContain("Config");
+      expect(() => choose(b, proven)).toThrow("Leave out omitEvidence.Config");
+      update.onOmittedFields = "removed";
+      expect(() => choose(b, proven)).toThrow("UpdateGroup removes Config");
+    });
+
+    describe("sends back what the config leaves out", () => {
+      const sized = (extra: object = {}) => {
+        const updatedBy = ["UpdateGroup"];
+        const b = config({ updatedBy }, [{ updatedBy }]);
+        for (const name of ["Size", "Color"]) {
+          const returnedBy = ["GetScheduleGroup"];
+          const own = name === "Size" ? extra : {};
+          const field = { ...member, name, updatedBy, returnedBy, ...own };
+          b.fields.push(field as never);
+          const at = { path: name, field: name };
+          for (const call of ["CreateScheduleGroup", "UpdateGroup"]) {
+            called(b, call).sends.push(at);
+          }
+          called(b, "GetScheduleGroup").returns.push(at);
+        }
+        return b;
+      };
+      const reject = { rejectClear: "AWS can't remove it." };
+      const choices = {
+        fields: { Config: { required: true }, Size: reject, Color: reject },
+      };
+      const sentBack = (code: string) =>
+        /unsetSettings\(\s*patch,\s*params,\s*readParams\(current\),\s*([^]*?),?\s*\);/
+          .exec(code)?.[1]!
+          .replace(/\s+/g, "");
+
+      it("reads the resource first", () => {
+        const code = choose(sized(), choices);
+        expect(sentBack(code)).toBe('["Size","Color"]');
+        expect(code).toMatch(
+          /updateRequest\(key, \{ \.\.\.params, \.\.\.unset \}\)/,
+        );
+        expect(code).toContain(
+          "explainUnsetSettings(mapToStandardError(error), unset)",
+        );
+        expect(code).not.toContain("An update might remove");
+      });
+
+      it("doesn't if the update keeps it", () => {
+        const b = sized();
+        called(b, "UpdateGroup").onOmittedFields = "kept";
+        expect(choose(b, choices)).not.toContain("unsetSettings");
+      });
+
+      it("leaves out a setting when the one that it depends on changes", () => {
+        const config = (Size: object) => ({
+          fields: { ...choices.fields, Size: { ...reject, ...Size } },
+        });
+        expect(
+          sentBack(choose(sized(), config({ sentBackWith: "Color" }))),
+        ).toBe('["Size","Color"],[],{"Size":["Color",null]}');
+        expect(() =>
+          choose(sized(), config({ sentBackWith: "Shape" })),
+        ).toThrow("Shape is none");
+        const b = sized();
+        called(b, "UpdateGroup").onOmittedFields = "kept";
+        expect(() => choose(b, config({ sentBackWith: "Color" }))).toThrow(
+          "Remove sentBackWith from fields.Size",
+        );
+      });
+
+      it("leaves a setting with a default to the plan", () => {
+        const code = choose(sized(), {
+          fields: { ...choices.fields, Size: { default: "S", clear: "S" } },
+        });
+        expect(sentBack(code)).toBe('["Color"]');
+      });
+
+      it.each([
+        ["isn't known to be read", { returnedBy: undefined }],
+        ["has a part that no read returns", { neverReturned: { claims: {} } }],
+      ])("never sends back what %s", (_, extra) => {
+        const code = choose(sized(extra), choices);
+        expect(sentBack(code)).toBe('["Color"]');
+        expect(code.replace(/\s*\n \* /g, " ")).toContain(
+          "An update might remove a value that someone sets outside deploy for Size",
+        );
+      });
+
+      it("never sends back a value without a part that the resource can't manage", () => {
+        const withParts = (sent: string[], choice: object = {}) => {
+          const parts = {
+            updatedBy: ["UpdateGroup"],
+            returnedBy: ["GetScheduleGroup"],
+          };
+          const b = sized({
+            type: "object",
+            fields: [
+              { ...member, ...parts, name: "Width" },
+              // The blueprint doesn't give the shape of this one.
+              { ...member, ...parts, name: "Tool", type: "json" },
+            ],
+          });
+          const call = called(b, "UpdateGroup");
+          call.sends = [
+            ...call.sends.filter(({ path }) => path !== "Size"),
+            ...sent.map((field) => ({ path: field, field })),
+          ];
+          const Size = { ...reject, ...choice };
+          return choose(b, {
+            fields: { ...choices.fields, Size },
+            omitFields: ["Size.Tool"],
+          });
+        };
+        expect(sentBack(withParts(["Size"]))).toBe('["Color"]');
+        const replaced = { membersEvidence: "It replaces Size." };
+        const all = ["Size.Width", "Size.Tool"];
+        expect(sentBack(withParts(all, replaced))).toBe('["Color"]');
+        // The update doesn't take the part, so it can't lose it.
+        expect(sentBack(withParts(["Size.Width"], replaced))).toBe(
+          '["Size","Color"]',
+        );
+      });
+
+      it("never sends back a secret", () => {
+        const code = choose(sized({ sensitive: true }), choices);
+        expect(sentBack(code)).toBe('["Color"]');
+      });
+
+      it("sends back a setting only with the values of another one that AWS accepts", () => {
+        const acceptedWhen = { field: "Color", is: ["red"], claims: {} };
+        const code = choose(sized({ acceptedWhen }), choices);
+        expect(sentBack(code)).toBe(
+          '["Size","Color"],[],{"Size":["Color",["red"]]}',
+        );
+      });
+
+      it("takes the config's choice of two settings", () => {
+        const exclusive: [string, string][] = [["Size", "Color"]];
+        const code = choose(sized(), { ...choices, exclusive });
+        expect(sentBack(code)).toBe('["Size","Color"],[["Size","Color"]]');
+        expect(() =>
+          choose(sized(), { ...choices, exclusive: [["Size", "Config"]] }),
+        ).not.toThrow();
+        expect(() =>
+          choose(sized(), { ...choices, exclusive: [["Size", "Shape"]] }),
+        ).toThrow("Remove Size and Shape from exclusive");
+      });
+
+      it("leaves out the empty members of a read", () => {
+        const emptyWhenUnset = { Config: "Each read returns them." };
+        const code = choose(sized(), { ...choices, emptyWhenUnset });
+        expect(code).toContain("Config: withoutEmpty(output.Config)");
+        expect(() =>
+          choose(sized(), { ...choices, emptyWhenUnset: { Size: "No." } }),
+        ).toThrow("Remove Size from emptyWhenUnset");
+      });
+
+      it("leaves out a setting for a reason", () => {
+        const notSentBack = "AWS refuses it.";
+        const size = { ...reject, notSentBack };
+        const code = choose(sized(), {
+          fields: { ...choices.fields, Size: size },
+        });
+        expect(sentBack(code)).toBe('["Color"]');
+        const config = { required: true as const, notSentBack };
+        expect(() =>
+          choose(sized(), { fields: { ...choices.fields, Config: config } }),
+        ).toThrow("Remove notSentBack from fields.Config");
+      });
+    });
+
+    describe("sends back an object that is left out", () => {
+      const sendBack = { Config: "The docs say that the read returns it." };
+      const choices = {
+        omitFields: ["Config"],
+        sendBack,
+        fields: { Size: { required: true } },
+      };
+      const sized = (port: object = {}) => {
+        const updatedBy = ["UpdateGroup"];
+        const b = config({ sensitive: true, updatedBy, ...port }, [
+          { updatedBy },
+        ]);
+        b.fields.push({ ...member, name: "Size", updatedBy: ["UpdateGroup"] });
+        const size = { path: "Size", field: "Size" };
+        for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+          called(b, name).sends.push(size);
+        }
+        called(b, "GetScheduleGroup").returns.push(size);
+        return b;
+      };
+
+      it("reads it before the update, and hides it in errors", () => {
+        const b = sized();
+        // Also if the update is known to remove it.
+        called(b, "UpdateGroup").onOmittedFields = "removed";
+        const code = choose(b, choices);
+        expect(code).toContain("Config: output.Config");
+        expect(code).toMatch(
+          /const current = await readOutput\(key\);[^}]*updateRequest\(key, params, current\)/,
+        );
+        expect(code).toMatch(
+          /hideSentBack\(mapToStandardError\(error\), \[\s*current\.Config/,
+        );
+        expect(code).not.toMatch(/Config: v\./);
+        const readParams = /const readParams[^]*?\n\}\);/.exec(code)![0];
+        expect(readParams).not.toContain("Config");
+      });
+
+      it("refuses a read that doesn't return all of it", () => {
+        const hidden = sized({ returnedBy: [] });
+        expect(() => choose(hidden, choices)).toThrow(
+          "GetScheduleGroup doesn't return Config.Port",
+        );
+      });
+
+      it("asks the read for a part that it leaves out by default", () => {
+        const b = sized();
+        const read = called(b, "GetScheduleGroup");
+        const option = (path: string) => {
+          named(b, "Config").omittedFromResponseWhen =
+            `The request doesn't ask for it with ${path}.`;
+          read.sends.push({ path, type: "boolean" } as never);
+        };
+        option("ShowConfig");
+        expect(choose(b, choices)).toMatch(
+          /readRequest = [^;]+ShowConfig: true/,
+        );
+        read.sends.pop();
+        option("Detailed");
+        expect(() =>
+          choose(b, { ...choices, omitRequests: ["ClientToken", "Detailed"] }),
+        ).toThrow("might return Config only with Detailed");
+      });
+
+      it("refuses another form than the update takes", () => {
+        const b = sized();
+        const read = called(b, "GetScheduleGroup");
+        read.returns = read.returns.flatMap((entry) =>
+          "field" in entry && entry.field === "Config"
+            ? [
+                { path: "Config.ListenPort", field: "Config.Port" },
+                { path: "Config.Path", field: "Config.Path" },
+              ]
+            : [entry],
+        );
+        expect(() => choose(b, choices)).toThrow("in another form");
+      });
+
+      it("needs the field in omitFields", () => {
+        expect(() =>
+          choose(sized(), { ...choices, omitFields: ["Config.Port"] }),
+        ).toThrow("sendBack.Config needs the whole field in omitFields");
+      });
     });
   });
 });

@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/comprehend/entity-recognizer",
+  "level": "untested",
+  "deletes": "trained model",
+  "newKeyEvidence": "The blueprint says that CreateEntityRecognizer refuses a new request with ResourceInUseException when the recognizer name or version is already in use. Deploy never repeats a ClientRequestToken.",
+  "fields": {
+    "DataAccessRoleArn": {
+      "external": true
+    },
+    "ModelPolicy": {
+      "rejectReplace": "Deploy can't change the policy of a model. Change it with the PutResourcePolicy call of Amazon Comprehend."
+    },
+    "ModelKmsKeyId": {
+      "external": true
+    },
+    "VolumeKmsKeyId": {
+      "external": true
+    },
+    "VpcConfig": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientRequestToken"]
+}

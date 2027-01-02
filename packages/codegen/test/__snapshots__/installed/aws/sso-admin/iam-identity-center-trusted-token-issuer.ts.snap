@@ -1,0 +1,302 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTrustedTokenIssuerInput,
+  UpdateTrustedTokenIssuerInput,
+  DescribeTrustedTokenIssuerOutput,
+} from "@notation/blueprints-aws-sso-admin";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamIdentityCenterClient } from "src/resources/sso-admin/client";
+
+const values = (
+  await optionalPackage(
+    "sso-admin",
+    () => import("@notation/blueprints-aws-sso-admin/trusted-token-issuer"),
+  )
+).values;
+
+export type IAMIdentityCenterTrustedTokenIssuerKey = {
+  TrustedTokenIssuerArn: string;
+};
+
+export type IAMIdentityCenterTrustedTokenIssuerCreateParams = {
+  InstanceArn: string;
+  Name: string;
+  TrustedTokenIssuerType: (typeof values)["TrustedTokenIssuerType"][number];
+  TrustedTokenIssuerConfiguration: v.InferOutput<
+    (typeof iamIdentityCenterTrustedTokenIssuerItems)["TrustedTokenIssuerConfiguration"]["value"]
+  >;
+  Tags?: v.InferOutput<
+    (typeof iamIdentityCenterTrustedTokenIssuerItems)["Tags"]["value"]
+  >;
+};
+
+export type IAMIdentityCenterTrustedTokenIssuerUpdateParams = {
+  Name: string;
+  TrustedTokenIssuerConfiguration: v.InferOutput<
+    (typeof iamIdentityCenterTrustedTokenIssuerItems)["TrustedTokenIssuerConfiguration"]["value"]
+  >;
+};
+
+export type IAMIdentityCenterTrustedTokenIssuerReadResult = {};
+
+export type IAMIdentityCenterTrustedTokenIssuerSchema = {
+  Key: IAMIdentityCenterTrustedTokenIssuerKey;
+  CreateParams: IAMIdentityCenterTrustedTokenIssuerCreateParams;
+  UpdateParams: IAMIdentityCenterTrustedTokenIssuerUpdateParams;
+  ReadResult: IAMIdentityCenterTrustedTokenIssuerReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns TrustedTokenIssuerArn.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const iamIdentityCenterTrustedTokenIssuer =
+  resource<IAMIdentityCenterTrustedTokenIssuerSchema>({
+    type: "aws/sso-admin/IAMIdentityCenterTrustedTokenIssuer",
+    provider: "@notation/aws/resources/sso-admin",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const iamIdentityCenterTrustedTokenIssuerItems = {
+  /** The ARN of the new trusted token issuer configuration. */
+  TrustedTokenIssuerArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$.
+  // TODO: DescribeTrustedTokenIssuer doesn't return it.
+  /**
+   * Specifies the ARN of the instance of IAM Identity Center to contain the new trusted token issuer configuration.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$
+   */
+  InstanceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * Specifies the name of the new trusted token issuer configuration.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\w+=,.@-]+$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Specifies the type of the new trusted token issuer. */
+  TrustedTokenIssuerType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.TrustedTokenIssuerType),
+  },
+  // TODO: TrustedTokenIssuerConfiguration.OidcJwtConfiguration.IssuerUrl:
+  //   check: 1 to 512 characters, matching
+  //   ^https?:\/\/[-a-zA-Z0-9+&@\/%=~_|!:,.;]*[-a-zA-Z0-9+&@\/%=~_|]$.
+  // TODO: TrustedTokenIssuerConfiguration.OidcJwtConfiguration.IssuerUrl:
+  //   Supply the issuer URL without the /.well-known/openid-configuration suffix.
+  //   It must match the issuer claim in the external tokens.
+  // TODO:
+  //   TrustedTokenIssuerConfiguration.OidcJwtConfiguration.ClaimAttributePath:
+  //   check: 1 to 255 characters, matching ^\p{L}+(?:(\.|\_)\p{L}+){0,2}$.
+  // TODO:
+  //   TrustedTokenIssuerConfiguration.OidcJwtConfiguration.IdentityStoreAttributePath:
+  //   check: 1 to 255 characters, matching ^\p{L}+(?:\.\p{L}+){0,2}$.
+  /** Specifies settings that apply to the new trusted token issuer configuration. */
+  TrustedTokenIssuerConfiguration: {
+    propertyType: "param",
+    presence: "required",
+    value: v.strictObject({
+      /** A structure that describes the settings for a trusted token issuer that works with OpenID Connect (OIDC) by using JSON Web Tokens (JWT). */
+      OidcJwtConfiguration: v.object({
+        /**
+         * The URL that IAM Identity Center uses for OpenID Discovery.
+         *
+         * Constraint: 1 to 512 characters, matching ^https?:\/\/[-a-zA-Z0-9+&@\/%=~_|!:,.;]*[-a-zA-Z0-9+&@\/%=~_|]$
+         */
+        IssuerUrl: v.string(),
+        /**
+         * The path of the source attribute in the JWT from the trusted token issuer.
+         *
+         * Constraint: 1 to 255 characters, matching ^\p{L}+(?:(\.|\_)\p{L}+){0,2}$
+         */
+        ClaimAttributePath: v.string(),
+        /**
+         * The path of the destination attribute in a JWT from IAM Identity Center.
+         *
+         * Constraint: 1 to 255 characters, matching ^\p{L}+(?:\.\p{L}+){0,2}$
+         */
+        IdentityStoreAttributePath: v.string(),
+        /** The method that the trusted token issuer can use to retrieve the JSON Web Key Set used to verify a JWT. */
+        JwksRetrievalOption: v.picklist(
+          values[
+            "TrustedTokenIssuerConfiguration.OidcJwtConfiguration.JwksRetrievalOption"
+          ],
+        ),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/sso-admin/instance, which the update doesn't make.
+  // TODO: check: 0 to 75 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeTrustedTokenIssuer doesn't return it.
+  /**
+   * Specifies tags to be attached to the new trusted token issuer configuration.
+   *
+   * Constraint: 0 to 75 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key for the tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMIdentityCenterTrustedTokenIssuerCreateParams,
+): CreateTrustedTokenIssuerInput => ({
+  InstanceArn: params.InstanceArn,
+  Name: params.Name,
+  TrustedTokenIssuerType: params.TrustedTokenIssuerType,
+  TrustedTokenIssuerConfiguration: params.TrustedTokenIssuerConfiguration,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: IAMIdentityCenterTrustedTokenIssuerKey,
+  params: IAMIdentityCenterTrustedTokenIssuerUpdateParams,
+): UpdateTrustedTokenIssuerInput => ({
+  TrustedTokenIssuerArn: key.TrustedTokenIssuerArn,
+  Name: params.Name,
+  TrustedTokenIssuerConfiguration: params.TrustedTokenIssuerConfiguration,
+});
+
+const keyRequest = (key: IAMIdentityCenterTrustedTokenIssuerKey) => ({
+  TrustedTokenIssuerArn: key.TrustedTokenIssuerArn,
+});
+
+const readParams = (output: DescribeTrustedTokenIssuerOutput) => ({
+  Name: output.Name,
+  TrustedTokenIssuerType: output.TrustedTokenIssuerType,
+  TrustedTokenIssuerConfiguration: output.TrustedTokenIssuerConfiguration,
+});
+
+/**
+ * Creates a connection to a trusted token issuer in an instance of IAM Identity
+ * Center.
+ *
+ * Follows the blueprint `aws/sso-admin/trusted-token-issuer` at version 1.0.0.
+ */
+export const IAMIdentityCenterTrustedTokenIssuer =
+  iamIdentityCenterTrustedTokenIssuer
+    .defineSchema(iamIdentityCenterTrustedTokenIssuerItems)
+    .defineOperations({
+      // TODO: the request of CreateTrustedTokenIssuer leaves out ClientToken,
+      //   which no field maps. Specifies a unique, case-sensitive ID that you
+      //   provide to ensure the idempotency of the request.
+      create: async (params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          const output = await iamIdentityCenter.createTrustedTokenIssuer(
+            createRequest(params),
+          );
+          return { TrustedTokenIssuerArn: output.TrustedTokenIssuerArn };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: DescribeTrustedTokenIssuerOutput | undefined;
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          output = await iamIdentityCenter.describeTrustedTokenIssuer(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.describeTrustedTokenIssuer,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "IAMIdentityCenterTrustedTokenIssuer was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: The issuer name and the source claim and destination identity store
+      //   attribute paths can change. Changing the configuration can interrupt
+      //   access to applications that depend on it.
+      update: async (key, _patch, params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.updateTrustedTokenIssuer(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Users lose access to applications configured to use the deleted
+      //   trusted token issuer.
+      delete: async (key) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.deleteTrustedTokenIssuer(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.deleteTrustedTokenIssuer,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type IAMIdentityCenterTrustedTokenIssuerInstance = InstanceType<
+  typeof IAMIdentityCenterTrustedTokenIssuer
+>;

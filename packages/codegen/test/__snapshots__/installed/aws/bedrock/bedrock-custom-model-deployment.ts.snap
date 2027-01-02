@@ -1,0 +1,296 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCustomModelDeploymentInput,
+  UpdateCustomModelDeploymentInput,
+  GetCustomModelDeploymentOutput,
+} from "@notation/blueprints-aws-bedrock";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { bedrockClient } from "src/resources/bedrock/client";
+import type { BedrockCustomModelInstance } from "src/resources/bedrock/bedrock-custom-model";
+
+const values = (
+  await optionalPackage(
+    "bedrock",
+    () => import("@notation/blueprints-aws-bedrock/custom-model-deployment"),
+  )
+).values;
+
+export type BedrockCustomModelDeploymentKey = {
+  CustomModelDeploymentArn: string;
+};
+
+export type BedrockCustomModelDeploymentCreateParams = {
+  ModelDeploymentName: string;
+  ModelArn: string;
+  Description?: string;
+  TagsConfig?: v.InferOutput<
+    (typeof bedrockCustomModelDeploymentItems)["TagsConfig"]["value"]
+  >;
+};
+
+export type BedrockCustomModelDeploymentUpdateParams = {
+  ModelArn: string;
+};
+
+export type BedrockCustomModelDeploymentReadResult = {
+  CreatedAt?: Date;
+  Status?: (typeof values)["status"][number];
+  UpdateDetails?: v.InferOutput<
+    (typeof bedrockCustomModelDeploymentItems)["UpdateDetails"]["value"]
+  >;
+  FailureMessage?: string;
+  LastUpdatedAt?: Date;
+};
+
+export type BedrockCustomModelDeploymentSchema = {
+  Key: BedrockCustomModelDeploymentKey;
+  CreateParams: BedrockCustomModelDeploymentCreateParams;
+  UpdateParams: BedrockCustomModelDeploymentUpdateParams;
+  ReadResult: BedrockCustomModelDeploymentReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BedrockCustomModelDeploymentDependencies = {
+  customModel: BedrockCustomModelInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns CustomModelDeploymentArn.
+const bedrockCustomModelDeployment =
+  resource<BedrockCustomModelDeploymentSchema>({
+    type: "aws/bedrock/BedrockCustomModelDeployment",
+    provider: "@notation/aws/resources/bedrock",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const bedrockCustomModelDeploymentItems = {
+  /** The Amazon Resource Name (ARN) of the custom model deployment. */
+  CustomModelDeploymentArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 63 characters, matching ^([0-9a-zA-Z][_-]?){1,63}$.
+  /**
+   * The name for the custom model deployment.
+   *
+   * Constraint: 1 to 63 characters, matching ^([0-9a-zA-Z][_-]?){1,63}$
+   */
+  ModelDeploymentName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 20 to 1011 characters, matching
+  //   ^arn:aws(|-us-gov|-cn|-iso|-iso-b):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:custom-model/(imported|[a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([a-z0-9-]{1,63}[.]){0,2}[a-z0-9-]{1,63}([:][a-z0-9-]{1,63}){0,2})/[a-z0-9]{12}$.
+  /**
+   * The Amazon Resource Name (ARN) of the custom model to deploy for on-demand inference.
+   *
+   * Constraint: 20 to 1011 characters, matching ^arn:aws(|-us-gov|-cn|-iso|-iso-b):bedrock:[a-z0-9-]{1,20}:[0-9]{12}:custom-model/(imported|[a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([a-z0-9-]{1,63}[.]){0,2}[a-z0-9-]{1,63}([:][a-z0-9-]{1,63}){0,2})/[a-z0-9]{12}$
+   */
+  ModelArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2048 characters, matching ^.*$.
+  /**
+   * A description for the custom model deployment to help you identify its purpose.
+   *
+   * Constraint: 1 to 2048 characters, matching ^.*$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: tagsConfig.tags: check: 0 to 200 entries.
+  // TODO: tagsConfig.tags[].key: check: 1 to 128 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: tagsConfig.tags[].value: check: 0 to 256 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: GetCustomModelDeployment doesn't return it.
+  /** Tags for the resource identified by the mapped ARN. */
+  TagsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Tags to assign to the custom model deployment.
+       *
+       * Constraint: 0 to 200 entries
+       */
+      tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Key for the tag.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            key: v.string(),
+            /**
+             * Value for the tag.
+             *
+             * Constraint: 0 to 256 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The date and time when the custom model deployment was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The status of the custom model deployment. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** Details about any pending or completed updates to the custom model deployment, including the new model ARN and update status. */
+  UpdateDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** ARN of the new custom model being deployed as part of the update. */
+      modelArn: v.optional(v.string()),
+      /** Current status of the deployment update. */
+      updateStatus: v.optional(
+        v.picklist(values["updateDetails.updateStatus"]),
+      ),
+    }),
+  },
+  /** If the deployment status is FAILED, this field contains a message describing the failure reason. */
+  FailureMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time when the custom model deployment was last updated. */
+  LastUpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: BedrockCustomModelDeploymentCreateParams,
+): CreateCustomModelDeploymentInput => ({
+  modelDeploymentName: params.ModelDeploymentName,
+  modelArn: params.ModelArn,
+  description: params.Description,
+  tags: params.TagsConfig?.tags,
+});
+
+const updateRequest = (
+  key: BedrockCustomModelDeploymentKey,
+  params: BedrockCustomModelDeploymentUpdateParams,
+): UpdateCustomModelDeploymentInput => ({
+  modelArn: params.ModelArn,
+  customModelDeploymentIdentifier: key.CustomModelDeploymentArn,
+});
+
+const keyRequest = (key: BedrockCustomModelDeploymentKey) => ({
+  customModelDeploymentIdentifier: key.CustomModelDeploymentArn,
+});
+
+const readParams = (output: GetCustomModelDeploymentOutput) => ({
+  ModelDeploymentName: output.modelDeploymentName,
+  ModelArn: output.modelArn,
+  Description: output.description,
+  CreatedAt: output.createdAt,
+  Status: output.status,
+  UpdateDetails: output.updateDetails,
+  FailureMessage: output.failureMessage,
+  LastUpdatedAt: output.lastUpdatedAt,
+});
+
+/**
+ * Deploys a custom model for on-demand inference in Amazon Bedrock.
+ *
+ * Follows the blueprint `aws/bedrock/custom-model-deployment` at version 1.0.0.
+ */
+export const BedrockCustomModelDeployment = bedrockCustomModelDeployment
+  .defineSchema(bedrockCustomModelDeploymentItems)
+  .defineOperations({
+    // TODO: the request of CreateCustomModelDeployment leaves out
+    //   clientRequestToken, which no field maps. A unique, case-sensitive
+    //   identifier to ensure that the operation completes no more than one time.
+    create: async (params) => {
+      const bedrock = bedrockClient();
+      try {
+        const output = await bedrock.createCustomModelDeployment(
+          createRequest(params),
+        );
+        return { CustomModelDeploymentArn: output.customModelDeploymentArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCustomModelDeploymentOutput | undefined;
+      const bedrock = bedrockClient();
+      try {
+        output = await bedrock.getCustomModelDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.getCustomModelDeployment);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "BedrockCustomModelDeployment was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.updateCustomModelDeployment(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.deleteCustomModelDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.deleteCustomModelDeployment);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<BedrockCustomModelDeploymentDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ModelArn: deps.customModel.output.ModelArn,
+  }));
+
+export type BedrockCustomModelDeploymentInstance = InstanceType<
+  typeof BedrockCustomModelDeployment
+>;

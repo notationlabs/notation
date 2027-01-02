@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/chatbot/configuration-association",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the channel configuration and the linked resource, which are the whole key, so a repeated create can only make the same link again.",
+    "readEvidence": "ListAssociations takes the same channel configuration ARN and returns the ARN of each linked resource. AssociateToConfiguration accepts both only as full ARNs."
+  },
+  "deletes": false,
+  "fields": {
+    "Resource": {
+      "external": true
+    },
+    "ChatConfiguration": {
+      "external": true
+    }
+  }
+}

@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GluePartitionKey = {
   CatalogId: string;
@@ -341,6 +345,23 @@ const readParams = (output: NonNullable<GetPartitionOutput>) => ({
   LastAnalyzedTime: output.Partition?.LastAnalyzedTime,
 });
 
+const readOutput = async (key: GluePartitionKey) => {
+  let output: GetPartitionOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getPartition(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getPartition);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GluePartition was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A catalog table partition for an ordered
  * set of partition key values.
@@ -351,16 +372,14 @@ export const GluePartition = gluePartition
   .defineSchema(gluePartitionItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getPartition(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing GluePartition.");
-      } catch (error) {
-        const known = matchError(error, glue.getPartition);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createPartition(createRequest(params));
       } catch (error) {
@@ -371,28 +390,22 @@ export const GluePartition = gluePartition
     },
 
     read: async (key) => {
-      let output: GetPartitionOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getPartition(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getPartition);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GluePartition was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "LastAccessTime",
+        "Parameters",
+        "LastAnalyzedTime",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updatePartition(updateRequest(key, params));
+        await glue.updatePartition(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/appconfig/deployment-strategy",
+  "level": "untested",
+  "tags": false,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records Id as the identifier of a deployment strategy that CreateDeploymentStrategy returns, with HTTP status 201. It records no unique name and no idempotency token.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "FinalBakeTimeInMinutes": {
+      "rejectClear": "AWS doesn't document how to remove the bake time. Set another value instead."
+    },
+    "GrowthType": {
+      "rejectClear": "AWS doesn't document how to remove the growth type. Set another value instead."
+    }
+  }
+}

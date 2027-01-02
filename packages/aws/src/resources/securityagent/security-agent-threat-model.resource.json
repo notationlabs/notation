@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/securityagent/threat-model",
+  "level": "untested",
+  "deletes": "threat model and the results of its jobs",
+  "fields": {
+    "agentSpaceId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes description. Set the value that you want instead."
+    },
+    "assets": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes assets. Set the value that you want instead."
+    },
+    "scopeDocs": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes scopeDocs. Set the value that you want instead."
+    },
+    "serviceRole": {
+      "external": true
+    },
+    "logConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes logConfig. Set the value that you want instead."
+    },
+    "reportDestination": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes reportDestination. Set the value that you want instead."
+    }
+  }
+}

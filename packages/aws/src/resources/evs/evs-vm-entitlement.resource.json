@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/evs/vm-entitlement",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "environmentId": {
+      "external": true
+    },
+    "connectorId": {
+      "external": true
+    }
+  }
+}

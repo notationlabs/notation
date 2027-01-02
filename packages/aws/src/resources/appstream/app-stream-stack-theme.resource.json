@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/appstream/stack-theme",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["State", "AttributesToDelete"],
+  "fields": {
+    "StackName": {
+      "external": true
+    },
+    "FooterLinks": {
+      "rejectClear": "Deploy can't remove FooterLinks once it is set. Set the value that you want instead."
+    },
+    "OrganizationLogoS3Location": {
+      "external": true,
+      "writeOnly": true
+    },
+    "FaviconS3Location": {
+      "external": true,
+      "writeOnly": true
+    }
+  }
+}

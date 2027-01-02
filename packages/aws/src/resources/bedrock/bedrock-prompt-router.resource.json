@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/bedrock/prompt-router",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientRequestToken"],
+  "newKeyEvidence": "AWS assigns the ARN. The blueprint lists ConflictException for CreatePromptRouter, and its only link to an earlier request is clientRequestToken, which the resource never repeats.",
+  "fields": {
+    "models": {
+      "external": true
+    },
+    "fallbackModel": {
+      "external": true
+    },
+    "tagsConfig": {
+      "name": "Tags"
+    }
+  }
+}

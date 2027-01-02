@@ -1,11 +1,12 @@
 # Devices
 
-The Cloudflare One Client, which was called WARP, connects laptops and phones to your organization's private network. These resources set which version of the client a device runs, which private address it gets, and what Cloudflare checks about it.
+The Cloudflare One Client, which was called WARP, connects laptops and phones to your organization's private network. These resources set how the client works, which version of the client a device runs, which private address it gets, and what Cloudflare checks about it.
 
 > **These resources are Untested.** They only follow Cloudflare's documentation. Try them with a few test devices first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| [`DevicesProfile`](#device-profile) | The settings of the client on some devices | **Untested** |
 | [`DevicesPostureRule`](#posture-rule) | A check of a device, such as whether its disk is encrypted | **Untested** |
 | [`DevicesManagedNetwork`](#managed-network) | How a device recognizes the office network | **Untested** |
 | [`DevicesWarpSubnet`](#subnet) | A range of private addresses for devices | **Untested** |
@@ -13,7 +14,7 @@ The Cloudflare One Client, which was called WARP, connects laptops and phones to
 | [`DevicesDeploymentGroup`](#deployment-group) | Which version of the client devices run | **Untested** |
 | [`DevicesTunnelHostname`](#tunnel-hostname) | A hostname for a single device | **Untested** |
 
-Notation doesn't manage device profiles, or the connections to other posture services. Create them in the Cloudflare dashboard and copy their IDs into your code.
+Notation doesn't manage the connections to other posture services. Create them in the Cloudflare dashboard and copy their IDs into your code.
 
 Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions on the account:
 
@@ -24,9 +25,9 @@ Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 
 Cloudflare doesn't document the permission to create, change or delete a tunnel hostname. Start with Zero Trust Write, which can read one.
 
-## Posture rule
+## Device profile
 
-A posture rule checks something about a device. Access and Gateway policies can then require that the device passes. Declare one with `devices.DevicesPostureRule` from `@notation/cloudflare/resources`:
+A device profile sets how the client works on the devices that match an expression. Declare one with `devices.DevicesProfile` from `@notation/cloudflare/resources`:
 
 ```ts [infra/devices.ts]
 import { deployment } from "@notation/core";
@@ -34,6 +35,35 @@ import { devices } from "@notation/cloudflare/resources";
 
 const { app, stage } = deployment();
 
+export const supportDevices = new devices.DevicesProfile("profile:support", {
+  config: {
+    ProfileName: `${app}--${stage}--support`,
+    Match: 'identity.email == "ada@example.com"',
+    Precedence: 100,
+    Enabled: true,
+    SwitchLocked: true,
+    AllowedToLeave: false,
+  },
+});
+```
+
+**A profile decides which traffic goes through Cloudflare**, so try it on one device first. Cloudflare uses the first profile that matches, starting with the lowest `Precedence`. A change can take 10 minutes to reach a device.
+
+Deploy changes the settings in place. It sets a setting that your code leaves out to Cloudflare's default, also when someone changed it in the dashboard. These settings are different:
+
+- **Split Tunnels:** Set `Exclude` or `Include`, but not both. Without them, a new profile gets Cloudflare's default routes. Deploy refuses to remove either of them, because a change of the mode resets the routes.
+- **`FallbackDomains`** works only on the first deploy. Cloudflare's update can't change it, so deploy refuses a change, and doesn't notice one made elsewhere. Cloudflare's guide sets these domains only after the create, so check them in the dashboard after the first deploy.
+- **`ServiceModeV2`**, **`GlobalAcceleration`**, **`VirtualNetworks`** and **`Default`** can be changed but not removed. Leave them out to keep what Cloudflare has.
+
+> **`Default: true` changes the whole account.** It makes a profile of the type `"browser_extension"` the default. A `"warp"` profile can't have it.
+
+When you delete a profile, its devices use the next profile that matches, or the default one. Deploy asks you to approve the delete.
+
+## Posture rule
+
+A posture rule checks something about a device. Access and Gateway policies can then require that the device passes. Declare one with `devices.DevicesPostureRule`:
+
+```ts [infra/devices.ts]
 export const encryptedDisk = new devices.DevicesPostureRule("posture:disk", {
   config: {
     PostureRuleName: `${app}--${stage}--encrypted-disk`,
@@ -121,7 +151,7 @@ A deployment group sets the version of the client for the devices of some device
 export const pilot = new devices.DevicesDeploymentGroup("versions:pilot", {
   config: {
     DeploymentGroupName: `${app}--${stage}--pilot`,
-    PolicyIds: ["<device profile ID>"],
+    PolicyIds: [supportDevices.outputRef("PolicyId")],
     VersionConfig: [
       { target_environment: "windows", version: "<client version>" },
       { target_environment: "macos", version: "<client version>" },
@@ -165,6 +195,37 @@ Deploy never looks for an existing resource to take over. If a deploy stops whil
 ## Reference
 
 Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these resources can move to another account, so deploy refuses a change to it. An immutable parameter can't change after the first deploy.
+
+`devices.DevicesProfile` outputs `PolicyId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `ProfileName` | Required name, at most 100 characters |
+| `Match` | Required expression that selects the devices |
+| `Precedence` | Required number. Cloudflare tries the lowest first |
+| `Enabled` | Required. Whether the profile applies |
+| `Description` | Description |
+| `ProfileType` | `"warp"`, the default, or `"browser_extension"`. Immutable |
+| `BrowserExtensionConfig` | `{ proxy_control, proxy_enabled }`. Required for `"browser_extension"`, and only for it |
+| `Default` | Whether this is the default profile of the account. Only for `"browser_extension"` |
+| `SwitchLocked` | Whether users can't turn off the client. Defaults to `false` |
+| `AllowModeSwitch`, `AllowUpdates` | Whether users can change the mode, and get notices of new versions. Default to `false` |
+| `AllowedToLeave` | Whether users can leave the organization. Defaults to `true` |
+| `AutoConnect` | Seconds until the client connects again after a user turned it off. Defaults to `0` |
+| `CaptivePortal` | Seconds that the client stays off for the login page of a network. Defaults to `180` |
+| `Exclude`, `Include` | Routes that don't use the tunnel, or the only ones that do. Each has an `address` or a `host`, and an optional `description` |
+| `ExcludeOfficeIps` | Whether Microsoft's addresses skip the tunnel. Defaults to `false` |
+| `FallbackDomains` | Domains that other DNS servers resolve, each `{ suffix, dns_server?, description? }`. Immutable |
+| `DisableAutoFallback` | Whether the client doesn't guess a DNS server for a fallback domain without one. Defaults to `false` |
+| `DnsSearchSuffixes` | At most 25 entries `{ suffix, description? }`, in order |
+| `LanAllowMinutes`, `LanAllowSubnetSize` | How long users can reach their local network, and the size of its subnet |
+| `ServiceModeV2` | `{ mode?, port? }`. `port` is for the proxy mode |
+| `TunnelProtocol` | Protocol of the tunnel. Defaults to `""` |
+| `VirtualNetworks` | `{ allowed, default }`, with IDs of [virtual networks](./tunnels.md). `allowed` must have the `default` |
+| `GlobalAcceleration` | Settings for China, which Cloudflare has to enable for your account |
+| `SupportUrl` | Link of the feedback button. Defaults to `""` |
+| `RegisterInterfaceIpWithDns` | Whether the client registers its address with your own DNS server. Defaults to `true` |
+| `EnableDeviceCredentialAuthentication`, `EnableNetbt`, `SccmVpnBoundarySupport`, `UninstallProtection` | Settings for Microsoft Entra and Windows. Default to `false` |
 
 `devices.DevicesPostureRule` outputs `PostureRuleId`:
 

@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/cleanrooms/membership",
+  "level": "untested",
+  "deletes": "place in the collaboration, which it can't rejoin",
+  "fields": {
+    "collaborationId": {
+      "external": true
+    },
+    "jobLogStatus": {
+      "clear": "DISABLED"
+    },
+    "isMetricsEnabled": {
+      "default": false
+    },
+    "defaultResultConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the default result configuration. Set another value instead."
+    },
+    "defaultJobResultConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the default job result configuration. Set another value instead."
+    },
+    "paymentConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the payment configuration. Set another value instead."
+    }
+  }
+}

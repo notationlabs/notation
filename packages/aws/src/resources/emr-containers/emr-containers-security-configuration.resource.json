@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/emr-containers/security-configuration",
+  "level": "untested",
+  "deletes": false,
+  "name": "EMRContainersSecurityConfiguration",
+  "outputs": [
+    "arn"
+  ],
+  "newKeyEvidence": "The blueprint says that AWS assigns the security configuration ID on creation and returns it. It records no unique name, and its only link to an earlier request is clientToken, which is new for each create.",
+  "fields": {
+    "containerProvider": {
+      "external": true
+    },
+    "securityConfigurationData": {
+      "external": true
+    }
+  }
+}

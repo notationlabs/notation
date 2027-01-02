@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/verifiedpermissions/identity-source",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "policyStoreId": {
+      "external": true
+    },
+    "configuration": {
+      "external": true
+    },
+    "principalEntityType": {
+      "rejectClear": "AWS does not document how to remove the principal entity type. Set it to another value instead."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

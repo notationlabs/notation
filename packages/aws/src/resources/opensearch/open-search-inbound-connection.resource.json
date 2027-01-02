@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/opensearch/inbound-connection",
+  "level": "untested",
+  "deletes": "connection, which needs a new request and acceptance",
+  "fields": {
+    "ConnectionId": {
+      "external": true
+    }
+  },
+  "deletedStates": {
+    "ConnectionStatus.StatusCode": ["DELETED", "PENDING_ACCEPTANCE"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "AcceptInboundConnection takes only the ID of one connection, which is the whole identity in the blueprint. It accepts a pending request and changes no other connection.",
+    "readEvidence": "DescribeInboundConnections returns each inbound connection with the ConnectionId that AcceptInboundConnection takes, and the ID has one form. A request that is still pending counts as missing, because nobody has accepted it yet. An accepted connection counts as existing."
+  },
+  "name": "OpenSearchInboundConnection",
+  "readLagsCreate": true,
+  "waitStates": {
+    "ConnectionStatus.StatusCode": [
+      "APPROVED",
+      "PROVISIONING",
+      "REJECTING",
+      "DELETING"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/medialive/reservation",
+  "level": "untested",
+  "deletes": "purchased commitment",
+  "omitRequests": ["RequestId"],
+  "newKeyEvidence": "The blueprint says that PurchaseOffering purchases an offering to create the reservation, and that MediaLive assigns the ID. It doesn't record that a name must be unique, and describes RequestId as the unique ID of the request. The resource never repeats one.",
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "fields": {
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "RenewalSettings": {
+      "rejectClear": "AWS doesn't say how an update removes RenewalSettings. Set it to another value instead."
+    }
+  }
+}

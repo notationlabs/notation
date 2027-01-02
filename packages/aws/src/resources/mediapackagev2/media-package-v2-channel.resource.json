@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/mediapackagev2/channel",
+  "level": "untested",
+  "deletes": "ingest URLs",
+  "fields": {
+    "ChannelGroupName": {
+      "external": true
+    },
+    "Description": {
+      "clear": ""
+    },
+    "MultiviewConfiguration": {
+      "external": true,
+      "rejectClear": "MediaPackage can't remove the multiview configuration of a channel."
+    },
+    "InputSwitchConfiguration": {
+      "rejectClear": "AWS does not document how to remove the input switch configuration. Set it to another value instead."
+    },
+    "OutputHeaderConfiguration": {
+      "rejectClear": "AWS does not document how to remove the output header configuration. Set it to another value instead."
+    }
+  },
+  "omitRequests": ["ClientToken", "ETag"],
+  "name": "MediaPackageV2Channel"
+}

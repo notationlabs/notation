@@ -1,0 +1,21 @@
+{
+  "name": "AppRunnerVpcConnector",
+  "blueprint": "aws/apprunner/vpc-connector",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Subnets": {
+      "external": true
+    },
+    "SecurityGroups": {
+      "external": true
+    }
+  },
+  "deletedStates": {
+    "Status": ["INACTIVE"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "CreateVpcConnector names only the new connector. App Runner assigns its ARN, and the blueprint records that a name has one active revision. It doesn't say what a create with a name that is taken does.",
+    "readEvidence": "ListVpcConnectors returns the connectors of the account and Region with their names, and the name of a connector can't change."
+  }
+}

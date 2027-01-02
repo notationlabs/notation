@@ -1,0 +1,14 @@
+{
+  "name": "DirectConnectInterconnect",
+  "blueprint": "aws/direct-connect/interconnect",
+  "level": "untested",
+  "deletes": "reserved port",
+  "tags": false,
+  "newKeyEvidence": "AWS assigns interconnectId, and the blueprint lists no lookup by name. CreateInterconnect takes no idempotency token.",
+  "fields": {
+    "lagId": {
+      "external": true,
+      "rejectReplace": "AWS moves an interconnect to another LAG with a separate call, which this resource doesn't make"
+    }
+  }
+}

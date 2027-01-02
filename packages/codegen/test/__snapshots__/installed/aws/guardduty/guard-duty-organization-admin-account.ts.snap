@@ -1,0 +1,172 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  EnableOrganizationAdminAccountInput,
+  ListOrganizationAdminAccountsOutput,
+} from "@notation/blueprints-aws-guardduty";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { guardDutyClient } from "src/resources/guardduty/client";
+import type { OrganizationsAccountInstance } from "src/resources/organizations/organizations-account";
+
+const values = (
+  await optionalPackage(
+    "guardduty",
+    () =>
+      import("@notation/blueprints-aws-guardduty/organization-admin-account"),
+  )
+).values;
+
+export type GuardDutyOrganizationAdminAccountKey = {
+  AdminAccountId: string;
+};
+
+export type GuardDutyOrganizationAdminAccountCreateParams = {
+  AdminAccountId: string;
+};
+
+export type GuardDutyOrganizationAdminAccountUpdateParams = {};
+
+export type GuardDutyOrganizationAdminAccountReadResult = {
+  AdminStatus?: (typeof values)["AdminStatus"][number];
+};
+
+export type GuardDutyOrganizationAdminAccountSchema = {
+  Key: GuardDutyOrganizationAdminAccountKey;
+  CreateParams: GuardDutyOrganizationAdminAccountCreateParams;
+  UpdateParams: GuardDutyOrganizationAdminAccountUpdateParams;
+  ReadResult: GuardDutyOrganizationAdminAccountReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GuardDutyOrganizationAdminAccountDependencies = {
+  aWSAccount: OrganizationsAccountInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const guardDutyOrganizationAdminAccount =
+  resource<GuardDutyOrganizationAdminAccountSchema>({
+    type: "aws/guardduty/GuardDutyOrganizationAdminAccount",
+    provider: "@notation/aws/resources/guardduty",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const guardDutyOrganizationAdminAccountItems = {
+  /** The Amazon Web Services account ID for the organization account to be enabled as a GuardDuty delegated administrator. */
+  AdminAccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Indicates whether the account is enabled as the delegated administrator. */
+  AdminStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.AdminStatus),
+  },
+} as const;
+
+const createRequest = (
+  params: GuardDutyOrganizationAdminAccountCreateParams,
+): EnableOrganizationAdminAccountInput => ({
+  AdminAccountId: params.AdminAccountId,
+});
+
+const readRequest = (key: GuardDutyOrganizationAdminAccountKey) => ({});
+
+const deleteRequest = (key: GuardDutyOrganizationAdminAccountKey) => ({
+  AdminAccountId: key.AdminAccountId,
+});
+
+const readParams = (
+  output: NonNullable<
+    ListOrganizationAdminAccountsOutput["AdminAccounts"]
+  >[number],
+) => ({
+  AdminStatus: output.AdminStatus,
+});
+
+/**
+ * Designates the delegated GuardDuty administrator account for an AWS
+ * organization in a Region.
+ *
+ * Follows the blueprint `aws/guardduty/organization-admin-account` at version 1.0.0.
+ */
+export const GuardDutyOrganizationAdminAccount =
+  guardDutyOrganizationAdminAccount
+    .defineSchema(guardDutyOrganizationAdminAccountItems)
+    .defineOperations({
+      // TODO: Use the AWS Organizations management account. The designated
+      //   account must be in the organization. Designating it can enable GuardDuty
+      //   for that account in the Region.
+      create: async (params) => {
+        const guardDuty = guardDutyClient();
+        try {
+          await guardDuty.enableOrganizationAdminAccount(createRequest(params));
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: ListOrganizationAdminAccounts is the read for the designation.
+      //   Match AdminAccountId in the results to retrieve its status.
+      // TODO: the request of ListOrganizationAdminAccounts leaves out MaxResults,
+      //   which no field maps. The maximum number of results to return in the
+      //   response.
+      // TODO: the request of ListOrganizationAdminAccounts leaves out NextToken,
+      //   which no field maps. A token to use for paginating results that are
+      //   returned in the response.
+      // TODO: ListOrganizationAdminAccounts sends no field of the key, so the
+      //   request doesn't name the resource.
+      // TODO: ListOrganizationAdminAccounts returns its result in pages, and the
+      //   draft reads only the first page.
+      read: async (key) => {
+        let output: ListOrganizationAdminAccountsOutput | undefined;
+        const guardDuty = guardDutyClient();
+        try {
+          output = await guardDuty.listOrganizationAdminAccounts(
+            readRequest(key),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+        const entry = output?.AdminAccounts?.find(
+          (entry) => entry.AdminAccountId === key.AdminAccountId,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "GuardDutyOrganizationAdminAccount was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: Use the organization management account. Before changing delegates,
+      //   set any ALL auto-enable preferences to NEW or NONE, then disassociate and
+      //   delete the existing member records before removing the designation.
+      // TODO: Regional removal is distinct from deregistering the account as a
+      //   delegated administrator in AWS Organizations.
+      delete: async (key) => {
+        const guardDuty = guardDutyClient();
+        try {
+          await guardDuty.disableOrganizationAdminAccount(deleteRequest(key));
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+    })
+    .requireDependencies<GuardDutyOrganizationAdminAccountDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      AdminAccountId: deps.aWSAccount.output.Id,
+    }));
+
+export type GuardDutyOrganizationAdminAccountInstance = InstanceType<
+  typeof GuardDutyOrganizationAdminAccount
+>;

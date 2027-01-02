@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/connect/vocabulary",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateVocabulary to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint lists ResourceConflictException, with the kind refused, for CreateVocabulary. It describes the name as unique.",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    }
+  }
+}

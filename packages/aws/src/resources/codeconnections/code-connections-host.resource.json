@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/codeconnections/host",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns HostArn, and that GetHost, UpdateHost and DeleteHost name the host by it. It records no unique name, and no token that links a request to an earlier one.",
+  "fields": {
+    "VpcConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the VPC configuration. Set another value instead."
+    }
+  },
+  "waitStates": {
+    "Status": ["VPC_CONFIG_INITIALIZING"]
+  }
+}

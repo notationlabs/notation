@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/ssm/maintenance-window-target",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "Replace"],
+  "newKeyEvidence": "AWS assigns a WindowTargetId to each registration and returns it. The blueprint records only ClientToken as a link to an earlier request, and IdempotentParameterMismatch as its error.",
+  "deletionRefused": "AWS does not deregister a target that a maintenance window task still uses. Change or remove the task first.",
+  "sendValues": [
+    {
+      "call": "DeregisterTargetFromMaintenanceWindow",
+      "path": "Safe",
+      "value": true,
+      "evidence": "The blueprint says that Safe makes AWS refuse the call if a task still references the target. It changes nothing else."
+    }
+  ],
+  "fields": {
+    "WindowId": {
+      "external": true
+    },
+    "OwnerInformation": {
+      "rejectClear": "AWS keeps OwnerInformation when an update leaves it out. Set another value instead."
+    },
+    "Name": {
+      "rejectClear": "AWS keeps Name when an update leaves it out. Set another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS keeps Description when an update leaves it out. Set another value instead."
+    }
+  }
+}

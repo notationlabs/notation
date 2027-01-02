@@ -1,0 +1,340 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateStageInput,
+  UpdateStageInput,
+  GetStageOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayDeploymentInstance } from "src/resources/api-gateway-rest/api-gateway-deployment";
+import type { WAFV2WebACLInstance } from "src/resources/wafv2/wafv2-web-acl";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/stage"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayStageKey = {
+  RestApiId: string;
+  StageName: string;
+};
+
+export type APIGatewayStageCreateParams = {
+  RestApiId: string;
+  StageName: string;
+  DeploymentId: string;
+  Description?: string;
+  CacheClusterEnabled?: boolean;
+  CacheClusterSize?: (typeof values)["cacheClusterSize"][number];
+  Variables?: Record<string, string>;
+  DocumentationVersion?: string;
+  CanarySettings?: v.InferOutput<
+    (typeof apiGatewayStageItems)["CanarySettings"]["value"]
+  >;
+  TracingEnabled?: boolean;
+  Tags?: Record<string, string>;
+};
+
+export type APIGatewayStageUpdateParams = {
+  DeploymentId: string;
+  Description?: string;
+  CacheClusterEnabled?: boolean;
+  CacheClusterSize?: (typeof values)["cacheClusterSize"][number];
+  Variables?: Record<string, string>;
+  DocumentationVersion?: string;
+  CanarySettings?: v.InferOutput<
+    (typeof apiGatewayStageItems)["CanarySettings"]["value"]
+  >;
+  TracingEnabled?: boolean;
+};
+
+export type APIGatewayStageReadResult = {
+  CacheClusterStatus?: (typeof values)["cacheClusterStatus"][number];
+  WebAclArn?: string;
+  CreatedDate?: Date;
+  LastUpdatedDate?: Date;
+};
+
+export type APIGatewayStageSchema = {
+  Key: APIGatewayStageKey;
+  CreateParams: APIGatewayStageCreateParams;
+  UpdateParams: APIGatewayStageUpdateParams;
+  ReadResult: APIGatewayStageReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayStageDependencies = {
+  deployment: APIGatewayDeploymentInstance;
+  webAcl: WAFV2WebACLInstance;
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: clientCertificateId is not a param, since CreateStage doesn't send it.
+//   It is set by UpdateStage.
+// TODO: methodSettings is not a param, since CreateStage doesn't send it. It is
+//   set by UpdateStage.
+// TODO: accessLogSettings is not a param, since CreateStage doesn't send it. It
+//   is set by UpdateStage.
+// TODO: depend on aws/api-gateway/client-certificate, which has no resource in
+//   the package yet.
+// TODO: depend on aws/api-gateway/documentation-version, which has no resource
+//   in the package yet.
+const apiGatewayStage = resource<APIGatewayStageSchema>({
+  type: "aws/apiGatewayRest/APIGatewayStage",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayStageItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Use at most 128 characters. Stage names allow alphanumerics, hyphens
+  //   and underscores.
+  /** The name for the Stage resource. */
+  StageName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier of the Deployment resource for the Stage resource. */
+  DeploymentId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The description of the Stage resource. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether cache clustering is enabled for the stage. */
+  CacheClusterEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The stage's cache capacity in GB. */
+  CacheClusterSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.cacheClusterSize),
+  },
+  // TODO: Stage variable names allow alphanumerics and underscores. Values must
+  //   match the documented stage variable character pattern.
+  /** A map that defines the stage variables for the new Stage resource. */
+  Variables: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The version of the associated API documentation. */
+  DocumentationVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Remove canary settings before associating the stage with another
+  //   non-canary deployment.
+  /** The canary deployment settings of this stage. */
+  CanarySettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The percent (0-100) of traffic diverted to a canary deployment. */
+      percentTraffic: v.optional(v.number()),
+      /** The ID of the canary deployment. */
+      deploymentId: v.optional(v.string()),
+      /** Stage variables overridden for a canary release deployment, including new stage variables introduced in the canary. */
+      stageVariableOverrides: v.optional(v.record(v.string(), v.string())),
+      /** A Boolean flag to indicate whether the canary deployment uses the stage cache or not. */
+      useStageCache: v.optional(v.boolean()),
+    }),
+  },
+  /** Specifies whether active tracing with X-ray is enabled for the Stage. */
+  TracingEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/api-gateway/tags, UntagResource of aws/api-gateway/tags, which the
+  //   update doesn't make.
+  /** The key-value map of strings. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The status of the cache cluster for the stage, if enabled. */
+  CacheClusterStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.cacheClusterStatus),
+  },
+  /** The ARN of the WebAcl associated with the Stage. */
+  WebAclArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The timestamp when the stage was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp when the stage last updated. */
+  LastUpdatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayStageCreateParams,
+): CreateStageInput => ({
+  restApiId: params.RestApiId,
+  stageName: params.StageName,
+  deploymentId: params.DeploymentId,
+  description: params.Description,
+  cacheClusterEnabled: params.CacheClusterEnabled,
+  cacheClusterSize: params.CacheClusterSize,
+  variables: params.Variables,
+  documentationVersion: params.DocumentationVersion,
+  canarySettings: params.CanarySettings,
+  tracingEnabled: params.TracingEnabled,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: APIGatewayStageKey,
+  params: APIGatewayStageUpdateParams,
+): UpdateStageInput => ({ restApiId: key.RestApiId, stageName: key.StageName });
+
+const keyRequest = (key: APIGatewayStageKey) => ({
+  restApiId: key.RestApiId,
+  stageName: key.StageName,
+});
+
+const readParams = (output: GetStageOutput) => ({
+  DeploymentId: output.deploymentId,
+  Description: output.description,
+  CacheClusterEnabled: output.cacheClusterEnabled,
+  CacheClusterSize: output.cacheClusterSize,
+  Variables: output.variables,
+  DocumentationVersion: output.documentationVersion,
+  CanarySettings: output.canarySettings,
+  TracingEnabled: output.tracingEnabled,
+  Tags: output.tags,
+  CacheClusterStatus: output.cacheClusterStatus,
+  WebAclArn: output.webAclArn,
+  CreatedDate: output.createdDate,
+  LastUpdatedDate: output.lastUpdatedDate,
+});
+
+/**
+ * A named endpoint configuration that serves a REST API deployment.
+ *
+ * Follows the blueprint `aws/api-gateway/stage` at version 1.0.0.
+ */
+export const APIGatewayStage = apiGatewayStage
+  .defineSchema(apiGatewayStageItems)
+  .defineOperations({
+    // TODO: When caching is enabled, poll GetStage for cacheClusterStatus
+    //   AVAILABLE before relying on the cache. Provisioning can take up to four
+    //   minutes.
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.createStage(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetStageOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getStage(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getStage);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayStage was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: When enabling caching, wait for cacheClusterStatus AVAILABLE. When
+    //   disabling caching, wait for NOT_AVAILABLE. Resizing deletes the old cache
+    //   and creates a new cache, discarding cached data.
+    // TODO: the request of UpdateStage leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateStage leaves out patchOperations[].op, which
+    //   no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateStage leaves out patchOperations[].path, which
+    //   no field maps. The op operation's target, as identified by a JSON Pointer
+    //   value that references a location within the targeted resource.
+    // TODO: the request of UpdateStage leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateStage leaves out patchOperations[].from, which
+    //   no field maps. The copy update operation's source as identified by a
+    //   JSON-Pointer value referencing the location within the targeted resource
+    //   to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateStage(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteStage(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteStage);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayStageDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.deployment.output.RestApiId,
+    DeploymentId: deps.deployment.output.DeploymentId,
+  }));
+
+export type APIGatewayStageInstance = InstanceType<typeof APIGatewayStage>;

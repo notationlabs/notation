@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/notifications/event-rule",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the ARN of the rule, and lists ConflictException with status 409 for CreateEventRule as a refusal. It records no unique name, and no token that links a request to an earlier one.",
+  "fields": {
+    "notificationConfigurationArn": {
+      "external": true
+    },
+    "eventPattern": {
+      "rejectClear": "AWS doesn't document how an update removes the event pattern. Set another value instead."
+    }
+  },
+  "waitStates": {}
+}

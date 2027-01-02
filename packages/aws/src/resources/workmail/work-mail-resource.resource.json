@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/workmail/resource",
+  "level": "untested",
+  "deletes": "calendar and bookings",
+  "newKeyEvidence": "The blueprint says that a name is unique in the organization, and that CreateResource refuses a taken name with NameAvailabilityException.",
+  "beforeDelete": false,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "waitStates": {},
+  "omitRequests": ["BookingOptions"],
+  "deletionRefused": "AWS deletes only a disabled resource. Disable it in the WorkMail console first.",
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "HiddenFromGlobalAddressList": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    }
+  },
+  "outputs": ["Email", "State"]
+}

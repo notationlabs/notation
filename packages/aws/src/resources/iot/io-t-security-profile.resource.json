@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/iot/security-profile",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "expectedVersion",
+    "deleteBehaviors",
+    "deleteAlertTargets",
+    "deleteAdditionalMetricsToRetain",
+    "deleteMetricsExportConfig"
+  ],
+  "fields": {
+    "alertTargets": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes AlertTargets. Set it to another value instead."
+    },
+    "metricsExportConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes MetricsExportConfig. Set it to another value instead."
+    },
+    "securityProfileDescription": {
+      "rejectClear": "AWS doesn't say how an update removes SecurityProfileDescription. Set it to another value instead."
+    },
+    "behaviors": {
+      "rejectClear": "AWS doesn't say how an update removes Behaviors. Set it to another value instead."
+    },
+    "additionalMetricsToRetain": {
+      "rejectClear": "AWS doesn't say how an update removes AdditionalMetricsToRetain. Set it to another value instead.",
+      "notSentBack": "AWS has deprecated it. AdditionalMetricsToRetainV2 has the same metrics and is sent back."
+    },
+    "additionalMetricsToRetainV2": {
+      "rejectClear": "AWS doesn't say how an update removes AdditionalMetricsToRetainV2. Set it to another value instead."
+    }
+  }
+}

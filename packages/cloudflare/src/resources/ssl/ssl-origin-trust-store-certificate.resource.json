@@ -3,6 +3,7 @@
   "level": "untested",
   "blood": true,
   "deletes": "trusted CA certificate",
+  "deletedStates": { "status": ["deleted"] },
   "fields": {
     "zone_id": {
       "external": true,

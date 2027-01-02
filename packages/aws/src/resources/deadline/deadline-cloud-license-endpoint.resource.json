@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/deadline/license-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "vpcId": {
+      "external": true
+    },
+    "subnetIds": {
+      "external": true
+    },
+    "securityGroupIds": {
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "outputs": ["dnsName"]
+}

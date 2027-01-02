@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/iam/role",
+  "level": "standard",
+  "deletes": false,
+  "updateCalls": [
+    "UpdateRole",
+    "UpdateAssumeRolePolicy",
+    "PutRolePermissionsBoundary",
+    "DeleteRolePermissionsBoundary"
+  ],
+  "omitRequests": ["ResetMaxSigninSessionDuration"],
+  "outputs": ["Arn", "RoleId"],
+  "fields": {
+    "AssumeRolePolicyDocument": {
+      "urlEncoded": "The blueprint's test T26: GetRole returns the trust policy URL-encoded with the white space between its tokens removed."
+    },
+    "Description": { "default": "", "clear": "" },
+    "MaxSessionDuration": { "clear": 3600 },
+    "MaxSigninSessionDuration": {
+      "rejectClear": "Deploy can't remove MaxSigninSessionDuration once it is set. Set it to the value of MaxSessionDuration instead."
+    },
+    "PermissionsBoundary": { "external": true }
+  }
+}

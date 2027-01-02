@@ -1,0 +1,265 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFirewallRuleGroupInput,
+  GetFirewallRuleGroupOutput,
+} from "@notation/blueprints-aws-route53resolver";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { route53ResolverClient } from "src/resources/route53resolver/client";
+
+const values = (
+  await optionalPackage(
+    "route53resolver",
+    () =>
+      import("@notation/blueprints-aws-route53resolver/firewall-rule-group"),
+  )
+).values;
+
+export type Route53ResolverFirewallRuleGroupKey = {
+  Id: string;
+};
+
+export type Route53ResolverFirewallRuleGroupCreateParams = {
+  Name: string;
+  Tags?: v.InferOutput<
+    (typeof route53ResolverFirewallRuleGroupItems)["Tags"]["value"]
+  >;
+  CreatorRequestId: string;
+};
+
+export type Route53ResolverFirewallRuleGroupUpdateParams = {};
+
+export type Route53ResolverFirewallRuleGroupReadResult = {
+  Arn?: string;
+  RuleCount?: number;
+  Status?: (typeof values)["Status"][number];
+  StatusMessage?: string;
+  OwnerId?: string;
+  ShareStatus?: (typeof values)["ShareStatus"][number];
+  CreationTime?: string;
+  ModificationTime?: string;
+};
+
+export type Route53ResolverFirewallRuleGroupSchema = {
+  Key: Route53ResolverFirewallRuleGroupKey;
+  CreateParams: Route53ResolverFirewallRuleGroupCreateParams;
+  UpdateParams: Route53ResolverFirewallRuleGroupUpdateParams;
+  ReadResult: Route53ResolverFirewallRuleGroupReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+const route53ResolverFirewallRuleGroup =
+  resource<Route53ResolverFirewallRuleGroupSchema>({
+    type: "aws/route53resolver/Route53ResolverFirewallRuleGroup",
+    provider: "@notation/aws/resources/route53resolver",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const route53ResolverFirewallRuleGroupItems = {
+  /** The ID of the rule group. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_'
+  //   ']+)$.
+  /**
+   * A name that lets you identify the rule group, to manage and use it.
+   *
+   * Constraint: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_' ']+)$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/route53resolver/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetFirewallRuleGroup doesn't return it.
+  /**
+   * A list of the tag keys and values that you want to associate with the rule group.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name for the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * The value for the tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The ARN (Amazon Resource Name) of the rule group. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of rules in the rule group. */
+  RuleCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The status of the domain list. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** Additional information about the status of the rule group, if available. */
+  StatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Web Services account ID for the account that created the rule group. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A unique string defined by you to identify the request. */
+  CreatorRequestId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Whether the rule group is shared with other Amazon Web Services accounts, or was shared with the current account by another Amazon Web Services account. */
+  ShareStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ShareStatus),
+  },
+  /** The date and time that the rule group was created, in Unix time format and Coordinated Universal Time (UTC). */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the rule group was last modified, in Unix time format and Coordinated Universal Time (UTC). */
+  ModificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: Route53ResolverFirewallRuleGroupCreateParams,
+): CreateFirewallRuleGroupInput => ({
+  Name: params.Name,
+  Tags: params.Tags,
+  CreatorRequestId: params.CreatorRequestId,
+});
+
+const keyRequest = (key: Route53ResolverFirewallRuleGroupKey) => ({
+  FirewallRuleGroupId: key.Id,
+});
+
+const readParams = (output: GetFirewallRuleGroupOutput) => ({
+  Name: output.FirewallRuleGroup?.Name,
+  Arn: output.FirewallRuleGroup?.Arn,
+  RuleCount: output.FirewallRuleGroup?.RuleCount,
+  Status: output.FirewallRuleGroup?.Status,
+  StatusMessage: output.FirewallRuleGroup?.StatusMessage,
+  OwnerId: output.FirewallRuleGroup?.OwnerId,
+  CreatorRequestId: output.FirewallRuleGroup?.CreatorRequestId,
+  ShareStatus: output.FirewallRuleGroup?.ShareStatus,
+  CreationTime: output.FirewallRuleGroup?.CreationTime,
+  ModificationTime: output.FirewallRuleGroup?.ModificationTime,
+});
+
+/**
+ * Groups DNS Firewall rules for association with VPCs.
+ *
+ * Follows the blueprint `aws/route53resolver/firewall-rule-group` at version 1.0.0.
+ */
+export const Route53ResolverFirewallRuleGroup = route53ResolverFirewallRuleGroup
+  .defineSchema(route53ResolverFirewallRuleGroupItems)
+  .defineOperations({
+    // TODO: Reuse the same CreatorRequestId when retrying a failed create
+    //   request.
+    create: async (params) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        const output = await route53Resolver.createFirewallRuleGroup(
+          createRequest(params),
+        );
+        return { Id: output.FirewallRuleGroup.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Use ListFirewallRules with this group ID to read its rules.
+    read: async (key) => {
+      let output: GetFirewallRuleGroupOutput | undefined;
+      const route53Resolver = route53ResolverClient();
+      try {
+        output = await route53Resolver.getFirewallRuleGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, route53Resolver.getFirewallRuleGroup);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "Route53ResolverFirewallRuleGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: The delete response can describe the resource while it is in
+    //   DELETING. Poll the read until AWS reports it missing.
+    // TODO: Check that the group is disassociated from all VPCs before deleting
+    //   it.
+    delete: async (key) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        await route53Resolver.deleteFirewallRuleGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          route53Resolver.deleteFirewallRuleGroup,
+        );
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type Route53ResolverFirewallRuleGroupInstance = InstanceType<
+  typeof Route53ResolverFirewallRuleGroup
+>;

@@ -1,0 +1,377 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AllocateAddressInput,
+  ModifyAddressAttributeInput,
+  DescribeAddressesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2NetworkInterfaceInstance } from "src/resources/ec2/ec2-network-interface";
+import type { EC2InstanceInstance } from "src/resources/ec2/ec2-instance";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/elastic-ip"),
+  )
+).values;
+
+export type EC2ElasticIpKey = {
+  AllocationId: string;
+};
+
+export type EC2ElasticIpCreateParams = {
+  Domain?: (typeof values)["Domain"][number];
+  Address?: string;
+  PublicIpv4Pool?: string;
+  NetworkBorderGroup?: string;
+  CustomerOwnedIpv4Pool?: string;
+  IpamPoolId?: string;
+};
+
+export type EC2ElasticIpUpdateParams = {};
+
+export type EC2ElasticIpReadResult = {
+  CustomerOwnedIp?: string;
+  CarrierIp?: string;
+  PublicIp?: string;
+  AssociationId?: string;
+  NetworkInterfaceId?: string;
+  NetworkInterfaceOwnerId?: string;
+  SubnetId?: string;
+  ServiceManaged?: (typeof values)["ServiceManaged"][number];
+  InstanceId?: string;
+  PtrRecordUpdate?: v.InferOutput<
+    (typeof ec2ElasticIpItems)["PtrRecordUpdate"]["value"]
+  >;
+  PrivateIpAddress?: string;
+};
+
+export type EC2ElasticIpSchema = {
+  Key: EC2ElasticIpKey;
+  CreateParams: EC2ElasticIpCreateParams;
+  UpdateParams: EC2ElasticIpUpdateParams;
+  ReadResult: EC2ElasticIpReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2ElasticIpDependencies = {
+  subnet: EC2SubnetInstance;
+  networkInterface: EC2NetworkInterfaceInstance;
+  instance: EC2InstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns AllocationId.
+// TODO: Tags is not a param, since AllocateAddress doesn't send it. It is set
+//   by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: PtrRecord is not a param, since AllocateAddress doesn't send it. It is
+//   set by ModifyAddressAttribute, ResetAddressAttribute.
+const ec2ElasticIp = resource<EC2ElasticIpSchema>({
+  type: "aws/ec2/EC2ElasticIp",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2ElasticIpItems = {
+  /** The ID that represents the allocation of the Elastic IP address. */
+  AllocationId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The network (vpc). */
+  Domain: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.Domain),
+  },
+  // TODO: DescribeAddresses doesn't return it.
+  /** The Elastic IP address to recover or an IPv4 address from an address pool. */
+  Address: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of an address pool that you own. */
+  PublicIpv4Pool: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** A unique set of Availability Zones, Local Zones, or Wavelength Zones from which Amazon Web Services advertises IP addresses. */
+  NetworkBorderGroup: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of a customer-owned address pool. */
+  CustomerOwnedIpv4Pool: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeAddresses doesn't return it.
+  /** The ID of an IPAM pool which has an Amazon-provided or BYOIP public IPv4 CIDR provisioned to it. */
+  IpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The customer-owned IP address. */
+  CustomerOwnedIp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The carrier IP address. */
+  CarrierIp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon-owned IP address. */
+  PublicIp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AssociateAddress manages the related elastic ip address association.
+  // TODO: DisassociateAddress manages the related elastic ip address
+  //   association.
+  /** The ID representing the association of the address with an instance. */
+  AssociationId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AssociateAddress manages the related elastic ip address association.
+  // TODO: DisassociateAddress manages the related elastic ip address
+  //   association.
+  /** The ID of the network interface. */
+  NetworkInterfaceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Amazon Web Services account that owns the network interface. */
+  NetworkInterfaceOwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the subnet where the IP address is allocated. */
+  SubnetId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The service that manages the elastic IP address. */
+  ServiceManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ServiceManaged),
+  },
+  // TODO: AssociateAddress manages the related elastic ip address association.
+  // TODO: DisassociateAddress manages the related elastic ip address
+  //   association.
+  /** The ID of the instance that the address is associated with (if any). */
+  InstanceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeAddresses doesn't return it.
+  /** The updated PTR record for the IP address. */
+  PtrRecordUpdate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The value for the PTR record update. */
+      Value: v.optional(v.string()),
+      /** The status of the PTR record update. */
+      Status: v.optional(v.string()),
+      /** The reason for the PTR record update. */
+      Reason: v.optional(v.string()),
+    }),
+  },
+  /** The private IP address associated with the Elastic IP address. */
+  PrivateIpAddress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2ElasticIpCreateParams,
+): AllocateAddressInput => ({
+  Domain: params.Domain,
+  Address: params.Address,
+  PublicIpv4Pool: params.PublicIpv4Pool,
+  NetworkBorderGroup: params.NetworkBorderGroup,
+  CustomerOwnedIpv4Pool: params.CustomerOwnedIpv4Pool,
+  IpamPoolId: params.IpamPoolId,
+});
+
+const updateRequest = (
+  key: EC2ElasticIpKey,
+  params: EC2ElasticIpUpdateParams,
+): ModifyAddressAttributeInput => ({ AllocationId: key.AllocationId });
+
+const readRequest = (key: EC2ElasticIpKey) => ({});
+
+const deleteRequest = (key: EC2ElasticIpKey) => ({
+  AllocationId: key.AllocationId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeAddressesOutput["Addresses"]>[number],
+) => ({
+  Domain: output.Domain,
+  PublicIpv4Pool: output.PublicIpv4Pool,
+  NetworkBorderGroup: output.NetworkBorderGroup,
+  CustomerOwnedIpv4Pool: output.CustomerOwnedIpv4Pool,
+  CustomerOwnedIp: output.CustomerOwnedIp,
+  CarrierIp: output.CarrierIp,
+  PublicIp: output.PublicIp,
+  AssociationId: output.AssociationId,
+  NetworkInterfaceId: output.NetworkInterfaceId,
+  NetworkInterfaceOwnerId: output.NetworkInterfaceOwnerId,
+  SubnetId: output.SubnetId,
+  ServiceManaged: output.ServiceManaged,
+  InstanceId: output.InstanceId,
+  PrivateIpAddress: output.PrivateIpAddress,
+});
+
+/**
+ * Allocates a static public IPv4 address and manages its reverse DNS.
+ *
+ * Follows the blueprint `aws/ec2/elastic-ip` at version 1.1.0.
+ */
+export const EC2ElasticIp = ec2ElasticIp
+  .defineSchema(ec2ElasticIpItems)
+  .defineOperations({
+    // TODO: An allocation reserves a static public IPv4 address until release.
+    //   Its network border group limits where you can associate it.
+    // TODO: the request of AllocateAddress leaves out TagSpecifications, which
+    //   no field maps. The tags to assign to the Elastic IP address.
+    // TODO: the request of AllocateAddress leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of AllocateAddress leaves out TagSpecifications[].Tags,
+    //   which no field maps. The tags to apply to the resource.
+    // TODO: the request of AllocateAddress leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of AllocateAddress leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of AllocateAddress leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.allocateAddress(createRequest(params));
+        return { AllocationId: output.AllocationId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeAddresses leaves out PublicIps, which no
+    //   field maps. One or more Elastic IP addresses.
+    // TODO: the request of DescribeAddresses leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    // TODO: the request of DescribeAddresses leaves out Filters, which no field
+    //   maps. One or more filters.
+    // TODO: the request of DescribeAddresses leaves out Filters[].Name, which
+    //   no field maps. The name of the filter.
+    // TODO: the request of DescribeAddresses leaves out Filters[].Values, which
+    //   no field maps. The filter values.
+    // TODO: the request of DescribeAddresses leaves out AllocationIds, which no
+    //   field maps. Information about the allocation IDs.
+    // TODO: DescribeAddresses sends no field of the key, so the request doesn't
+    //   name the resource.
+    read: async (key) => {
+      let output: DescribeAddressesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeAddresses(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeAddresses);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Addresses?.find(
+        (entry) => entry.AllocationId === key.AllocationId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2ElasticIp was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: ResetAddressAttribute can make the step instead of
+    //   ModifyAddressAttribute.
+    // TODO: To set reverse DNS, first configure a forward DNS record pointing
+    //   to the Elastic IP. ResetAddressAttribute removes the PTR record.
+    // TODO: the request of ModifyAddressAttribute leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of ModifyAddressAttribute leaves out DomainName, since
+    //   the create doesn't send PtrRecord. The blueprint doesn't record whether
+    //   ModifyAddressAttribute keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyAddressAttribute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: In a nondefault VPC, disassociate the address before releasing it.
+    //   In a default VPC, release disassociates it automatically.
+    // TODO: the request of ReleaseAddress leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    // TODO: the request of ReleaseAddress leaves out PublicIp, which no field
+    //   maps.
+    // TODO: the request of ReleaseAddress leaves out NetworkBorderGroup, which
+    //   no field maps.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.releaseAddress(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.releaseAddress);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2ElasticIpDependencies>()
+  .deriveParams(async () => ({}));
+
+export type EC2ElasticIpInstance = InstanceType<typeof EC2ElasticIp>;

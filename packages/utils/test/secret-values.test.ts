@@ -4,6 +4,7 @@ import {
   recordSecretValue,
   scrubError,
   scrubSecretValues,
+  valueScrubber,
 } from "../src";
 
 afterEach(() => clearSecretValues());
@@ -35,6 +36,26 @@ describe("scrubSecretValues", () => {
     recordSecretValue("");
 
     expect(scrubSecretValues("text")).toBe("text");
+  });
+});
+
+describe("valueScrubber", () => {
+  it("removes its own values, and a short one only as a whole word", () => {
+    const scrub = valueScrubber(["production", "1", ""]);
+
+    expect(scrub("status 401: 1 in production-2")).toBe(
+      "status 401: <hidden> in <hidden>-2",
+    );
+    expect(scrubSecretValues("production")).toBe("production");
+  });
+
+  it("scrubs an error in place", () => {
+    const cause = new Error("echoed production");
+    const error = new TypeError("bad value production", { cause });
+
+    expect(scrubError(error, valueScrubber(["production"]))).toBe(error);
+    expect(error.message).toBe("bad value <hidden>");
+    expect(cause.message).toBe("echoed <hidden>");
   });
 });
 

@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/mq/user",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "BrokerId": {
+      "external": true
+    },
+    "ConsoleAccess": {
+      "clear": false,
+      "notSentBack": "A change waits until the broker restarts, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "Groups": {
+      "clear": [],
+      "notSentBack": "A change waits until the broker restarts, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "ReplicationUser": {
+      "clear": false
+    }
+  },
+  "waitStates": {}
+}

@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/route53-recovery-readiness/cell",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["CellArn"],
+  "fields": {
+    "Cells": {
+      "external": true
+    }
+  }
+}

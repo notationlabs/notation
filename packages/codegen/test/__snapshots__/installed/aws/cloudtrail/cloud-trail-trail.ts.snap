@@ -1,0 +1,489 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTrailInput,
+  UpdateTrailInput,
+  GetTrailOutput,
+} from "@notation/blueprints-aws-cloudtrail";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudTrailClient } from "src/resources/cloudtrail/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+export type CloudTrailTrailKey = {
+  TrailARN: string;
+};
+
+export type CloudTrailTrailCreateParams = {
+  Name: string;
+  S3BucketName: string;
+  S3KeyPrefix?: string;
+  SnsTopicName?: string;
+  IncludeGlobalServiceEvents?: boolean;
+  IsMultiRegionTrail?: boolean;
+  LogFileValidationEnabled?: boolean;
+  CloudWatchLogsLogGroupArn?: string;
+  CloudWatchLogsRoleArn?: string;
+  KmsKeyId?: string;
+  IsOrganizationTrail?: boolean;
+  TagsList?: v.InferOutput<(typeof cloudTrailTrailItems)["TagsList"]["value"]>;
+  RecursiveLogging?: boolean;
+};
+
+export type CloudTrailTrailUpdateParams = {
+  S3BucketName: string;
+  S3KeyPrefix?: string;
+  SnsTopicName?: string;
+  IncludeGlobalServiceEvents?: boolean;
+  IsMultiRegionTrail?: boolean;
+  LogFileValidationEnabled?: boolean;
+  CloudWatchLogsLogGroupArn?: string;
+  CloudWatchLogsRoleArn?: string;
+  KmsKeyId?: string;
+  IsOrganizationTrail?: boolean;
+  RecursiveLogging?: boolean;
+};
+
+export type CloudTrailTrailReadResult = {
+  SnsTopicARN?: string;
+  HomeRegion?: string;
+  HasCustomEventSelectors?: boolean;
+  HasInsightSelectors?: boolean;
+  IsLogging?: boolean;
+  LatestDeliveryError?: string;
+  LatestNotificationError?: string;
+  LatestDeliveryTime?: Date;
+  LatestNotificationTime?: Date;
+  StartLoggingTime?: Date;
+  StopLoggingTime?: Date;
+  LatestCloudWatchLogsDeliveryError?: string;
+  LatestCloudWatchLogsDeliveryTime?: Date;
+  LatestDigestDeliveryTime?: Date;
+  LatestDigestDeliveryError?: string;
+};
+
+export type CloudTrailTrailSchema = {
+  Key: CloudTrailTrailKey;
+  CreateParams: CloudTrailTrailCreateParams;
+  UpdateParams: CloudTrailTrailUpdateParams;
+  ReadResult: CloudTrailTrailReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudTrailTrailDependencies = {
+  role: IAMRoleInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: The lifecycle and field behaviour are documented from AWS sources.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns TrailARN.
+// TODO: EventSelectors is not a param, since CreateTrail doesn't send it. It is
+//   set by PutEventSelectors.
+// TODO: AdvancedEventSelectors is not a param, since CreateTrail doesn't send
+//   it. It is set by PutEventSelectors.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+const cloudTrailTrail = resource<CloudTrailTrailSchema>({
+  type: "aws/cloudtrail/CloudTrailTrail",
+  provider: "@notation/aws/resources/cloudtrail",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const cloudTrailTrailItems = {
+  /** Specifies the ARN of the trail that was created. */
+  TrailARN: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 128 ASCII letters, digits, periods, underscores or
+  //   hyphens. Start and end with a letter or digit. Adjacent punctuation and
+  //   IP-address format are invalid.
+  /**
+   * Specifies the name of the trail.
+   *
+   * Constraint: 3 to 128 ASCII letters, digits, periods, underscores or hyphens. Start and end with a letter or digit. Adjacent punctuation and IP-address format are invalid.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   S3BucketDoesNotExistException not found.
+  // TODO: The delivery bucket policy must grant CloudTrail s3:GetBucketAcl and
+  //   s3:PutObject. CloudTrail cannot deliver to a Requester Pays bucket. If a
+  //   bucket is unreachable, CloudTrail retries for 30 days and standard charges
+  //   apply to the affected events.
+  /** Specifies the name of the Amazon S3 bucket designated for publishing log files. */
+  S3BucketName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Specifies the Amazon S3 key prefix that comes after the name of the bucket you have designated for log file delivery. */
+  S3KeyPrefix: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the name or ARN of the Amazon SNS topic defined for notification of log file delivery. */
+  SnsTopicName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies whether the trail is publishing events from global services such as IAM to the log files. */
+  IncludeGlobalServiceEvents: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /**
+   * Specifies whether the trail is created in the current Region or in all Regions.
+   *
+   * Default: `false`.
+   */
+  IsMultiRegionTrail: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /**
+   * Specifies whether log file integrity validation is enabled.
+   *
+   * Default: `false`.
+   */
+  LogFileValidationEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: required when CloudWatchLogsRoleArn is set, which the schema may not
+  //   check.
+  /** Specifies a log group name using an Amazon Resource Name (ARN), a unique identifier that represents the log group to which CloudTrail logs will be delivered. */
+  CloudWatchLogsLogGroupArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the role for the CloudWatch Logs endpoint to assume to write to a user's log group. */
+  CloudWatchLogsRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the KMS key ID to use to encrypt the logs and digest files delivered by CloudTrail. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Specifies whether the trail is created for all accounts in an organization in Organizations, or only for the current Amazon Web Services account.
+   *
+   * Default: `false`.
+   */
+  IsOrganizationTrail: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/cloudtrail/tags,
+  //   RemoveTags of aws/cloudtrail/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: TagsList[].Key: check: 1 to 128 characters.
+  // TODO: TagsList[].Value: check: 1 to 256 characters.
+  // TODO: GetTrail doesn't return it.
+  /** Constraint: 0 to 200 entries */
+  TagsList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key in a key-value pair.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * The value in a key-value pair of a tag.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /**
+   * Specifies whether recursive logging is enabled for the trail.
+   *
+   * Default: `true`.
+   */
+  RecursiveLogging: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Specifies the ARN of the Amazon SNS topic that CloudTrail uses to send notifications when log files are delivered. */
+  SnsTopicARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Region in which the trail was created. */
+  HomeRegion: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Specifies if the trail has custom event selectors. */
+  HasCustomEventSelectors: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Specifies whether a trail has insight types specified in an InsightSelector list. */
+  HasInsightSelectors: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** Whether the trail is recording events. */
+  IsLogging: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The latest error when delivering log files to the S3 bucket. */
+  LatestDeliveryError: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The latest error sending an SNS log delivery notification. */
+  LatestNotificationError: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The time of the latest log file delivery to the S3 bucket. */
+  LatestDeliveryTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The time of the latest SNS log delivery notification. */
+  LatestNotificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The last time the trail started recording events. */
+  StartLoggingTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The last time the trail stopped recording events. */
+  StopLoggingTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The latest error delivering events to CloudWatch Logs. */
+  LatestCloudWatchLogsDeliveryError: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The time of the latest delivery to CloudWatch Logs. */
+  LatestCloudWatchLogsDeliveryTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The time of the latest digest file delivery to the S3 bucket. */
+  LatestDigestDeliveryTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetTrail doesn't return it.
+  /** The latest error delivering a digest file to the S3 bucket. */
+  LatestDigestDeliveryError: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudTrailTrailCreateParams,
+): CreateTrailInput => ({
+  Name: params.Name,
+  S3BucketName: params.S3BucketName,
+  S3KeyPrefix: params.S3KeyPrefix,
+  SnsTopicName: params.SnsTopicName,
+  IncludeGlobalServiceEvents: params.IncludeGlobalServiceEvents,
+  IsMultiRegionTrail: params.IsMultiRegionTrail,
+  EnableLogFileValidation: params.LogFileValidationEnabled,
+  CloudWatchLogsLogGroupArn: params.CloudWatchLogsLogGroupArn,
+  CloudWatchLogsRoleArn: params.CloudWatchLogsRoleArn,
+  KmsKeyId: params.KmsKeyId,
+  IsOrganizationTrail: params.IsOrganizationTrail,
+  TagsList: params.TagsList,
+  RecursiveLogging: params.RecursiveLogging,
+});
+
+const updateRequest = (
+  key: CloudTrailTrailKey,
+  params: CloudTrailTrailUpdateParams,
+): UpdateTrailInput => ({
+  S3BucketName: params.S3BucketName,
+  S3KeyPrefix: params.S3KeyPrefix,
+  SnsTopicName: params.SnsTopicName,
+  IncludeGlobalServiceEvents: params.IncludeGlobalServiceEvents,
+  IsMultiRegionTrail: params.IsMultiRegionTrail,
+  EnableLogFileValidation: params.LogFileValidationEnabled,
+  CloudWatchLogsLogGroupArn: params.CloudWatchLogsLogGroupArn ?? "",
+  CloudWatchLogsRoleArn: params.CloudWatchLogsRoleArn ?? "",
+  KmsKeyId: params.KmsKeyId ?? "",
+  IsOrganizationTrail: params.IsOrganizationTrail,
+  RecursiveLogging: params.RecursiveLogging,
+  Name: key.TrailARN,
+});
+
+const keyRequest = (key: CloudTrailTrailKey) => ({ Name: key.TrailARN });
+
+const readParams = (output: GetTrailOutput) => ({
+  Name: output.Trail?.Name,
+  S3BucketName: output.Trail?.S3BucketName,
+  S3KeyPrefix: output.Trail?.S3KeyPrefix,
+  SnsTopicName: output.Trail?.SnsTopicName,
+  IncludeGlobalServiceEvents: output.Trail?.IncludeGlobalServiceEvents,
+  IsMultiRegionTrail: output.Trail?.IsMultiRegionTrail,
+  LogFileValidationEnabled: output.Trail?.LogFileValidationEnabled,
+  CloudWatchLogsLogGroupArn: output.Trail?.CloudWatchLogsLogGroupArn,
+  CloudWatchLogsRoleArn: output.Trail?.CloudWatchLogsRoleArn,
+  KmsKeyId: output.Trail?.KmsKeyId,
+  IsOrganizationTrail: output.Trail?.IsOrganizationTrail,
+  RecursiveLogging: output.Trail?.RecursiveLogging,
+  SnsTopicARN: output.Trail?.SnsTopicARN,
+  HomeRegion: output.Trail?.HomeRegion,
+  HasCustomEventSelectors: output.Trail?.HasCustomEventSelectors,
+  HasInsightSelectors: output.Trail?.HasInsightSelectors,
+});
+
+/**
+ * Delivers selected CloudTrail events and optional digest files to an Amazon S3
+ * bucket.
+ *
+ * Follows the blueprint `aws/cloudtrail/trail` at version 1.0.0.
+ */
+export const CloudTrailTrail = cloudTrailTrail
+  .defineSchema(cloudTrailTrailItems)
+  .defineOperations({
+    // TODO: after CreateTrail, make StartLogging when when the new trail should
+    //   record events.
+    // TODO: make the calls after CreateTrail in a try whose catch ends with
+    //   throw mapToCreatedError(error). The resource exists by then, so deploy
+    //   reads it and updates it to match the config.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   TrailAlreadyExistsException already exists.
+    // TODO: By default the trail records read and write management events once
+    //   logging starts. Use PutEventSelectors to record data events or change the
+    //   management event selection.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        const output = await cloudTrail.createTrail(createRequest(params));
+        return { TrailARN: output.TrailARN };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetTrail, make GetTrailStatus.
+    // TODO: after GetTrail, make GetEventSelectors.
+    read: async (key) => {
+      let output: GetTrailOutput | undefined;
+      const cloudTrail = cloudTrailClient();
+      try {
+        output = await cloudTrail.getTrail(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudTrail.getTrail);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("CloudTrailTrail was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateTrail only when when trail settings change.
+    // TODO: after UpdateTrail, make PutEventSelectors when when event selectors
+    //   change.
+    // TODO: after UpdateTrail, make StartLogging when when enabling recording.
+    // TODO: after UpdateTrail, make StopLogging when when disabling recording.
+    // TODO: Make trail changes in its home Region. You can change trail
+    //   settings while recording is running.
+    update: async (key, _patch, params) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        await cloudTrail.updateTrail(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteTrail runs in the home Region. It stops recording wherever
+    //   the trail applies and leaves the delivery bucket, the CloudWatch Logs
+    //   group and previously delivered logs in place.
+    delete: async (key) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        await cloudTrail.deleteTrail(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudTrail.deleteTrail);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudTrailTrailDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    CloudWatchLogsRoleArn: deps.role.output.Arn,
+    KmsKeyId: deps.key.output.Arn,
+  }));
+
+export type CloudTrailTrailInstance = InstanceType<typeof CloudTrailTrail>;

@@ -1,0 +1,163 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBackupVaultAccessPolicyInput,
+  GetBackupVaultAccessPolicyOutput,
+} from "@notation/blueprints-aws-backup";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { backupClient } from "src/resources/backup/client";
+
+export type BackupVaultAccessPolicyKey = {
+  BackupVaultName: string;
+};
+
+export type BackupVaultAccessPolicyCreateParams = {
+  BackupVaultName: string;
+  Policy?: string;
+};
+
+export type BackupVaultAccessPolicyUpdateParams = {
+  Policy?: string;
+};
+
+export type BackupVaultAccessPolicyReadResult = {
+  BackupVaultArn?: string;
+};
+
+export type BackupVaultAccessPolicySchema = {
+  Key: BackupVaultAccessPolicyKey;
+  CreateParams: BackupVaultAccessPolicyCreateParams;
+  UpdateParams: BackupVaultAccessPolicyUpdateParams;
+  ReadResult: BackupVaultAccessPolicyReadResult;
+};
+
+// TODO: AWS documentation and the API model are the sole evidence for this
+//   blueprint. Live API behaviour has yet to be tested.
+// TODO: depend on aws/backup/backup-vault, which has no resource in the package
+//   yet.
+const backupVaultAccessPolicy = resource<BackupVaultAccessPolicySchema>({
+  type: "aws/backup/BackupVaultAccessPolicy",
+  provider: "@notation/aws/resources/backup",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const backupVaultAccessPolicyItems = {
+  // TODO: check: matching ^[a-zA-Z0-9\-\_]{2,50}$.
+  /**
+   * The name of a logical container where backups are stored.
+   *
+   * Constraint: matching ^[a-zA-Z0-9\-\_]{2,50}$
+   */
+  BackupVaultName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS Backup denies cross-account vault actions other than
+  //   backup:CopyIntoBackupVault. Vault access policies cannot use an action
+  //   wildcard.
+  /** The backup vault access policy document in JSON format. */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An Amazon Resource Name (ARN) that uniquely identifies a backup vault; for example, arn:aws:backup:us-east-1:123456789012:backup-vault:aBackupVault. */
+  BackupVaultArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: BackupVaultAccessPolicyCreateParams,
+): PutBackupVaultAccessPolicyInput => ({
+  BackupVaultName: params.BackupVaultName,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: BackupVaultAccessPolicyKey,
+  params: BackupVaultAccessPolicyUpdateParams,
+): PutBackupVaultAccessPolicyInput => ({
+  BackupVaultName: key.BackupVaultName,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: BackupVaultAccessPolicyKey) => ({
+  BackupVaultName: key.BackupVaultName,
+});
+
+const readParams = (output: GetBackupVaultAccessPolicyOutput) => ({
+  Policy: output.Policy,
+  BackupVaultArn: output.BackupVaultArn,
+});
+
+/**
+ * Sets resource-based permissions on a backup vault.
+ *
+ * Follows the blueprint `aws/backup/vault-access-policy` at version 1.0.0.
+ */
+export const BackupVaultAccessPolicy = backupVaultAccessPolicy
+  .defineSchema(backupVaultAccessPolicyItems)
+  .defineOperations({
+    create: async (params) => {
+      const backup = backupClient();
+      try {
+        await backup.putBackupVaultAccessPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetBackupVaultAccessPolicyOutput | undefined;
+      const backup = backupClient();
+      try {
+        output = await backup.getBackupVaultAccessPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.getBackupVaultAccessPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "BackupVaultAccessPolicy was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const backup = backupClient();
+      try {
+        await backup.putBackupVaultAccessPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const backup = backupClient();
+      try {
+        await backup.deleteBackupVaultAccessPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.deleteBackupVaultAccessPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type BackupVaultAccessPolicyInstance = InstanceType<
+  typeof BackupVaultAccessPolicy
+>;

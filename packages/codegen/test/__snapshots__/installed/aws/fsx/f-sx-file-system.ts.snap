@@ -1,0 +1,1779 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFileSystemInput,
+  UpdateFileSystemInput,
+  DescribeFileSystemsOutput,
+} from "@notation/blueprints-aws-fsx";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { fSxClient } from "src/resources/fsx/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { SecretsManagerSecretInstance } from "src/resources/secrets-manager/secrets-manager-secret";
+import type { EC2RouteTableInstance } from "src/resources/ec2/ec2-route-table";
+import type { FSxVolumeInstance } from "src/resources/fsx/f-sx-volume";
+import type { FSxBackupInstance } from "src/resources/fsx/f-sx-backup";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2NetworkInterfaceInstance } from "src/resources/ec2/ec2-network-interface";
+
+const values = (
+  await optionalPackage(
+    "fsx",
+    () => import("@notation/blueprints-aws-fsx/file-system"),
+  )
+).values;
+
+export type FSxFileSystemKey = {
+  FileSystemId: string;
+};
+
+export type FSxFileSystemCreateParams = {
+  FileSystemType: (typeof values)["FileSystemType"][number];
+  StorageCapacity?: number;
+  StorageType?: (typeof values)["StorageType"][number];
+  SubnetIds: Array<string>;
+  SecurityGroupIds?: Array<string>;
+  Tags?: v.InferOutput<(typeof fSxFileSystemItems)["Tags"]["value"]>;
+  KmsKeyId?: string;
+  WindowsConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["WindowsConfiguration"]["value"]
+  >;
+  LustreConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["LustreConfiguration"]["value"]
+  >;
+  OntapConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["OntapConfiguration"]["value"]
+  >;
+  FileSystemTypeVersion?: string;
+  OpenZFSConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["OpenZFSConfiguration"]["value"]
+  >;
+  NetworkType?: (typeof values)["NetworkType"][number];
+};
+
+export type FSxFileSystemUpdateParams = {
+  StorageCapacity?: number;
+  StorageType?: (typeof values)["StorageType"][number];
+  WindowsConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["WindowsConfiguration"]["value"]
+  >;
+  LustreConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["LustreConfiguration"]["value"]
+  >;
+  OntapConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["OntapConfiguration"]["value"]
+  >;
+  FileSystemTypeVersion?: string;
+  OpenZFSConfiguration?: v.InferOutput<
+    (typeof fSxFileSystemItems)["OpenZFSConfiguration"]["value"]
+  >;
+  NetworkType?: (typeof values)["NetworkType"][number];
+};
+
+export type FSxFileSystemReadResult = {
+  OwnerId?: string;
+  CreationTime?: Date;
+  Lifecycle?: (typeof values)["Lifecycle"][number];
+  FailureDetails?: v.InferOutput<
+    (typeof fSxFileSystemItems)["FailureDetails"]["value"]
+  >;
+  VpcId?: string;
+  NetworkInterfaceIds?: Array<string>;
+  DNSName?: string;
+  ResourceARN?: string;
+  AdministrativeActions?: v.InferOutput<
+    (typeof fSxFileSystemItems)["AdministrativeActions"]["value"]
+  >;
+};
+
+export type FSxFileSystemSchema = {
+  Key: FSxFileSystemKey;
+  CreateParams: FSxFileSystemCreateParams;
+  UpdateParams: FSxFileSystemUpdateParams;
+  ReadResult: FSxFileSystemReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type FSxFileSystemDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  key: KMSKeyInstance;
+  secret: SecretsManagerSecretInstance;
+  routeTable: EC2RouteTableInstance;
+  volume: FSxVolumeInstance;
+  backup: FSxBackupInstance;
+  vpc: EC2VpcInstance;
+  networkInterface: EC2NetworkInterfaceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns FileSystemId.
+// TODO: BackupId is not a param, since CreateFileSystem doesn't send it. It is
+//   set by CreateFileSystemFromBackup.
+// TODO: depend on aws/directory-service/directory, which has no resource in the
+//   package yet.
+const fSxFileSystem = resource<FSxFileSystemSchema>({
+  type: "aws/fsx/FSxFileSystem",
+  provider: "@notation/aws/resources/fsx",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const fSxFileSystemItems = {
+  /** The system-generated, unique 17-digit ID of the file system. */
+  FileSystemId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The type of Amazon FSx file system to create. */
+  FileSystemType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.FileSystemType),
+  },
+  // TODO: check: 0 to 2147483647.
+  /**
+   * Sets the storage capacity of the file system that you're creating, in gibibytes (GiB).
+   *
+   * Constraint: 0 to 2147483647
+   */
+  StorageCapacity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Sets the storage class for the file system that you're creating. */
+  StorageType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.StorageType),
+  },
+  // TODO: check: 0 to 50 entries, each entry 15 to 24 characters, each entry
+  //   matching ^(subnet-[0-9a-f]{8,})$.
+  /**
+   * Specifies the IDs of the subnets that the file system will be accessible from.
+   *
+   * Constraint: 0 to 50 entries, each entry 15 to 24 characters, each entry matching ^(subnet-[0-9a-f]{8,})$
+   */
+  SubnetIds: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 50 entries, each entry 11 to 20 characters, each entry
+  //   matching ^(sg-[0-9a-f]{8,})$.
+  // TODO: FSx attaches the requested security groups to its network interfaces.
+  //   Use EC2 to manage the security groups associated with those interfaces
+  //   after creation.
+  // TODO: DescribeFileSystems doesn't return it.
+  /**
+   * A list of IDs specifying the security groups to apply to all network interfaces created for file system access.
+   *
+   * Constraint: 0 to 50 entries, each entry 11 to 20 characters, each entry matching ^(sg-[0-9a-f]{8,})$
+   */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/fsx/tags,
+  //   UntagResource of aws/fsx/tags, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  /**
+   * The tags to apply to the file system that's being created.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * A value that specifies the TagKey, the name of the tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * A value that specifies the TagValue, the value assigned to the corresponding tag key.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 2048 characters, matching ^.{1,2048}$.
+  /**
+   * Specifies the ID of the Key Management Service (KMS) key to use for encrypting data on Amazon FSx file systems, as follows:
+   *
+   * Constraint: 1 to 2048 characters, matching ^.{1,2048}$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: WindowsConfiguration.ActiveDirectoryId: check: 12 characters,
+  //   matching ^d-[0-9a-f]{10}$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DomainName:
+  //   check: 1 to 255 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{1,255}$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.OrganizationalUnitDistinguishedName:
+  //   check: 1 to 2000 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{1,2000}$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.FileSystemAdministratorsGroup:
+  //   check: 1 to 256 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{1,256}$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.UserName:
+  //   check: 1 to 256 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{1,256}$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password:
+  //   check: 1 to 256 characters, matching ^.{1,256}$.
+  // TODO: WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DnsIps:
+  //   check: 1 to 3 entries, each entry 1 to 45 characters, each entry matching
+  //   ^(^((([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$|^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$)$.
+  // TODO:
+  //   WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DomainJoinServiceAccountSecret:
+  //   check: 64 to 1024 characters, matching
+  //   ^arn:[^:]{1,63}:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+-[a-zA-Z0-9]{6}$.
+  // TODO: WindowsConfiguration.PreferredSubnetId: check: 15 to 24 characters,
+  //   matching ^(subnet-[0-9a-f]{8,})$.
+  // TODO: WindowsConfiguration.ThroughputCapacity: check: 8 to 2147483647.
+  // TODO: WindowsConfiguration.WeeklyMaintenanceStartTime: check: 7 characters,
+  //   matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: WindowsConfiguration.DailyAutomaticBackupStartTime: check: 5
+  //   characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: WindowsConfiguration.AutomaticBackupRetentionDays: check: 0 to 90.
+  // TODO: WindowsConfiguration.Aliases: check: 0 to 50 entries, each entry 4 to
+  //   253 characters, each entry matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{4,253}$.
+  // TODO: WindowsConfiguration.AuditLogConfiguration.AuditLogDestination:
+  //   check: 8 to 1024 characters, matching
+  //   ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$.
+  // TODO: WindowsConfiguration.DiskIopsConfiguration.Iops: check: 0 to
+  //   2147483647.
+  // TODO: WindowsConfiguration.FsrmConfiguration.EventLogDestination: check: 8
+  //   to 1024 characters, matching
+  //   ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$.
+  // TODO: WindowsConfiguration.RemoteAdministrationEndpoint: an output inside
+  //   an input value, left out.
+  // TODO: WindowsConfiguration.PreferredFileServerIp: an output inside an input
+  //   value, left out.
+  // TODO: WindowsConfiguration.MaintenanceOperationsInProgress: an output
+  //   inside an input value, left out.
+  // TODO: WindowsConfiguration.PreferredFileServerIpv6: an output inside an
+  //   input value, left out.
+  // TODO: WindowsConfiguration.AliasStatuses: an output inside an input value,
+  //   left out.
+  // TODO: DescribeFileSystems doesn't return it.
+  /** The Microsoft Windows configuration for the file system that's being created. */
+  WindowsConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ID for an existing Amazon Web Services Managed Microsoft Active Directory (AD) instance that the file system should join when it's created.
+       *
+       * Constraint: 12 characters, matching ^d-[0-9a-f]{10}$
+       */
+      ActiveDirectoryId: v.optional(v.string()),
+      /** The configuration Amazon FSx uses to join the Windows File Server instance to the self-managed Microsoft AD directory. */
+      SelfManagedActiveDirectoryConfiguration: v.optional(
+        v.object({
+          /**
+           * The fully qualified domain name of the self-managed AD directory, such as corp.example.com.
+           *
+           * Constraint: 1 to 255 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{1,255}$
+           */
+          DomainName: v.string(),
+          /**
+           * (Optional) The fully qualified distinguished name of the organizational unit within your self-managed AD directory.
+           *
+           * Constraint: 1 to 2000 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{1,2000}$
+           */
+          OrganizationalUnitDistinguishedName: v.optional(v.string()),
+          /**
+           * (Optional) The name of the domain group whose members are granted administrative privileges for the file system.
+           *
+           * Constraint: 1 to 256 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{1,256}$
+           */
+          FileSystemAdministratorsGroup: v.optional(v.string()),
+          /**
+           * The user name for the service account on your self-managed AD domain that Amazon FSx will use to join to your AD domain.
+           *
+           * Constraint: 1 to 256 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{1,256}$
+           */
+          UserName: v.optional(v.string()),
+          /**
+           * The password for the service account on your self-managed AD domain that Amazon FSx will use to join to your AD domain.
+           *
+           * Constraint: 1 to 256 characters, matching ^.{1,256}$
+           */
+          Password: v.optional(v.string()),
+          /**
+           * A list of IP addresses of DNS servers or domain controllers in the self-managed AD directory.
+           *
+           * Constraint: 1 to 3 entries, each entry 1 to 45 characters, each entry matching ^(^((([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$|^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$)$
+           */
+          DnsIps: v.array(v.string()),
+          /**
+           * The Amazon Resource Name (ARN) of the Amazon Web Services Secrets Manager secret containing the self-managed Active Directory domain join service account credentials.
+           *
+           * Constraint: 64 to 1024 characters, matching ^arn:[^:]{1,63}:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+-[a-zA-Z0-9]{6}$
+           */
+          DomainJoinServiceAccountSecret: v.optional(v.string()),
+        }),
+      ),
+      /** Specifies the file system deployment type, valid values are the following: */
+      DeploymentType: v.optional(
+        v.picklist(values["WindowsConfiguration.DeploymentType"]),
+      ),
+      /**
+       * Required when DeploymentType is set to MULTI_AZ_1.
+       *
+       * Constraint: 15 to 24 characters, matching ^(subnet-[0-9a-f]{8,})$
+       */
+      PreferredSubnetId: v.optional(v.string()),
+      /**
+       * Sets the throughput capacity of an Amazon FSx file system, measured in megabytes per second (MB/s), in 2 to the nth increments, between 2^3 (8) and 2^11 (2048).
+       *
+       * Constraint: 8 to 2147483647
+       */
+      ThroughputCapacity: v.pipe(v.number(), v.integer()),
+      /**
+       * The preferred start time to perform weekly maintenance, formatted d:HH:MM in the UTC time zone, where d is the weekday number, from 1 through 7, beginning with Monday and ending with Sunday.
+       *
+       * Constraint: 7 characters, matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      WeeklyMaintenanceStartTime: v.optional(v.string()),
+      /**
+       * The preferred time to take daily automatic backups, formatted HH:MM in the UTC time zone.
+       *
+       * Constraint: 5 characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      DailyAutomaticBackupStartTime: v.optional(v.string()),
+      /**
+       * The number of days to retain automatic backups.
+       *
+       * Constraint: 0 to 90
+       */
+      AutomaticBackupRetentionDays: v.optional(v.pipe(v.number(), v.integer())),
+      /** A boolean flag indicating whether tags for the file system should be copied to backups. */
+      CopyTagsToBackups: v.optional(v.boolean()),
+      /**
+       * An array of one or more DNS alias names that you want to associate with the Amazon FSx file system.
+       *
+       * Constraint: 0 to 50 entries, each entry 4 to 253 characters, each entry matching ^[^\u0000\u0085\u2028\u2029\r\n]{4,253}$
+       */
+      Aliases: v.optional(v.array(v.string())),
+      /** The configuration that Amazon FSx for Windows File Server uses to audit and log user accesses of files, folders, and file shares on the Amazon FSx for Windows File Server file system. */
+      AuditLogConfiguration: v.optional(
+        v.object({
+          /** Sets which attempt type is logged by Amazon FSx for file and folder accesses. */
+          FileAccessAuditLogLevel: v.picklist(
+            values[
+              "WindowsConfiguration.AuditLogConfiguration.FileAccessAuditLogLevel"
+            ],
+          ),
+          /** Sets which attempt type is logged by Amazon FSx for file share accesses. */
+          FileShareAccessAuditLogLevel: v.picklist(
+            values[
+              "WindowsConfiguration.AuditLogConfiguration.FileShareAccessAuditLogLevel"
+            ],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) that specifies the destination of the audit logs.
+           *
+           * Constraint: 8 to 1024 characters, matching ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$
+           */
+          AuditLogDestination: v.optional(v.string()),
+        }),
+      ),
+      /** The SSD IOPS (input/output operations per second) configuration for an Amazon FSx for Windows file system. */
+      DiskIopsConfiguration: v.optional(
+        v.object({
+          /** Specifies whether the file system is using the AUTOMATIC setting of SSD IOPS of 3 IOPS per GB of storage capacity, or if it using a USER_PROVISIONED value. */
+          Mode: v.optional(
+            v.picklist(
+              values["WindowsConfiguration.DiskIopsConfiguration.Mode"],
+            ),
+          ),
+          /**
+           * The total number of SSD IOPS provisioned for the file system.
+           *
+           * Constraint: 0 to 2147483647
+           */
+          Iops: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The File Server Resource Manager (FSRM) configuration that Amazon FSx for Windows File Server uses for the file system. */
+      FsrmConfiguration: v.optional(
+        v.object({
+          /** Specifies whether FSRM is enabled or disabled on the file system. */
+          FsrmServiceEnabled: v.boolean(),
+          /**
+           * The Amazon Resource Name (ARN) for the destination of the FSRM event logs.
+           *
+           * Constraint: 8 to 1024 characters, matching ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$
+           */
+          EventLogDestination: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: LustreConfiguration.WeeklyMaintenanceStartTime: check: 7 characters,
+  //   matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: LustreConfiguration.ImportPath: check: 3 to 4357 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{3,4357}$.
+  // TODO: LustreConfiguration.ExportPath: check: 3 to 4357 characters, matching
+  //   ^[^\u0000\u0085\u2028\u2029\r\n]{3,4357}$.
+  // TODO: LustreConfiguration.ImportedFileChunkSize: check: 1 to 512000.
+  // TODO: LustreConfiguration.PerUnitStorageThroughput: check: 12 to 1000.
+  // TODO: LustreConfiguration.DailyAutomaticBackupStartTime: check: 5
+  //   characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: LustreConfiguration.AutomaticBackupRetentionDays: check: 0 to 90.
+  // TODO: LustreConfiguration.LogConfiguration.Destination: check: 8 to 1024
+  //   characters, matching
+  //   ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$.
+  // TODO: LustreConfiguration.RootSquashConfiguration.RootSquash: check: 3 to
+  //   21 characters, matching ^([0-9]{1,10}):([0-9]{1,10})$.
+  // TODO: LustreConfiguration.RootSquashConfiguration.NoSquashNids: check: 0 to
+  //   64 entries, each entry 11 to 43 characters, each entry matching
+  //   ^([0-9\[\]\-]*\.){3}([0-9\[\]\-]*)@tcp$.
+  // TODO: LustreConfiguration.MetadataConfiguration.Iops: check: 1500 to
+  //   192000.
+  // TODO: LustreConfiguration.ThroughputCapacity: check: 4000 to 2000000.
+  // TODO: LustreConfiguration.DataReadCacheConfiguration.SizeGiB: check: 0 to
+  //   2147483647.
+  // TODO: LustreConfiguration.DataRepositoryConfiguration: an output inside an
+  //   input value, left out.
+  // TODO: LustreConfiguration.MountName: an output inside an input value, left
+  //   out.
+  LustreConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * (Optional) The preferred start time to perform weekly maintenance, formatted d:HH:MM in the UTC time zone, where d is the weekday number, from 1 through 7, beginning with Monday and ending with Sunday.
+       *
+       * Constraint: 7 characters, matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      WeeklyMaintenanceStartTime: v.optional(v.string()),
+      /**
+       * (Optional) The path to the Amazon S3 bucket (including the optional prefix) that you're using as the data repository for your Amazon FSx for Lustre file system.
+       *
+       * Constraint: 3 to 4357 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{3,4357}$
+       */
+      ImportPath: v.optional(v.string()),
+      /**
+       * (Optional) Specifies the path in the Amazon S3 bucket where the root of your Amazon FSx file system is exported.
+       *
+       * Constraint: 3 to 4357 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{3,4357}$
+       */
+      ExportPath: v.optional(v.string()),
+      /**
+       * (Optional) For files imported from a data repository, this value determines the stripe count and maximum amount of data per file (in MiB) stored on a single physical disk.
+       *
+       * Constraint: 1 to 512000
+       */
+      ImportedFileChunkSize: v.optional(v.pipe(v.number(), v.integer())),
+      /** (Optional) Choose SCRATCH_1 and SCRATCH_2 deployment types when you need temporary storage and shorter-term processing of data. */
+      DeploymentType: v.optional(
+        v.picklist(values["LustreConfiguration.DeploymentType"]),
+      ),
+      /** (Optional) When you create your file system, your existing S3 objects appear as file and directory listings. */
+      AutoImportPolicy: v.optional(
+        v.picklist(values["LustreConfiguration.AutoImportPolicy"]),
+      ),
+      /**
+       * Required with PERSISTENT_1 and PERSISTENT_2 deployment types using an SSD or HDD storage class, provisions the amount of read and write throughput for each 1 tebibyte (TiB) of file system storage capacity, in MB/s/TiB.
+       *
+       * Constraint: 12 to 1000
+       */
+      PerUnitStorageThroughput: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * A recurring daily time, in the format HH:MM.
+       *
+       * Constraint: 5 characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      DailyAutomaticBackupStartTime: v.optional(v.string()),
+      /**
+       * The number of days to retain automatic backups.
+       *
+       * Constraint: 0 to 90
+       */
+      AutomaticBackupRetentionDays: v.optional(v.pipe(v.number(), v.integer())),
+      /** (Optional) Not available for use with file systems that are linked to a data repository. */
+      CopyTagsToBackups: v.optional(v.boolean()),
+      /** The type of drive cache used by PERSISTENT_1 file systems that are provisioned with HDD storage devices. */
+      DriveCacheType: v.optional(
+        v.picklist(values["LustreConfiguration.DriveCacheType"]),
+      ),
+      /** Sets the data compression configuration for the file system. */
+      DataCompressionType: v.optional(
+        v.picklist(values["LustreConfiguration.DataCompressionType"]),
+      ),
+      /** (Optional) Specifies whether Elastic Fabric Adapter (EFA) and GPUDirect Storage (GDS) support is enabled for the Amazon FSx for Lustre file system. */
+      EfaEnabled: v.optional(v.boolean()),
+      /** The Lustre logging configuration used when creating an Amazon FSx for Lustre file system. */
+      LogConfiguration: v.optional(
+        v.object({
+          /** Sets which data repository events are logged by Amazon FSx. */
+          Level: v.picklist(
+            values["LustreConfiguration.LogConfiguration.Level"],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) that specifies the destination of the logs.
+           *
+           * Constraint: 8 to 1024 characters, matching ^arn:[^:]{1,63}:[^:]{0,63}:[^:]{0,63}:(?:|\d{12}):[^/].{0,1023}$
+           */
+          Destination: v.optional(v.string()),
+        }),
+      ),
+      /** The Lustre root squash configuration used when creating an Amazon FSx for Lustre file system. */
+      RootSquashConfiguration: v.optional(
+        v.object({
+          /**
+           * You enable root squash by setting a user ID (UID) and group ID (GID) for the file system in the format UID:GID (for example, 365534:65534).
+           *
+           * Constraint: 3 to 21 characters, matching ^([0-9]{1,10}):([0-9]{1,10})$
+           */
+          RootSquash: v.optional(v.string()),
+          /**
+           * When root squash is enabled, you can optionally specify an array of NIDs of clients for which root squash does not apply.
+           *
+           * Constraint: 0 to 64 entries, each entry 11 to 43 characters, each entry matching ^([0-9\[\]\-]*\.){3}([0-9\[\]\-]*)@tcp$
+           */
+          NoSquashNids: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** The Lustre metadata performance configuration for the creation of an FSx for Lustre file system using a PERSISTENT_2 deployment type. */
+      MetadataConfiguration: v.optional(
+        v.object({
+          /**
+           * (USER_PROVISIONED mode only) Specifies the number of Metadata IOPS to provision for the file system.
+           *
+           * Constraint: 1500 to 192000
+           */
+          Iops: v.optional(v.pipe(v.number(), v.integer())),
+          /** The metadata configuration mode for provisioning Metadata IOPS for an FSx for Lustre file system using a PERSISTENT_2 deployment type. */
+          Mode: v.picklist(
+            values["LustreConfiguration.MetadataConfiguration.Mode"],
+          ),
+        }),
+      ),
+      /**
+       * Specifies the throughput of an FSx for Lustre file system using the Intelligent-Tiering storage class, measured in megabytes per second (MBps).
+       *
+       * Constraint: 4000 to 2000000
+       */
+      ThroughputCapacity: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the optional provisioned SSD read cache on FSx for Lustre file systems that use the Intelligent-Tiering storage class. */
+      DataReadCacheConfiguration: v.optional(
+        v.object({
+          /** Specifies how the provisioned SSD read cache is sized, as follows: */
+          SizingMode: v.optional(
+            v.picklist(
+              values[
+                "LustreConfiguration.DataReadCacheConfiguration.SizingMode"
+              ],
+            ),
+          ),
+          /**
+           * Required if SizingMode is set to USER_PROVISIONED.
+           *
+           * Constraint: 0 to 2147483647
+           */
+          SizeGiB: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: OntapConfiguration.AutomaticBackupRetentionDays: check: 0 to 90.
+  // TODO: OntapConfiguration.DailyAutomaticBackupStartTime: check: 5
+  //   characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: OntapConfiguration.EndpointIpAddressRange: check: 9 to 17 characters,
+  //   matching ^[^\u0000\u0085\u2028\u2029\r\n]{9,17}$.
+  // TODO: OntapConfiguration.FsxAdminPassword: check: 8 to 50 characters,
+  //   matching ^[^\u0000\u0085\u2028\u2029\r\n]{8,50}$.
+  // TODO: OntapConfiguration.DiskIopsConfiguration.Iops: check: 0 to
+  //   2147483647.
+  // TODO: OntapConfiguration.PreferredSubnetId: check: 15 to 24 characters,
+  //   matching ^(subnet-[0-9a-f]{8,})$.
+  // TODO: OntapConfiguration.RouteTableIds: check: 0 to 50 entries, each entry
+  //   12 to 21 characters, each entry matching ^(rtb-[0-9a-f]{8,})$.
+  // TODO: OntapConfiguration.ThroughputCapacity: check: 8 to 2147483647.
+  // TODO: OntapConfiguration.WeeklyMaintenanceStartTime: check: 7 characters,
+  //   matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: OntapConfiguration.HAPairs: check: 1 to 12.
+  // TODO: OntapConfiguration.ThroughputCapacityPerHAPair: check: 128 to
+  //   2147483647.
+  // TODO: OntapConfiguration.EndpointIpv6AddressRange: check: 4 to 43
+  //   characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{4,43}$.
+  // TODO: OntapConfiguration.Endpoints: an output inside an input value, left
+  //   out.
+  /** The configuration for this Amazon FSx for NetApp ONTAP file system. */
+  OntapConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The number of days to retain automatic backups.
+       *
+       * Constraint: 0 to 90
+       */
+      AutomaticBackupRetentionDays: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * A recurring daily time, in the format HH:MM.
+       *
+       * Constraint: 5 characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      DailyAutomaticBackupStartTime: v.optional(v.string()),
+      /** Specifies the FSx for ONTAP file system deployment type to use in creating the file system. */
+      DeploymentType: v.picklist(values["OntapConfiguration.DeploymentType"]),
+      /**
+       * (Multi-AZ only) Specifies the IPv4 address range in which the endpoints to access your file system will be created.
+       *
+       * Constraint: 9 to 17 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{9,17}$
+       */
+      EndpointIpAddressRange: v.optional(v.string()),
+      /**
+       * The ONTAP administrative password for the fsxadmin user with which you administer your file system using the NetApp ONTAP CLI and REST API.
+       *
+       * Constraint: 8 to 50 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{8,50}$
+       */
+      FsxAdminPassword: v.optional(v.string()),
+      /** The SSD IOPS configuration for the FSx for ONTAP file system. */
+      DiskIopsConfiguration: v.optional(
+        v.object({
+          /** Specifies whether the file system is using the AUTOMATIC setting of SSD IOPS of 3 IOPS per GB of storage capacity, or if it using a USER_PROVISIONED value. */
+          Mode: v.optional(
+            v.picklist(values["OntapConfiguration.DiskIopsConfiguration.Mode"]),
+          ),
+          /**
+           * The total number of SSD IOPS provisioned for the file system.
+           *
+           * Constraint: 0 to 2147483647
+           */
+          Iops: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /**
+       * Required when DeploymentType is set to MULTI_AZ_1, MULTI_AZ_2, or MULTI_AZ_3.
+       *
+       * Constraint: 15 to 24 characters, matching ^(subnet-[0-9a-f]{8,})$
+       */
+      PreferredSubnetId: v.optional(v.string()),
+      /**
+       * (Multi-AZ only) Specifies the route tables in which Amazon FSx creates the rules for routing traffic to the correct file server.
+       *
+       * Constraint: 0 to 50 entries, each entry 12 to 21 characters, each entry matching ^(rtb-[0-9a-f]{8,})$
+       */
+      RouteTableIds: v.optional(v.array(v.string())),
+      /**
+       * Sets the throughput capacity for the file system that you're creating in megabytes per second (MBps).
+       *
+       * Constraint: 8 to 2147483647
+       */
+      ThroughputCapacity: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The preferred start time to perform weekly maintenance, formatted d:HH:MM in the UTC time zone, where d is the weekday number, from 1 through 7, beginning with Monday and ending with Sunday.
+       *
+       * Constraint: 7 characters, matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      WeeklyMaintenanceStartTime: v.optional(v.string()),
+      /**
+       * Specifies how many high-availability (HA) pairs of file servers will power your file system.
+       *
+       * Constraint: 1 to 12
+       */
+      HAPairs: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * Use to choose the throughput capacity per HA pair, rather than the total throughput for the file system.
+       *
+       * Constraint: 128 to 2147483647
+       */
+      ThroughputCapacityPerHAPair: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * (Multi-AZ only) Specifies the IPv6 address range in which the endpoints to access your file system will be created.
+       *
+       * Constraint: 4 to 43 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{4,43}$
+       */
+      EndpointIpv6AddressRange: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: 1 to 20 characters, matching ^[0-9](.[0-9]*)*$.
+  /**
+   * For FSx for Lustre file systems, sets the Lustre version for the file system that you're creating.
+   *
+   * Constraint: 1 to 20 characters, matching ^[0-9](.[0-9]*)*$
+   */
+  FileSystemTypeVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: OpenZFSConfiguration.AutomaticBackupRetentionDays: check: 0 to 90.
+  // TODO: OpenZFSConfiguration.DailyAutomaticBackupStartTime: check: 5
+  //   characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: OpenZFSConfiguration.ThroughputCapacity: check: 8 to 2147483647.
+  // TODO: OpenZFSConfiguration.WeeklyMaintenanceStartTime: check: 7 characters,
+  //   matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$.
+  // TODO: OpenZFSConfiguration.DiskIopsConfiguration.Iops: check: 0 to
+  //   2147483647.
+  // TODO: OpenZFSConfiguration.RootVolumeConfiguration.RecordSizeKiB: check: 4
+  //   to 4096.
+  // TODO: OpenZFSConfiguration.RootVolumeConfiguration.NfsExports: check: 0 to
+  //   1 entries.
+  // TODO:
+  //   OpenZFSConfiguration.RootVolumeConfiguration.NfsExports[].ClientConfigurations:
+  //   check: 0 to 25 entries.
+  // TODO:
+  //   OpenZFSConfiguration.RootVolumeConfiguration.NfsExports[].ClientConfigurations[].Clients:
+  //   check: 1 to 128 characters, matching ^[ -~]{1,128}$.
+  // TODO:
+  //   OpenZFSConfiguration.RootVolumeConfiguration.NfsExports[].ClientConfigurations[].Options:
+  //   check: 1 to 20 entries, each entry 1 to 128 characters, each entry matching
+  //   ^[ -~]{1,128}$.
+  // TODO: OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas:
+  //   check: 0 to 500 entries.
+  // TODO: OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas[].Id:
+  //   check: 0 to 2147483647.
+  // TODO:
+  //   OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas[].StorageCapacityQuotaGiB:
+  //   check: 0 to 2147483647.
+  // TODO: OpenZFSConfiguration.PreferredSubnetId: check: 15 to 24 characters,
+  //   matching ^(subnet-[0-9a-f]{8,})$.
+  // TODO: OpenZFSConfiguration.EndpointIpAddressRange: check: 9 to 17
+  //   characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{9,17}$.
+  // TODO: OpenZFSConfiguration.EndpointIpv6AddressRange: check: 4 to 43
+  //   characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{4,43}$.
+  // TODO: OpenZFSConfiguration.RouteTableIds: check: 0 to 50 entries, each
+  //   entry 12 to 21 characters, each entry matching ^(rtb-[0-9a-f]{8,})$.
+  // TODO: OpenZFSConfiguration.ReadCacheConfiguration.SizeGiB: check: 0 to
+  //   2147483647.
+  // TODO: OpenZFSConfiguration.RootVolumeId: an output inside an input value,
+  //   left out.
+  // TODO: OpenZFSConfiguration.EndpointIpAddress: an output inside an input
+  //   value, left out.
+  // TODO: OpenZFSConfiguration.EndpointIpv6Address: an output inside an input
+  //   value, left out.
+  /** The OpenZFS configuration for the file system that's being created. */
+  OpenZFSConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The number of days to retain automatic backups.
+       *
+       * Constraint: 0 to 90
+       */
+      AutomaticBackupRetentionDays: v.optional(v.pipe(v.number(), v.integer())),
+      /** A Boolean value indicating whether tags for the file system should be copied to backups. */
+      CopyTagsToBackups: v.optional(v.boolean()),
+      /** A Boolean value indicating whether tags for the file system should be copied to volumes. */
+      CopyTagsToVolumes: v.optional(v.boolean()),
+      /**
+       * A recurring daily time, in the format HH:MM.
+       *
+       * Constraint: 5 characters, matching ^([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      DailyAutomaticBackupStartTime: v.optional(v.string()),
+      /** Specifies the file system deployment type. */
+      DeploymentType: v.picklist(values["OpenZFSConfiguration.DeploymentType"]),
+      /**
+       * Specifies the throughput of an Amazon FSx for OpenZFS file system, measured in megabytes per second (MBps).
+       *
+       * Constraint: 8 to 2147483647
+       */
+      ThroughputCapacity: v.pipe(v.number(), v.integer()),
+      /**
+       * The preferred start time to perform weekly maintenance, formatted d:HH:MM in the UTC time zone, where d is the weekday number, from 1 through 7, beginning with Monday and ending with Sunday.
+       *
+       * Constraint: 7 characters, matching ^[1-7]:([01]\d|2[0-3]):?([0-5]\d)$
+       */
+      WeeklyMaintenanceStartTime: v.optional(v.string()),
+      DiskIopsConfiguration: v.optional(
+        v.object({
+          /** Specifies whether the file system is using the AUTOMATIC setting of SSD IOPS of 3 IOPS per GB of storage capacity, or if it using a USER_PROVISIONED value. */
+          Mode: v.optional(
+            v.picklist(
+              values["OpenZFSConfiguration.DiskIopsConfiguration.Mode"],
+            ),
+          ),
+          /**
+           * The total number of SSD IOPS provisioned for the file system.
+           *
+           * Constraint: 0 to 2147483647
+           */
+          Iops: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The configuration Amazon FSx uses when creating the root value of the Amazon FSx for OpenZFS file system. */
+      RootVolumeConfiguration: v.optional(
+        v.object({
+          /**
+           * Specifies the record size of an OpenZFS root volume, in kibibytes (KiB).
+           *
+           * Constraint: 4 to 4096
+           */
+          RecordSizeKiB: v.optional(v.pipe(v.number(), v.integer())),
+          /** Specifies the method used to compress the data on the volume. */
+          DataCompressionType: v.optional(
+            v.picklist(
+              values[
+                "OpenZFSConfiguration.RootVolumeConfiguration.DataCompressionType"
+              ],
+            ),
+          ),
+          /**
+           * The configuration object for mounting a file system.
+           *
+           * Constraint: 0 to 1 entries
+           */
+          NfsExports: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * A list of configuration objects that contain the client and options for mounting the OpenZFS file system.
+                 *
+                 * Constraint: 0 to 25 entries
+                 */
+                ClientConfigurations: v.array(
+                  v.object({
+                    /**
+                     * A value that specifies who can mount the file system.
+                     *
+                     * Constraint: 1 to 128 characters, matching ^[ -~]{1,128}$
+                     */
+                    Clients: v.string(),
+                    /**
+                     * The options to use when mounting the file system.
+                     *
+                     * Constraint: 1 to 20 entries, each entry 1 to 128 characters, each entry matching ^[ -~]{1,128}$
+                     */
+                    Options: v.array(v.string()),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /**
+           * An object specifying how much storage users or groups can use on the volume.
+           *
+           * Constraint: 0 to 500 entries
+           */
+          UserAndGroupQuotas: v.optional(
+            v.array(
+              v.object({
+                /** Specifies whether the quota applies to a user or group. */
+                Type: v.picklist(
+                  values[
+                    "OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas[].Type"
+                  ],
+                ),
+                /**
+                 * The ID of the user or group that the quota applies to.
+                 *
+                 * Constraint: 0 to 2147483647
+                 */
+                Id: v.pipe(v.number(), v.integer()),
+                /**
+                 * The user or group's storage quota, in gibibytes (GiB).
+                 *
+                 * Constraint: 0 to 2147483647
+                 */
+                StorageCapacityQuotaGiB: v.pipe(v.number(), v.integer()),
+              }),
+            ),
+          ),
+          /** A Boolean value indicating whether tags for the volume should be copied to snapshots of the volume. */
+          CopyTagsToSnapshots: v.optional(v.boolean()),
+          /** A Boolean value indicating whether the volume is read-only. */
+          ReadOnly: v.optional(v.boolean()),
+        }),
+      ),
+      /**
+       * Required when DeploymentType is set to MULTI_AZ_1.
+       *
+       * Constraint: 15 to 24 characters, matching ^(subnet-[0-9a-f]{8,})$
+       */
+      PreferredSubnetId: v.optional(v.string()),
+      /**
+       * (Multi-AZ only) Specifies the IPv4 address range in which the endpoints to access your file system will be created.
+       *
+       * Constraint: 9 to 17 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{9,17}$
+       */
+      EndpointIpAddressRange: v.optional(v.string()),
+      /**
+       * (Multi-AZ only) Specifies the IPv6 address range in which the endpoints to access your file system will be created.
+       *
+       * Constraint: 4 to 43 characters, matching ^[^\u0000\u0085\u2028\u2029\r\n]{4,43}$
+       */
+      EndpointIpv6AddressRange: v.optional(v.string()),
+      /**
+       * (Multi-AZ only) Specifies the route tables in which Amazon FSx creates the rules for routing traffic to the correct file server.
+       *
+       * Constraint: 0 to 50 entries, each entry 12 to 21 characters, each entry matching ^(rtb-[0-9a-f]{8,})$
+       */
+      RouteTableIds: v.optional(v.array(v.string())),
+      /** Specifies the optional provisioned SSD read cache on file systems that use the Intelligent-Tiering storage class. */
+      ReadCacheConfiguration: v.optional(
+        v.object({
+          /** Specifies how the provisioned SSD read cache is sized, as follows: */
+          SizingMode: v.optional(
+            v.picklist(
+              values["OpenZFSConfiguration.ReadCacheConfiguration.SizingMode"],
+            ),
+          ),
+          /**
+           * Required if SizingMode is set to USER_PROVISIONED.
+           *
+           * Constraint: 0 to 2147483647
+           */
+          SizeGiB: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  /** The network type of the Amazon FSx file system that you are creating. */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.NetworkType),
+  },
+  /** The Amazon Web Services account that created the file system. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time that the file system was created, in seconds (since 1970-01-01T00:00:00Z), also known as Unix time. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The lifecycle status of the file system. */
+  Lifecycle: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Lifecycle),
+  },
+  FailureDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A message describing any failures that occurred. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The ID of the primary virtual private cloud (VPC) for the file system. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The IDs of the elastic network interfaces from which a specific file system is accessible. */
+  NetworkInterfaceIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Domain Name System (DNS) name for the file system. */
+  DNSName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the file system resource. */
+  ResourceARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of administrative actions for the file system that are in process or waiting to be processed. */
+  AdministrativeActions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Describes the type of administrative action, as follows: */
+        AdministrativeActionType: v.optional(
+          v.picklist(
+            values["AdministrativeActions[].AdministrativeActionType"],
+          ),
+        ),
+        /** The percentage-complete status of a STORAGE_OPTIMIZATION, DOWNLOAD_DATA_FROM_BACKUP, or VOLUME_CLONE_SPLIT administrative action. */
+        ProgressPercent: v.optional(v.pipe(v.number(), v.integer())),
+        /** The time that the administrative action request was received. */
+        RequestTime: v.optional(v.date()),
+        /** The status of the administrative action, as follows: */
+        Status: v.optional(
+          v.picklist(values["AdministrativeActions[].Status"]),
+        ),
+        /** The target value for the administration action, provided in the UpdateFileSystem operation. */
+        TargetFileSystemValues: v.optional(v.any()),
+        FailureDetails: v.optional(
+          v.object({
+            /** Error message providing details about the failed administrative action. */
+            Message: v.optional(v.string()),
+          }),
+        ),
+        TargetVolumeValues: v.optional(
+          v.object({
+            /** The time that the resource was created, in seconds (since 1970-01-01T00:00:00Z), also known as Unix time. */
+            CreationTime: v.optional(v.date()),
+            /** The globally unique ID of the file system, assigned by Amazon FSx. */
+            FileSystemId: v.optional(v.string()),
+            /** The lifecycle status of the volume. */
+            Lifecycle: v.optional(
+              v.picklist(
+                values["AdministrativeActions[].TargetVolumeValues.Lifecycle"],
+              ),
+            ),
+            /** The name of the volume. */
+            Name: v.optional(v.string()),
+            OntapConfiguration: v.optional(
+              v.object({
+                /** Specifies the FlexCache endpoint type of the volume. */
+                FlexCacheEndpointType: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.FlexCacheEndpointType"
+                    ],
+                  ),
+                ),
+                /** Specifies the directory that network-attached storage (NAS) clients use to mount the volume, along with the storage virtual machine (SVM) Domain Name System (DNS) name or IP address. */
+                JunctionPath: v.optional(v.string()),
+                /** The security style for the volume, which can be UNIX, NTFS, or MIXED. */
+                SecurityStyle: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SecurityStyle"
+                    ],
+                  ),
+                ),
+                /** The configured size of the volume, in megabytes (MBs). */
+                SizeInMegabytes: v.optional(v.pipe(v.number(), v.integer())),
+                /** The volume's storage efficiency setting. */
+                StorageEfficiencyEnabled: v.optional(v.boolean()),
+                /** The ID of the volume's storage virtual machine. */
+                StorageVirtualMachineId: v.optional(v.string()),
+                /** A Boolean flag indicating whether this volume is the root volume for its storage virtual machine (SVM). */
+                StorageVirtualMachineRoot: v.optional(v.boolean()),
+                /** The volume's TieringPolicy setting. */
+                TieringPolicy: v.optional(
+                  v.object({
+                    /** Specifies the number of days that user data in a volume must remain inactive before it is considered "cold" and moved to the capacity pool. */
+                    CoolingPeriod: v.optional(v.pipe(v.number(), v.integer())),
+                    /** Specifies the tiering policy used to transition data. */
+                    Name: v.optional(
+                      v.picklist(
+                        values[
+                          "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.TieringPolicy.Name"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+                /** The volume's universally unique identifier (UUID). */
+                UUID: v.optional(v.string()),
+                /** Specifies the type of volume. */
+                OntapVolumeType: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.OntapVolumeType"
+                    ],
+                  ),
+                ),
+                /** Specifies the snapshot policy for the volume. */
+                SnapshotPolicy: v.optional(v.string()),
+                /** A boolean flag indicating whether tags for the volume should be copied to backups. */
+                CopyTagsToBackups: v.optional(v.boolean()),
+                /** The SnapLock configuration object for an FSx for ONTAP SnapLock volume. */
+                SnaplockConfiguration: v.optional(
+                  v.object({
+                    /** Enables or disables the audit log volume for an FSx for ONTAP SnapLock volume. */
+                    AuditLogVolume: v.optional(v.boolean()),
+                    /** The configuration object for setting the autocommit period of files in an FSx for ONTAP SnapLock volume. */
+                    AutocommitPeriod: v.optional(
+                      v.object({
+                        /** Defines the type of time for the autocommit period of a file in an FSx for ONTAP SnapLock volume. */
+                        Type: v.optional(
+                          v.picklist(
+                            values[
+                              "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.AutocommitPeriod.Type"
+                            ],
+                          ),
+                        ),
+                        /** Defines the amount of time for the autocommit period of a file in an FSx for ONTAP SnapLock volume. */
+                        Value: v.optional(v.pipe(v.number(), v.integer())),
+                      }),
+                    ),
+                    /** Enables, disables, or permanently disables privileged delete on an FSx for ONTAP SnapLock Enterprise volume. */
+                    PrivilegedDelete: v.optional(
+                      v.picklist(
+                        values[
+                          "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.PrivilegedDelete"
+                        ],
+                      ),
+                    ),
+                    /** Specifies the retention period of an FSx for ONTAP SnapLock volume. */
+                    RetentionPeriod: v.optional(
+                      v.object({
+                        /** The retention period assigned to a write once, read many (WORM) file by default if an explicit retention period is not set for an FSx for ONTAP SnapLock volume. */
+                        DefaultRetention: v.optional(
+                          v.object({
+                            /** Defines the type of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Type: v.optional(
+                              v.picklist(
+                                values[
+                                  "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.RetentionPeriod.DefaultRetention.Type"
+                                ],
+                              ),
+                            ),
+                            /** Defines the amount of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Value: v.optional(v.pipe(v.number(), v.integer())),
+                          }),
+                        ),
+                        /** The shortest retention period that can be assigned to a WORM file on an FSx for ONTAP SnapLock volume. */
+                        MinimumRetention: v.optional(
+                          v.object({
+                            /** Defines the type of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Type: v.optional(
+                              v.picklist(
+                                values[
+                                  "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.RetentionPeriod.MinimumRetention.Type"
+                                ],
+                              ),
+                            ),
+                            /** Defines the amount of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Value: v.optional(v.pipe(v.number(), v.integer())),
+                          }),
+                        ),
+                        /** The longest retention period that can be assigned to a WORM file on an FSx for ONTAP SnapLock volume. */
+                        MaximumRetention: v.optional(
+                          v.object({
+                            /** Defines the type of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Type: v.optional(
+                              v.picklist(
+                                values[
+                                  "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.RetentionPeriod.MaximumRetention.Type"
+                                ],
+                              ),
+                            ),
+                            /** Defines the amount of time for the retention period of an FSx for ONTAP SnapLock volume. */
+                            Value: v.optional(v.pipe(v.number(), v.integer())),
+                          }),
+                        ),
+                      }),
+                    ),
+                    /** Specifies the retention mode of an FSx for ONTAP SnapLock volume. */
+                    SnaplockType: v.optional(
+                      v.picklist(
+                        values[
+                          "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.SnaplockConfiguration.SnaplockType"
+                        ],
+                      ),
+                    ),
+                    /** Enables or disables volume-append mode on an FSx for ONTAP SnapLock volume. */
+                    VolumeAppendModeEnabled: v.optional(v.boolean()),
+                  }),
+                ),
+                /** Use to specify the style of an ONTAP volume. */
+                VolumeStyle: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OntapConfiguration.VolumeStyle"
+                    ],
+                  ),
+                ),
+                /** This structure specifies configuration options for a volume’s storage aggregate or aggregates. */
+                AggregateConfiguration: v.optional(
+                  v.object({
+                    /** The list of aggregates that this volume resides on. */
+                    Aggregates: v.optional(v.array(v.string())),
+                    /** The total number of constituents this FlexGroup volume has. */
+                    TotalConstituents: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                  }),
+                ),
+                /** The configured size of the volume, in bytes. */
+                SizeInBytes: v.optional(v.pipe(v.number(), v.integer())),
+                /** The clone configuration of the volume, if the volume is a clone. */
+                CloneConfiguration: v.optional(
+                  v.object({
+                    /** The ID of the parent volume that the clone was created from. */
+                    ParentVolumeId: v.optional(v.string()),
+                    /** The ID of the snapshot of the parent volume that the clone was created from, if you specified one when you created the clone. */
+                    SnapshotId: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+            /** The Amazon Resource Name (ARN) for a given resource. */
+            ResourceARN: v.optional(v.string()),
+            Tags: v.optional(
+              v.array(
+                v.object({
+                  /** A value that specifies the TagKey, the name of the tag. */
+                  Key: v.optional(v.string()),
+                  /** A value that specifies the TagValue, the value assigned to the corresponding tag key. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** The system-generated, unique ID of the volume. */
+            VolumeId: v.optional(v.string()),
+            /** The type of the volume. */
+            VolumeType: v.optional(
+              v.picklist(
+                values["AdministrativeActions[].TargetVolumeValues.VolumeType"],
+              ),
+            ),
+            /** The reason why the volume lifecycle status changed. */
+            LifecycleTransitionReason: v.optional(
+              v.object({
+                /** A detailed error message. */
+                Message: v.optional(v.string()),
+                /** The error returned by ONTAP when an operation on the resource fails. */
+                OntapError: v.optional(
+                  v.object({
+                    /** The error message returned by ONTAP. */
+                    Message: v.optional(v.string()),
+                    /** The error code returned by ONTAP. */
+                    Code: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+            /** A list of administrative actions for the volume that are in process or waiting to be processed. */
+            AdministrativeActions: v.optional(v.array(v.any())),
+            /** The configuration of an Amazon FSx for OpenZFS volume. */
+            OpenZFSConfiguration: v.optional(
+              v.object({
+                /** The ID of the parent volume. */
+                ParentVolumeId: v.optional(v.string()),
+                /** The path to the volume from the root volume. */
+                VolumePath: v.optional(v.string()),
+                /** The amount of storage in gibibytes (GiB) to reserve from the parent volume. */
+                StorageCapacityReservationGiB: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+                /** The maximum amount of storage in gibibytes (GiB) that the volume can use from its parent. */
+                StorageCapacityQuotaGiB: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+                /** The record size of an OpenZFS volume, in kibibytes (KiB). */
+                RecordSizeKiB: v.optional(v.pipe(v.number(), v.integer())),
+                /** Specifies the method used to compress the data on the volume. */
+                DataCompressionType: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OpenZFSConfiguration.DataCompressionType"
+                    ],
+                  ),
+                ),
+                /** A Boolean value indicating whether tags for the volume should be copied to snapshots. */
+                CopyTagsToSnapshots: v.optional(v.boolean()),
+                /** The configuration object that specifies the snapshot to use as the origin of the data for the volume. */
+                OriginSnapshot: v.optional(
+                  v.object({
+                    /** The Amazon Resource Name (ARN) for a given resource. */
+                    SnapshotARN: v.optional(v.string()),
+                    /** The strategy used when copying data from the snapshot to the new volume. */
+                    CopyStrategy: v.optional(
+                      v.picklist(
+                        values[
+                          "AdministrativeActions[].TargetVolumeValues.OpenZFSConfiguration.OriginSnapshot.CopyStrategy"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+                /** A Boolean value indicating whether the volume is read-only. */
+                ReadOnly: v.optional(v.boolean()),
+                /** The configuration object for mounting a Network File System (NFS) file system. */
+                NfsExports: v.optional(
+                  v.array(
+                    v.object({
+                      /** A list of configuration objects that contain the client and options for mounting the OpenZFS file system. */
+                      ClientConfigurations: v.optional(
+                        v.array(
+                          v.object({
+                            /** A value that specifies who can mount the file system. */
+                            Clients: v.optional(v.string()),
+                            /** The options to use when mounting the file system. */
+                            Options: v.optional(v.array(v.string())),
+                          }),
+                        ),
+                      ),
+                    }),
+                  ),
+                ),
+                /** An object specifying how much storage users or groups can use on the volume. */
+                UserAndGroupQuotas: v.optional(
+                  v.array(
+                    v.object({
+                      /** Specifies whether the quota applies to a user or group. */
+                      Type: v.optional(
+                        v.picklist(
+                          values[
+                            "AdministrativeActions[].TargetVolumeValues.OpenZFSConfiguration.UserAndGroupQuotas[].Type"
+                          ],
+                        ),
+                      ),
+                      /** The ID of the user or group that the quota applies to. */
+                      Id: v.optional(v.pipe(v.number(), v.integer())),
+                      /** The user or group's storage quota, in gibibytes (GiB). */
+                      StorageCapacityQuotaGiB: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                    }),
+                  ),
+                ),
+                /** Specifies the ID of the snapshot to which the volume was restored. */
+                RestoreToSnapshot: v.optional(v.string()),
+                /** A Boolean value indicating whether snapshots between the current state and the specified snapshot should be deleted when a volume is restored from snapshot. */
+                DeleteIntermediateSnaphots: v.optional(v.boolean()),
+                /** A Boolean value indicating whether dependent clone volumes created from intermediate snapshots should be deleted when a volume is restored from snapshot. */
+                DeleteClonedVolumes: v.optional(v.boolean()),
+                /** A Boolean value indicating whether snapshot data that differs between the current state and the specified snapshot should be overwritten when a volume is restored from a snapshot. */
+                DeleteIntermediateData: v.optional(v.boolean()),
+                /** The Amazon Resource Name (ARN) for a given resource. */
+                SourceSnapshotARN: v.optional(v.string()),
+                /** The ID of the snapshot that's being copied or was most recently copied to the destination volume. */
+                DestinationSnapshot: v.optional(v.string()),
+                /** Specifies the strategy used when copying data from the snapshot to the new volume. */
+                CopyStrategy: v.optional(
+                  v.picklist(
+                    values[
+                      "AdministrativeActions[].TargetVolumeValues.OpenZFSConfiguration.CopyStrategy"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+        TargetSnapshotValues: v.optional(
+          v.object({
+            /** The Amazon Resource Name (ARN) for a given resource. */
+            ResourceARN: v.optional(v.string()),
+            /** The ID of the snapshot. */
+            SnapshotId: v.optional(v.string()),
+            /** The name of the snapshot. */
+            Name: v.optional(v.string()),
+            /** The ID of the volume that the snapshot is of. */
+            VolumeId: v.optional(v.string()),
+            /** The time that the resource was created, in seconds (since 1970-01-01T00:00:00Z), also known as Unix time. */
+            CreationTime: v.optional(v.date()),
+            /** The lifecycle status of the snapshot. */
+            Lifecycle: v.optional(
+              v.picklist(
+                values[
+                  "AdministrativeActions[].TargetSnapshotValues.Lifecycle"
+                ],
+              ),
+            ),
+            /** The type of the snapshot. */
+            SnapshotType: v.optional(
+              v.picklist(
+                values[
+                  "AdministrativeActions[].TargetSnapshotValues.SnapshotType"
+                ],
+              ),
+            ),
+            /** The reason why the snapshot lifecycle status changed. */
+            LifecycleTransitionReason: v.optional(
+              v.object({
+                /** A detailed error message. */
+                Message: v.optional(v.string()),
+                /** The error returned by ONTAP when an operation on the resource fails. */
+                OntapError: v.optional(
+                  v.object({
+                    /** The error message returned by ONTAP. */
+                    Message: v.optional(v.string()),
+                    /** The error code returned by ONTAP. */
+                    Code: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+            Tags: v.optional(
+              v.array(
+                v.object({
+                  /** A value that specifies the TagKey, the name of the tag. */
+                  Key: v.optional(v.string()),
+                  /** A value that specifies the TagValue, the value assigned to the corresponding tag key. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** A list of administrative actions for the file system that are in process or waiting to be processed. */
+            AdministrativeActions: v.optional(v.array(v.any())),
+            /** The configuration of an Amazon FSx for NetApp ONTAP snapshot. */
+            OntapConfiguration: v.optional(
+              v.object({
+                /** The configured size of the snapshot, in megabytes (MBs). */
+                SizeInMegabytes: v.optional(v.pipe(v.number(), v.integer())),
+                /** The SnapMirror label of the snapshot. */
+                SnapmirrorLabel: v.optional(v.string()),
+                /** The date and time when the snapshot expires. */
+                ExpiryTime: v.optional(v.date()),
+                /** The date and time until which the snapshot is locked. */
+                SnaplockExpiryTime: v.optional(v.date()),
+                /** The snapshot's universally unique identifier (UUID). */
+                UUID: v.optional(v.string()),
+              }),
+            ),
+          }),
+        ),
+        /** The number of bytes that have transferred for the FSx for OpenZFS snapshot that you're copying. */
+        TotalTransferBytes: v.optional(v.pipe(v.number(), v.integer())),
+        /** The remaining bytes to transfer for the FSx for OpenZFS snapshot that you're copying. */
+        RemainingTransferBytes: v.optional(v.pipe(v.number(), v.integer())),
+        /** A detailed error message. */
+        Message: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: FSxFileSystemCreateParams,
+): CreateFileSystemInput => ({
+  FileSystemType: params.FileSystemType,
+  StorageCapacity: params.StorageCapacity,
+  StorageType: params.StorageType,
+  SubnetIds: params.SubnetIds,
+  SecurityGroupIds: params.SecurityGroupIds,
+  Tags: params.Tags,
+  KmsKeyId: params.KmsKeyId,
+  WindowsConfiguration: params.WindowsConfiguration,
+  LustreConfiguration: params.LustreConfiguration,
+  OntapConfiguration: params.OntapConfiguration,
+  FileSystemTypeVersion: params.FileSystemTypeVersion,
+  OpenZFSConfiguration: params.OpenZFSConfiguration,
+  NetworkType: params.NetworkType,
+});
+
+const updateRequest = (
+  key: FSxFileSystemKey,
+  params: FSxFileSystemUpdateParams,
+): UpdateFileSystemInput => ({
+  FileSystemId: key.FileSystemId,
+  StorageCapacity: params.StorageCapacity,
+  WindowsConfiguration: params.WindowsConfiguration,
+  LustreConfiguration: params.LustreConfiguration,
+  OntapConfiguration: params.OntapConfiguration && {
+    AutomaticBackupRetentionDays:
+      params.OntapConfiguration.AutomaticBackupRetentionDays,
+    DailyAutomaticBackupStartTime:
+      params.OntapConfiguration.DailyAutomaticBackupStartTime,
+    FsxAdminPassword: params.OntapConfiguration.FsxAdminPassword,
+    WeeklyMaintenanceStartTime:
+      params.OntapConfiguration.WeeklyMaintenanceStartTime,
+    DiskIopsConfiguration: params.OntapConfiguration.DiskIopsConfiguration,
+    ThroughputCapacity: params.OntapConfiguration.ThroughputCapacity,
+    ThroughputCapacityPerHAPair:
+      params.OntapConfiguration.ThroughputCapacityPerHAPair,
+    HAPairs: params.OntapConfiguration.HAPairs,
+    EndpointIpv6AddressRange:
+      params.OntapConfiguration.EndpointIpv6AddressRange,
+  },
+  OpenZFSConfiguration: params.OpenZFSConfiguration && {
+    AutomaticBackupRetentionDays:
+      params.OpenZFSConfiguration.AutomaticBackupRetentionDays,
+    CopyTagsToBackups: params.OpenZFSConfiguration.CopyTagsToBackups,
+    CopyTagsToVolumes: params.OpenZFSConfiguration.CopyTagsToVolumes,
+    DailyAutomaticBackupStartTime:
+      params.OpenZFSConfiguration.DailyAutomaticBackupStartTime,
+    ThroughputCapacity: params.OpenZFSConfiguration.ThroughputCapacity,
+    WeeklyMaintenanceStartTime:
+      params.OpenZFSConfiguration.WeeklyMaintenanceStartTime,
+    DiskIopsConfiguration: params.OpenZFSConfiguration.DiskIopsConfiguration,
+    ReadCacheConfiguration: params.OpenZFSConfiguration.ReadCacheConfiguration,
+    EndpointIpv6AddressRange:
+      params.OpenZFSConfiguration.EndpointIpv6AddressRange,
+  },
+  StorageType: params.StorageType,
+  FileSystemTypeVersion: params.FileSystemTypeVersion,
+  NetworkType: params.NetworkType,
+});
+
+const readRequest = (key: FSxFileSystemKey) => ({});
+
+const deleteRequest = (key: FSxFileSystemKey) => ({
+  FileSystemId: key.FileSystemId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeFileSystemsOutput["FileSystems"]>[number],
+) => ({
+  FileSystemType: output.FileSystemType,
+  StorageCapacity: output.StorageCapacity,
+  StorageType: output.StorageType,
+  SubnetIds: output.SubnetIds,
+  Tags: output.Tags,
+  KmsKeyId: output.KmsKeyId,
+  LustreConfiguration: output.LustreConfiguration,
+  OntapConfiguration: output.OntapConfiguration,
+  FileSystemTypeVersion: output.FileSystemTypeVersion,
+  OpenZFSConfiguration: output.OpenZFSConfiguration,
+  NetworkType: output.NetworkType,
+  OwnerId: output.OwnerId,
+  CreationTime: output.CreationTime,
+  Lifecycle: output.Lifecycle,
+  FailureDetails: output.FailureDetails,
+  VpcId: output.VpcId,
+  NetworkInterfaceIds: output.NetworkInterfaceIds,
+  DNSName: output.DNSName,
+  ResourceARN: output.ResourceARN,
+  AdministrativeActions: output.AdministrativeActions,
+});
+
+/**
+ * A managed Lustre, NetApp ONTAP, OpenZFS, or Windows File Server file system.
+ *
+ * Follows the blueprint `aws/fsx/file-system` at version 1.0.0.
+ */
+export const FSxFileSystem = fSxFileSystem
+  .defineSchema(fSxFileSystemItems)
+  .defineOperations({
+    // TODO: CreateFileSystemFromBackup can make the step instead of
+    //   CreateFileSystem.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   IncompatibleParameterError invalid input.
+    // TODO: The backup restore call creates a separate Lustre, Windows or
+    //   OpenZFS file system. Active Directory, share and backup settings inherit
+    //   from the source unless overridden. Restore ONTAP volume backups with
+    //   CreateVolumeFromBackup.
+    // TODO: the request of CreateFileSystem leaves out ClientRequestToken,
+    //   which no field maps. A string of up to 63 ASCII characters that Amazon
+    //   FSx uses to ensure idempotent creation.
+    create: async (params) => {
+      const fSx = fSxClient();
+      try {
+        const output = await fSx.createFileSystem(createRequest(params));
+        return { FileSystemId: output.FileSystem.FileSystemId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeFileSystems leaves out FileSystemIds, which
+    //   no field maps. IDs of the file systems whose descriptions you want to
+    //   retrieve (String).
+    // TODO: the request of DescribeFileSystems leaves out MaxResults, which no
+    //   field maps. Maximum number of file systems to return in the response
+    //   (integer).
+    // TODO: the request of DescribeFileSystems leaves out NextToken, which no
+    //   field maps. Opaque pagination token returned from a previous
+    //   DescribeFileSystems operation (String).
+    // TODO: DescribeFileSystems sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeFileSystems returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeFileSystemsOutput | undefined;
+      const fSx = fSxClient();
+      try {
+        output = await fSx.describeFileSystems(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, fSx.describeFileSystems);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.FileSystems?.find(
+        (entry) => entry.FileSystemId === key.FileSystemId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("FSxFileSystem was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Track the FILE_SYSTEM_UPDATE entry in AdministrativeActions on
+    //   DescribeFileSystems. COMPLETED means the configuration update finished,
+    //   FAILED has failure details, and UPDATED_OPTIMIZING means new capacity is
+    //   in place while optimization continues. Storage, throughput, IOPS and
+    //   storage-type changes can start separate optimization actions.
+    // TODO: Windows and OpenZFS storage capacity increases must be at least 10
+    //   percent. Windows needs at least 16 MBps of throughput. Lustre capacity
+    //   increments depend on deployment and throughput, and SCRATCH_1 cannot
+    //   grow. ONTAP generally requires at least a 10 percent increase, with an
+    //   exception at the supported maximum. Second- and third-generation ONTAP
+    //   can decrease capacity by at least 9 percent. FSx refuses a capacity
+    //   increase while another increase is in progress.
+    // TODO: Windows storage type can change from HDD to SSD. Review the file
+    //   system type and deployment requirements for a storage-type transition
+    //   before submitting it.
+    // TODO: the request of UpdateFileSystem leaves out ClientRequestToken,
+    //   which no field maps. A string of up to 63 ASCII characters that Amazon
+    //   FSx uses to ensure idempotent updates.
+    // TODO: the request of UpdateFileSystem leaves out
+    //   OntapConfiguration.AddRouteTableIds, which no field maps. Route table IDs
+    //   to add for this file system.
+    // TODO: the request of UpdateFileSystem leaves out
+    //   OntapConfiguration.RemoveRouteTableIds, which no field maps. Route table
+    //   IDs to remove for this file system.
+    // TODO: the request of UpdateFileSystem leaves out
+    //   OpenZFSConfiguration.AddRouteTableIds, which no field maps. Route table
+    //   IDs to add for this file system.
+    // TODO: the request of UpdateFileSystem leaves out
+    //   OpenZFSConfiguration.RemoveRouteTableIds, which no field maps. Route
+    //   table IDs to remove for this file system.
+    update: async (key, _patch, params) => {
+      const fSx = fSxClient();
+      try {
+        await fSx.updateFileSystem(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete ONTAP volumes and storage virtual machines before deleting
+    //   the file system. Detach all S3 access points from OpenZFS volumes first.
+    //   File system deletion removes the file system data, automatic backups and
+    //   snapshots.
+    // TODO: Windows makes a final backup by default and retains it until
+    //   explicitly deleted. Lustre skips final backup by default and allows a
+    //   final backup only on systems without an S3 data repository. Wait for
+    //   exports to finish and unmount Lustre clients before deleting. A PENDING
+    //   or EXECUTING data repository task blocks deletion.
+    // TODO: the request of DeleteFileSystem leaves out ClientRequestToken,
+    //   which no field maps. A string of up to 63 ASCII characters that Amazon
+    //   FSx uses to ensure idempotent deletion. This token is automatically
+    //   filled on your behalf when using the Command Line Interface (CLI) or an
+    //   Amazon Web Services SDK.
+    // TODO: the request of DeleteFileSystem leaves out WindowsConfiguration,
+    //   which no field maps.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   WindowsConfiguration.SkipFinalBackup, which no field maps. By default,
+    //   Amazon FSx for Windows takes a final backup on your behalf when the
+    //   DeleteFileSystem operation is invoked. Doing this helps protect you from
+    //   data loss, and we highly recommend taking the final backup. If you want
+    //   to skip this backup, use this flag to do so.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   WindowsConfiguration.FinalBackupTags, which no field maps. A set of tags
+    //   for your final backup.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   WindowsConfiguration.FinalBackupTags[].Key, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagKey, the name
+    //   of the tag. Tag keys must be unique for the resource to which they are
+    //   attached.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   WindowsConfiguration.FinalBackupTags[].Value, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagValue, the
+    //   value assigned to the corresponding tag key. Tag values can be null and
+    //   don't have to be unique in a tag set. For example, you can have a
+    //   key-value pair in a tag set of finances : April and also of payroll :
+    //   April.
+    // TODO: the request of DeleteFileSystem leaves out LustreConfiguration,
+    //   which no field maps.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   LustreConfiguration.SkipFinalBackup, which no field maps. Set
+    //   SkipFinalBackup to false if you want to take a final backup of the file
+    //   system you are deleting. By default, Amazon FSx will not take a final
+    //   backup on your behalf when the DeleteFileSystem operation is invoked.
+    //   (Default = true) The fsx:CreateBackup permission is required if you set
+    //   SkipFinalBackup to false in order to delete the file system and take a
+    //   final backup.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   LustreConfiguration.FinalBackupTags, which no field maps. Use if
+    //   SkipFinalBackup is set to false, and you want to apply an array of tags
+    //   to the final backup. If you have set the file system property
+    //   CopyTagsToBackups to true, and you specify one or more FinalBackupTags
+    //   when deleting a file system, Amazon FSx will not copy any existing file
+    //   system tags to the backup.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   LustreConfiguration.FinalBackupTags[].Key, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagKey, the name
+    //   of the tag. Tag keys must be unique for the resource to which they are
+    //   attached.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   LustreConfiguration.FinalBackupTags[].Value, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagValue, the
+    //   value assigned to the corresponding tag key. Tag values can be null and
+    //   don't have to be unique in a tag set. For example, you can have a
+    //   key-value pair in a tag set of finances : April and also of payroll :
+    //   April.
+    // TODO: the request of DeleteFileSystem leaves out OpenZFSConfiguration,
+    //   which no field maps. The configuration object for the OpenZFS file system
+    //   used in the DeleteFileSystem operation.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   OpenZFSConfiguration.SkipFinalBackup, which no field maps. By default,
+    //   Amazon FSx for OpenZFS takes a final backup on your behalf when the
+    //   DeleteFileSystem operation is invoked. Doing this helps protect you from
+    //   data loss, and we highly recommend taking the final backup. If you want
+    //   to skip taking a final backup, set this value to true.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   OpenZFSConfiguration.FinalBackupTags, which no field maps. A list of tags
+    //   to apply to the file system's final backup.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   OpenZFSConfiguration.FinalBackupTags[].Key, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagKey, the name
+    //   of the tag. Tag keys must be unique for the resource to which they are
+    //   attached.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   OpenZFSConfiguration.FinalBackupTags[].Value, which no field maps, though
+    //   DeleteFileSystem requires it. A value that specifies the TagValue, the
+    //   value assigned to the corresponding tag key. Tag values can be null and
+    //   don't have to be unique in a tag set. For example, you can have a
+    //   key-value pair in a tag set of finances : April and also of payroll :
+    //   April.
+    // TODO: the request of DeleteFileSystem leaves out
+    //   OpenZFSConfiguration.Options, which no field maps. To delete a file
+    //   system if there are child volumes present below the root volume, use the
+    //   string DELETE_CHILD_VOLUMES_AND_SNAPSHOTS. If your file system has child
+    //   volumes and you don't use this option, the delete request will fail.
+    delete: async (key) => {
+      const fSx = fSxClient();
+      try {
+        await fSx.deleteFileSystem(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, fSx.deleteFileSystem);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<FSxFileSystemDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SubnetIds: deps.subnet.output.SubnetId,
+    SecurityGroupIds: deps.securityGroup.output.GroupId,
+    KmsKeyId: deps.key.output.KeyId,
+  }));
+
+export type FSxFileSystemInstance = InstanceType<typeof FSxFileSystem>;

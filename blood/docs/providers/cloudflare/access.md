@@ -210,6 +210,8 @@ These functions declare resources that are **Untested**. They only follow Cloudf
 | Function | Declares | Status | Permission |
 | :--- | :--- | :--- | :--- |
 | `access_certificate` | A root CA that verifies client certificates (mTLS) | **Untested** | **Access: Mutual TLS Certificates Write** |
+| `access_identity_provider` | A login method, such as SAML or a one-time PIN | **Untested** | **Access: Identity Providers Write** |
+| `access_custom_page` | A page that Access shows to visitors, such as the login page | **Untested** | **Access: Custom Pages Write** |
 | `access_idp_federation_grant` | The sharing of an identity provider with other accounts of the Cloudflare Organization | **Untested** | **Access: Identity Providers Write** |
 | `access_user_population` | A named set of SCIM users | **Untested** | **Access: Organizations Write** |
 
@@ -220,9 +222,26 @@ let _ = notation.cloudflare.access_certificate(
     certificate: devices_ca_pem,
     associated_hostnames: ["shop.example.com"],
 )
+let company_login = notation.cloudflare.access_identity_provider(
+    id: "company",
+    name: "Company login",
+    type: .Saml,
+    config: .{
+        issuer_url: .Some("https://login.example.com"),
+        sso_target_url: .Some("https://login.example.com/sso/saml"),
+        idp_public_certs: .Some([signing_certificate_pem]),
+    },
+)
+let _ = notation.cloudflare.access_custom_page(
+    id: "refused",
+    name: "orders--prod--refused",
+    type: .Forbidden,
+    contract_version: 0,
+    custom_html: "<h1>Ask the support team for access</h1>",
+)
 let _ = notation.cloudflare.access_idp_federation_grant(
     id: "login",
-    idp_id: .Id("<identity provider ID>"),
+    idp_id: .Output(company_login.identity_provider_id()),
 )
 let _ = notation.cloudflare.access_user_population(
     id: "suppliers",
@@ -231,5 +250,7 @@ let _ = notation.cloudflare.access_user_population(
 ```
 
 - **Certificates** need an Enterprise or pay-as-you-go Zero Trust plan. Deploy changes `name` and `associated_hostnames` in place, and refuses a new `certificate`. To renew a CA, declare a second certificate before you remove the first one. Cloudflare doesn't return the certificate, so deploy can't compare it with your code. `certificate_id()` returns the ID.
+- **Identity providers** decide who can log in, so test the login before a policy depends on it. Pass the client secret of a provider such as Google or Okta as `client_secret`, which takes a [credential](../../core/secrets.md). Each update sends it again. Deploy can't notice that someone changed it, and refuses to remove it. Notation doesn't save or output the SCIM secret. After the first deploy with `scim_config`, select **Regenerate Secret** in the dashboard and copy the new one. An update removes the SCIM settings and the SAML certificate set if your code doesn't have them. Check the dashboard for a one-time PIN before you declare one, because Cloudflare doesn't document what a second create does. A delete stops its users from logging in, and deploy asks you to approve it. `identity_provider_id()` returns the ID.
+- **Custom pages** need an Enterprise or pay-as-you-go Zero Trust plan. With a `contract_version` above 0, Access renders `custom_html` as a Liquid template. Assign the page to an application in Cloudflare, and remove it there before you delete the page. Deploy refuses a new `type`. `uid()` returns the ID.
 - **Identity provider grants** do nothing until you also share the grant with the other accounts through Cloudflare's resource sharing. Deleting a grant immediately removes the identity provider from those accounts, and deploy asks you to approve it. Check that the identity provider has no grant before you declare one, because Cloudflare doesn't document what a second create does. `idp_federation_grant_id()` returns the ID.
 - **User populations** don't include their users, which you manage in Cloudflare. Deleting a population loses its list of users, and deploy asks you to approve it. `user_population_id()` returns the ID.

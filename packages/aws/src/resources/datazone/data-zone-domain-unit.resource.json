@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/datazone/domain-unit",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateDomainUnit, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateDomainUnit. The resource never repeats a token.",
+  "updateCalls": ["UpdateDomainUnit"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "parentDomainUnitId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

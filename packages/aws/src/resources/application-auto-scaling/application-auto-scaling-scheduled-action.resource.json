@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/application-auto-scaling/scheduled-action",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutScheduledAction updates the existing one with the same ScheduledActionName, ServiceNamespace, ResourceId and ScalableDimension. The request names no other resource that it changes.",
+    "readEvidence": "DescribeScheduledActions takes the same ScheduledActionName, ServiceNamespace, ResourceId and ScalableDimension as PutScheduledAction, and returns them in each entry."
+  },
+  "fields": {
+    "ServiceNamespace": {
+      "external": true
+    },
+    "ResourceId": {
+      "external": true
+    },
+    "ScalableDimension": {
+      "external": true
+    },
+    "Schedule": {
+      "required": true
+    },
+    "ScalableTargetAction": {
+      "required": true
+    },
+    "Timezone": {
+      "rejectClear": "AWS doesn't say how to remove Timezone. Set it to another value instead."
+    }
+  }
+}

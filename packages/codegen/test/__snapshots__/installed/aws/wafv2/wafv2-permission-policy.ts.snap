@@ -1,0 +1,152 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutPermissionPolicyInput,
+  GetPermissionPolicyOutput,
+} from "@notation/blueprints-aws-wafv2";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { wafv2Client } from "src/resources/wafv2/client";
+import type { WAFV2RuleGroupInstance } from "src/resources/wafv2/wafv2-rule-group";
+
+export type WAFV2PermissionPolicyKey = {
+  ResourceArn: string;
+};
+
+export type WAFV2PermissionPolicyCreateParams = {
+  ResourceArn: string;
+  Policy: string;
+};
+
+export type WAFV2PermissionPolicyUpdateParams = {};
+
+export type WAFV2PermissionPolicyReadResult = {};
+
+export type WAFV2PermissionPolicySchema = {
+  Key: WAFV2PermissionPolicyKey;
+  CreateParams: WAFV2PermissionPolicyCreateParams;
+  UpdateParams: WAFV2PermissionPolicyUpdateParams;
+  ReadResult: WAFV2PermissionPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type WAFV2PermissionPolicyDependencies = {
+  ruleGroup: WAFV2RuleGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const wafv2PermissionPolicy = resource<WAFV2PermissionPolicySchema>({
+  type: "aws/wafv2/WAFV2PermissionPolicy",
+  provider: "@notation/aws/resources/wafv2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const wafv2PermissionPolicyItems = {
+  // TODO: check: 20 to 2048 characters, matching \S.
+  /**
+   * The Amazon Resource Name (ARN) of the RuleGroup to which you want to attach the policy.
+   *
+   * Constraint: 20 to 2048 characters, matching \S
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 395000 characters, matching \S.
+  // TODO: Use IAM policy version 2012-10-17 with Effect Allow and a Principal.
+  //   Include wafv2:CreateWebACL, wafv2:UpdateWebACL, and
+  //   wafv2:PutFirewallManagerRuleGroups. You may also include
+  //   wafv2:GetRuleGroup. Omit Resource, wildcard actions, and any other actions.
+  /**
+   * The policy to attach to the specified rule group.
+   *
+   * Constraint: 1 to 395000 characters, matching \S
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: WAFV2PermissionPolicyCreateParams,
+): PutPermissionPolicyInput => ({
+  ResourceArn: params.ResourceArn,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: WAFV2PermissionPolicyKey) => ({
+  ResourceArn: key.ResourceArn,
+});
+
+const readParams = (output: GetPermissionPolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * An IAM resource policy that shares an AWS WAF rule group with other accounts.
+ *
+ * Follows the blueprint `aws/wafv2/permission-policy` at version 1.0.0.
+ */
+export const WAFV2PermissionPolicy = wafv2PermissionPolicy
+  .defineSchema(wafv2PermissionPolicyItems)
+  .defineOperations({
+    // TODO: A recipient can reference the shared group in CreateWebACL or
+    //   UpdateWebACL and can retrieve it with GetRuleGroup when authorized.
+    //   Shared groups are absent from the recipient’s WAF console rule group
+    //   list.
+    create: async (params) => {
+      const wafv2 = wafv2Client();
+      try {
+        await wafv2.putPermissionPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetPermissionPolicyOutput | undefined;
+      const wafv2 = wafv2Client();
+      try {
+        output = await wafv2.getPermissionPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, wafv2.getPermissionPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WAFV2PermissionPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      const wafv2 = wafv2Client();
+      try {
+        await wafv2.deletePermissionPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, wafv2.deletePermissionPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<WAFV2PermissionPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ResourceArn: deps.ruleGroup.output.ARN,
+  }));
+
+export type WAFV2PermissionPolicyInstance = InstanceType<
+  typeof WAFV2PermissionPolicy
+>;

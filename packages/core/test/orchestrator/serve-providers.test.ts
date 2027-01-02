@@ -1,6 +1,8 @@
 import {
   beforeChange,
   changeSignal,
+  clearSensitiveValues,
+  hideSensitive,
   resource,
   ResourceOperationPendingError,
   UNKNOWN_AFTER_APPLY,
@@ -262,4 +264,79 @@ it("asks again when the answer about the lock took too long", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("takes state with hashes from the TypeScript engine, and answers with values", async () => {
+  const text = { propertyType: "param", value: v.string() } as const;
+  const Vault = resource<{
+    Key: { Name: string };
+    CreateParams: { Name: string; Code: string; Labels?: object };
+    UpdateParams: { Code: string; Labels?: object };
+    ReadResult: { Name: string; Code: string };
+  }>({ deletes: false, type: "test/host/Vault", provider: "test" })
+    .defineSchema({
+      Name: {
+        ...text,
+        presence: "required",
+        primaryKey: true,
+        immutable: true,
+      },
+      Code: { ...text, presence: "required", sensitive: true },
+      Labels: {
+        propertyType: "param",
+        presence: "optional",
+        value: v.any(),
+        sensitive: [{ path: ["a"] }, { path: ["b"] }],
+      },
+    })
+    .defineOperations({
+      create: async () => {},
+      update: async () => {},
+      delete: async () => {},
+      read: async () => ({ Name: "vault", Code: "private-code" }),
+    });
+  const params = { Name: "vault", Code: "private-code" };
+  const vault = new Vault("vault", { config: params });
+  const ask = providerSession(
+    [vault as never],
+    { app: "shop", stage: "prod" },
+    "plan",
+  );
+  const stored = hideSensitive(vault, params);
+  expect(JSON.stringify(stored)).not.toContain("private-");
+  clearSensitiveValues();
+  const decide = (Code: string) =>
+    ask({
+      ...change,
+      previous: {
+        ...change.previous,
+        id: vault.id,
+        type: vault.type,
+        config: stored,
+        params: stored,
+        output: stored,
+      },
+      params: { ...params, Code },
+      partial: false,
+      drift: true,
+    } as unknown as ProviderRequest);
+
+  await expect(decide("private-code")).resolves.toMatchObject({
+    decision: "noop",
+  });
+  await expect(decide("private-new")).resolves.toMatchObject({
+    decision: "update",
+  });
+  await expect(
+    ask({
+      op: "read",
+      instance: {
+        id: vault.id,
+        type: vault.type,
+        config: params,
+        params,
+        outputs: params,
+      },
+    } as unknown as ProviderRequest),
+  ).resolves.toMatchObject({ output: params });
 });

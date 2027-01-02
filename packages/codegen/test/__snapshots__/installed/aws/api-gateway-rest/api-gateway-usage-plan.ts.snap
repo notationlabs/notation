@@ -1,0 +1,273 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUsagePlanInput,
+  UpdateUsagePlanInput,
+  GetUsagePlanOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+import type { APIGatewayStageInstance } from "src/resources/api-gateway-rest/api-gateway-stage";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/usage-plan"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayUsagePlanKey = {
+  UsagePlanId: string;
+};
+
+export type APIGatewayUsagePlanCreateParams = {
+  UsagePlanName: string;
+  Description?: string;
+  ApiStages?: v.InferOutput<
+    (typeof apiGatewayUsagePlanItems)["ApiStages"]["value"]
+  >;
+  Throttle?: v.InferOutput<
+    (typeof apiGatewayUsagePlanItems)["Throttle"]["value"]
+  >;
+  Quota?: v.InferOutput<(typeof apiGatewayUsagePlanItems)["Quota"]["value"]>;
+  Tags?: Record<string, string>;
+};
+
+export type APIGatewayUsagePlanUpdateParams = {
+  UsagePlanName: string;
+  Description?: string;
+  ApiStages?: v.InferOutput<
+    (typeof apiGatewayUsagePlanItems)["ApiStages"]["value"]
+  >;
+  Throttle?: v.InferOutput<
+    (typeof apiGatewayUsagePlanItems)["Throttle"]["value"]
+  >;
+  Quota?: v.InferOutput<(typeof apiGatewayUsagePlanItems)["Quota"]["value"]>;
+};
+
+export type APIGatewayUsagePlanReadResult = {};
+
+export type APIGatewayUsagePlanSchema = {
+  Key: APIGatewayUsagePlanKey;
+  CreateParams: APIGatewayUsagePlanCreateParams;
+  UpdateParams: APIGatewayUsagePlanUpdateParams;
+  ReadResult: APIGatewayUsagePlanReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayUsagePlanDependencies = {
+  restApi: APIGatewayRestApiInstance;
+  stage: APIGatewayStageInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns UsagePlanId.
+// TODO: productCode is not a param, since CreateUsagePlan doesn't send it. It
+//   is set by UpdateUsagePlan.
+const apiGatewayUsagePlan = resource<APIGatewayUsagePlanSchema>({
+  type: "aws/apiGatewayRest/APIGatewayUsagePlan",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayUsagePlanItems = {
+  /** The identifier of a UsagePlan resource. */
+  UsagePlanId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the usage plan. */
+  UsagePlanName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The description of the usage plan. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: An API key can belong to multiple usage plans. For each API stage,
+  //   the same key can use only one usage plan.
+  /** The associated API stages of the usage plan. */
+  ApiStages: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** API Id of the associated API stage in a usage plan. */
+        apiId: v.optional(v.string()),
+        /** API stage name of the associated API stage in a usage plan. */
+        stage: v.optional(v.string()),
+        /** Map containing method level throttling information for API stage in a usage plan. */
+        throttle: v.optional(
+          v.record(
+            v.string(),
+            v.object({
+              /** The API target request burst rate limit. */
+              burstLimit: v.optional(v.pipe(v.number(), v.integer())),
+              /** The API target request rate limit. */
+              rateLimit: v.optional(v.number()),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  // TODO: Throttling is enforced on a best-effort basis and can be exceeded.
+  /** The throttling limits of the usage plan. */
+  Throttle: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The API target request burst rate limit. */
+      burstLimit: v.optional(v.pipe(v.number(), v.integer())),
+      /** The API target request rate limit. */
+      rateLimit: v.optional(v.number()),
+    }),
+  },
+  // TODO: Quota is enforced on a best-effort basis and can be exceeded.
+  /** The quota of the usage plan. */
+  Quota: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The target maximum number of requests that can be made in a given time period. */
+      limit: v.optional(v.pipe(v.number(), v.integer())),
+      /** The number of requests subtracted from the given limit in the initial time period. */
+      offset: v.optional(v.pipe(v.number(), v.integer())),
+      /** The time period in which the limit applies. */
+      period: v.optional(v.picklist(values["quota.period"])),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/api-gateway/tags, UntagResource of aws/api-gateway/tags, which the
+  //   update doesn't make.
+  /** The key-value map of strings. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayUsagePlanCreateParams,
+): CreateUsagePlanInput => ({
+  name: params.UsagePlanName,
+  description: params.Description,
+  apiStages: params.ApiStages,
+  throttle: params.Throttle,
+  quota: params.Quota,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: APIGatewayUsagePlanKey,
+  params: APIGatewayUsagePlanUpdateParams,
+): UpdateUsagePlanInput => ({ usagePlanId: key.UsagePlanId });
+
+const keyRequest = (key: APIGatewayUsagePlanKey) => ({
+  usagePlanId: key.UsagePlanId,
+});
+
+const readParams = (output: GetUsagePlanOutput) => ({
+  UsagePlanName: output.name,
+  Description: output.description,
+  ApiStages: output.apiStages,
+  Throttle: output.throttle,
+  Quota: output.quota,
+  Tags: output.tags,
+});
+
+/**
+ * Throttling and quota settings for API keys used with selected REST API
+ * stages.
+ *
+ * Follows the blueprint `aws/api-gateway/usage-plan` at version 1.0.0.
+ */
+export const APIGatewayUsagePlan = apiGatewayUsagePlan
+  .defineSchema(apiGatewayUsagePlanItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createUsagePlan(createRequest(params));
+        return { UsagePlanId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetUsagePlanOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getUsagePlan(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getUsagePlan);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayUsagePlan was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateUsagePlan leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateUsagePlan leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateUsagePlan leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateUsagePlan leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateUsagePlan leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateUsagePlan(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteUsagePlan(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteUsagePlan);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayUsagePlanDependencies>()
+  .deriveParams(async () => ({}));
+
+export type APIGatewayUsagePlanInstance = InstanceType<
+  typeof APIGatewayUsagePlan
+>;

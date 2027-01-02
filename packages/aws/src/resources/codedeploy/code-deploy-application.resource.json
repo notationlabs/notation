@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/codedeploy/application",
+  "level": "untested",
+  "key": ["applicationName"],
+  "tags": false,
+  "deletes": "deployment groups and deployment history"
+}

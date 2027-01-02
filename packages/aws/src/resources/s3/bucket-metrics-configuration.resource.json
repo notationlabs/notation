@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/s3/metrics-configuration",
+  "level": "untested",
+  "deletes": false,
+  "name": "BucketMetricsConfiguration",
+  "acceptCreateRace": {
+    "createEvidence": "PutBucketMetricsConfiguration replaces only the configuration with the same bucket and ID. The blueprint's identity has only these two fields, and the ID is case-sensitive.",
+    "readEvidence": "GetBucketMetricsConfiguration takes the same Bucket and Id values as PutBucketMetricsConfiguration, so both reach the same configuration in every form of the bucket's name. It returns the configuration, or NoSuchConfiguration if the bucket has none with the ID."
+  },
+  "fields": {
+    "Bucket": {
+      "external": true
+    },
+    "Filter": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ExpectedBucketOwner"]
+}

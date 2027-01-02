@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/odb/cloud-exadata-infrastructure",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "deletedStates": {
+    "status": ["TERMINATED"]
+  },
+  "waitForDelete": true,
+  "updateCalls": ["UpdateCloudExadataInfrastructure"],
+  "fields": {
+    "maintenanceWindow": {
+      "rejectClear": "AWS doesn't say how an update removes MaintenanceWindow. Set it to another value instead."
+    }
+  }
+}

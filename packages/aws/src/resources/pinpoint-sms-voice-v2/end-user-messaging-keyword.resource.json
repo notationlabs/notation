@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/keyword",
+  "level": "untested",
+  "name": "EndUserMessagingKeyword",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the origination identity and the keyword identify a keyword, and that PutKeyword creates or updates only that one.",
+    "readEvidence": "DescribeKeywords takes every form of the origination identity that PutKeyword takes, and lists all its keywords. The read fails if an entry has the keyword in another case."
+  },
+  "omitRequests": [
+    "Keywords"
+  ],
+  "fields": {
+    "KeywordAction": {
+      "required": true
+    }
+  }
+}

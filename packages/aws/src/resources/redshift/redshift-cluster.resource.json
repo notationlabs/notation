@@ -1,0 +1,190 @@
+{
+  "blueprint": "aws/redshift/cluster",
+  "level": "untested",
+  "createCall": "CreateCluster",
+  "updateCalls": [
+    "ModifyCluster",
+    "ModifyClusterIamRoles",
+    "ModifyClusterSnapshotSchedule"
+  ],
+  "tags": false,
+  "deletes": "databases and automated snapshots",
+  "secrets": {
+    "MasterUserPassword": true
+  },
+  "omitRequests": [
+    "NewClusterIdentifier",
+    "TagKeys",
+    "TagValues",
+    "AddIamRoles",
+    "RemoveIamRoles",
+    "DisassociateSchedule",
+    "AdditionalInfo",
+    "AquaConfigurationStatus",
+    "LoadSampleData",
+    "FinalClusterSnapshotIdentifier",
+    "FinalClusterSnapshotRetentionPeriod"
+  ],
+  "sendValues": [
+    {
+      "call": "DeleteCluster",
+      "path": "SkipFinalClusterSnapshot",
+      "value": true,
+      "evidence": "Without it, Redshift needs the name of a final snapshot, which the resource doesn't have. It affects only the cluster that is deleted."
+    }
+  ],
+  "fields": {
+    "ClusterType": {
+      "rejectClear": "AWS doesn't say how to remove ClusterType. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "MasterUserPassword": {
+      "rejectClear": "AWS doesn't say how to remove MasterUserPassword. Set it to another value instead."
+    },
+    "AvailabilityZone": {
+      "rejectClear": "AWS doesn't say how to remove AvailabilityZone. Set it to another value instead.",
+      "notSentBack": "It asks Redshift to relocate the cluster."
+    },
+    "PreferredMaintenanceWindow": {
+      "rejectClear": "AWS doesn't say how to remove PreferredMaintenanceWindow. Set it to another value instead."
+    },
+    "AutomatedSnapshotRetentionPeriod": {
+      "rejectClear": "AWS doesn't say how to remove AutomatedSnapshotRetentionPeriod. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "ManualSnapshotRetentionPeriod": {
+      "rejectClear": "AWS doesn't say how to remove ManualSnapshotRetentionPeriod. Set it to another value instead."
+    },
+    "Port": {
+      "rejectClear": "AWS doesn't say how to remove Port. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "ClusterVersion": {
+      "rejectClear": "AWS doesn't say how to remove ClusterVersion. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "AllowVersionUpgrade": {
+      "rejectClear": "AWS doesn't say how to remove AllowVersionUpgrade. Set it to another value instead."
+    },
+    "NumberOfNodes": {
+      "rejectClear": "AWS doesn't say how to remove NumberOfNodes. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "PubliclyAccessible": {
+      "rejectClear": "AWS doesn't say how to remove PubliclyAccessible. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "Encrypted": {
+      "rejectClear": "AWS doesn't say how to remove Encrypted. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "ElasticIp": {
+      "rejectClear": "AWS doesn't say how to remove ElasticIp. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "EnhancedVpcRouting": {
+      "rejectClear": "AWS doesn't say how to remove EnhancedVpcRouting. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "MaintenanceTrackName": {
+      "rejectClear": "AWS doesn't say how to remove MaintenanceTrackName. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "AvailabilityZoneRelocation": {
+      "rejectClear": "AWS doesn't say how to remove AvailabilityZoneRelocation. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "ManageMasterPassword": {
+      "rejectClear": "AWS doesn't say how to remove ManageMasterPassword. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "IpAddressType": {
+      "rejectClear": "AWS doesn't say how to remove IpAddressType. Set it to another value instead."
+    },
+    "MultiAZ": {
+      "rejectClear": "AWS doesn't say how to remove MultiAZ. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "ExtraComputeForAutomaticOptimization": {
+      "rejectClear": "AWS doesn't say how to remove ExtraComputeForAutomaticOptimization. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "IdentityConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove IdentityConfiguration. Set it to another value instead."
+    },
+    "VpcSecurityGroupIds": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove VpcSecurityGroupIds. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "ClusterParameterGroupName": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove ClusterParameterGroupName. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "HsmClientCertificateIdentifier": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove HsmClientCertificateIdentifier. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "HsmConfigurationIdentifier": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove HsmConfigurationIdentifier. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "KmsKeyId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove KmsKeyId. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
+    },
+    "MasterPasswordSecretKmsKeyId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove MasterPasswordSecretKmsKeyId. Set it to another value instead.",
+      "notSentBack": "AWS accepts it only together with ManageMasterPassword."
+    },
+    "ClusterSecurityGroups": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove ClusterSecurityGroups. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "Endpoint": {
+      "external": true
+    },
+    "ClusterSubnetGroupName": {
+      "external": true
+    },
+    "RedshiftIdcApplicationArn": {
+      "external": true
+    },
+    "SnapshotScheduleIdentifier": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove SnapshotScheduleIdentifier. Set it to another value instead."
+    },
+    "DefaultIamRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove DefaultIamRoleArn. Set it to another value instead."
+    },
+    "IamRoles": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the IAM roles of a cluster. Change them with ModifyClusterIamRoles."
+    },
+    "ClusterIdentifier": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,62}$"
+    }
+  },
+  "waitStates": {
+    "ClusterStatus": [
+      "creating",
+      "modifying",
+      "resizing",
+      "rebooting",
+      "renaming",
+      "rotating-keys",
+      "updating-hsm",
+      "cancelling-resize",
+      "final-snapshot",
+      "deleting"
+    ]
+  },
+  "outputs": ["Endpoint", "ClusterNamespaceArn"]
+}

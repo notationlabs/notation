@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/macie2/custom-data-identifier",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": { "deleted": ["true"] },
+  "newKeyEvidence": "The blueprint says that the service assigns the ID, and lists ConflictException with status 409 for CreateCustomDataIdentifier as a refusal. The only documented link to an earlier request is the client token, which the resource never repeats.",
+  "omitRequests": ["clientToken"],
+  "fields": {}
+}

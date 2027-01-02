@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/network-security-manager/scope",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry with the same client token and the same parameters returns the original result, and describes the token as \"A unique, case-sensitive token that you provide to ensure that the operation completes no more than one time.\" The resource never sends it. The blueprint lists ConflictException with status 409 for the create, and records no name that must be unique.",
+  "tags": {
+    "resource": "scopeArn"
+  },
+  "fields": {
+    "isPublished": {
+      "writeOnly": true
+    },
+    "scopeDescription": {
+      "rejectClear": "AWS doesn't say how an update removes ScopeDescription. Set it to another value instead."
+    },
+    "scopeConfiguration": {
+      "external": true
+    }
+  }
+}

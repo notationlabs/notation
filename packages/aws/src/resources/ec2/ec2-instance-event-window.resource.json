@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/ec2/instance-event-window",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "InstanceEventWindowIds", "ForceDelete"],
+  "updateCalls": ["ModifyInstanceEventWindow"],
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "newKeyEvidence": "AWS assigns InstanceEventWindowId when it creates the window. An update can change Name, and the blueprint doesn't list it as unique. The request has no idempotency token.",
+  "fields": {
+    "Name": {
+      "rejectClear": "AWS doesn't document how to remove the name. Set the value that you want instead."
+    },
+    "TimeRanges": {
+      "rejectClear": "AWS doesn't document how to remove the time ranges. Set the value that you want instead."
+    },
+    "CronExpression": {
+      "rejectClear": "AWS doesn't document how to remove the cron expression. Set the value that you want instead."
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "State": ["creating", "deleting"]
+  },
+  "exclusive": [["TimeRanges", "CronExpression"]]
+}

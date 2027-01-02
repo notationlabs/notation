@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type EventBridgeRuleKey = {
   EventBusName: string;
@@ -49,12 +50,16 @@ export type EventBridgeRuleSchema = {
   ReadResult: EventBridgeRuleReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgeRuleDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: A rule's name is unique on its bus only. A rule of the same name on
 //   another bus is another rule, with its own ARN, and deleting one leaves the
 //   other.
 // TODO: depend on aws/eventbridge/event-bus, which has no resource in the
 //   package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const eventBridgeRule = resource<EventBridgeRuleSchema>({
   type: "aws/eventBridge/EventBridgeRule",
   provider: "@notation/aws/resources",
@@ -369,6 +374,10 @@ export const EventBridgeRule = eventBridgeRule
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<EventBridgeRuleDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.role.output.Arn,
+  }));
 
 export type EventBridgeRuleInstance = InstanceType<typeof EventBridgeRule>;

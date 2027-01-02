@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ec2/placement-group",
+  "level": "untested",
+  "deletes": false,
+  "key": ["GroupName"],
+  "omitRequests": ["DryRun", "GroupNames"],
+  "fields": {
+    "LinkedGroupId": {
+      "external": true
+    },
+    "ParentGroupId": {
+      "external": true
+    }
+  },
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "waitForDelete": true,
+  "outputs": ["GroupId"]
+}

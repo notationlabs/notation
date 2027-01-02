@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/sso-admin/application-assignment",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ApplicationArn": {
+      "external": true
+    },
+    "PrincipalId": {
+      "external": true
+    }
+  }
+}

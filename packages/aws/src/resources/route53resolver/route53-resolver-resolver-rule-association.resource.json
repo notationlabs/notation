@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/route53resolver/resolver-rule-association",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResolverRuleId": {
+      "external": true
+    },
+    "VPCId": {
+      "external": true
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint records ResolverRuleId and VPCId as the unique lookup of an association, and AssociateResolverRule names no other resource. It lists ResourceExistsException for the call, but doesn't say when AWS answers with it.",
+    "readEvidence": "ListResolverRuleAssociations returns ResolverRuleId and VPCId of each association of the account and Region."
+  },
+  "key": ["ResolverRuleId", "VPCId"],
+  "readCall": "ListResolverRuleAssociations",
+  "waitStates": {
+    "Status": ["CREATING", "DELETING"]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/verifiedpermissions/policy-template",
+  "level": "untested",
+  "deletes": "policies",
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a name that belongs to a different policy template fails with ConflictException. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "policyStoreId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    }
+  }
+}

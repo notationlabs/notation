@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/kendra/data-source",
+  "level": "untested",
+  "deletes": "indexed documents and sync history",
+  "newKeyEvidence": "The blueprint records Id as the identifier that CreateDataSource returns for the resource that it creates. Its only documented link to an earlier request is ClientToken: \"Reusing the same ClientToken across create requests creates a single resource.\" The resource never repeats a token.",
+  "tags": false,
+  "omitFields": ["Configuration.TemplateConfiguration"],
+  "fields": {
+    "IndexId": {
+      "external": true
+    },
+    "Configuration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes Configuration. Set the value that you want instead."
+    },
+    "VpcConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes VpcConfiguration. Set the value that you want instead."
+    },
+    "RoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes RoleArn. Set the value that you want instead."
+    },
+    "CustomDocumentEnrichmentConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes CustomDocumentEnrichmentConfiguration. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "Schedule": {
+      "rejectClear": "AWS doesn't document how an update removes Schedule. Set the value that you want instead."
+    },
+    "LanguageCode": {
+      "rejectClear": "AWS doesn't document how an update removes LanguageCode. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "waitStates": {
+    "Status": ["CREATING", "UPDATING"]
+  }
+}

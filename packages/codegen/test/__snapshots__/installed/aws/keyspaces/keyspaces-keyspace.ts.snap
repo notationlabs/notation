@@ -1,0 +1,292 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateKeyspaceInput,
+  UpdateKeyspaceInput,
+  GetKeyspaceOutput,
+} from "@notation/blueprints-aws-keyspaces";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { keyspacesClient } from "src/resources/keyspaces/client";
+
+const values = (
+  await optionalPackage(
+    "keyspaces",
+    () => import("@notation/blueprints-aws-keyspaces/keyspace"),
+  )
+).values;
+
+export type KeyspacesKeyspaceKey = {
+  KeyspaceName: string;
+};
+
+export type KeyspacesKeyspaceCreateParams = {
+  KeyspaceName: string;
+  Tags?: v.InferOutput<(typeof keyspacesKeyspaceItems)["Tags"]["value"]>;
+  ReplicationSpecification: v.InferOutput<
+    (typeof keyspacesKeyspaceItems)["ReplicationSpecification"]["value"]
+  >;
+};
+
+export type KeyspacesKeyspaceUpdateParams = {
+  ReplicationSpecification: v.InferOutput<
+    (typeof keyspacesKeyspaceItems)["ReplicationSpecification"]["value"]
+  >;
+};
+
+export type KeyspacesKeyspaceReadResult = {
+  ResourceArn?: string;
+  ReplicationGroupStatuses?: v.InferOutput<
+    (typeof keyspacesKeyspaceItems)["ReplicationGroupStatuses"]["value"]
+  >;
+};
+
+export type KeyspacesKeyspaceSchema = {
+  Key: KeyspacesKeyspaceKey;
+  CreateParams: KeyspacesKeyspaceCreateParams;
+  UpdateParams: KeyspacesKeyspaceUpdateParams;
+  ReadResult: KeyspacesKeyspaceReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const keyspacesKeyspace = resource<KeyspacesKeyspaceSchema>({
+  type: "aws/keyspaces/KeyspacesKeyspace",
+  provider: "@notation/aws/resources/keyspaces",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const keyspacesKeyspaceItems = {
+  // TODO: check: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$.
+  /**
+   * The name of the keyspace to be created.
+   *
+   * Constraint: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$
+   */
+  KeyspaceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/keyspaces/tags,
+  //   UntagResource of aws/keyspaces/tags, which the update doesn't make.
+  // TODO: check: 1 to 60 entries.
+  // TODO: Tags specified when creating a multi-Region keyspace apply in all
+  //   replica Regions. Keyspace tags do not propagate to tables.
+  // TODO: tags[].key: check: 1 to 128 characters.
+  // TODO: tags[].value: check: 1 to 256 characters.
+  // TODO: GetKeyspace doesn't return it.
+  /**
+   * A list of key-value pair tags to be attached to the keyspace.
+   *
+   * Constraint: 1 to 60 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key of the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: required, since UpdateKeyspace refuses a request without it, though
+  //   CreateKeyspace accepts one.
+  // TODO: replicationSpecification.replicationStrategy: check: 1 to 20
+  //   characters.
+  // TODO: replicationSpecification.regionList: check: at least 2 entries, each
+  //   entry 2 to 25 characters.
+  // TODO: replicationSpecification.regionList: required when
+  //   replicationSpecification.replicationStrategy is MULTI_REGION, which the
+  //   schema may not check.
+  // TODO: GetKeyspace doesn't return it.
+  /** The replication strategy and list of AWS Regions where the keyspace is replicated. */
+  ReplicationSpecification: {
+    propertyType: "param",
+    presence: "required",
+    value: v.variant("replicationStrategy", [
+      v.object({
+        /**
+         * The replicationStrategy of a keyspace, the required value is SINGLE_REGION or MULTI_REGION.
+         *
+         * Constraint: 1 to 20 characters
+         *
+         * Default: `SINGLE_REGION`.
+         */
+        replicationStrategy: v.literal("SINGLE_REGION"),
+        /**
+         * The regionList contains the Amazon Web Services Regions where the keyspace is replicated in.
+         *
+         * Constraint: at least 2 entries, each entry 2 to 25 characters
+         */
+        regionList: v.optional(v.array(v.string())),
+      }),
+      v.object({
+        /**
+         * The replicationStrategy of a keyspace, the required value is SINGLE_REGION or MULTI_REGION.
+         *
+         * Constraint: 1 to 20 characters
+         *
+         * Default: `SINGLE_REGION`.
+         */
+        replicationStrategy: v.literal("MULTI_REGION"),
+        /**
+         * The regionList contains the Amazon Web Services Regions where the keyspace is replicated in.
+         *
+         * Constraint: at least 2 entries, each entry 2 to 25 characters
+         */
+        regionList: v.array(v.string()),
+      }),
+    ]),
+  },
+  /** The unique identifier of the keyspace in the format of an Amazon Resource Name (ARN). */
+  ResourceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of all Regions the keyspace is replicated in after the update keyspace operation and their status. */
+  ReplicationGroupStatuses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the Region that was added to the keyspace. */
+        region: v.optional(v.string()),
+        /** The status of the keyspace. */
+        keyspaceStatus: v.optional(
+          v.picklist(values["replicationGroupStatuses[].keyspaceStatus"]),
+        ),
+        /** This shows the replication progress of tables in the keyspace. */
+        tablesReplicationProgress: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: KeyspacesKeyspaceCreateParams,
+): CreateKeyspaceInput => ({
+  keyspaceName: params.KeyspaceName,
+  tags: params.Tags,
+  replicationSpecification: params.ReplicationSpecification,
+});
+
+const updateRequest = (
+  key: KeyspacesKeyspaceKey,
+  params: KeyspacesKeyspaceUpdateParams,
+): UpdateKeyspaceInput => ({
+  keyspaceName: key.KeyspaceName,
+  replicationSpecification: params.ReplicationSpecification,
+});
+
+const keyRequest = (key: KeyspacesKeyspaceKey) => ({
+  keyspaceName: key.KeyspaceName,
+});
+
+const readParams = (output: GetKeyspaceOutput) => ({
+  ResourceArn: output.resourceArn,
+  ReplicationGroupStatuses: output.replicationGroupStatuses,
+});
+
+/**
+ * A regional or multi-Region namespace for Amazon Keyspaces tables and
+ * user-defined types.
+ *
+ * Follows the blueprint `aws/keyspaces/keyspace` at version 1.0.0.
+ */
+export const KeyspacesKeyspace = keyspacesKeyspace
+  .defineSchema(keyspacesKeyspaceItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException refused.
+    // TODO: CreateKeyspace returns the ARN before creation finishes.
+    //   GetKeyspace can monitor creation. The Developer Guide recommends waiting
+    //   until the keyspace is visible in system_schema_mcs.keyspaces before using
+    //   it.
+    create: async (params) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.createKeyspace(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetKeyspaceOutput | undefined;
+      const keyspaces = keyspacesClient();
+      try {
+        output = await keyspaces.getKeyspace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, keyspaces.getKeyspace);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KeyspacesKeyspace was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Amazon Keyspaces replicates every table to the new Region. All
+    //   tables need client-side timestamps. UpdateKeyspace can enable them as
+    //   part of the operation.
+    // TODO: Call UpdateKeyspace from an existing replica Region. Other DDL on
+    //   the affected resources is blocked while the Region is being added.
+    //   Existing table tags are not copied to the new Region when expanding an
+    //   existing multi-Region keyspace.
+    // TODO: The AWS CLI example uses MULTI_REGION and sends
+    //   clientSideTimestamps.status as ENABLED. The Region list contains the
+    //   existing Regions and the new Region.
+    // TODO: the request of UpdateKeyspace leaves out clientSideTimestamps,
+    //   which no field maps.
+    // TODO: the request of UpdateKeyspace leaves out
+    //   clientSideTimestamps.status, which no field maps, though UpdateKeyspace
+    //   requires it. Shows how to enable client-side timestamps settings for the
+    //   specified table.
+    update: async (key, _patch, params) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.updateKeyspace(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteKeyspace deletes the keyspace and its tables asynchronously.
+    //   Check GetKeyspace until the keyspace is absent.
+    delete: async (key) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.deleteKeyspace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, keyspaces.deleteKeyspace);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type KeyspacesKeyspaceInstance = InstanceType<typeof KeyspacesKeyspace>;

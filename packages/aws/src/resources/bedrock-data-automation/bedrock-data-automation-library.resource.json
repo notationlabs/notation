@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/bedrock-data-automation/library",
+  "level": "untested",
+  "waitForDelete": true,
+  "deletes": "entities",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that AWS generates libraryArn on create, and that library names are unique in the account and Region. It describes clientToken as the idempotency token, which the resource never repeats, and lists ConflictException with status 409 for CreateDataAutomationLibrary.",
+  "tags": { "resource": "libraryArn" },
+  "fields": {
+    "encryptionConfiguration": { "external": true },
+    "libraryDescription": {
+      "rejectClear": "AWS doesn't say how to remove libraryDescription. Set it to another value instead."
+    }
+  }
+}

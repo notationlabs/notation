@@ -1,0 +1,51 @@
+{
+  "blueprint": "aws/glue/dev-endpoint",
+  "level": "untested",
+  "omitRequests": [
+    "AddPublicKeys",
+    "DeletePublicKeys",
+    "AddArguments",
+    "DeleteArguments"
+  ],
+  "tags": false,
+  "waitStates": {},
+  "sendValues": [
+    {
+      "call": "UpdateDevEndpoint",
+      "path": "UpdateEtlLibraries",
+      "value": true,
+      "evidence": "It loads the custom libraries of the same request in this endpoint only."
+    }
+  ],
+  "readCall": "GetDevEndpoint",
+  "deletes": false,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "SecurityGroupIds": {
+      "external": true
+    },
+    "SubnetId": {
+      "external": true
+    },
+    "SecurityConfiguration": {
+      "external": true
+    },
+    "PublicKey": {
+      "rejectClear": "Glue might keep the old key. Set another one instead."
+    },
+    "ExtraPythonLibsS3Path": {
+      "rejectClear": "Glue might keep the old libraries."
+    },
+    "ExtraJarsS3Path": {
+      "rejectClear": "Glue might keep the old libraries."
+    },
+    "PublicKeys": {
+      "rejectReplace": "Deploy can't change the list of public keys."
+    },
+    "Arguments": {
+      "rejectReplace": "Deploy can't change the arguments."
+    }
+  }
+}

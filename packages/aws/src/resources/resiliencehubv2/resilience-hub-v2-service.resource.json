@@ -1,0 +1,36 @@
+{
+  "name": "ResilienceHubV2Service",
+  "blueprint": "aws/resiliencehubv2/service",
+  "level": "untested",
+  "deletes": "assessments and findings",
+  "createCall": "CreateService",
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "associatedSystems": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the systems. Set another value instead."
+    },
+    "policyArn": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the policy. Set another value instead."
+    },
+    "permissionModel": {
+      "external": true
+    },
+    "reportConfiguration": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the report settings. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    },
+    "dependencyDiscovery": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out this setting. Set another value instead.",
+      "writeOnly": true
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ARN, which contains the name. The blueprint lists ConflictException, with the kind refused, for CreateService. The only documented link to an earlier request is clientToken, which the resource doesn't send."
+}

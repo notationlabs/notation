@@ -9,6 +9,8 @@ Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 | [`AiGateway`](#gateway) | The gateway and its settings |
 | [`AiGatewayPolicy`](#policies) | Which requests the gateway accepts, and how much callers can spend |
 | [`AiGatewayModelAlias`](#model-aliases) | A name that stands for a list of models |
+| [`AiGatewayDynamicRoute`](#dynamic-routes) | A flow that chooses a model for each request |
+| [`AiGatewayProviderKey`](#provider-keys) | The key that the gateway uses for an AI provider. **Untested** |
 | [`AiGatewayCustomDomain`](#custom-domains) | Your own hostname for the gateway |
 | [`AiGatewayDataset`](#datasets) | A saved selection of the gateway's logs |
 | [`AiGatewayCustomProvider`](#custom-providers) | An AI provider that Cloudflare doesn't know, for the whole account |
@@ -124,6 +126,100 @@ All of the models must support the same request protocol, and an alias can't con
 
 `AliasName` is unique in the gateway, and deploy fails if the gateway already has the name. Deploy changes everything except `GatewayId` in place. Changing `AliasName` breaks the applications that still ask for the old name.
 
+## Dynamic routes
+
+A dynamic route is a flow that chooses a model for each request. Your application asks for the route by its name, such as `dynamic/support`. This route falls back to a second model when the first one fails:
+
+```ts [infra/ai.ts]
+export const supportRoute = new aiGateway.AiGatewayDynamicRoute(
+  "route:support",
+  {
+    config: {
+      GatewayId: gateway.outputRef("GatewayId"),
+      RouteName: "support",
+      Elements: [
+        {
+          id: "start",
+          type: "start",
+          outputs: { next: { elementId: "small" } },
+        },
+        {
+          id: "small",
+          type: "model",
+          properties: {
+            provider: "openai",
+            model: "gpt-4o-mini",
+            timeout: 60000, // milliseconds
+            retries: 1,
+          },
+          outputs: {
+            success: { elementId: "end" },
+            fallback: { elementId: "large" },
+          },
+        },
+        {
+          id: "large",
+          type: "model",
+          properties: {
+            provider: "openai",
+            model: "gpt-4o",
+            timeout: 60000,
+            retries: 1,
+          },
+          outputs: {
+            success: { elementId: "end" },
+            fallback: { elementId: "end" }, // ← required, also for the last model
+          },
+        },
+        { id: "end", type: "end", outputs: {} },
+      ],
+    },
+  },
+);
+```
+
+The first element has the type `"start"`. Each output names the ID of the next element. [Cloudflare's guide](https://developers.cloudflare.com/ai-gateway/features/routing/dynamic-routing/json-configuration/) describes the other types, such as conditions and limits. Don't put a secret in `Elements`, because deploy saves them in state.
+
+**Deploy can only change `RouteName`.** Applications that still ask for the old name then fail. Cloudflare keeps each change of the elements as a new version, which this resource doesn't manage:
+
+- Deploy refuses a change of `Elements` in your code, because it would delete the route and its saved versions. Declare a second route with the new elements, move your application to it, then remove the first one.
+- Deploy doesn't notice if someone activates another version in the Cloudflare dashboard.
+
+Deleting a route deletes its saved versions, so deploy asks you first. Requests to the route then fail.
+
+## Provider keys
+
+> **`AiGatewayProviderKey` is Untested.** It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`.
+
+With a provider key, your application doesn't have to send the key of the AI provider. The gateway reads it from the Secrets Store and adds it to each request:
+
+```ts [infra/ai.ts]
+import { sources } from "@notation/std/resources";
+
+const openaiKey = new sources.Env("openai-key", {
+  config: { key: "OPENAI_API_KEY" },
+});
+
+export const openai = new aiGateway.AiGatewayProviderKey("key:openai", {
+  config: {
+    GatewayId: gateway.outputRef("GatewayId"),
+    ProviderSlug: "openai",
+    Alias: "default",
+    DefaultConfig: true,
+    Secret: openaiKey.credentials.value,
+    SecretId: "<secret ID>",
+  },
+});
+```
+
+**Create the secret in the Secrets Store first, with the same key.** Cloudflare compares `Secret` with it. The gateway finds the secret by its name, which is `<gateway ID>_<provider slug>_<alias>` by default, such as `shop-dev-chat_openai_default`. [`SecretsStoreSecret`](./secrets.md) can't make it, because it only gives a secret to Workers. Turn on `Authentication` for the gateway too.
+
+To rotate the key, change it in the Secrets Store, then deploy with the new value. Cloudflare doesn't return the key, so deploy doesn't notice a change outside Notation. It also doesn't compare the other parameters, which can't change.
+
+> **Deleting a provider key also deletes the secret from the Secrets Store**, even though you created the secret yourself. Requests that need the key then fail. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
+Notation doesn't manage the `aws_role` setting, with which Amazon Bedrock uses an IAM role in place of a key.
+
 ## Custom domains
 
 A custom domain serves the gateway at a hostname in one of your Cloudflare zones. Traffic needs a proxied `CNAME` record that points at Cloudflare, so declare the record with [`DNSRecord`](./dns.md):
@@ -229,8 +325,22 @@ When a deploy stops while it creates one of these resources, the next deploy can
 
 | Resource | The next deploy |
 | :--- | :--- |
-| `AiGatewayPolicy`, `AiGatewayDataset`, `AiGatewayCustomProviderCost` | Creates it again and prints a warning. Delete the extra one, whose ID isn't in your deployment |
+| `AiGatewayPolicy`, `AiGatewayDataset`, `AiGatewayCustomProviderCost`, `AiGatewayDynamicRoute` | Creates it again and prints a warning. Delete the extra one, whose ID isn't in your deployment |
+| `AiGatewayProviderKey` | Tries to create it again and prints a warning. Cloudflare might refuse the second one. Read [the steps below](#interrupted-provider-key) before you delete either of them |
 | `AiGateway`, `AiGatewayModelAlias`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider` | Fails, because the name is taken. If the stopped deploy made it, delete it in Cloudflare and deploy again |
+
+### Interrupted provider key
+
+> **Don't delete an extra provider key before you have the key of the AI provider at hand.** Both provider keys use the same secret in the Secrets Store, because its name comes from the gateway, the provider and the alias. Deleting either provider key also deletes that secret, and requests that need it then fail.
+
+The warning from deploy says to delete an extra resource by hand. If Cloudflare has two provider keys for the same gateway, provider and alias, do this instead:
+
+1. Get the key from the AI provider, or from where you keep it. Cloudflare doesn't show it again.
+2. In Cloudflare, delete the provider key whose ID isn't in your deployment.
+3. Create the secret in the Secrets Store again, with the same name and key.
+4. Send a request through the gateway, and check that the remaining provider key works.
+
+If Cloudflare refuses the second one because the first one exists, check that the stopped deploy made the first one and that no other deployment uses it. Then get the key, delete that provider key in Cloudflare, create the secret again, and deploy.
 
 ## Reference
 
@@ -258,6 +368,26 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. If you change that
 | `MultiproviderEnabled` | Whether a request can use every provider that serves its model |
 | `WorkersAiBillingMode` | `"postpaid"` or `"unified"`. Defaults to `"postpaid"` |
 | `Zdr` | Sends Cloudflare's `zdr` setting |
+
+`aiGateway.AiGatewayDynamicRoute` (`cloudflare/ai-gateway/AiGatewayDynamicRoute`) outputs `DynamicRouteId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `GatewayId` | Required, immutable |
+| `RouteName` | Required name |
+| `Elements` | Required, immutable list of `{ id, type, outputs, properties? }`. The type is `"start"`, `"conditional"`, `"percentage"`, `"rate"`, `"model"` or `"end"` |
+
+`aiGateway.AiGatewayProviderKey` (`cloudflare/ai-gateway/AiGatewayProviderKey`) outputs `ProviderKeyId`. Everything except `Secret` is immutable:
+
+| Parameter | Description |
+| :--- | :--- |
+| `GatewayId` | Required |
+| `ProviderSlug` | Required. The AI provider, such as `"openai"` |
+| `Alias` | Required. The gateway uses the alias `"default"` unless a request names another one |
+| `DefaultConfig` | Required. Sends Cloudflare's `default_config` setting |
+| `Secret` | Required credential with the provider's key |
+| `SecretId` | ID of the secret in the Secrets Store |
+| `RateLimit`, `RateLimitPeriod` | Send Cloudflare's `rate_limit` and `rate_limit_period` settings. The period defaults to `60` |
 
 The other classes output the ID that Cloudflare gives them: `PolicyId`, `ModelAliasId`, `DatasetId`, `CustomProviderId` and `CustomProviderCostId`. `AiGatewayCustomDomain` outputs `CnameTarget`.
 

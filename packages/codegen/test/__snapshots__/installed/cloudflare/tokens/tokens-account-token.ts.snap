@@ -199,7 +199,6 @@ const tokensAccountTokenItems = {
   //   names, as in `{ "com.cloudflare.api.account.<account id>": {
   //   "com.cloudflare.api.account.zone.*": "*" } }`, which grants the policy on
   //   every zone of the account. The POST and GET return either form as sent.
-  // TODO: GET /accounts/{account_id}/tokens/{token_id} doesn't return it.
   /** The access policies of the token. Each one allows or denies the permission groups on the resources. */
   Policies: {
     propertyType: "param",
@@ -470,6 +469,7 @@ const keyRequest = (key: TokensAccountTokenKey) => ({
 
 const readParams = (output: GetAccountTokenOutput) => ({
   AccountTokenName: output.name,
+  Policies: output.policies,
   Condition: output.condition,
   ExpiresOn: output.expires_on,
   NotBefore: output.not_before,

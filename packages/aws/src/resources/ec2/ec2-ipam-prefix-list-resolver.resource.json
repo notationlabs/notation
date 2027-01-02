@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/ec2/ipam-prefix-list-resolver",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "IpamPrefixListResolverIds"],
+  "fields": {
+    "IpamId": {
+      "external": true
+    },
+    "Rules": {
+      "external": true,
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't document how to remove the rules. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "State": [
+      "create-in-progress",
+      "modify-in-progress",
+      "delete-in-progress",
+      "restore-in-progress"
+    ]
+  },
+  "deletedStates": {
+    "State": ["delete-complete"]
+  }
+}

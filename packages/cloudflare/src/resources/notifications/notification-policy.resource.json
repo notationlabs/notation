@@ -1,0 +1,26 @@
+{
+  "blueprint": "cloudflare/notifications/policy",
+  "level": "untested",
+  "name": "NotificationPolicy",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A notification policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "filters": {
+      "external": true,
+      "rejectClear": "Notation doesn't know how Cloudflare removes the filters of a policy. Keep them, or declare another policy with a new resource ID.",
+      "sentBackWith": "alert_type"
+    },
+    "alert_interval": {
+      "rejectClear": "Notation doesn't know how Cloudflare removes the interval of a policy. Keep it, or declare another policy with a new resource ID.",
+      "sentBackWith": "alert_type"
+    },
+    "description": {
+      "clear": ""
+    },
+    "mechanisms": {
+      "external": true
+    }
+  }
+}

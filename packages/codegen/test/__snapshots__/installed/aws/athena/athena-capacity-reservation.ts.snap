@@ -1,0 +1,257 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateCapacityReservationInput,
+  UpdateCapacityReservationInput,
+  GetCapacityReservationOutput,
+} from "@notation/blueprints-aws-athena";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { athenaClient } from "src/resources/athena/client";
+
+const values = (
+  await optionalPackage(
+    "athena",
+    () => import("@notation/blueprints-aws-athena/capacity-reservation"),
+  )
+).values;
+
+export type AthenaCapacityReservationKey = {
+  Name: string;
+};
+
+export type AthenaCapacityReservationCreateParams = {
+  Name: string;
+  TargetDpus: number;
+  Tags?: v.InferOutput<
+    (typeof athenaCapacityReservationItems)["Tags"]["value"]
+  >;
+};
+
+export type AthenaCapacityReservationUpdateParams = {
+  TargetDpus: number;
+};
+
+export type AthenaCapacityReservationReadResult = {
+  Status?: (typeof values)["Status"][number];
+  AllocatedDpus?: number;
+  LastAllocation?: v.InferOutput<
+    (typeof athenaCapacityReservationItems)["LastAllocation"]["value"]
+  >;
+  LastSuccessfulAllocationTime?: Date;
+  CreationTime?: Date;
+};
+
+export type AthenaCapacityReservationSchema = {
+  Key: AthenaCapacityReservationKey;
+  CreateParams: AthenaCapacityReservationCreateParams;
+  UpdateParams: AthenaCapacityReservationUpdateParams;
+  ReadResult: AthenaCapacityReservationReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const athenaCapacityReservation = resource<AthenaCapacityReservationSchema>({
+  type: "aws/athena/AthenaCapacityReservation",
+  provider: "@notation/aws/resources/athena",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const athenaCapacityReservationItems = {
+  // TODO: check: 1 to 128 characters, matching ^[a-zA-Z0-9._-]+$.
+  /**
+   * The name of the capacity reservation to create.
+   *
+   * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9._-]+$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 4.
+  /**
+   * The number of requested data processing units.
+   *
+   * Constraint: at least 4
+   */
+  TargetDpus: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/athena/resource-tags, UntagResource of aws/athena/resource-tags, which
+  //   the update doesn't make.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetCapacityReservation doesn't return it.
+  /** The tags for the capacity reservation. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * A tag key.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.optional(v.string()),
+        /**
+         * A tag value.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The status of the capacity reservation. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The number of data processing units currently allocated. */
+  AllocatedDpus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  LastAllocation: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The status of the capacity allocation. */
+      Status: v.optional(v.picklist(values["LastAllocation.Status"])),
+      /** The status message of the capacity allocation. */
+      StatusMessage: v.optional(v.string()),
+      /** The time when the capacity allocation was requested. */
+      RequestTime: v.optional(v.date()),
+      /** The time when the capacity allocation request was completed. */
+      RequestCompletionTime: v.optional(v.date()),
+    }),
+  },
+  /** The time of the most recent capacity allocation that succeeded. */
+  LastSuccessfulAllocationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The time in UTC epoch millis when the capacity reservation was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: AthenaCapacityReservationCreateParams,
+): CreateCapacityReservationInput => ({
+  TargetDpus: params.TargetDpus,
+  Name: params.Name,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: AthenaCapacityReservationKey,
+  params: AthenaCapacityReservationUpdateParams,
+): UpdateCapacityReservationInput => ({
+  TargetDpus: params.TargetDpus,
+  Name: key.Name,
+});
+
+const keyRequest = (key: AthenaCapacityReservationKey) => ({ Name: key.Name });
+
+const readParams = (output: GetCapacityReservationOutput) => ({
+  TargetDpus: output.CapacityReservation?.TargetDpus,
+  Status: output.CapacityReservation?.Status,
+  AllocatedDpus: output.CapacityReservation?.AllocatedDpus,
+  LastAllocation: output.CapacityReservation?.LastAllocation,
+  LastSuccessfulAllocationTime:
+    output.CapacityReservation?.LastSuccessfulAllocationTime,
+  CreationTime: output.CapacityReservation?.CreationTime,
+});
+
+/**
+ * Reserves Athena query capacity in data processing units for assigned
+ * workgroups.
+ *
+ * Follows the blueprint `aws/athena/capacity-reservation` at version 1.0.0.
+ */
+export const AthenaCapacityReservation = athenaCapacityReservation
+  .defineSchema(athenaCapacityReservationItems)
+  .defineOperations({
+    // TODO: A new reservation starts with zero allocated DPUs. Athena reports
+    //   PENDING while it tries to allocate the requested capacity. Failed
+    //   reservations count toward the account DPU limit until cancelled.
+    create: async (params) => {
+      const athena = athenaClient();
+      try {
+        await athena.createCapacityReservation(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCapacityReservationOutput | undefined;
+      const athena = athenaClient();
+      try {
+        output = await athena.getCapacityReservation(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AthenaCapacityReservation was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Read AllocatedDpus alongside TargetDpus and LastAllocation to check
+    //   the result of a resize. The requested count can differ from the allocated
+    //   count while the change is pending.
+    update: async (key, _patch, params) => {
+      const athena = athenaClient();
+      try {
+        await athena.updateCapacityReservation(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: make CancelCapacityReservation only when the reservation is neither
+    //   CANCELLING nor CANCELLED.
+    // TODO: after CancelCapacityReservation, make DeleteCapacityReservation
+    //   when the reservation has reached CANCELLED.
+    // TODO: If cancellation is already in progress, wait for CANCELLED before
+    //   calling DeleteCapacityReservation. Running queries can finish during
+    //   cancellation. Other queries use on-demand capacity.
+    // TODO: Athena keeps a cancelled reservation for 45 days unless it is
+    //   explicitly deleted. A cancelled reservation cannot be reused during that
+    //   period. Explicit deletion removes the reservation immediately, including
+    //   access through its ARN.
+    delete: async (key) => {
+      const athena = athenaClient();
+      try {
+        await athena.cancelCapacityReservation(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type AthenaCapacityReservationInstance = InstanceType<
+  typeof AthenaCapacityReservation
+>;

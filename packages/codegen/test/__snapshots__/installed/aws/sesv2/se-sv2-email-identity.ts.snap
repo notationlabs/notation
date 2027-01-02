@@ -1,0 +1,323 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEmailIdentityInput,
+  PutEmailIdentityConfigurationSetAttributesInput,
+  GetEmailIdentityOutput,
+} from "@notation/blueprints-aws-sesv2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { seSv2Client } from "src/resources/sesv2/client";
+import type { SESv2ConfigurationSetInstance } from "src/resources/sesv2/se-sv2-configuration-set";
+
+const values = (
+  await optionalPackage(
+    "sesv2",
+    () => import("@notation/blueprints-aws-sesv2/email-identity"),
+  )
+).values;
+
+export type SESv2EmailIdentityKey = {
+  EmailIdentity: string;
+};
+
+export type SESv2EmailIdentityCreateParams = {
+  EmailIdentity: string;
+  Tags?: v.InferOutput<(typeof seSv2EmailIdentityItems)["Tags"]["value"]>;
+  DkimSigningAttributes?: v.InferOutput<
+    (typeof seSv2EmailIdentityItems)["DkimSigningAttributes"]["value"]
+  >;
+  ConfigurationSetName?: string;
+};
+
+export type SESv2EmailIdentityUpdateParams = {
+  ConfigurationSetName?: string;
+};
+
+export type SESv2EmailIdentityReadResult = {
+  IdentityType?: (typeof values)["IdentityType"][number];
+  VerifiedForSendingStatus?: boolean;
+  Policies?: Record<string, string>;
+  VerificationStatus?: (typeof values)["VerificationStatus"][number];
+  VerificationInfo?: v.InferOutput<
+    (typeof seSv2EmailIdentityItems)["VerificationInfo"]["value"]
+  >;
+};
+
+export type SESv2EmailIdentitySchema = {
+  Key: SESv2EmailIdentityKey;
+  CreateParams: SESv2EmailIdentityCreateParams;
+  UpdateParams: SESv2EmailIdentityUpdateParams;
+  ReadResult: SESv2EmailIdentityReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SESv2EmailIdentityDependencies = {
+  configurationSet: SESv2ConfigurationSetInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: FeedbackForwardingStatus is not a param, since CreateEmailIdentity
+//   doesn't send it. It is set by PutEmailIdentityFeedbackAttributes.
+// TODO: DkimAttributes is not a param, since CreateEmailIdentity doesn't send
+//   it. It is set by PutEmailIdentityDkimAttributes,
+//   PutEmailIdentityDkimSigningAttributes.
+// TODO: MailFromAttributes is not a param, since CreateEmailIdentity doesn't
+//   send it. It is set by PutEmailIdentityMailFromAttributes.
+const seSv2EmailIdentity = resource<SESv2EmailIdentitySchema>({
+  type: "aws/sesv2/SESv2EmailIdentity",
+  provider: "@notation/aws/resources/sesv2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const seSv2EmailIdentityItems = {
+  // TODO: check: at least 1 characters.
+  /**
+   * The email address or domain to verify.
+   *
+   * Constraint: at least 1 characters
+   */
+  EmailIdentity: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/sesv2/tags,
+  //   UntagResource of aws/sesv2/tags, which the update doesn't make.
+  /** An array of objects that define the tags (keys and values) to associate with the email identity. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** One part of a key-value pair that defines a tag. */
+        Key: v.string(),
+        /** The optional part of a key-value pair that defines a tag. */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by
+  //   PutEmailIdentityDkimSigningAttributes, which the update doesn't make.
+  // TODO: DkimSigningAttributes.DomainSigningSelector: check: 1 to 63
+  //   characters, matching
+  //   ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9]))$.
+  // TODO: DkimSigningAttributes.DomainSigningPrivateKey: check: 1 to 20480
+  //   characters, matching ^[a-zA-Z0-9+\/]+={0,2}$.
+  // TODO: GetEmailIdentity doesn't return it.
+  /** If your request includes this object, Amazon SES configures the identity to use Bring Your Own DKIM (BYODKIM) for DKIM authentication purposes, or, configures the key length to be used for Easy DKIM. */
+  DkimSigningAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * [Bring Your Own DKIM] A string that's used to identify a public key in the DNS configuration for a domain.
+       *
+       * Constraint: 1 to 63 characters, matching ^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9]))$
+       */
+      DomainSigningSelector: v.optional(v.string()),
+      /**
+       * [Bring Your Own DKIM] A private key that's used to generate a DKIM signature.
+       *
+       * Constraint: 1 to 20480 characters, matching ^[a-zA-Z0-9+\/]+={0,2}$
+       */
+      DomainSigningPrivateKey: v.optional(v.string()),
+      /** [Easy DKIM] The key length of the future DKIM key pair to be generated. */
+      NextSigningKeyLength: v.optional(
+        v.picklist(values["DkimSigningAttributes.NextSigningKeyLength"]),
+      ),
+      /** The attribute to use for configuring DKIM for the identity depends on the operation: */
+      DomainSigningAttributesOrigin: v.optional(
+        v.picklist(
+          values["DkimSigningAttributes.DomainSigningAttributesOrigin"],
+        ),
+      ),
+    }),
+  },
+  // TODO: A configuration set specified in the send request takes precedence
+  //   over the default on the identity.
+  /** The configuration set to use by default when sending from this identity. */
+  ConfigurationSetName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The email identity type. */
+  IdentityType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.IdentityType),
+  },
+  /** Specifies whether or not the identity is verified. */
+  VerifiedForSendingStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** A map of policy names to policies. */
+  Policies: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The verification status of the identity. */
+  VerificationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.VerificationStatus),
+  },
+  /** An object that contains additional information about the verification status for the identity. */
+  VerificationInfo: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The last time a verification attempt was made for this identity. */
+      LastCheckedTimestamp: v.optional(v.date()),
+      /** The last time a successful verification was made for this identity. */
+      LastSuccessTimestamp: v.optional(v.date()),
+      /** Provides the reason for the failure describing why Amazon SES was not able to successfully verify the identity. */
+      ErrorType: v.optional(v.picklist(values["VerificationInfo.ErrorType"])),
+      /** An object that contains information about the start of authority (SOA) record associated with the identity. */
+      SOARecord: v.optional(
+        v.object({
+          /** Primary name server specified in the SOA record. */
+          PrimaryNameServer: v.optional(v.string()),
+          /** Administrative contact email from the SOA record. */
+          AdminEmail: v.optional(v.string()),
+          /** Serial number from the SOA record. */
+          SerialNumber: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: SESv2EmailIdentityCreateParams,
+): CreateEmailIdentityInput => ({
+  EmailIdentity: params.EmailIdentity,
+  Tags: params.Tags,
+  DkimSigningAttributes: params.DkimSigningAttributes,
+  ConfigurationSetName: params.ConfigurationSetName,
+});
+
+const updateRequest = (
+  key: SESv2EmailIdentityKey,
+  params: SESv2EmailIdentityUpdateParams,
+): PutEmailIdentityConfigurationSetAttributesInput => ({
+  EmailIdentity: key.EmailIdentity,
+  ConfigurationSetName: params.ConfigurationSetName,
+});
+
+const keyRequest = (key: SESv2EmailIdentityKey) => ({
+  EmailIdentity: key.EmailIdentity,
+});
+
+const readParams = (output: GetEmailIdentityOutput) => ({
+  Tags: output.Tags,
+  ConfigurationSetName: output.ConfigurationSetName,
+  IdentityType: output.IdentityType,
+  VerifiedForSendingStatus: output.VerifiedForSendingStatus,
+  Policies: output.Policies,
+  VerificationStatus: output.VerificationStatus,
+  VerificationInfo: output.VerificationInfo,
+});
+
+/**
+ * Verifies an email address or domain for sending and controls its DKIM, MAIL
+ * FROM and feedback settings.
+ *
+ * Follows the blueprint `aws/sesv2/email-identity` at version 1.0.0.
+ */
+export const SESv2EmailIdentity = seSv2EmailIdentity
+  .defineSchema(seSv2EmailIdentityItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AlreadyExistsException already exists.
+    // TODO: Creating an email address identity sends a verification link to the
+    //   address. For Easy DKIM domain verification, add the SES-provided CNAMEs
+    //   to DNS. For BYODKIM, supply the selector and private key and publish the
+    //   corresponding public key in DNS.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.createEmailIdentity(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetEmailIdentityOutput | undefined;
+      const seSv2 = seSv2Client();
+      try {
+        output = await seSv2.getEmailIdentity(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.getEmailIdentity);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SESv2EmailIdentity was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make PutEmailIdentityConfigurationSetAttributes only when changing
+    //   the default configuration set.
+    // TODO: after PutEmailIdentityConfigurationSetAttributes, make
+    //   PutEmailIdentityDkimAttributes when changing DKIM signing enablement.
+    // TODO: after PutEmailIdentityConfigurationSetAttributes, make
+    //   PutEmailIdentityDkimSigningAttributes when changing the DKIM signing
+    //   origin or key attributes.
+    // TODO: after PutEmailIdentityConfigurationSetAttributes, make
+    //   PutEmailIdentityFeedbackAttributes when changing feedback forwarding.
+    // TODO: after PutEmailIdentityConfigurationSetAttributes, make
+    //   PutEmailIdentityMailFromAttributes when changing the custom MAIL FROM
+    //   settings.
+    update: async (key, _patch, params) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.putEmailIdentityConfigurationSetAttributes(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disassociate the identity from each tenant before deleting it.
+    delete: async (key) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.deleteEmailIdentity(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.deleteEmailIdentity);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<SESv2EmailIdentityDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ConfigurationSetName: deps.configurationSet.output.ConfigurationSetName,
+  }));
+
+export type SESv2EmailIdentityInstance = InstanceType<
+  typeof SESv2EmailIdentity
+>;

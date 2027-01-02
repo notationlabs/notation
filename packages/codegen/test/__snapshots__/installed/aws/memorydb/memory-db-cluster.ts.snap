@@ -1,0 +1,699 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClusterInput,
+  UpdateClusterInput,
+  DescribeClustersOutput,
+} from "@notation/blueprints-aws-memorydb";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { memoryDBClient } from "src/resources/memorydb/client";
+import type { MemoryDBMultiRegionClusterInstance } from "src/resources/memorydb/memory-db-multi-region-cluster";
+import type { MemoryDBParameterGroupInstance } from "src/resources/memorydb/memory-db-parameter-group";
+import type { MemoryDBACLInstance } from "src/resources/memorydb/memory-dbacl";
+import type { MemoryDBSubnetGroupInstance } from "src/resources/memorydb/memory-db-subnet-group";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "memorydb",
+    () => import("@notation/blueprints-aws-memorydb/cluster"),
+  )
+).values;
+
+export type MemoryDBClusterKey = {
+  ClusterName: string;
+};
+
+export type MemoryDBClusterCreateParams = {
+  ClusterName: string;
+  NodeType: string;
+  MultiRegionClusterName?: string;
+  ParameterGroupName?: string;
+  Description?: string;
+  NumShards?: number;
+  NumReplicasPerShard?: number;
+  SubnetGroupName?: string;
+  SecurityGroupIds?: Array<string>;
+  MaintenanceWindow?: string;
+  Port?: number;
+  SnsTopicArn?: string;
+  TLSEnabled?: boolean;
+  KmsKeyId?: string;
+  SnapshotArns?: Array<string>;
+  SnapshotName?: string;
+  SnapshotRetentionLimit?: number;
+  Tags?: v.InferOutput<(typeof memoryDBClusterItems)["Tags"]["value"]>;
+  SnapshotWindow?: string;
+  ACLName: string;
+  Engine?: string;
+  EngineVersion?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  DataTiering?: boolean;
+  NetworkType?: (typeof values)["NetworkType"][number];
+  IpDiscovery?: (typeof values)["IpDiscovery"][number];
+};
+
+export type MemoryDBClusterUpdateParams = {
+  NodeType: string;
+  ParameterGroupName?: string;
+  Description?: string;
+  NumShards?: number;
+  NumReplicasPerShard?: number;
+  SecurityGroupIds?: Array<string>;
+  MaintenanceWindow?: string;
+  SnsTopicArn?: string;
+  SnapshotRetentionLimit?: number;
+  SnapshotWindow?: string;
+  ACLName: string;
+  Engine?: string;
+  EngineVersion?: string;
+  IpDiscovery?: (typeof values)["IpDiscovery"][number];
+};
+
+export type MemoryDBClusterReadResult = {
+  Status?: string;
+  PendingUpdates?: v.InferOutput<
+    (typeof memoryDBClusterItems)["PendingUpdates"]["value"]
+  >;
+  Shards?: v.InferOutput<(typeof memoryDBClusterItems)["Shards"]["value"]>;
+  AvailabilityMode?: (typeof values)["AvailabilityMode"][number];
+  ClusterEndpoint?: v.InferOutput<
+    (typeof memoryDBClusterItems)["ClusterEndpoint"]["value"]
+  >;
+  EnginePatchVersion?: string;
+  ParameterGroupStatus?: string;
+  SecurityGroups?: v.InferOutput<
+    (typeof memoryDBClusterItems)["SecurityGroups"]["value"]
+  >;
+  ARN?: string;
+  DataTieringStatus?: (typeof values)["DataTieringStatus"][number];
+};
+
+export type MemoryDBClusterSchema = {
+  Key: MemoryDBClusterKey;
+  CreateParams: MemoryDBClusterCreateParams;
+  UpdateParams: MemoryDBClusterUpdateParams;
+  ReadResult: MemoryDBClusterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type MemoryDBClusterDependencies = {
+  multiRegionCluster: MemoryDBMultiRegionClusterInstance;
+  parameterGroup: MemoryDBParameterGroupInstance;
+  accessControlList: MemoryDBACLInstance;
+  subnetGroup: MemoryDBSubnetGroupInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: SnsTopicStatus is not a param, since CreateCluster doesn't send it. It
+//   is set by UpdateCluster.
+// TODO: depend on aws/memorydb/snapshot, which has no resource in the package
+//   yet.
+// TODO: depend on aws/s3/object, which has no resource in the package yet.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+const memoryDBCluster = resource<MemoryDBClusterSchema>({
+  type: "aws/memorydb/MemoryDBCluster",
+  provider: "@notation/aws/resources/memorydb",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const memoryDBClusterItems = {
+  /** The name of the cluster. */
+  ClusterName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The compute and memory capacity of the nodes in the cluster. */
+  NodeType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The name of the multi-Region cluster to be created. */
+  MultiRegionClusterName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The name of the parameter group associated with the cluster. */
+  ParameterGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An optional description of the cluster. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The number of shards the cluster will contain.
+   *
+   * Default: `1`.
+   */
+  NumShards: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /**
+   * The number of replicas to apply to each shard.
+   *
+   * Default: `1`.
+   */
+  NumReplicasPerShard: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The name of the subnet group to be used for the cluster. */
+  SubnetGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /** A list of security group names to associate with this cluster. */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: UTC weekly range ddd:hh24:mi-ddd:hh24:mi, at least 60 minutes.
+  /**
+   * Specifies the weekly time range during which maintenance on the cluster is performed.
+   *
+   * Constraint: UTC weekly range ddd:hh24:mi-ddd:hh24:mi, at least 60 minutes.
+   */
+  MaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /** The port number on which each of the nodes accepts connections. */
+  Port: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Amazon Resource Name (ARN) of the Amazon Simple Notification Service (SNS) topic to which notifications are sent. */
+  SnsTopicArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A flag to enable in-transit encryption on the cluster. */
+  TLSEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The ID of the KMS key used to encrypt the cluster. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /** A list of Amazon Resource Names (ARN) that uniquely identify the RDB snapshot files stored in Amazon S3. */
+  SnapshotArns: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /** The name of a snapshot from which to restore data into the new cluster. */
+  SnapshotName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0–35 days.
+  /**
+   * The number of days for which MemoryDB retains automatic snapshots before deleting them.
+   *
+   * Constraint: 0–35 days.
+   */
+  SnapshotRetentionLimit: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/memorydb/tags,
+  //   UntagResource of aws/memorydb/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: DescribeClusters doesn't return it.
+  /**
+   * A list of tags to be added to this resource.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The key for the tag. */
+        Key: v.optional(v.string()),
+        /** The tag's value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: Daily time range hh:mm-hh:mm in UTC, at least 60 minutes.
+  /**
+   * The daily time range (in UTC) during which MemoryDB begins taking a daily snapshot of your shard.
+   *
+   * Constraint: Daily time range hh:mm-hh:mm in UTC, at least 60 minutes.
+   */
+  SnapshotWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: at least 1 characters, matching ^[a-zA-Z][a-zA-Z0-9\-]*$.
+  // TODO: A cluster with TLS disabled must use open-access. Only TLS-enabled
+  //   clusters can use an empty ACL.
+  /**
+   * The name of the Access Control List to associate with the cluster.
+   *
+   * Constraint: at least 1 characters, matching ^[a-zA-Z][a-zA-Z0-9\-]*$
+   */
+  ACLName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The name of the engine to be used for the cluster. */
+  Engine: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Specify the engine version at the supported major or major.minor
+  //   granularity. AWS manages patch versions and rejects requests with a full
+  //   engine version.
+  /** The version number of the Redis OSS engine to be used for the cluster. */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When set to true, the cluster will automatically receive minor engine version upgrades after launch. */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: DescribeClusters doesn't return it.
+  /** Enables data tiering. */
+  DataTiering: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /**
+   * Specifies the IP address type for the cluster.
+   *
+   * Default: `ipv4`.
+   */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.NetworkType),
+  },
+  /**
+   * The mechanism for discovering IP addresses for the cluster discovery protocol.
+   *
+   * Default: `ipv4`.
+   */
+  IpDiscovery: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IpDiscovery),
+  },
+  /** The status of the cluster. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A group of settings that are currently being applied. */
+  PendingUpdates: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The status of an online resharding operation. */
+      Resharding: v.optional(
+        v.object({
+          /** The status of the online resharding slot migration */
+          SlotMigration: v.optional(
+            v.object({
+              /** The percentage of the slot migration that is complete. */
+              ProgressPercentage: v.optional(v.number()),
+            }),
+          ),
+        }),
+      ),
+      /** A list of ACLs associated with the cluster that are being updated */
+      ACLs: v.optional(
+        v.object({
+          /** A list of ACLs pending to be applied. */
+          ACLToApply: v.optional(v.string()),
+        }),
+      ),
+      /** A list of service updates being applied to the cluster */
+      ServiceUpdates: v.optional(
+        v.array(
+          v.object({
+            /** The unique ID of the service update */
+            ServiceUpdateName: v.optional(v.string()),
+            /** The status of the service update */
+            Status: v.optional(
+              v.picklist(values["PendingUpdates.ServiceUpdates[].Status"]),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** A list of shards that are members of the cluster. */
+  Shards: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the shard */
+        Name: v.optional(v.string()),
+        /** The current state of this replication group - creating, available, modifying, deleting. */
+        Status: v.optional(v.string()),
+        /** The keyspace for this shard. */
+        Slots: v.optional(v.string()),
+        /** A list containing information about individual nodes within the shard */
+        Nodes: v.optional(
+          v.array(
+            v.object({
+              /** The node identifier. */
+              Name: v.optional(v.string()),
+              /** The status of the service update on the node */
+              Status: v.optional(v.string()),
+              /** The Availability Zone in which the node resides */
+              AvailabilityZone: v.optional(v.string()),
+              /** The date and time when the node was created. */
+              CreateTime: v.optional(v.date()),
+              /** The hostname for connecting to this node. */
+              Endpoint: v.optional(
+                v.object({
+                  /** The DNS hostname of the node. */
+                  Address: v.optional(v.string()),
+                  /** The port number that the engine is listening on. */
+                  Port: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+            }),
+          ),
+        ),
+        /** The number of nodes in the shard */
+        NumberOfNodes: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+    ),
+  },
+  /** Indicates if the cluster has a Multi-AZ configuration (multiaz) or not (singleaz). */
+  AvailabilityMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.AvailabilityMode),
+  },
+  /** The cluster's configuration endpoint */
+  ClusterEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The DNS hostname of the node. */
+      Address: v.optional(v.string()),
+      /** The port number that the engine is listening on. */
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The Redis OSS engine patch version used by the cluster */
+  EnginePatchVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the parameter group used by the cluster, for example 'active' or 'applying'. */
+  ParameterGroupStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of security groups used by the cluster */
+  SecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The identifier of the security group. */
+        SecurityGroupId: v.optional(v.string()),
+        /** The status of the security group membership. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the cluster. */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Enables data tiering. Data tiering is only supported for clusters using the r6gd node type.
+   *             This parameter must be set when using r6gd nodes. For more information, see Data tiering.
+   */
+  DataTieringStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.DataTieringStatus),
+  },
+} as const;
+
+const createRequest = (
+  params: MemoryDBClusterCreateParams,
+): CreateClusterInput => ({
+  ClusterName: params.ClusterName,
+  NodeType: params.NodeType,
+  MultiRegionClusterName: params.MultiRegionClusterName,
+  ParameterGroupName: params.ParameterGroupName,
+  Description: params.Description,
+  NumShards: params.NumShards,
+  NumReplicasPerShard: params.NumReplicasPerShard,
+  SubnetGroupName: params.SubnetGroupName,
+  SecurityGroupIds: params.SecurityGroupIds,
+  MaintenanceWindow: params.MaintenanceWindow,
+  Port: params.Port,
+  SnsTopicArn: params.SnsTopicArn,
+  TLSEnabled: params.TLSEnabled,
+  KmsKeyId: params.KmsKeyId,
+  SnapshotArns: params.SnapshotArns,
+  SnapshotName: params.SnapshotName,
+  SnapshotRetentionLimit: params.SnapshotRetentionLimit,
+  Tags: params.Tags,
+  SnapshotWindow: params.SnapshotWindow,
+  ACLName: params.ACLName,
+  Engine: params.Engine,
+  EngineVersion: params.EngineVersion,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  DataTiering: params.DataTiering,
+  NetworkType: params.NetworkType,
+  IpDiscovery: params.IpDiscovery,
+});
+
+const updateRequest = (
+  key: MemoryDBClusterKey,
+  params: MemoryDBClusterUpdateParams,
+): UpdateClusterInput => ({
+  ClusterName: key.ClusterName,
+  Description: params.Description,
+  SecurityGroupIds: params.SecurityGroupIds,
+  MaintenanceWindow: params.MaintenanceWindow,
+  SnsTopicArn: params.SnsTopicArn,
+  ParameterGroupName: params.ParameterGroupName,
+  SnapshotWindow: params.SnapshotWindow,
+  SnapshotRetentionLimit: params.SnapshotRetentionLimit,
+  NodeType: params.NodeType,
+  Engine: params.Engine,
+  EngineVersion: params.EngineVersion,
+  ReplicaConfiguration: { ReplicaCount: params.NumReplicasPerShard },
+  ShardConfiguration: { ShardCount: params.NumShards },
+  ACLName: params.ACLName,
+  IpDiscovery: params.IpDiscovery,
+});
+
+const keyRequest = (key: MemoryDBClusterKey) => ({
+  ClusterName: key.ClusterName,
+});
+
+const readParams = (
+  output: NonNullable<DescribeClustersOutput["Clusters"]>[number],
+) => ({
+  NodeType: output.NodeType,
+  MultiRegionClusterName: output.MultiRegionClusterName,
+  ParameterGroupName: output.ParameterGroupName,
+  Description: output.Description,
+  NumShards: output.NumberOfShards,
+  SubnetGroupName: output.SubnetGroupName,
+  MaintenanceWindow: output.MaintenanceWindow,
+  SnsTopicArn: output.SnsTopicArn,
+  TLSEnabled: output.TLSEnabled,
+  KmsKeyId: output.KmsKeyId,
+  SnapshotRetentionLimit: output.SnapshotRetentionLimit,
+  SnapshotWindow: output.SnapshotWindow,
+  ACLName: output.ACLName,
+  Engine: output.Engine,
+  EngineVersion: output.EngineVersion,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  NetworkType: output.NetworkType,
+  IpDiscovery: output.IpDiscovery,
+  Status: output.Status,
+  PendingUpdates: output.PendingUpdates,
+  Shards: output.Shards,
+  AvailabilityMode: output.AvailabilityMode,
+  ClusterEndpoint: output.ClusterEndpoint,
+  EnginePatchVersion: output.EnginePatchVersion,
+  ParameterGroupStatus: output.ParameterGroupStatus,
+  SecurityGroups: output.SecurityGroups,
+  ARN: output.ARN,
+  DataTieringStatus: output.DataTiering,
+});
+
+/**
+ * A regional MemoryDB cluster with shards, replicas and a cluster configuration
+ * endpoint.
+ *
+ * Follows the blueprint `aws/memorydb/cluster` at version 1.0.0.
+ */
+export const MemoryDBCluster = memoryDBCluster
+  .defineSchema(memoryDBClusterItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ClusterAlreadyExistsFault already exists.
+    // TODO: To add a cluster to a Multi-Region group, pass its full name in
+    //   MultiRegionClusterName and send the request in the target Region.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const memoryDB = memoryDBClient();
+      try {
+        await memoryDB.createCluster(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeClusters leaves out MaxResults, which no
+    //   field maps. The maximum number of records to include in the response.
+    // TODO: the request of DescribeClusters leaves out NextToken, which no
+    //   field maps. An optional argument to pass in case the total number of
+    //   records exceeds the value of MaxResults.
+    // TODO: the request of DescribeClusters leaves out ShowShardDetails, which
+    //   no field maps. An optional flag that can be included in the request to
+    //   retrieve information about the individual shard(s).
+    // TODO: DescribeClusters returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeClustersOutput | undefined;
+      const memoryDB = memoryDBClient();
+      try {
+        output = await memoryDB.describeClusters(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, memoryDB.describeClusters);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Clusters?.find(
+        (entry) => entry.Name === key.ClusterName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("MemoryDBCluster was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Manage shard count, node type, engine version and parameter group
+    //   settings for a Multi-Region member through the Multi-Region cluster. The
+    //   replica count can differ between Regions.
+    // TODO: the request of UpdateCluster leaves out SnsTopicStatus, since the
+    //   create doesn't send SnsTopicStatus.
+    update: async (key, _patch, params) => {
+      const memoryDB = memoryDBClient();
+      try {
+        await memoryDB.updateCluster(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteCluster removes the nodes and their endpoints. Supply
+    //   FinalSnapshotName to take a snapshot from the primary nodes before
+    //   deletion. This requires memorydb:CreateSnapshot.
+    // TODO: Deleting the cluster deletes its automatic snapshots and retains
+    //   its manual snapshots.
+    // TODO: For a regional member, supply MultiRegionClusterName and keep its
+    //   customer-managed KMS key valid until the cluster finishes deleting.
+    // TODO: the request of DeleteCluster leaves out FinalSnapshotName, which no
+    //   field maps. The user-supplied name of a final cluster snapshot.
+    // TODO: the request of DeleteCluster leaves out MultiRegionClusterName,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      const memoryDB = memoryDBClient();
+      try {
+        await memoryDB.deleteCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, memoryDB.deleteCluster);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<MemoryDBClusterDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    MultiRegionClusterName:
+      deps.multiRegionCluster.output.MultiRegionClusterName,
+    ParameterGroupName: deps.parameterGroup.output.ParameterGroupName,
+    ACLName: deps.accessControlList.output.ACLName,
+    SubnetGroupName: deps.subnetGroup.output.SubnetGroupName,
+    SecurityGroupIds: deps.eC2SecurityGroup.output.GroupId,
+    KmsKeyId: deps.kMSKey.output.KeyId,
+  }));
+
+export type MemoryDBClusterInstance = InstanceType<typeof MemoryDBCluster>;

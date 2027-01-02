@@ -1,0 +1,38 @@
+{
+  "blueprint": "aws/healthlake/fhir-datastore",
+  "level": "untested",
+  "deletes": "health records",
+  "createCall": "CreateFHIRDatastore",
+  "deletedStates": {
+    "DatastoreStatus": ["DELETED"]
+  },
+  "newKeyEvidence": "AWS assigns DatastoreId, and the blueprint records no unique name.",
+  "omitRequests": ["ClientToken"],
+  "tags": {
+    "resource": "DatastoreArn"
+  },
+  "fields": {
+    "DatastoreName": {
+      "rejectClear": "AWS doesn't document how an update removes the name. Set another value instead."
+    },
+    "SseConfiguration": {
+      "external": true
+    },
+    "IdentityProviderConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the identity provider. Set another value instead."
+    },
+    "AnalyticsConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the analytics setting. Set another value instead."
+    },
+    "NlpConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the NLP setting. Set another value instead."
+    },
+    "ProfileConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the profiles. Set another value instead."
+    },
+    "BackupConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the backup setting. Set another value instead."
+    }
+  }
+}

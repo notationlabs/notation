@@ -1,0 +1,196 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutAccessPointPolicyInput,
+  GetAccessPointPolicyOutput,
+} from "@notation/blueprints-aws-s3-control";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3ControlClient } from "src/resources/s3-control/client";
+import type { S3ControlAccessPointInstance } from "src/resources/s3-control/s3-control-access-point";
+
+export type S3ControlAccessPointPolicyKey = {
+  AccountId: string;
+  Name: string;
+};
+
+export type S3ControlAccessPointPolicyCreateParams = {
+  AccountId: string;
+  Name: string;
+  Policy: string;
+};
+
+export type S3ControlAccessPointPolicyUpdateParams = {
+  Policy: string;
+};
+
+export type S3ControlAccessPointPolicyReadResult = {
+  PolicyStatus?: v.InferOutput<
+    (typeof s3ControlAccessPointPolicyItems)["PolicyStatus"]["value"]
+  >;
+};
+
+export type S3ControlAccessPointPolicySchema = {
+  Key: S3ControlAccessPointPolicyKey;
+  CreateParams: S3ControlAccessPointPolicyCreateParams;
+  UpdateParams: S3ControlAccessPointPolicyUpdateParams;
+  ReadResult: S3ControlAccessPointPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type S3ControlAccessPointPolicyDependencies = {
+  s3AccessPoint: S3ControlAccessPointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const s3ControlAccessPointPolicy = resource<S3ControlAccessPointPolicySchema>({
+  type: "aws/s3-control/S3ControlAccessPointPolicy",
+  provider: "@notation/aws/resources/s3-control",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3ControlAccessPointPolicyItems = {
+  // TODO: check: 0 to 64 characters, matching ^\d{12}$.
+  /**
+   * The Amazon Web Services account ID for owner of the bucket associated with the specified access point.
+   *
+   * Constraint: 0 to 64 characters, matching ^\d{12}$
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 255 characters.
+  /**
+   * The name of the access point that you want to associate with the specified policy.
+   *
+   * Constraint: 3 to 255 characters
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: For general purpose buckets, the underlying bucket must also
+  //   authorize access, or delegate authorization to the access point.
+  /** The policy that you want to apply to the specified access point. */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: GetAccessPointPolicy doesn't return it.
+  /** Indicates the current policy status of the specified access point. */
+  PolicyStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      IsPublic: v.optional(v.boolean()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: S3ControlAccessPointPolicyCreateParams,
+): PutAccessPointPolicyInput => ({
+  AccountId: params.AccountId,
+  Name: params.Name,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: S3ControlAccessPointPolicyKey,
+  params: S3ControlAccessPointPolicyUpdateParams,
+): PutAccessPointPolicyInput => ({
+  AccountId: key.AccountId,
+  Name: key.Name,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: S3ControlAccessPointPolicyKey) => ({
+  AccountId: key.AccountId,
+  Name: key.Name,
+});
+
+const readParams = (output: GetAccessPointPolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * The resource policy attached to a regional access point.
+ *
+ * Follows the blueprint `aws/s3-control/access-point-policy` at version 1.0.0.
+ */
+export const S3ControlAccessPointPolicy = s3ControlAccessPointPolicy
+  .defineSchema(s3ControlAccessPointPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    create: async (params) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.putAccessPointPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetAccessPointPolicy, make GetAccessPointPolicyStatus.
+    read: async (key) => {
+      let output: GetAccessPointPolicyOutput | undefined;
+      const s3Control = s3ControlClient();
+      try {
+        output = await s3Control.getAccessPointPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3Control.getAccessPointPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "S3ControlAccessPointPolicy was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.putAccessPointPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.deleteAccessPointPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3Control.deleteAccessPointPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<S3ControlAccessPointPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.s3AccessPoint.output.AccountId,
+    Name: deps.s3AccessPoint.output.Name,
+  }));
+
+export type S3ControlAccessPointPolicyInstance = InstanceType<
+  typeof S3ControlAccessPointPolicy
+>;

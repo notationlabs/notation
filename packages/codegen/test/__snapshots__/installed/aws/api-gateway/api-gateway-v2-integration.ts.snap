@@ -12,6 +12,8 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { APIGatewayV2VpcLinkInstance } from "src/resources/api-gateway/api-gateway-v2-vpc-link";
 
 export type APIGatewayV2IntegrationKey = {
   ApiId: string;
@@ -75,6 +77,12 @@ export type APIGatewayV2IntegrationSchema = {
   ReadResult: APIGatewayV2IntegrationReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayV2IntegrationDependencies = {
+  role: IAMRoleInstance;
+  vpcLink: APIGatewayV2VpcLinkInstance;
+};
+
 // TODO: API Gateway assigns the IntegrationId, seven lowercase letters and
 //   digits, which is unique within the API. Nothing else about an integration is
 //   unique: an API can have several integrations with the same values.
@@ -84,9 +92,6 @@ export type APIGatewayV2IntegrationSchema = {
 //   yet.
 // TODO: depend on aws/lambda/function, which has no resource in the package
 //   yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
-// TODO: depend on aws/apigatewayv2/vpc-link, which has no resource in the
-//   package yet.
 const apiGatewayV2Integration = resource<APIGatewayV2IntegrationSchema>({
   type: "aws/apiGateway/APIGatewayV2Integration",
   provider: "@notation/aws/resources",
@@ -619,7 +624,12 @@ export const APIGatewayV2Integration = apiGatewayV2Integration
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<APIGatewayV2IntegrationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    CredentialsArn: deps.role.output.Arn,
+    ConnectionId: deps.vpcLink.output.VpcLinkId,
+  }));
 
 export type APIGatewayV2IntegrationInstance = InstanceType<
   typeof APIGatewayV2Integration

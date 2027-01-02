@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/gameliftstreams/application",
+  "level": "untested",
+  "deletes": "copy of the content",
+  "waitStates": {
+    "Status": ["INITIALIZED", "PROCESSING", "DELETING"]
+  },
+  "omitRequests": ["ClientToken"]
+}

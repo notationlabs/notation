@@ -1,0 +1,293 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateProjectInput,
+  UpdateProjectInput,
+  GetProjectOutput,
+} from "@notation/blueprints-aws-device-farm";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { deviceFarmClient } from "src/resources/device-farm/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+export type DeviceFarmProjectKey = {
+  Arn: string;
+};
+
+export type DeviceFarmProjectCreateParams = {
+  ProjectName: string;
+  DefaultJobTimeoutMinutes?: number;
+  VpcConfig?: v.InferOutput<
+    (typeof deviceFarmProjectItems)["VpcConfig"]["value"]
+  >;
+  EnvironmentVariables?: v.InferOutput<
+    (typeof deviceFarmProjectItems)["EnvironmentVariables"]["value"]
+  >;
+  ExecutionRoleArn?: string;
+};
+
+export type DeviceFarmProjectUpdateParams = {
+  ProjectName: string;
+  DefaultJobTimeoutMinutes?: number;
+  VpcConfig?: v.InferOutput<
+    (typeof deviceFarmProjectItems)["VpcConfig"]["value"]
+  >;
+  EnvironmentVariables?: v.InferOutput<
+    (typeof deviceFarmProjectItems)["EnvironmentVariables"]["value"]
+  >;
+  ExecutionRoleArn?: string;
+};
+
+export type DeviceFarmProjectReadResult = {
+  Created?: Date;
+};
+
+export type DeviceFarmProjectSchema = {
+  Key: DeviceFarmProjectKey;
+  CreateParams: DeviceFarmProjectCreateParams;
+  UpdateParams: DeviceFarmProjectUpdateParams;
+  ReadResult: DeviceFarmProjectReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type DeviceFarmProjectDependencies = {
+  vpc: EC2VpcInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  subnet: EC2SubnetInstance;
+  role: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Arn.
+// TODO: tags is not a param, since CreateProject doesn't send it. It is set by
+//   TagResource of aws/device-farm/resource-tags, UntagResource of
+//   aws/device-farm/resource-tags.
+const deviceFarmProject = resource<DeviceFarmProjectSchema>({
+  type: "aws/device-farm/DeviceFarmProject",
+  provider: "@notation/aws/resources/device-farm",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const deviceFarmProjectItems = {
+  /** The project's ARN. */
+  Arn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters.
+  /**
+   * The project's name.
+   *
+   * Constraint: 0 to 256 characters
+   */
+  ProjectName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Sets the execution timeout value (in minutes) for a project. */
+  DefaultJobTimeoutMinutes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: The configured VPC connection applies to future sessions. Device Farm
+  //   uses the configured subnets and security groups for the network interface.
+  // TODO: Mobile VPC access requires assigned private devices, permissions to
+  //   create the Device Farm service-linked role, and EC2 permissions to verify
+  //   the VPC. Use private subnets in us-west-2.
+  // TODO: The VPC must support DNS resolution. A VPC-ENI configuration cannot
+  //   be used together with the legacy VPC endpoint feature.
+  // TODO: vpcConfig.securityGroupIds: check: 1 to 5 entries, each entry 1 to
+  //   4096 characters, each entry matching ^sg-[0-9a-fA-F]{8,}$.
+  // TODO: vpcConfig.subnetIds: check: 1 to 8 entries, each entry 1 to 4096
+  //   characters, each entry matching ^subnet-[0-9a-fA-F]{8,}$.
+  // TODO: vpcConfig.vpcId: check: 1 to 4096 characters, matching \S.
+  /** The VPC security groups and subnets that are attached to a project. */
+  VpcConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * An array of one or more security groups IDs in your Amazon VPC.
+       *
+       * Constraint: 1 to 5 entries, each entry 1 to 4096 characters, each entry matching ^sg-[0-9a-fA-F]{8,}$
+       */
+      securityGroupIds: v.array(v.string()),
+      /**
+       * An array of one or more subnet IDs in your Amazon VPC.
+       *
+       * Constraint: 1 to 8 entries, each entry 1 to 4096 characters, each entry matching ^subnet-[0-9a-fA-F]{8,}$
+       */
+      subnetIds: v.array(v.string()),
+      /**
+       * The ID of the Amazon VPC.
+       *
+       * Constraint: 1 to 4096 characters, matching \S
+       */
+      vpcId: v.string(),
+    }),
+  },
+  // TODO: check: 1 to 32 entries.
+  // TODO: Names must use letters, digits, or underscores and cannot start with
+  //   a digit. Device Farm reserves names with the DEVICEFARM_ prefix.
+  // TODO: environmentVariables[].name: check: 1 to 256 characters, matching
+  //   ^[a-zA-Z_][a-zA-Z_0-9]*$.
+  // TODO: environmentVariables[].value: check: 1 to 256 characters.
+  /**
+   * A set of environment variables which are used by default for all runs in the project.
+   *
+   * Constraint: 1 to 32 entries
+   */
+  EnvironmentVariables: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The name of the environment variable.
+         *
+         * Constraint: 1 to 256 characters, matching ^[a-zA-Z_][a-zA-Z_0-9]*$
+         */
+        name: v.string(),
+        /**
+         * The value of the environment variable.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: 20 to 2048 characters, matching
+  //   ^arn:aws:iam::[0-9]{12}:role/.+$.
+  // TODO: The role must be in the same account, trust devicefarm.amazonaws.com,
+  //   and allow sessions at least as long as the project job timeout. The caller
+  //   needs iam:PassRole on the role.
+  // TODO: A run-level execution role replaces the project default for that run.
+  //   Device Farm assumes the role in the custom test environment.
+  /**
+   * An IAM role to be assumed by the test host for all runs in the project.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:aws:iam::[0-9]{12}:role/.+$
+   */
+  ExecutionRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the project was created. */
+  Created: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: DeviceFarmProjectCreateParams,
+): CreateProjectInput => ({
+  name: params.ProjectName,
+  defaultJobTimeoutMinutes: params.DefaultJobTimeoutMinutes,
+  vpcConfig: params.VpcConfig,
+  environmentVariables: params.EnvironmentVariables,
+  executionRoleArn: params.ExecutionRoleArn,
+});
+
+const updateRequest = (
+  key: DeviceFarmProjectKey,
+  params: DeviceFarmProjectUpdateParams,
+): UpdateProjectInput => ({
+  arn: key.Arn,
+  name: params.ProjectName,
+  defaultJobTimeoutMinutes: params.DefaultJobTimeoutMinutes,
+  vpcConfig: params.VpcConfig,
+  environmentVariables: params.EnvironmentVariables,
+  executionRoleArn: params.ExecutionRoleArn,
+});
+
+const keyRequest = (key: DeviceFarmProjectKey) => ({ arn: key.Arn });
+
+const readParams = (output: GetProjectOutput) => ({
+  ProjectName: output.project?.name,
+  DefaultJobTimeoutMinutes: output.project?.defaultJobTimeoutMinutes,
+  VpcConfig: output.project?.vpcConfig,
+  EnvironmentVariables: output.project?.environmentVariables,
+  ExecutionRoleArn: output.project?.executionRoleArn,
+  Created: output.project?.created,
+});
+
+/**
+ * Groups mobile device tests and sets defaults for their execution.
+ *
+ * Follows the blueprint `aws/device-farm/project` at version 1.0.0.
+ */
+export const DeviceFarmProject = deviceFarmProject
+  .defineSchema(deviceFarmProjectItems)
+  .defineOperations({
+    create: async (params) => {
+      const deviceFarm = deviceFarmClient();
+      try {
+        const output = await deviceFarm.createProject(createRequest(params));
+        return { Arn: output.project.arn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetProjectOutput | undefined;
+      const deviceFarm = deviceFarmClient();
+      try {
+        output = await deviceFarm.getProject(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, deviceFarm.getProject);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("DeviceFarmProject was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const deviceFarm = deviceFarmClient();
+      try {
+        await deviceFarm.updateProject(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Device Farm refuses to delete a project while it has an active run
+    //   or session.
+    delete: async (key) => {
+      const deviceFarm = deviceFarmClient();
+      try {
+        await deviceFarm.deleteProject(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, deviceFarm.deleteProject);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<DeviceFarmProjectDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ExecutionRoleArn: deps.role.output.Arn,
+  }));
+
+export type DeviceFarmProjectInstance = InstanceType<typeof DeviceFarmProject>;

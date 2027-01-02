@@ -1,0 +1,1681 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBInstanceInput,
+  PromoteReadReplicaInput,
+  DescribeDBInstancesOutput,
+} from "@notation/blueprints-aws-rds";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { rdsClient } from "src/resources/rds/client";
+import type { RDSDBClusterInstance } from "src/resources/rds/rdsdb-cluster";
+import type { RDSDBSubnetGroupInstance } from "src/resources/rds/rdsdb-subnet-group";
+import type { RDSDBParameterGroupInstance } from "src/resources/rds/rdsdb-parameter-group";
+import type { RDSOptionGroupInstance } from "src/resources/rds/rds-option-group";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { RDSDBInstanceInstance } from "src/resources/rds/rdsdb-instance";
+
+const values = (
+  await optionalPackage(
+    "rds",
+    () => import("@notation/blueprints-aws-rds/db-instance"),
+  )
+).values;
+
+export type RDSDBInstanceKey = {
+  DBInstanceIdentifier: string;
+};
+
+export type RDSDBInstanceCreateParams = {
+  DBInstanceIdentifier: string;
+  DBInstanceClass: string;
+  Engine: string;
+  EngineVersion?: string;
+  DBClusterIdentifier?: string;
+  AllocatedStorage?: number;
+  MaxAllocatedStorage?: number;
+  StorageType?: string;
+  Iops?: number;
+  StorageThroughput?: number;
+  StorageEncrypted?: boolean;
+  KmsKeyId?: string;
+  DBName?: string;
+  MasterUsername?: string;
+  MasterUserPassword?: string;
+  ManageMasterUserPassword?: boolean;
+  MasterUserSecretKmsKeyId?: string;
+  MasterUserAuthenticationType?: (typeof values)["MasterUserAuthenticationType"][number];
+  CharacterSetName?: string;
+  NcharCharacterSetName?: string;
+  Timezone?: string;
+  DBSystemId?: string;
+  LicenseModel?: string;
+  Port?: number;
+  VpcSecurityGroupIds?: Array<string>;
+  DBSecurityGroups?: Array<string>;
+  DBSubnetGroupName?: string;
+  AvailabilityZone?: string;
+  PubliclyAccessible?: boolean;
+  NetworkType?: string;
+  MultiAZ?: boolean;
+  DBParameterGroupName?: string;
+  OptionGroupName?: string;
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+  PreferredMaintenanceWindow?: string;
+  BackupTarget?: string;
+  CopyTagsToSnapshot?: boolean;
+  DeletionProtection?: boolean;
+  AutoMinorVersionUpgrade?: boolean;
+  EngineLifecycleSupport?: string;
+  CACertificateIdentifier?: string;
+  EnableIAMDatabaseAuthentication?: boolean;
+  MonitoringInterval?: number;
+  MonitoringRoleArn?: string;
+  DatabaseInsightsMode?: (typeof values)["DatabaseInsightsMode"][number];
+  EnablePerformanceInsights?: boolean;
+  PerformanceInsightsKMSKeyId?: string;
+  PerformanceInsightsRetentionPeriod?: number;
+  EnableCloudwatchLogsExports?: Array<string>;
+  ProcessorFeatures?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["ProcessorFeatures"]["value"]
+  >;
+  PromotionTier?: number;
+  Domain?: string;
+  DomainFqdn?: string;
+  DomainOu?: string;
+  DomainAuthSecretArn?: string;
+  DomainDnsIps?: Array<string>;
+  DomainIAMRoleName?: string;
+  DedicatedLogVolume?: boolean;
+  MultiTenant?: boolean;
+  TdeCredentialArn?: string;
+  TdeCredentialPassword?: string;
+  CustomIamInstanceProfile?: string;
+  EnableCustomerOwnedIp?: boolean;
+  AdditionalStorageVolumes?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["AdditionalStorageVolumes"]["value"]
+  >;
+  DBCapacityReservationIdentifier?: string;
+  Tags?: v.InferOutput<(typeof rdsdbInstanceItems)["Tags"]["value"]>;
+};
+
+export type RDSDBInstanceUpdateParams = {
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+};
+
+export type RDSDBInstanceReadResult = {
+  DBParameterGroups?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["DBParameterGroups"]["value"]
+  >;
+  OptionGroupMemberships?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["OptionGroupMemberships"]["value"]
+  >;
+  DBInstanceStatus?: string;
+  Endpoint?: v.InferOutput<(typeof rdsdbInstanceItems)["Endpoint"]["value"]>;
+  PrimaryEndpoint?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["PrimaryEndpoint"]["value"]
+  >;
+  InstanceCreateTime?: Date;
+  VpcSecurityGroups?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["VpcSecurityGroups"]["value"]
+  >;
+  PendingModifiedValues?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["PendingModifiedValues"]["value"]
+  >;
+  LatestRestorableTime?: Date;
+  ReadReplicaDBInstanceIdentifiers?: Array<string>;
+  ReadReplicaDBClusterIdentifiers?: Array<string>;
+  SecondaryAvailabilityZone?: string;
+  StatusInfos?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["StatusInfos"]["value"]
+  >;
+  StorageEncryptionType?: (typeof values)["StorageEncryptionType"][number];
+  DbInstancePort?: number;
+  DbiResourceId?: string;
+  EnhancedMonitoringResourceArn?: string;
+  DBInstanceArn?: string;
+  ActivityStreamStatus?: (typeof values)["ActivityStreamStatus"][number];
+  ActivityStreamKmsKeyId?: string;
+  ActivityStreamKinesisStreamName?: string;
+  ActivityStreamMode?: (typeof values)["ActivityStreamMode"][number];
+  DBInstanceAutomatedBackupsReplications?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["DBInstanceAutomatedBackupsReplications"]["value"]
+  >;
+  AutomaticRestartTime?: Date;
+  CertificateDetails?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["CertificateDetails"]["value"]
+  >;
+  MasterUserSecret?: v.InferOutput<
+    (typeof rdsdbInstanceItems)["MasterUserSecret"]["value"]
+  >;
+  PercentProgress?: string;
+  IsStorageConfigUpgradeAvailable?: boolean;
+  StorageVolumeStatus?: string;
+  StorageOperationStatus?: string;
+  StorageOperationPercentProgress?: number;
+  UpgradeRolloutOrder?: (typeof values)["UpgradeRolloutOrder"][number];
+  ActivityStreamPolicyStatus?: (typeof values)["ActivityStreamPolicyStatus"][number];
+  ActivityStreamEngineNativeAuditFieldsIncluded?: boolean;
+  VPCNetworkingEnabled?: boolean;
+};
+
+export type RDSDBInstanceSchema = {
+  Key: RDSDBInstanceKey;
+  CreateParams: RDSDBInstanceCreateParams;
+  UpdateParams: RDSDBInstanceUpdateParams;
+  ReadResult: RDSDBInstanceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RDSDBInstanceDependencies = {
+  dBCluster: RDSDBClusterInstance;
+  dBSubnetGroup: RDSDBSubnetGroupInstance;
+  dBParameterGroup: RDSDBParameterGroupInstance;
+  optionGroup: RDSOptionGroupInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  key: KMSKeyInstance;
+  role: IAMRoleInstance;
+  dBInstance: RDSDBInstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: A rename changes the endpoint. The old DNS name is deleted at once and
+//   the new one takes effect in about 10 minutes, during which the instance isn't
+//   available.
+// TODO: A renamed instance keeps its tags, snapshots and read replicas, and an
+//   identifier in use can't be taken. Metrics and events stay with a reused name.
+// TODO: ReplicaMode is not a param, since CreateDBInstance doesn't send it. It
+//   is set by CreateDBInstanceReadReplica, ModifyDBInstance.
+// TODO: ReadReplicaSourceDBInstanceIdentifier is not a param, since
+//   CreateDBInstance doesn't send it. It is set by CreateDBInstanceReadReplica,
+//   PromoteReadReplica.
+// TODO: ReadReplicaSourceDBClusterIdentifier is not a param, since
+//   CreateDBInstance doesn't send it. It is set by CreateDBInstanceReadReplica,
+//   PromoteReadReplica.
+// TODO: AwsBackupRecoveryPointArn is not a param, since CreateDBInstance
+//   doesn't send it. It is set by ModifyDBInstance.
+// TODO: AutomationMode is not a param, since CreateDBInstance doesn't send it.
+//   It is set by ModifyDBInstance.
+// TODO: AssociatedRoles is not a param, since CreateDBInstance doesn't send it.
+//   It is set by AddRoleToDBInstance, RemoveRoleFromDBInstance.
+// TODO: depend on aws/rds/certificate, which has no resource in the package
+//   yet.
+// TODO: depend on aws/secretsmanager/secret, which has no resource in the
+//   package yet.
+// TODO: depend on aws/rds/db-instance-automated-backup, which has no resource
+//   in the package yet.
+const rdsdbInstance = resource<RDSDBInstanceSchema>({
+  type: "aws/rds/RDSDBInstance",
+  provider: "@notation/aws/resources/rds",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const rdsdbInstanceItems = {
+  // TODO: check: 1 to 63 letters, numbers or hyphens. Starts with a letter,
+  //   can't end with a hyphen or contain two in a row. Stored in lowercase.
+  // TODO: SwitchoverBlueGreenDeployment renames instances: a green instance
+  //   takes the name of its blue counterpart, and the blue one gets a -oldn
+  //   suffix. The endpoint names move with them.
+  /**
+   * The name of the instance, unique in an account and Region.
+   *
+   * Constraint: 1 to 63 letters, numbers or hyphens. Starts with a letter, can't end with a hyphen or contain two in a row. Stored in lowercase.
+   */
+  DBInstanceIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The compute and memory capacity class, such as `db.t4g.micro` or `db.serverless`. */
+  DBInstanceClass: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: createOnly applies to the engines in scope. ModifyDBInstance takes
+  //   Engine only to convert an Oracle non-CDB to a CDB.
+  /** The database engine, such as `postgres`, `mysql`, `aurora-postgresql` or `aurora-mysql`. */
+  Engine: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: For a minor upgrade of RDS for PostgreSQL, read replicas are upgraded
+  //   before the source. For a major upgrade, in-Region replicas are upgraded
+  //   with the source.
+  // TODO: A restore through the API or CLI enables RDS Extended Support unless
+  //   EngineLifecycleSupport says otherwise. A version past standard support is
+  //   then kept, and charged, instead of being upgraded. It is upgraded
+  //   automatically only when Extended Support is disabled.
+  /** The version of the database engine. */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: when the aws/rds/db-cluster doesn't exist, AWS refuses the call with
+  //   DBClusterNotFoundFault not found.
+  /** The DB cluster that the instance belongs to. */
+  DBClusterIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The allocated storage in GiB. */
+  AllocatedStorage: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The limit in GiB to which storage autoscaling can raise the storage. */
+  MaxAllocatedStorage: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: check: `gp2`, `gp3`, `io1`, `io2` or `standard`.
+  /**
+   * The storage type.
+   *
+   * Constraint: `gp2`, `gp3`, `io1`, `io2` or `standard`.
+   */
+  StorageType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The provisioned IOPS. */
+  Iops: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The storage throughput in MiBps, for `gp3`. */
+  StorageThroughput: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * Whether the storage is encrypted.
+   *
+   * Default: `false`.
+   */
+  StorageEncrypted: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The KMS key that encrypts the storage. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: RDS for MySQL: 1 to 64 characters, starting with a letter,
+  //   then letters, underscores or digits. RDS for PostgreSQL: 1 to 63 letters,
+  //   numbers or underscores, starting with a letter. The user guide also allows
+  //   a leading underscore.
+  /**
+   * The database that is created with the instance.
+   *
+   * Constraint: RDS for MySQL: 1 to 64 characters, starting with a letter, then letters, underscores or digits. RDS for PostgreSQL: 1 to 63 letters, numbers or underscores, starting with a letter. The user guide also allows a leading underscore.
+   */
+  DBName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: required when DBClusterIdentifier is unset, which the schema may not
+  //   check.
+  /** The name of the master user. */
+  MasterUsername: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: check: Printable ASCII except `/`, `"` and `@`: 8 to 41 characters
+  //   for RDS for MySQL and 8 to 128 for RDS for PostgreSQL.
+  /**
+   * The password of the master user.
+   *
+   * Constraint: Printable ASCII except `/`, `"` and `@`: 8 to 41 characters for RDS for MySQL and 8 to 128 for RDS for PostgreSQL.
+   */
+  MasterUserPassword: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** Whether RDS keeps the master password in AWS Secrets Manager. */
+  ManageMasterUserPassword: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The KMS key that encrypts the managed secret. */
+  MasterUserSecretKmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** How the master user signs in. */
+  MasterUserAuthenticationType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.MasterUserAuthenticationType),
+  },
+  /** The character set of the database. */
+  CharacterSetName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The NCHAR character set of an Oracle instance. */
+  NcharCharacterSetName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The time zone of a Db2 or SQL Server instance. */
+  Timezone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The system identifier of an Oracle container database. */
+  DBSystemId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The license model. */
+  LicenseModel: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The port on which the database accepts connections. */
+  Port: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The VPC security groups of the instance. */
+  VpcSecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The legacy EC2-Classic DB security groups. */
+  DBSecurityGroups: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: when the aws/rds/db-subnet-group doesn't exist, AWS refuses the call
+  //   with DBSubnetGroupNotFoundFault not found.
+  /** The DB subnet group of the instance. */
+  DBSubnetGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: After a reboot with failover, the API can report the old Availability
+  //   Zone for several minutes.
+  // TODO: An Aurora replica can be placed in a chosen Availability Zone,
+  //   although the list of settings that do not apply to Aurora instances
+  //   includes it.
+  // TODO: AWS doesn't settle whether a caller can move an existing instance to
+  //   a chosen Availability Zone. ModifyDBInstance takes no AvailabilityZone,
+  //   although the RDS guide says that you can request one when you modify a
+  //   Single-AZ instance.
+  /** The Availability Zone of the instance. */
+  AvailabilityZone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** Whether the endpoint resolves to a public address from outside the VPC. */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: check: `IPV4` or `DUAL`.
+  /**
+   * `IPV4` or `DUAL`.
+   *
+   * Constraint: `IPV4` or `DUAL`.
+   */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: A restore from a snapshot or to a point in time creates a Single-AZ
+  //   instance by default, except for some SQL Server instances. Send MultiAZ to
+  //   keep a standby.
+  /** Whether the instance has a standby in another Availability Zone. */
+  MultiAZ: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: when the aws/rds/db-parameter-group doesn't exist, AWS refuses the
+  //   call with DBParameterGroupNotFound not found.
+  // TODO: A pending-reboot parameter status never causes an automatic reboot,
+  //   so the caller reboots the instance.
+  // TODO: Reads don't give the DB parameter group name as a value of its own.
+  //   It is in DBParameterGroups[].DBParameterGroupName.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The DB parameter group of the instance. */
+  DBParameterGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The DB parameter groups applied to the instance, each with the status of its parameters. */
+  DBParameterGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        DBParameterGroupName: v.optional(v.string()),
+        ParameterApplyStatus: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: when the aws/rds/option-group doesn't exist, AWS refuses the call
+  //   with OptionGroupNotFoundFault not found.
+  // TODO: Reads don't give the option group name as a value of its own. It is
+  //   in OptionGroupMemberships[].OptionGroupName.
+  // TODO: The sources disagree about which option group a restore uses. Send
+  //   OptionGroupName on a restore.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The option group of the instance. */
+  OptionGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The option groups of the instance, each with the status of the membership. */
+  OptionGroupMemberships: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        OptionGroupName: v.optional(v.string()),
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: Automated backups aren't created while an instance is stopped, and
+  //   the stopped time isn't counted in the retention period.
+  /**
+   * The number of days for which automated backups are kept. 0 turns them off.
+   *
+   * Default: `1`.
+   */
+  BackupRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The daily time range for automated backups, in UTC. */
+  PreferredBackupWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The weekly time range for maintenance, in UTC. */
+  PreferredMaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Where automated backups and manual snapshots are stored. */
+  BackupTarget: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /**
+   * Whether the tags of the instance are copied to its snapshots.
+   *
+   * Default: `false`.
+   */
+  CopyTagsToSnapshot: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /**
+   * Whether the instance is protected from deletion.
+   *
+   * Default: `false`.
+   */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: An Aurora cluster is not upgraded automatically if any of its
+  //   instances has the setting off.
+  /**
+   * Whether minor version upgrades are applied in the maintenance window.
+   *
+   * Default: `true`.
+   */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: check: `open-source-rds-extended-support` or
+  //   `open-source-rds-extended-support-disabled`.
+  // TODO: Enrollment can be ended on an existing instance, although another
+  //   passage calls it permanent for the life of the instance.
+  /**
+   * Whether the instance is enrolled in RDS Extended Support.
+   *
+   * Constraint: `open-source-rds-extended-support` or `open-source-rds-extended-support-disabled`.
+   */
+  EngineLifecycleSupport: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: when the aws/rds/certificate doesn't exist, AWS refuses the call with
+  //   CertificateNotFound not found.
+  // TODO: ModifyCertificates changes the certificate authority that new
+  //   instances get by default, or removes that override.
+  /** The certificate authority of the server certificate. */
+  CACertificateIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: The sources disagree about whether a restore keeps IAM database
+  //   authentication. Send EnableIAMDatabaseAuthentication on a restore.
+  /** Whether IAM identities can be mapped to database accounts. */
+  EnableIAMDatabaseAuthentication: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /**
+   * The seconds between Enhanced Monitoring samples. 0 turns it off.
+   *
+   * Default: `0`.
+   */
+  MonitoringInterval: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: required when MonitoringInterval is unset, which the schema may not
+  //   check.
+  /** The IAM role with which RDS sends Enhanced Monitoring metrics. */
+  MonitoringRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The mode of Database Insights. */
+  DatabaseInsightsMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.DatabaseInsightsMode),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** Whether Performance Insights is on. */
+  EnablePerformanceInsights: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The KMS key that encrypts Performance Insights data. */
+  PerformanceInsightsKMSKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The number of days for which Performance Insights data is kept. */
+  PerformanceInsightsRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The log types that are exported to CloudWatch Logs. */
+  EnableCloudwatchLogsExports: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The CPU core and thread settings of the instance class. */
+  ProcessorFeatures: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** `coreCount` or `threadsPerCore`. */
+        Name: v.optional(v.string()),
+        /** The value of the setting. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /**
+   * The failover priority of an Aurora replica.
+   *
+   * Default: `1`.
+   */
+  PromotionTier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances returns it in the entries of a list.
+  /** The Active Directory directory that the instance joins. */
+  Domain: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances returns it in the entries of a list.
+  /** The fully qualified name of a self-managed Active Directory domain. */
+  DomainFqdn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances returns it in the entries of a list.
+  /** The organizational unit that the instance joins. */
+  DomainOu: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances returns it in the entries of a list.
+  /** The secret with the credentials that join the domain. */
+  DomainAuthSecretArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The DNS addresses of the domain controllers. */
+  DomainDnsIps: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: DescribeDBInstances returns it in the entries of a list.
+  /** The IAM role for calls to Directory Service. */
+  DomainIAMRoleName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** Whether the instance has a dedicated log volume. */
+  DedicatedLogVolume: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** Whether an Oracle instance uses the multitenant configuration. */
+  MultiTenant: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The key store credential for Transparent Data Encryption. */
+  TdeCredentialArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** The password of the key store. */
+  TdeCredentialPassword: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  /** The instance profile of an RDS Custom instance. */
+  CustomIamInstanceProfile: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  /** Whether an RDS on Outposts instance has a customer-owned IP address. */
+  EnableCustomerOwnedIp: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, which the update
+  //   doesn't make.
+  // TODO: To remove a volume, first move all data off it. The sources disagree
+  //   about the request: send the entry with SetForDelete, or leave it out. Read
+  //   AdditionalStorageVolumes afterwards to confirm the removal.
+  // TODO: AdditionalStorageVolumes[].StorageVolumeStatus: an output inside an
+  //   input value, left out.
+  // TODO: AdditionalStorageVolumes[].StorageOperationStatus: an output inside
+  //   an input value, left out.
+  // TODO: AdditionalStorageVolumes[].StorageOperationPercentProgress: an output
+  //   inside an input value, left out.
+  /** Extra storage volumes of an Oracle or SQL Server instance. */
+  AdditionalStorageVolumes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Member of the volume. */
+        VolumeName: v.string(),
+        /** Member of the volume. */
+        AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+        /** Member of the volume. */
+        IOPS: v.optional(v.pipe(v.number(), v.integer())),
+        /** Member of the volume. */
+        MaxAllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+        /** Member of the volume. */
+        StorageThroughput: v.optional(v.pipe(v.number(), v.integer())),
+        /** Member of the volume. */
+        StorageType: v.optional(v.string()),
+        /** Schedules an empty volume for deletion. */
+        SetForDelete: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by ModifyDBInstance, StartDBInstance,
+  //   which the update doesn't make.
+  /** The capacity reservation that the instance uses. */
+  DBCapacityReservationIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/rds/tags,
+  //   RemoveTagsFromResource of aws/rds/tags, which the update doesn't make.
+  /** The tags of the instance. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The tag key. */
+        Key: v.optional(v.string()),
+        /** The tag value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: while upgrading, blocks ModifyDBInstance.
+  // TODO: While an instance is being deleted, its CA certificate doesn't appear
+  //   in API output.
+  // TODO: An instance that loses access to its KMS key and can be stopped goes
+  //   to inaccessible-encryption-credentials-recoverable 2 hours after detection
+  //   if backups are enabled, and has seven days. One that can't be stopped, such
+  //   as a read replica or a source of replicas, goes straight to the terminal
+  //   inaccessible-encryption-credentials state. One with backups disabled stays
+  //   available until its volumes are detached by a modification or recovery.
+  // TODO: An instance left unrecovered for seven days after losing its KMS key
+  //   is terminal and can only be restored from a snapshot or backup. RDS then
+  //   tries to take a final snapshot named rds-final, billed until it is deleted,
+  //   but not for a member of a Multi-AZ or Aurora DB cluster, or in states such
+  //   as creating or restoring.
+  // TODO: An instance in incompatible-network can still be reachable but cannot
+  //   be modified or rebooted. StartDBInstance can restore it, except for SQL
+  //   Server.
+  // TODO: An instance that runs out of storage goes to storage-full, and adding
+  //   storage with ModifyDBInstance recovers it.
+  // TODO: An RDS for MySQL instance that restarts repeatedly while its
+  //   parameters allow more than 1.2 times the memory of its class goes to
+  //   incompatible-parameters.
+  // TODO: ApplyPendingMaintenanceAction can upgrade the engine version
+  //   (db-upgrade) or update the operating system (system-update) of an instance,
+  //   which can take it offline.
+  /** The state of the instance. */
+  DBInstanceStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The address for connections. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      Address: v.optional(v.string()),
+      HostedZoneId: v.optional(v.string()),
+    }),
+  },
+  /** The address of the instance that holds the primary role. */
+  PrimaryEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      Address: v.optional(v.string()),
+      HostedZoneId: v.optional(v.string()),
+    }),
+  },
+  /** When the instance was created. */
+  InstanceCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The VPC security groups of the instance with their states, as reads return them. It shows the value of `VpcSecurityGroupIds`. */
+  VpcSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        VpcSecurityGroupId: v.optional(v.string()),
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Changes that are accepted and not yet applied. */
+  PendingModifiedValues: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      DBInstanceClass: v.optional(v.string()),
+      AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+      MasterUserPassword: v.optional(v.string()),
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+      BackupRetentionPeriod: v.optional(v.pipe(v.number(), v.integer())),
+      MultiAZ: v.optional(v.boolean()),
+      EngineVersion: v.optional(v.string()),
+      LicenseModel: v.optional(v.string()),
+      Iops: v.optional(v.pipe(v.number(), v.integer())),
+      StorageThroughput: v.optional(v.pipe(v.number(), v.integer())),
+      DBInstanceIdentifier: v.optional(v.string()),
+      StorageType: v.optional(v.string()),
+      CACertificateIdentifier: v.optional(v.string()),
+      DBSubnetGroupName: v.optional(v.string()),
+      PendingCloudwatchLogsExports: v.optional(
+        v.object({
+          LogTypesToEnable: v.optional(v.array(v.string())),
+          LogTypesToDisable: v.optional(v.array(v.string())),
+        }),
+      ),
+      ProcessorFeatures: v.optional(
+        v.array(
+          v.object({
+            Name: v.optional(v.string()),
+            Value: v.optional(v.string()),
+          }),
+        ),
+      ),
+      AutomationMode: v.optional(
+        v.picklist(values["PendingModifiedValues.AutomationMode"]),
+      ),
+      ResumeFullAutomationModeTime: v.optional(v.date()),
+      MultiTenant: v.optional(v.boolean()),
+      IAMDatabaseAuthenticationEnabled: v.optional(v.boolean()),
+      DedicatedLogVolume: v.optional(v.boolean()),
+      Engine: v.optional(v.string()),
+      AdditionalStorageVolumes: v.optional(
+        v.array(
+          v.object({
+            VolumeName: v.optional(v.string()),
+            AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+            IOPS: v.optional(v.pipe(v.number(), v.integer())),
+            MaxAllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+            StorageThroughput: v.optional(v.pipe(v.number(), v.integer())),
+            StorageType: v.optional(v.string()),
+          }),
+        ),
+      ),
+      DBCapacityReservationIdentifier: v.optional(v.string()),
+    }),
+  },
+  /** The latest time to which the instance can be restored. */
+  LatestRestorableTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The read replicas of the instance. */
+  ReadReplicaDBInstanceIdentifiers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Aurora clusters that replicate from the instance. */
+  ReadReplicaDBClusterIdentifiers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Availability Zone of the standby. */
+  SecondaryAvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of replication for a read replica. */
+  StatusInfos: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        StatusType: v.optional(v.string()),
+        Normal: v.optional(v.boolean()),
+        Status: v.optional(v.string()),
+        Message: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The type of encryption of the storage. */
+  StorageEncryptionType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.StorageEncryptionType),
+  },
+  /** The port that the instance listens on. */
+  DbInstancePort: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The immutable identifier of the instance in its Region. */
+  DbiResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The log stream that receives Enhanced Monitoring data. */
+  EnhancedMonitoringResourceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the instance. */
+  DBInstanceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of the database activity stream. */
+  ActivityStreamStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ActivityStreamStatus),
+  },
+  /** The key that encrypts the activity stream. */
+  ActivityStreamKmsKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Kinesis stream of the activity stream. */
+  ActivityStreamKinesisStreamName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The mode of the activity stream. */
+  ActivityStreamMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ActivityStreamMode),
+  },
+  /** The replicas of the automated backups in other Regions. */
+  DBInstanceAutomatedBackupsReplications: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        DBInstanceAutomatedBackupsArn: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** When a stopped instance starts again by itself. */
+  AutomaticRestartTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The server certificate. */
+  CertificateDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      CAIdentifier: v.optional(v.string()),
+      ValidTill: v.optional(v.date()),
+    }),
+  },
+  /** The secret that holds the managed master password. */
+  MasterUserSecret: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      SecretArn: v.optional(v.string()),
+      SecretStatus: v.optional(v.string()),
+    }),
+  },
+  /** The progress of a storage optimization. */
+  PercentProgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether an upgrade of the storage file system is recommended. */
+  IsStorageConfigUpgradeAvailable: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The state of the storage volume. */
+  StorageVolumeStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of a storage operation. */
+  StorageOperationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The progress of a storage operation. */
+  StorageOperationPercentProgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The order in which instances are upgraded. */
+  UpgradeRolloutOrder: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.UpgradeRolloutOrder),
+  },
+  /** The state of the activity stream policy. */
+  ActivityStreamPolicyStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ActivityStreamPolicyStatus),
+  },
+  /** Whether the activity stream includes the audit fields of the engine. */
+  ActivityStreamEngineNativeAuditFieldsIncluded: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Whether the instance uses VPC networking. */
+  VPCNetworkingEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: RDSDBInstanceCreateParams,
+): CreateDBInstanceInput => ({
+  DBName: params.DBName,
+  DBInstanceIdentifier: params.DBInstanceIdentifier,
+  AllocatedStorage: params.AllocatedStorage,
+  DBInstanceClass: params.DBInstanceClass,
+  Engine: params.Engine,
+  MasterUsername: params.MasterUsername,
+  MasterUserPassword: params.MasterUserPassword,
+  DBSecurityGroups: params.DBSecurityGroups,
+  VpcSecurityGroupIds: params.VpcSecurityGroupIds,
+  AvailabilityZone: params.AvailabilityZone,
+  DBSubnetGroupName: params.DBSubnetGroupName,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  DBParameterGroupName: params.DBParameterGroupName,
+  BackupRetentionPeriod: params.BackupRetentionPeriod,
+  PreferredBackupWindow: params.PreferredBackupWindow,
+  Port: params.Port,
+  MultiAZ: params.MultiAZ,
+  EngineVersion: params.EngineVersion,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  LicenseModel: params.LicenseModel,
+  Iops: params.Iops,
+  StorageThroughput: params.StorageThroughput,
+  OptionGroupName: params.OptionGroupName,
+  CharacterSetName: params.CharacterSetName,
+  NcharCharacterSetName: params.NcharCharacterSetName,
+  PubliclyAccessible: params.PubliclyAccessible,
+  Tags: params.Tags?.map((entry) => ({ Key: entry.Key, Value: entry.Value })),
+  DBClusterIdentifier: params.DBClusterIdentifier,
+  StorageType: params.StorageType,
+  TdeCredentialArn: params.TdeCredentialArn,
+  TdeCredentialPassword: params.TdeCredentialPassword,
+  StorageEncrypted: params.StorageEncrypted,
+  KmsKeyId: params.KmsKeyId,
+  Domain: params.Domain,
+  DomainFqdn: params.DomainFqdn,
+  DomainOu: params.DomainOu,
+  DomainAuthSecretArn: params.DomainAuthSecretArn,
+  DomainDnsIps: params.DomainDnsIps,
+  CopyTagsToSnapshot: params.CopyTagsToSnapshot,
+  MonitoringInterval: params.MonitoringInterval,
+  MonitoringRoleArn: params.MonitoringRoleArn,
+  DomainIAMRoleName: params.DomainIAMRoleName,
+  PromotionTier: params.PromotionTier,
+  Timezone: params.Timezone,
+  EnableIAMDatabaseAuthentication: params.EnableIAMDatabaseAuthentication,
+  DatabaseInsightsMode: params.DatabaseInsightsMode,
+  EnablePerformanceInsights: params.EnablePerformanceInsights,
+  PerformanceInsightsKMSKeyId: params.PerformanceInsightsKMSKeyId,
+  PerformanceInsightsRetentionPeriod: params.PerformanceInsightsRetentionPeriod,
+  EnableCloudwatchLogsExports: params.EnableCloudwatchLogsExports,
+  ProcessorFeatures: params.ProcessorFeatures,
+  DeletionProtection: params.DeletionProtection,
+  MaxAllocatedStorage: params.MaxAllocatedStorage,
+  EnableCustomerOwnedIp: params.EnableCustomerOwnedIp,
+  NetworkType: params.NetworkType,
+  BackupTarget: params.BackupTarget,
+  CustomIamInstanceProfile: params.CustomIamInstanceProfile,
+  DBSystemId: params.DBSystemId,
+  CACertificateIdentifier: params.CACertificateIdentifier,
+  ManageMasterUserPassword: params.ManageMasterUserPassword,
+  MasterUserSecretKmsKeyId: params.MasterUserSecretKmsKeyId,
+  MultiTenant: params.MultiTenant,
+  DedicatedLogVolume: params.DedicatedLogVolume,
+  EngineLifecycleSupport: params.EngineLifecycleSupport,
+  AdditionalStorageVolumes: params.AdditionalStorageVolumes,
+  DBCapacityReservationIdentifier: params.DBCapacityReservationIdentifier,
+  MasterUserAuthenticationType: params.MasterUserAuthenticationType,
+});
+
+const updateRequest = (
+  key: RDSDBInstanceKey,
+  params: RDSDBInstanceUpdateParams,
+): PromoteReadReplicaInput => ({
+  DBInstanceIdentifier: key.DBInstanceIdentifier,
+  BackupRetentionPeriod: params.BackupRetentionPeriod,
+  PreferredBackupWindow: params.PreferredBackupWindow,
+});
+
+const keyRequest = (key: RDSDBInstanceKey) => ({
+  DBInstanceIdentifier: key.DBInstanceIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<DescribeDBInstancesOutput["DBInstances"]>[number],
+) => ({
+  DBInstanceClass: output.DBInstanceClass,
+  Engine: output.Engine,
+  EngineVersion: output.EngineVersion,
+  DBClusterIdentifier: output.DBClusterIdentifier,
+  AllocatedStorage: output.AllocatedStorage,
+  MaxAllocatedStorage: output.MaxAllocatedStorage,
+  StorageType: output.StorageType,
+  Iops: output.Iops,
+  StorageThroughput: output.StorageThroughput,
+  StorageEncrypted: output.StorageEncrypted,
+  KmsKeyId: output.KmsKeyId,
+  DBName: output.DBName,
+  MasterUsername: output.MasterUsername,
+  MasterUserSecretKmsKeyId: output.MasterUserSecret?.KmsKeyId,
+  CharacterSetName: output.CharacterSetName,
+  NcharCharacterSetName: output.NcharCharacterSetName,
+  Timezone: output.Timezone,
+  DBSystemId: output.DBSystemId,
+  LicenseModel: output.LicenseModel,
+  Port: output.Endpoint?.Port,
+  DBSubnetGroupName: output.DBSubnetGroup?.DBSubnetGroupName,
+  AvailabilityZone: output.AvailabilityZone,
+  PubliclyAccessible: output.PubliclyAccessible,
+  NetworkType: output.NetworkType,
+  MultiAZ: output.MultiAZ,
+  DBParameterGroups: output.DBParameterGroups,
+  OptionGroupMemberships: output.OptionGroupMemberships,
+  BackupRetentionPeriod: output.BackupRetentionPeriod,
+  PreferredBackupWindow: output.PreferredBackupWindow,
+  PreferredMaintenanceWindow: output.PreferredMaintenanceWindow,
+  BackupTarget: output.BackupTarget,
+  CopyTagsToSnapshot: output.CopyTagsToSnapshot,
+  DeletionProtection: output.DeletionProtection,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  EngineLifecycleSupport: output.EngineLifecycleSupport,
+  CACertificateIdentifier: output.CACertificateIdentifier,
+  EnableIAMDatabaseAuthentication: output.IAMDatabaseAuthenticationEnabled,
+  MonitoringInterval: output.MonitoringInterval,
+  MonitoringRoleArn: output.MonitoringRoleArn,
+  DatabaseInsightsMode: output.DatabaseInsightsMode,
+  EnablePerformanceInsights: output.PerformanceInsightsEnabled,
+  PerformanceInsightsKMSKeyId: output.PerformanceInsightsKMSKeyId,
+  PerformanceInsightsRetentionPeriod: output.PerformanceInsightsRetentionPeriod,
+  EnableCloudwatchLogsExports: output.EnabledCloudwatchLogsExports,
+  ProcessorFeatures: output.ProcessorFeatures,
+  PromotionTier: output.PromotionTier,
+  DedicatedLogVolume: output.DedicatedLogVolume,
+  MultiTenant: output.MultiTenant,
+  TdeCredentialArn: output.TdeCredentialArn,
+  CustomIamInstanceProfile: output.CustomIamInstanceProfile,
+  EnableCustomerOwnedIp: output.CustomerOwnedIpEnabled,
+  AdditionalStorageVolumes: output.AdditionalStorageVolumes,
+  DBCapacityReservationIdentifier: output.DBCapacityReservationIdentifier,
+  Tags: output.TagList,
+  DBInstanceStatus: output.DBInstanceStatus,
+  Endpoint: output.Endpoint,
+  PrimaryEndpoint: output.PrimaryEndpoint,
+  InstanceCreateTime: output.InstanceCreateTime,
+  VpcSecurityGroups: output.VpcSecurityGroups,
+  PendingModifiedValues: output.PendingModifiedValues,
+  LatestRestorableTime: output.LatestRestorableTime,
+  ReadReplicaDBInstanceIdentifiers: output.ReadReplicaDBInstanceIdentifiers,
+  ReadReplicaDBClusterIdentifiers: output.ReadReplicaDBClusterIdentifiers,
+  SecondaryAvailabilityZone: output.SecondaryAvailabilityZone,
+  StatusInfos: output.StatusInfos,
+  StorageEncryptionType: output.StorageEncryptionType,
+  DbInstancePort: output.DbInstancePort,
+  DbiResourceId: output.DbiResourceId,
+  EnhancedMonitoringResourceArn: output.EnhancedMonitoringResourceArn,
+  DBInstanceArn: output.DBInstanceArn,
+  ActivityStreamStatus: output.ActivityStreamStatus,
+  ActivityStreamKmsKeyId: output.ActivityStreamKmsKeyId,
+  ActivityStreamKinesisStreamName: output.ActivityStreamKinesisStreamName,
+  ActivityStreamMode: output.ActivityStreamMode,
+  DBInstanceAutomatedBackupsReplications:
+    output.DBInstanceAutomatedBackupsReplications,
+  AutomaticRestartTime: output.AutomaticRestartTime,
+  CertificateDetails: output.CertificateDetails,
+  MasterUserSecret: output.MasterUserSecret,
+  PercentProgress: output.PercentProgress,
+  IsStorageConfigUpgradeAvailable: output.IsStorageConfigUpgradeAvailable,
+  StorageVolumeStatus: output.StorageVolumeStatus,
+  StorageOperationStatus: output.StorageOperationStatus,
+  StorageOperationPercentProgress: output.StorageOperationPercentProgress,
+  UpgradeRolloutOrder: output.UpgradeRolloutOrder,
+  ActivityStreamPolicyStatus: output.ActivityStreamPolicyStatus,
+  ActivityStreamEngineNativeAuditFieldsIncluded:
+    output.ActivityStreamEngineNativeAuditFieldsIncluded,
+  VPCNetworkingEnabled: output.VPCNetworkingEnabled,
+});
+
+/**
+ * An RDS for PostgreSQL or MySQL database instance, or an instance in an Aurora
+ * cluster.
+ *
+ * Follows the blueprint `aws/rds/db-instance` at version 2.1.0.
+ */
+export const RDSDBInstance = rdsdbInstance
+  .defineSchema(rdsdbInstanceItems)
+  .defineOperations({
+    // TODO: CreateDBInstanceReadReplica or RestoreDBInstanceFromDBSnapshot or
+    //   RestoreDBInstanceToPointInTime or RestoreDBInstanceFromS3 can make the
+    //   step instead of CreateDBInstance.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBInstanceAlreadyExists already exists.
+    // TODO: A creation needs rds:AddTagsToResource when it sets tags.
+    // TODO: An instance in an Aurora cluster takes its storage, backups,
+    //   security groups, port, password and most other database settings from the
+    //   cluster.
+    // TODO: Aurora Auto Scaling adds and removes reader instances in a cluster.
+    //   A reader that it adds has the class of the writer and promotion tier 15,
+    //   and it removes only readers that it created.
+    // TODO: Amazon RDS needs a VPC with a DB subnet group that covers at least
+    //   two Availability Zones.
+    // TODO: Deploying an instance counts against the quota of 40 DB instances.
+    // TODO: Without DBSubnetGroupName the instance goes into the default VPC,
+    //   and a creation fails with InvalidSubnet if the Region has no default VPC
+    //   with default subnets.
+    // TODO: The endpoints of an Aurora cluster stay in creating until its
+    //   first, primary instance is created.
+    // TODO: A new instance can take up to 20 minutes to become available,
+    //   depending on its size.
+    // TODO: RDS creates the AWSServiceRoleForRDS service-linked role with the
+    //   first instance, so the caller needs permission to create service-linked
+    //   roles.
+    // TODO: For RDS for MySQL, point-in-time and snapshot restore are reliable
+    //   only for InnoDB tables, and MyISAM tables can be corrupted by a crash.
+    // TODO: A cross-Region replica create is made by RDS in the source Region
+    //   for the caller, so an IAM policy limited by aws:RequestedRegion,
+    //   aws:SourceVpc or aws:ViaAWSService can make it fail.
+    // TODO: For a cross-Region replica, an IAM policy must allow
+    //   rds:CreateDBInstanceReadReplica on both the source instance and the
+    //   replica, and in both Regions if it limits aws:RequestedRegion.
+    // TODO: A restore makes a new instance that takes settings from its source
+    //   or from defaults. The request can override them.
+    // TODO: the request of CreateDBInstance leaves out TagSpecifications, which
+    //   no field maps.
+    // TODO: the request of CreateDBInstance leaves out
+    //   TagSpecifications[].ResourceType, which no field maps.
+    // TODO: the request of CreateDBInstance leaves out
+    //   TagSpecifications[].Tags, which no field maps.
+    // TODO: the request of CreateDBInstance leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps.
+    // TODO: the request of CreateDBInstance leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const rds = rdsClient();
+      try {
+        await rds.createDBInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeDBInstances leaves out Filters, which no
+    //   field maps.
+    // TODO: the request of DescribeDBInstances leaves out Filters[].Name, which
+    //   no field maps, though DescribeDBInstances requires it.
+    // TODO: the request of DescribeDBInstances leaves out Filters[].Values,
+    //   which no field maps, though DescribeDBInstances requires it.
+    // TODO: the request of DescribeDBInstances leaves out MaxRecords, which no
+    //   field maps.
+    // TODO: the request of DescribeDBInstances leaves out Marker, which no
+    //   field maps.
+    // TODO: DescribeDBInstances returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBInstancesOutput | undefined;
+      const rds = rdsClient();
+      try {
+        output = await rds.describeDBInstances(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.describeDBInstances);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBInstances?.find(
+        (entry) => entry.DBInstanceIdentifier === key.DBInstanceIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("RDSDBInstance was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make PromoteReadReplica only when a read replica becomes
+    //   standalone.
+    // TODO: before PromoteReadReplica, make ModifyDBInstance when a setting or
+    //   the identifier changes.
+    // TODO: before PromoteReadReplica, make AddRoleToDBInstance when a role is
+    //   added.
+    // TODO: before PromoteReadReplica, make RemoveRoleFromDBInstance when a
+    //   role is removed.
+    // TODO: after PromoteReadReplica, make StopDBInstance when the instance is
+    //   stopped.
+    // TODO: after PromoteReadReplica, make StartDBInstance when the instance is
+    //   started.
+    // TODO: after PromoteReadReplica, make RebootDBInstance when a parameter
+    //   group change or a dedicated log volume change waits for a reboot.
+    // TODO: The status can return to available before a change that waits for
+    //   the maintenance window is applied, so a consumer compares
+    //   PendingModifiedValues.
+    // TODO: A conversion to Multi-AZ avoids downtime but can affect
+    //   performance, and the status goes to modifying and back while the standby
+    //   volumes still load.
+    // TODO: An instance can't be modified while it is being upgraded.
+    // TODO: The status returns to available when a MySQL major upgrade is
+    //   cancelled or rolled back, so a consumer compares EngineVersion to the
+    //   requested version.
+    // TODO: A change of storage that moves from one volume to four, at 400 GiB,
+    //   moves the data to new volumes, can take several hours and raises latency
+    //   while the status is modifying.
+    // TODO: Returning continuous backups from AWS Backup to RDS calls
+    //   ModifyDBInstance with immediate application, which also applies any
+    //   pending changes and can cause brief downtime.
+    // TODO: AWS doesn't say whether RemoveRoleFromDBInstance finishes before it
+    //   returns, or what the role's status is in the meantime.
+    // TODO: the request of PromoteReadReplica leaves out TagSpecifications,
+    //   which no field maps.
+    // TODO: the request of PromoteReadReplica leaves out
+    //   TagSpecifications[].ResourceType, which no field maps.
+    // TODO: the request of PromoteReadReplica leaves out
+    //   TagSpecifications[].Tags, which no field maps.
+    // TODO: the request of PromoteReadReplica leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps.
+    // TODO: the request of PromoteReadReplica leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps.
+    update: async (key, _patch, params) => {
+      const rds = rdsClient();
+      try {
+        await rds.promoteReadReplica(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A final snapshot keeps the instance in deleting until the snapshot
+    //   exists, and the delete can't be canceled.
+    // TODO: Automated backups are deleted by default, including when
+    //   DeleteAutomatedBackups is omitted, but replicated backups in other
+    //   Regions and manual snapshots stay.
+    // TODO: A final snapshot can't be taken in the creating, deleting, failed,
+    //   incompatible-create, incompatible-network, incompatible-restore,
+    //   insufficient-capacity, restore-error or upgrade-failed states.
+    // TODO: A read replica, or an instance in a failed, incompatible-restore or
+    //   incompatible-network state, is deleted only with SkipFinalSnapshot.
+    // TODO: The last instance of an Aurora replica cluster can't be deleted
+    //   until the cluster is promoted.
+    // TODO: Deleting all instances of an Aurora cluster keeps the cluster and
+    //   its data.
+    // TODO: Deleting the writer of an Aurora cluster causes a failover, so
+    //   readers are deleted first.
+    // TODO: A recently deleted instance might be recoverable through AWS
+    //   Support, without a guarantee.
+    // TODO: Retained automated backups count against a limit of 40 in a Region,
+    //   expire as their snapshots age out and cannot be modified.
+    // TODO: A deleted Aurora replica leaves its instance and reader endpoints
+    //   at once, and running statements get three minutes to finish.
+    // TODO: An instance of an Aurora cluster is deleted without
+    //   SkipFinalSnapshot or FinalDBSnapshotIdentifier, although the API
+    //   reference requires one of them. SkipFinalSnapshot can be sent. To keep a
+    //   snapshot, take one of the cluster. AWS doesn't say whether
+    //   FinalDBSnapshotIdentifier is refused.
+    // TODO: the request of DeleteDBInstance leaves out SkipFinalSnapshot, which
+    //   no field maps.
+    // TODO: the request of DeleteDBInstance leaves out
+    //   FinalDBSnapshotIdentifier, which no field maps.
+    // TODO: the request of DeleteDBInstance leaves out DeleteAutomatedBackups,
+    //   which no field maps.
+    delete: async (key) => {
+      const rds = rdsClient();
+      try {
+        await rds.deleteDBInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.deleteDBInstance);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RDSDBInstanceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBClusterIdentifier: deps.dBCluster.output.DBClusterIdentifier,
+    DBSubnetGroupName: deps.dBSubnetGroup.output.DBSubnetGroupName,
+    DBParameterGroupName: deps.dBParameterGroup.output.DBParameterGroupName,
+    OptionGroupName: deps.optionGroup.output.OptionGroupName,
+    VpcSecurityGroupIds: deps.securityGroup.output.GroupId,
+    KmsKeyId: deps.key.output.Arn,
+    MasterUserSecretKmsKeyId: deps.key.output.Arn,
+    PerformanceInsightsKMSKeyId: deps.key.output.Arn,
+    MonitoringRoleArn: deps.role.output.Arn,
+    DBInstanceIdentifier: deps.dBInstance.output.DBInstanceIdentifier,
+  }));
+
+export type RDSDBInstanceInstance = InstanceType<typeof RDSDBInstance>;
