@@ -1,0 +1,38 @@
+{
+  "blueprint": "cloudflare/magic-transit/gre-tunnel",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A tunnel can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "automatic_return_routing": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "health_check": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "interface_address6": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "mtu": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "ttl": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a tunnel. Set another value instead."
+    },
+    "name": {
+      "name": "TunnelName"
+    }
+  },
+  "updateCall": "PUT /accounts/{account_id}/magic/gre_tunnels/{gre_tunnel_id}",
+  "newKeyEvidence": "Cloudflare's API reference says that the call \"creates a new GRE tunnel\", and the blueprint records that names are unique across GRE and IPsec tunnels. Neither describes a create that returns an existing tunnel.",
+  "omitRequests": ["validate_only", "x-magic-new-hc-target"],
+  "omitFields": ["bgp"],
+  "omitEvidence": {
+    "bgp": "Not known. Cloudflare doesn't say whether an update of a tunnel keeps BGP settings that the request leaves out."
+  }
+}

@@ -1,0 +1,169 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutClusterPolicyInput,
+  GetClusterPolicyOutput,
+} from "@notation/blueprints-aws-kafka";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kafkaClient } from "src/resources/kafka/client";
+import type { KafkaClusterInstance } from "src/resources/kafka/kafka-cluster";
+
+export type KafkaClusterPolicyKey = {
+  ClusterArn: string;
+};
+
+export type KafkaClusterPolicyCreateParams = {
+  ClusterArn: string;
+  Policy: string;
+};
+
+export type KafkaClusterPolicyUpdateParams = {
+  Policy: string;
+};
+
+export type KafkaClusterPolicyReadResult = {
+  CurrentVersion?: string;
+};
+
+export type KafkaClusterPolicySchema = {
+  Key: KafkaClusterPolicyKey;
+  CreateParams: KafkaClusterPolicyCreateParams;
+  UpdateParams: KafkaClusterPolicyUpdateParams;
+  ReadResult: KafkaClusterPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KafkaClusterPolicyDependencies = {
+  mSKCluster: KafkaClusterInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Each policy belongs to a cluster and is addressed by the cluster ARN.
+const kafkaClusterPolicy = resource<KafkaClusterPolicySchema>({
+  type: "aws/kafka/KafkaClusterPolicy",
+  provider: "@notation/aws/resources/kafka",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kafkaClusterPolicyItems = {
+  /** The Amazon Resource Name (ARN) of the cluster. */
+  ClusterArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The policy version. */
+  CurrentVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The policy. */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: KafkaClusterPolicyCreateParams,
+): PutClusterPolicyInput => ({
+  ClusterArn: params.ClusterArn,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: KafkaClusterPolicyKey,
+  params: KafkaClusterPolicyUpdateParams,
+): PutClusterPolicyInput => ({
+  ClusterArn: key.ClusterArn,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: KafkaClusterPolicyKey) => ({
+  ClusterArn: key.ClusterArn,
+});
+
+const readParams = (output: GetClusterPolicyOutput) => ({
+  CurrentVersion: output.CurrentVersion,
+  Policy: output.Policy,
+});
+
+/**
+ * The resource-based IAM policy attached to an MSK cluster.
+ *
+ * Follows the blueprint `aws/kafka/cluster-policy` at version 1.0.0.
+ */
+export const KafkaClusterPolicy = kafkaClusterPolicy
+  .defineSchema(kafkaClusterPolicyItems)
+  .defineOperations({
+    // TODO: PutClusterPolicy is also the update call and accepts a complete
+    //   policy document.
+    // TODO: the request of PutClusterPolicy leaves out CurrentVersion, since
+    //   CurrentVersion is an output, which the params don't have.
+    create: async (params) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.putClusterPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetClusterPolicyOutput | undefined;
+      const kafka = kafkaClient();
+      try {
+        output = await kafka.getClusterPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.getClusterPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KafkaClusterPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutClusterPolicy leaves out CurrentVersion, since
+    //   CurrentVersion is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.putClusterPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteClusterPolicy removes the resource policy from the cluster.
+    delete: async (key) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.deleteClusterPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.deleteClusterPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KafkaClusterPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterArn: deps.mSKCluster.output.ClusterArn,
+  }));
+
+export type KafkaClusterPolicyInstance = InstanceType<
+  typeof KafkaClusterPolicy
+>;
