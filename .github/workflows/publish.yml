@@ -5,12 +5,18 @@ name: Publish
 on:
   push:
     branches: [release]
-  # A manual run is a dry run.
+  # A manual run is a dry run, unless it publishes placeholders.
   workflow_dispatch:
+    inputs:
+      placeholders:
+        description: The new packages to publish an empty second version of, separated by commas. npm then keeps trusting this workflow. Run it from the release branch.
+        type: string
+        default: ""
 
 jobs:
   # Nothing is published if the tests fail.
   test:
+    if: ${{ !inputs.placeholders }}
     uses: ./.github/workflows/pr.test.yaml
     permissions:
       contents: read
@@ -26,3 +32,28 @@ jobs:
     with:
       dry-run: ${{ github.event_name == 'workflow_dispatch' }}
       install: pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+
+  # It is in this file because npm trusts only this workflow.
+  placeholders:
+    if: ${{ inputs.placeholders }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # npm only trusts runs in this environment, and the environment only accepts
+    # the release branch.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "^26.15.1"
+          package-manager-cache: false
+
+      - run: node .github/scripts/publish-placeholders.mjs "$PACKAGES"
+        env:
+          PACKAGES: ${{ inputs.placeholders }}
