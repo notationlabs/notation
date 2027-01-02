@@ -78,6 +78,8 @@ const keyRequest = (key: AccessPolicyKey) => ({
  * while an application uses it.
  *
  * Deploy sets a policy that was changed outside notation back to the config.
+ * It keeps a limit that config never had, and refuses an update that would
+ * remove it.
  * It doesn't manage the policy's isolation, its independent MFA and its
  * resolution account, and an update keeps them.
  *
