@@ -1,4 +1,5 @@
 export * as apiGateway from "./api-gateway";
+export * as cloudwatchLogs from "./cloudwatch-logs";
 export * as dynamodb from "./dynamodb";
 export * as lambda from "./lambda";
 export * as eventBridge from "./event-bridge";
