@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/iotsitewise/asset",
+  "level": "untested",
+  "deletes": "property data",
+  "omitRequests": ["clientToken", "excludeProperties"],
+  "outputs": ["assetArn"],
+  "fields": {
+    "assetModelId": {
+      "external": true
+    },
+    "assetDescription": {
+      "required": true
+    },
+    "assetExternalId": {
+      "required": true
+    }
+  }
+}

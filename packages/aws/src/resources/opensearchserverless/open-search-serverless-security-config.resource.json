@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/opensearchserverless/security-config",
+  "level": "untested",
+  "omitRequests": ["clientToken"],
+  "omitFields": ["iamIdentityCenterOptions"],
+  "deletes": false,
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "samlOptions": {
+      "required": true
+    },
+    "iamFederationOptions": {
+      "clearByOmission": true
+    }
+  }
+}

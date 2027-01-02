@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/imagebuilder/component",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "componentBuildVersionArn"
+  },
+  "createCall": "CreateComponent",
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    }
+  },
+  "name": "ImageBuilderComponent"
+}

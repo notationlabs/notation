@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/connect/use-case",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["UseCaseArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "IntegrationAssociationId": {
+      "external": true
+    }
+  }
+}

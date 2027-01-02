@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/ec2/local-gateway-route-table",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "LocalGatewayRouteTableIds"]
+}

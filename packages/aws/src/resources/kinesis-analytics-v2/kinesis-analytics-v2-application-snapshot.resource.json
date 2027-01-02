@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/kinesis-analytics-v2/application-snapshot",
+  "level": "untested",
+  "name": "KinesisAnalyticsV2ApplicationSnapshot",
+  "waitForDelete": true,
+  "deletes": "snapshot of the application's state",
+  "fields": {
+    "ApplicationName": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/pool",
+  "level": "untested",
+  "deletes": "pool ID, which your code uses to send messages, its keywords and its links to phone numbers",
+  "omitRequests": [
+    "ClientToken",
+    "PoolIds",
+    "Owner",
+    "TwoWayEnabled",
+    "TwoWayChannelArn",
+    "TwoWayChannelRole",
+    "SelfManagedOptOutsEnabled",
+    "OptOutListName",
+    "SharedRoutesEnabled"
+  ],
+  "fields": {
+    "DeletionProtectionEnabled": {
+      "required": true
+    }
+  },
+  "name": "EndUserMessagingPool"
+}

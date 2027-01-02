@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/imagebuilder/workflow",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "workflowBuildVersionArn"
+  },
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    }
+  },
+  "name": "ImageBuilderWorkflow"
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/lambda/code-signing-config",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "AllowedPublishers": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    },
+    "CodeSigningPolicies": {
+      "required": true
+    }
+  },
+  "tags": false
+}

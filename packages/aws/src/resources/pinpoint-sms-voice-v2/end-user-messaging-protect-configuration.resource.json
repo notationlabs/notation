@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/protect-configuration",
+  "level": "untested",
+  "deletes": "country rules",
+  "omitRequests": ["ClientToken", "ProtectConfigurationIds"],
+  "fields": {
+    "DeletionProtectionEnabled": {
+      "required": true
+    }
+  },
+  "name": "EndUserMessagingProtectConfiguration"
+}

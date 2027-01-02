@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/customer-profiles/event-stream",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["EventStreamArn"],
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "Uri": {
+      "external": true
+    }
+  }
+}

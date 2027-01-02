@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/cloudwatch-logs/log-stream",
+  "level": "untested",
+  "deletes": "log events",
+  "fields": {
+    "logGroupName": {
+      "external": true
+    }
+  },
+  "omitRequests": [
+    "logGroupIdentifier",
+    "logStreamNamePrefix",
+    "orderBy",
+    "descending",
+    "limit"
+  ]
+}

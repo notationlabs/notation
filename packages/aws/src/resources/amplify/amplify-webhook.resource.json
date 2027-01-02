@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/amplify/webhook",
+  "level": "untested",
+  "deletes": "URL",
+  "tags": false,
+  "fields": {
+    "appId": {
+      "external": true
+    },
+    "branchName": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}

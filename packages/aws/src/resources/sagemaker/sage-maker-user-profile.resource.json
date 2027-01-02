@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/sagemaker/user-profile",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DomainId": {
+      "external": true
+    },
+    "UserSettings": {
+      "required": true,
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "deletionRefused": "Delete the apps of the user profile first.",
+  "outputs": [
+    "UserProfileArn"
+  ]
+}
