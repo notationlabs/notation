@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -47,7 +47,6 @@ const elastiCacheUserGroup = resource<ElastiCacheUserGroupSchema>({
   // Deploy only deletes a group that no cache uses.
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const elastiCacheUserGroupSchema = elastiCacheUserGroup.defineSchema({
@@ -91,9 +90,9 @@ const elastiCacheUserGroupSchema = elastiCacheUserGroup.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. The users that can sign in to a cache.
- * Create fails when a group has the ID, and deploy doesn't take it over.
- * Deploy never deletes a group that a cache uses.
+ * The users that can sign in to a cache. Create fails when a group has the ID,
+ * and deploy doesn't take it over. Deploy never deletes a group that a cache
+ * uses.
  *
  * Follows the blueprint `aws/elasticache/user-group` at version 1.0.0.
  */

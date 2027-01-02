@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/rds/db-cluster-endpoint",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": false,
   "fields": {
     "DBClusterIdentifier": {

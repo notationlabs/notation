@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -119,7 +119,6 @@ const elastiCacheReplicationGroup = resource<ElastiCacheReplicationGroupSchema>(
     provider: "@notation/aws/resources/elasticache",
     deletes: "cached data",
     requireCreateResult: true,
-    untested: true,
     // AWS refuses to delete these while a group uses them.
     blocksDeleteOf: [
       ElastiCacheCacheSubnetGroup.type,
@@ -427,9 +426,9 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. A Valkey or Redis OSS cache of one or more
- * shards, each with a primary node and replicas. Create fails when a group has
- * the ID, and deploy doesn't take it over. Deploy never removes a shard.
+ * A Valkey or Redis OSS cache of one or more shards, each with a primary node
+ * and replicas. Create fails when a group has the ID, and deploy doesn't take
+ * it over. Deploy never removes a shard.
  *
  * Follows the blueprint `aws/elasticache/replication-group` at version 1.0.0.
  */

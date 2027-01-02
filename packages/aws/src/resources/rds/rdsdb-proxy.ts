@@ -74,7 +74,6 @@ const rdsdbProxy = resource<RDSDBProxySchema>({
   provider: "@notation/aws/resources/rds",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const rdsdbProxyItems = {
@@ -316,8 +315,8 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A managed connection pooler between
- * applications and an RDS or Aurora database.
+ * A managed connection pooler between applications and an RDS or Aurora
+ * database.
  *
  * Follows the blueprint `aws/rds/db-proxy` at version 1.0.0.
  */

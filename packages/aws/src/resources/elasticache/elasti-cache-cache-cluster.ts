@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { isUnknownAfterApply, resource } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -93,7 +93,6 @@ const elastiCacheCacheCluster = resource<ElastiCacheCacheClusterSchema>({
   provider: "@notation/aws/resources/elasticache",
   deletes: "cached data",
   requireCreateResult: true,
-  untested: true,
   // AWS refuses to delete these while a cluster uses them.
   blocksDeleteOf: [
     ElastiCacheCacheSubnetGroup.type,
@@ -299,10 +298,9 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. A Memcached cluster, or a single node of
- * Valkey or Redis OSS. Create fails when a cluster has the ID, and deploy
- * doesn't take it over. It never reboots a cluster, because that deletes the
- * data.
+ * A Memcached cluster, or a single node of Valkey or Redis OSS. Create fails
+ * when a cluster has the ID, and deploy doesn't take it over. It never reboots
+ * a cluster, because that deletes the data.
  *
  * Follows the blueprint `aws/elasticache/cache-cluster` at version 1.0.0.
  */

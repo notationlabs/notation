@@ -63,7 +63,6 @@ const rdsdbClusterEndpoint = resource<RDSDBClusterEndpointSchema>({
   provider: "@notation/aws/resources/rds",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const rdsdbClusterEndpointItems = {
@@ -206,8 +205,8 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A DNS address that balances connections
- * across a chosen set of instances in an Aurora cluster.
+ * A DNS address that balances connections across a chosen set of instances in
+ * an Aurora cluster.
  *
  * Follows the blueprint `aws/rds/db-cluster-endpoint` at version 1.0.0.
  */

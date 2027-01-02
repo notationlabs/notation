@@ -32,18 +32,19 @@ export function example(prefix: string) {
     },
     SubnetId: subnetIds[0]!,
   };
-  const settings = (HttpPutResponseHopLimit: number, CpuCredits: string) => ({
+  const settings = (HttpPutResponseHopLimit: number) => ({
     MetadataOptions: {
       HttpTokens: "required" as const,
       HttpPutResponseHopLimit,
     },
-    CreditSpecification: { CpuCredits },
+    // A new account can't have "unlimited".
+    CreditSpecification: { CpuCredits: "standard" },
   });
   return {
     dependencies: { template, one, two },
     config: {
       ...fixed,
-      ...settings(1, "standard"),
+      ...settings(1),
       SecurityGroupIds: [one.outputRef("GroupId")],
       SourceDestCheck: false,
       InstanceInitiatedShutdownBehavior: "stop" as const,
@@ -51,14 +52,14 @@ export function example(prefix: string) {
     },
     changed: {
       ...fixed,
-      ...settings(2, "unlimited"),
+      ...settings(2),
       SecurityGroupIds: [two.outputRef("GroupId"), one.outputRef("GroupId")],
       InstanceInitiatedShutdownBehavior: "terminate" as const,
       Tags: { Name: prefix, stage: "two" },
     },
     drift: {
       ...fixed,
-      ...settings(3, "standard"),
+      ...settings(3),
       SecurityGroupIds: [one.outputRef("GroupId")],
       SourceDestCheck: false,
       InstanceInitiatedShutdownBehavior: "stop" as const,

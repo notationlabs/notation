@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -260,7 +260,6 @@ const rdsDBCluster = resource<RDSDBClusterSchema>({
   deletes: (params) => lostData(params),
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const capacity = v.pipe(v.number(), v.minValue(0), v.multipleOf(0.5));
@@ -574,9 +573,8 @@ const rdsDBClusterSchema = rdsDBCluster.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. An Aurora cluster, which keeps the data
- * for the instances that you declare in it, or a Multi-AZ cluster of three
- * instances, which RDS makes itself.
+ * An Aurora cluster, which keeps the data for the instances that you declare in
+ * it, or a Multi-AZ cluster of three instances, which RDS makes itself.
  *
  * Create fails when a cluster has the name, and deploy doesn't take it over. A
  * delete takes the final snapshot that the config names. It is refused while

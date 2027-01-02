@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -246,7 +246,6 @@ const rdsDBInstance = resource<RDSDBInstanceSchema>({
   deletes: (params) => (params.DBClusterIdentifier ? false : lostData(params)),
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const rdsDBInstanceSchema = rdsDBInstance.defineSchema({
@@ -542,9 +541,8 @@ const rdsDBInstanceSchema = rdsDBInstance.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A database on one instance, with a standby
- * in another Availability Zone if you choose, or an instance of an Aurora
- * cluster.
+ * A database on one instance, with a standby in another Availability Zone if
+ * you choose, or an instance of an Aurora cluster.
  *
  * Create fails when an instance has the name, and deploy doesn't take it over.
  * A delete takes the final snapshot that the config names, and is refused while

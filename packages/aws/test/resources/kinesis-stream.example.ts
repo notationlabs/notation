@@ -27,8 +27,9 @@ export function example(prefix: string) {
       ...mode("PROVISIONED"),
       ShardCount: 2,
       RetentionPeriodHours: 24,
-      EncryptionType: "KMS" as const,
-      KeyId: "alias/aws/kinesis",
+      // Encryption again would look like a late read of the old setting, which
+      // deploy ignores for a while after an update.
+      EncryptionType: "NONE" as const,
       ShardLevelMetrics: ["OutgoingBytes" as const, "IncomingBytes" as const],
       Tags: { Name: prefix, added: "outside" },
     },

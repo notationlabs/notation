@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/rds/db-proxy",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": false,
   "fields": {
     "RoleArn": {

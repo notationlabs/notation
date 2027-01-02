@@ -10,6 +10,7 @@ import {
 } from "@notation/reconciler";
 import {
   collectResourceGraph,
+  isCredentialSource,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -166,6 +167,7 @@ export async function runLifecycle<T extends Options>(
       { scope },
     );
     for (const resource of resources) {
+      if (isCredentialSource(resource)) continue;
       if (!resource.read || (resource === subject && resource.find)) {
         throw new Error(
           "Use readable resources and a subject that cannot adopt an existing instance",
@@ -211,6 +213,7 @@ export async function runLifecycle<T extends Options>(
   }
 
   async function remember(resource: BaseResource) {
+    if (isCredentialSource(resource)) return;
     const record = await runtime.state.get(resource.id);
     if (!record || record.lastOperation === "creating") return;
     const key = resource.keyOf(record.output);
@@ -221,12 +224,17 @@ export async function runLifecycle<T extends Options>(
 
   async function deploy(graph: Graph, decision: string) {
     const { resources, subject } = graph;
+    // Deploy reads a source, and never creates or changes it.
+    const managed = resources.filter((r) => !isCredentialSource(r));
     expect(resources.map((r) => r.id).sort()).toEqual(
       initial.resources.map((r) => r.id).sort(),
     );
     const decisions: string[] = [];
     const emit: ReconcilerEventEmitter = (event) => {
-      if (event.event === "reconciler.deploy.decision") {
+      if (
+        event.event === "reconciler.deploy.decision" &&
+        managed.some(({ id }) => id === event.resourceId)
+      ) {
         decisions.push(`${event.resourceId} ${event.decision}`);
       }
       if (
@@ -246,7 +254,7 @@ export async function runLifecycle<T extends Options>(
     });
     expect(takenOver).toBe(false);
     expect(decisions.sort()).toEqual(
-      resources
+      managed
         .map(
           (r) =>
             `${r.id} ${r === subject || decision === "create" ? decision : "noop"}`,

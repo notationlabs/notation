@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -62,7 +62,6 @@ const elastiCacheUser = resource<ElastiCacheUserSchema>({
   provider: "@notation/aws/resources/elasticache",
   deletes: "access of the clients that sign in as this user",
   requireCreateResult: true,
-  untested: true,
 });
 
 const PASSWORD_ADVICE =
@@ -279,9 +278,8 @@ const elastiCacheUserOperations = elastiCacheUserSchema.defineOperations({
 });
 
 /**
- * Untested. Replacement is disabled. A Valkey or Redis OSS user, with the
- * commands and keys that it can use. Create fails when a user has the ID, and
- * deploy doesn't take it over.
+ * A Valkey or Redis OSS user, with the commands and keys that it can use.
+ * Create fails when a user has the ID, and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/elasticache/user` at version 1.0.0.
  */
