@@ -424,8 +424,8 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withoutFields(source, spec.omitFields);
-  const context = draftContext(blueprint, optional);
+  const blueprint = withKey(withoutFields(source, spec.omitFields), spec.key);
+  const context = draftContext(blueprint, optional, spec.key);
   const { index, paths, keys } = context;
   const name = spec.name ?? context.name;
   const unsupported = (reason: string): never => {
@@ -435,12 +435,16 @@ export function generate(
   const calls = new Map<string, Call>();
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
-    const declared =
-      context.operations.get(lifecycle) ??
-      // An AWS read can find the resource in a list.
-      (lifecycle === "read" && blueprint.provider === "AWS"
+    // An AWS read can find the resource in a list. The decisions can choose the
+    // list if the read doesn't take the key that they choose.
+    const lists =
+      lifecycle === "read" && blueprint.provider === "AWS"
         ? context.operations.get("list" as Lifecycle)
-        : undefined);
+        : undefined;
+    const declared =
+      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+        ? lists
+        : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
       ...declared,
       steps: declared.steps.filter(
@@ -670,6 +674,18 @@ export function generate(
       `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
     );
   }
+  // The blueprint says that the name is unique, but not what a create with a
+  // taken name does.
+  if (
+    spec.key &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    !spec.acceptCreateRace
+  ) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource with the same ${keys.join(" and ")}. If it always fails, set newKeyEvidence to the evidence${raceAdvice(chosenKey)}`,
+    );
+  }
   if (spec.acceptCreateRace) {
     if (!adopts && !outcomes.includes(undefined)) {
       unsupported(
@@ -719,8 +735,25 @@ export function generate(
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
     if (!keys.length || keys.some((key) => !sent.includes(key))) {
-      unsupported(`${op.lifecycle} does not address the full key`);
+      unsupported(`${op.lifecycle} does not address the full key${advice(op)}`);
     }
+  }
+  function advice(op: DraftOperation): string {
+    if (spec.key) {
+      const [list] = context.operations.get("list" as Lifecycle)?.steps ?? [];
+      return op === read && list && !list.oneOfCalls.includes(read.call.name)
+        ? `. To find the key in a list, set readCall to ${list.oneOfCalls.join(" or ")}`
+        : "";
+    }
+    const sent = sentFields(index, op.call);
+    const name = blueprint.identity.lookups?.find(
+      (lookup) =>
+        isUniqueName(blueprint, lookup) &&
+        lookup.fields.every((path) => sent.includes(path)),
+    );
+    return name
+      ? `. To use the unique ${name.fields.join(" and ")} as the key, set key to ${JSON.stringify(name.fields)}`
+      : "";
   }
   // A path parameter can be an input on later calls even though only
   // create can supply its value. The schema has one computed primary key.
@@ -1344,6 +1377,43 @@ function keepableMembers(index: FieldIndex, path: string, { name }: Call) {
   };
 }
 
+type Lookup = NonNullable<Blueprint["identity"]["lookups"]>[number];
+
+/**
+ * Whether the config can give an AWS resource a value of the fields that no
+ * other resource has at the same time.
+ */
+function isUniqueName(blueprint: Blueprint, lookup: Lookup): boolean {
+  return (
+    blueprint.provider === "AWS" &&
+    lookup.unique === true &&
+    !lookup.conflicts?.length &&
+    lookup.fields.every(
+      (path) =>
+        blueprint.fields.find((field) => field.name === path)?.role === "input",
+    )
+  );
+}
+
+/**
+ * Returns the blueprint with other fields as the key, which also identify the
+ * resource. A service can give a resource an ID that its calls don't take, such
+ * as the `UserId` of an IAM user, whose calls take the `UserName`.
+ */
+function withKey(blueprint: Blueprint, key: string[] | undefined): Blueprint {
+  if (!key) return blueprint;
+  const { identity } = blueprint;
+  const same = (fields: string[]) =>
+    fields.length === key.length && fields.every((path) => key.includes(path));
+  const lookup = identity.lookups?.find(({ fields }) => same(fields));
+  if (!lookup || !isUniqueName(blueprint, lookup)) {
+    throw new Error(
+      `${blueprint.id}: The blueprint doesn't say that the config can set a unique ${key.join(" and ")}.`,
+    );
+  }
+  return { ...blueprint, identity: { ...identity, fields: lookup.fields } };
+}
+
 /**
  * Returns the blueprint with the fields as outputs, which no request sends. A
  * read leaves out an output inside an input.
@@ -1743,7 +1813,11 @@ function applyFieldChoices(
   }
 }
 
-function draftContext(blueprint: Blueprint, optional = false): Context {
+function draftContext(
+  blueprint: Blueprint,
+  optional = false,
+  key?: string[],
+): Context {
   const paths = draftPaths(blueprint);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
@@ -1769,7 +1843,9 @@ function draftContext(blueprint: Blueprint, optional = false): Context {
     index,
     paths,
     name: resourceName(blueprint),
-    keys: keyFields(blueprint, index, operations),
+    keys: key
+      ? blueprint.identity.fields
+      : keyFields(blueprint, index, operations),
     operations,
   };
 }
@@ -2032,6 +2108,16 @@ function createRace(context: Context, spec: Decisions): string {
   const lags = spec.readLagsCreate ?? Boolean(lag);
   const seconds = spec.readLagSeconds ?? lag;
   return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
+}
+
+/** Returns the docs of a resource whose chosen key the service can change. */
+function renameRisk({ identity }: Blueprint): string {
+  const name = identity.lookups?.find(
+    ({ fields }) => fields === identity.fields,
+  );
+  return name?.mutable
+    ? ` Deploy finds the resource by its ${name.fields.join(" and ")}. If someone renames it outside deploy, deploy no longer finds it and creates a new one.`
+    : "";
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -3375,7 +3461,8 @@ function resourceModule(
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
         : "") +
-      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
+      (spec?.acceptCreateRace ? createRace(context, spec) : "") +
+      (spec?.key ? renameRisk(blueprint) : ""),
     77,
   )
     .map((line) => ` * ${line}`)

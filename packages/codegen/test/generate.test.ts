@@ -869,6 +869,68 @@ it("refuses an AWS update that only adds to a value", () => {
   expect(() => generate(b, spec)).toThrow("only a part of Members");
 });
 
+it("uses a unique name as the key if the calls don't take the ID", () => {
+  const b = structuredClone(scheduleGroup);
+  const id = structuredClone(b.fields.find((field) => field.name === "Arn")!);
+  b.fields.push({ ...id, name: "GroupId" });
+  b.identity.fields = ["GroupId"];
+  const spec = { ...groupSpec, tags: false };
+  expect(() => generate(b, spec)).toThrow(/full key\.$/);
+  const key = ["Name"];
+  const unproven = "doesn't say that the config can set a unique Name";
+  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
+
+  const name = { fields: key, via: "read", unique: true, claims: {} } as never;
+  b.identity.lookups = [name];
+  expect(() => generate(b, spec)).toThrow('set key to ["Name"]');
+  const { code } = generate(b, { ...spec, key });
+  expect(code).toContain("Name: key.Name");
+  expect(code).toContain("Refusing to take over an existing");
+  expect(code).not.toContain("GroupId");
+
+  // The blueprint says that the name is unique, but not what the create does.
+  const creation = b.operations.find((op) => op.name === "create")!;
+  const { onCreateIfExists, notes } = creation;
+  delete creation.onCreateIfExists;
+  // These notes say that a repeated create is disputed, so codegen would ask
+  // for acceptCreateRace.
+  creation.notes = [];
+  delete b.calls.find(({ name }) => name === "CreateScheduleGroup")!.notes;
+  expect(() => generate(b, { ...spec, key })).toThrow(
+    "might return or change an existing resource with the same Name. If it always fails, set newKeyEvidence",
+  );
+  const proven = { ...spec, key, newKeyEvidence: "The docs say so." };
+  expect(generate(b, proven).code).toBe(code);
+  const evidence = { createEvidence: "docs", readEvidence: "docs" };
+  const race = { ...spec, key, acceptCreateRace: evidence };
+  expect(generate(b, race).code).toContain("overwrites it or takes it over");
+  Object.assign(creation, { onCreateIfExists, notes });
+
+  expect(code).not.toContain("renames");
+  b.identity.lookups = [{ ...(name as object), mutable: true } as never];
+  expect(generate(b, { ...spec, key }).code).toContain("If someone renames it");
+
+  // A read can take only the ID. The list then has to have the name.
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  call("GetScheduleGroup").sends = [{ path: "GroupId", field: "GroupId" }];
+  expect(() => generate(b, { ...spec, key })).toThrow(
+    "set readCall to ListScheduleGroups",
+  );
+  const list = {
+    key,
+    readCall: "ListScheduleGroups",
+    omitRequests: ["ClientToken", "NamePrefix"],
+  };
+  expect(generate(b, { ...spec, ...list }).code).toContain(
+    "(entry) => [entry.Name], [key.Name]",
+  );
+
+  b.identity.lookups = [{ ...(name as object), conflicts: ["?"] } as never];
+  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
+  b.identity.lookups = [{ ...(name as object), fields: ["Arn"] } as never];
+  expect(() => generate(b, { ...spec, key: ["Arn"] })).toThrow("unique Arn");
+});
+
 describe("the states of an AWS resource that changes", () => {
   const poll = { call: "GetScheduleGroup", field: "State" };
 

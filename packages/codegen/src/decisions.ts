@@ -25,6 +25,7 @@ export const decisions = z.strictObject({
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
   blood: z.literal(true).optional(),
+  key: z.array(text).min(1).optional(),
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
   acceptCreateRace: z
