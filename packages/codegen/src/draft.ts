@@ -592,13 +592,32 @@ export function generate(
   if (spec.tags && !tags) unsupported("No tags need a choice");
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
-  const outcomes = [existing?.sameInput, existing?.differentInput];
+  const { replayToken } = spec;
+  const replayProblem =
+    replayToken &&
+    tokenReplayProblem(blueprint, creation, create.call, replayToken);
+  if (replayProblem) unsupported(replayProblem);
+  // The recorded answers are for a repeated token, and each create sends a new
+  // one. So the blueprint doesn't say what a create does to other resources.
+  const outcomes = replayToken
+    ? [undefined, undefined]
+    : [existing?.sameInput, existing?.differentInput];
+  const disputed = Boolean(
+    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  );
   if (
-    blueprint.identity.conflicts?.length ||
-    existing?.conflicts?.length ||
+    disputed ||
     outcomes.some((answer) => answer === "kept" || answer === "changed")
   ) {
-    unsupported("Create can adopt or change an existing resource");
+    const token = disputed
+      ? undefined
+      : create.call.sends.find(
+          ({ path }) =>
+            !tokenReplayProblem(blueprint, creation, create.call, path),
+        );
+    unsupported(
+      `Create can adopt or change an existing resource${token ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}` : ""}`,
+    );
   }
   if (
     outcomes.includes(undefined) &&
@@ -686,6 +705,14 @@ export function generate(
   if (given && outcomes.includes(undefined) && !spec.newKeyEvidence) {
     unsupported(
       `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
+    );
+  }
+  if (replayToken && !assigned.length) {
+    unsupported("replayToken needs a key that the service assigns");
+  }
+  if (replayToken && !spec.newKeyEvidence) {
+    unsupported(
+      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
     );
   }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
@@ -2808,7 +2835,7 @@ function resourceModule(
     ) {
       return false;
     }
-    if (requiredTokens(op.call).includes(item.path)) return false;
+    if (newTokens(context, op).includes(item.path)) return false;
     // `generate` has checked that the decisions say what to send.
     if (delayPaths(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
@@ -3395,23 +3422,59 @@ function withoutParam(
 }
 
 /**
- * Returns the paths of the idempotency tokens that an AWS call requires. Each
- * request gets a new token. A token made from the config could match an older
- * request, and the service would then answer with that request's resource.
+ * Returns the paths of the idempotency tokens that a request sends. Each request
+ * gets a new token. A token made from the config could match an older request,
+ * and the service would then answer with that request's resource.
  */
-function requiredTokens(call: Call): string[] {
-  return call.sends.flatMap((entry) =>
+function newTokens(context: CallContext, operation: DraftOperation): string[] {
+  const replayToken =
+    operation.lifecycle === "create" ? context.spec?.replayToken : undefined;
+  return operation.call.sends.flatMap((entry) =>
+    isToken(entry) &&
+    (("required" in entry && entry.required) || entry.path === replayToken)
+      ? [entry.path]
+      : [],
+  );
+}
+
+/** Whether a request entry is an idempotency token without a field. */
+function isToken(entry: Call["sends"][number]): boolean {
+  return (
     !isMapped(entry) &&
-    "required" in entry &&
-    entry.required &&
     /^(client|idempotency|clientRequest|creatorRequest|request)(Token|Id)$/i.test(
       entry.path,
     ) &&
     (/token$/i.test(entry.path) ||
       /idempoten|unique/i.test(("text" in entry && entry.text) || ""))
-      ? [entry.path]
-      : [],
   );
+}
+
+/**
+ * Returns why `replayToken` can't be `path`. Every claim of the blueprint about
+ * a repeated create must mention a token. Otherwise the create might also return
+ * an existing resource for another reason, such as its name.
+ */
+function tokenReplayProblem(
+  blueprint: Blueprint,
+  creation: BlueprintOperation,
+  create: Call,
+  path: string,
+): string | undefined {
+  const entry = create.sends.find((send) => send.path === path);
+  if (blueprint.provider !== "AWS" || !entry || !isToken(entry)) {
+    return `${create.name} has no idempotency token ${path}`;
+  }
+  const existing = creation.onCreateIfExists;
+  const answers = [existing?.sameInput, existing?.differentInput];
+  const claims = Object.values(existing?.claims ?? {});
+  if (
+    answers.includes("changed") ||
+    !answers.includes("kept") ||
+    !claims.length ||
+    claims.some(({ statement }) => !/token/i.test(statement))
+  ) {
+    return `The blueprint doesn't say that ${create.name} keeps a resource only for a repeated token`;
+  }
 }
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
@@ -3775,7 +3838,7 @@ function requestBuilders(
   const tokens = (operation: DraftOperation): [string, string][] =>
     context.spec
       ? [
-          ...requiredTokens(operation.call).map((path): [string, string] => [
+          ...newTokens(context, operation).map((path): [string, string] => [
             "randomUUID()",
             path,
           ]),
