@@ -1,10 +1,16 @@
 {
   "blueprint": "aws/iam/policy-version",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "omitRequests": ["SetAsDefault"],
   "deletionRefused": "IAM only deletes a version that is not the default. Make another version of the policy the default first.",
   "fields": {
-    "PolicyArn": { "external": true }
+    "PolicyArn": {
+      "external": true
+    }
+  },
+  "readLagsCreate": true,
+  "blocksDeleteOf": {
+    "aws/iam/IAMPolicy": "IAM refuses to delete a policy that has versions other than the default. The delete note of the blueprint aws/iam/policy says to delete them first."
   }
 }

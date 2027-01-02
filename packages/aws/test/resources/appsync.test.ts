@@ -137,7 +137,8 @@ const aws = useFakeAws({
       shift(failures, "UpdateApiKey");
       const live = key(input);
       live.expires = input.expires;
-      live.description = input.description;
+      // As AppSync does, this keeps a description that the request leaves out.
+      live.description = input.description ?? live.description;
     },
     DeleteApiKey(input) {
       shift(failures, "DeleteApiKey");
@@ -311,6 +312,21 @@ describe("AppSyncGraphqlSchema", () => {
     expect(takeWrites()).toEqual([]);
   });
 
+  it("moves to another API, and refuses any other replacement", async () => {
+    await deploy(FIRST);
+    await deploy(FIRST, { ApiId: "other" });
+    expect(apis.get("other")!.schema).toBe(FIRST);
+    expect(live().schema).toBe(FIRST);
+
+    const config = { ApiId: "api", Definition: FIRST };
+    expect(
+      AppSyncGraphqlSchema.rejectChange!(config, config, {
+        replace: true,
+        requested: true,
+      }),
+    ).toMatch("can't delete a schema");
+  });
+
   it("refuses a schema that is empty or too large", async () => {
     await expect(deploy(" ")).rejects.toThrow("Expected a schema");
     await expect(deploy("é".repeat(600_000))).rejects.toThrow("at most 1 MB");
@@ -370,13 +386,17 @@ describe("AppSyncAccessKey", () => {
     expect(keys).toHaveLength(1);
   });
 
-  it("sends a description back that config doesn't have", async () => {
+  it("keeps a description that config never had, and removes its own", async () => {
     await deploy();
     keys[0]!.description = "theirs";
     await deploy();
     expect(takeWrites()).toEqual(["CreateApiKey"]);
     await deploy({ Expires: EXPIRES + HOUR });
     expect(keys[0]!.description).toBe("theirs");
+
+    await deploy({ Expires: EXPIRES + HOUR, Description: "The app" });
+    await deploy({ Expires: EXPIRES + HOUR });
+    expect(keys[0]!.description).toBe("");
   });
 
   it("makes another key if someone deleted it", async () => {
@@ -413,12 +433,14 @@ describe("AppSyncAccessKey", () => {
     );
   });
 
-  it("refuses a replacement, and a description that is removed", async () => {
-    await deploy({ Description: "The app" });
-    await expect(
-      deploy({ Description: "The app", ApiId: "other" }),
-    ).rejects.toThrow("can't move to another API");
-    await expect(deploy()).rejects.toThrow("how to remove the Description");
+  it("refuses a replacement", async () => {
+    await deploy();
+    await expect(deploy({ ApiId: "other" })).rejects.toThrow(
+      "would lock out every client",
+    );
+    expect(
+      AppSyncAccessKey.rejectChange!({}, undefined, { replace: false }),
+    ).toBe(undefined);
     expect(keys).toHaveLength(1);
   });
 

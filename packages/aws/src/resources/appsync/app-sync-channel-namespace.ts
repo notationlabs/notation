@@ -80,7 +80,14 @@ const appSyncChannelNamespace = resource<AppSyncChannelNamespaceSchema>({
   provider: "@notation/aws/resources/appsync",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
+  blocksDeleteOf: [
+    // DeleteApi deletes the channel namespaces too. A read then answers that
+    // the API isn't found.
+    "aws/appsync/AppSyncApi",
+    // DeleteDataSource answers 'Data source is in use by one or more
+    // ChannelNamespaces' while a handler uses it.
+    "aws/appsync/AppSyncDataSource",
+  ],
 });
 
 const appSyncChannelNamespaceItems = {
@@ -262,8 +269,8 @@ const readOutput = async (key: AppSyncChannelNamespaceKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Authorization and optional handler
- * configuration for a group of Event API channels.
+ * Authorization and optional handler configuration for a group of Event API
+ * channels.
  *
  * Follows the blueprint `aws/appsync/channel-namespace` at version 1.0.0.
  */
@@ -346,6 +353,11 @@ export const AppSyncChannelNamespace = appSyncChannelNamespace
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this AppSyncChannelNamespace would cut off the clients of its channels. Declare another one with its own ID and name, move the clients to it, then remove this one."
+        : undefined,
   });
 
 export type AppSyncChannelNamespaceInstance = InstanceType<

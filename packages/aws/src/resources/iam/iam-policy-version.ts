@@ -41,7 +41,13 @@ const iamPolicyVersion = resource<IAMPolicyVersionSchema>({
   type: "aws/iam/IAMPolicyVersion",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
+  blocksDeleteOf: [
+    // IAM refuses to delete a policy that has versions other than the default.
+    // The delete note of the blueprint aws/iam/policy says to delete them
+    // first.
+    "aws/iam/IAMPolicy",
+  ],
 });
 
 const iamPolicyVersionItems = {
@@ -92,8 +98,7 @@ const keyRequest = (key: IAMPolicyVersionKey) => ({
 const readParams = (output: NonNullable<GetPolicyVersionOutput>) => ({});
 
 /**
- * Untested. Replacement is disabled. A version of a customer managed IAM
- * policy.
+ * A version of a customer managed IAM policy.
  *
  * Follows the blueprint `aws/iam/policy-version` at version 1.0.0.
  */

@@ -47,7 +47,14 @@ const lambdaFunctionUrl = resource<LambdaFunctionUrlSchema>({
   provider: "@notation/aws/resources",
   deletes: "address",
   requireCreateResult: true,
-  untested: true,
+  blocksDeleteOf: [
+    // Deleting a function deletes its URLs, as the blueprint
+    // aws/lambda/function-url tested.
+    "aws/lambda/LambdaFunction",
+    // Deleting an alias deletes its URL, as the blueprint
+    // aws/lambda/function-url tested.
+    "aws/lambda/LambdaAlias",
+  ],
 });
 
 const lambdaFunctionUrlItems = {
@@ -166,8 +173,7 @@ const readParams = (output: NonNullable<GetFunctionUrlConfigOutput>) => ({
 });
 
 /**
- * Untested. Replacement is disabled. An HTTPS endpoint of a function or of one
- * of its aliases.
+ * An HTTPS endpoint of a function or of one of its aliases.
  *
  * Follows the blueprint `aws/lambda/function-url` at version 1.0.0.
  */
@@ -233,7 +239,7 @@ export const LambdaFunctionUrl = lambdaFunctionUrl
 
     rejectChange: (_previous, _desired, { replace }) =>
       replace
-        ? "Replacing this LambdaFunctionUrl would delete its address."
+        ? "Replacing this LambdaFunctionUrl would cut off its callers, because the new URL has another address. Declare another LambdaFunctionUrl with its own ID, for another alias, move the callers to it, then remove this one."
         : undefined,
   });
 

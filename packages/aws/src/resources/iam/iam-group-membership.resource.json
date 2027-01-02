@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/iam/group-membership",
   "name": "IAMGroupMembership",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "readLagsCreate": true,
   "acceptCreateRace": {
@@ -21,5 +21,6 @@
       "external": true,
       "pattern": "^[\\w+=,.@-]{1,64}$"
     }
-  }
+  },
+  "rejectReplacement": "Replacing this IAMGroupMembership would take the permissions of the group away from the user. Declare another membership with a new ID, deploy, and then remove this one."
 }

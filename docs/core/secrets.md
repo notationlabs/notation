@@ -214,7 +214,7 @@ export const deployTokenSecret =
 Notation holds the minted token in memory while creating or updating consumers and writes only an opaque version marker to state. On a later deploy, in a new process, if a consumer needs the credential again:
 
 - **Credential sources** – Reload the secret automatically under the same version.
-- **Rotatable resources** – Issue a fresh value via rotation (such as `AccountToken`) and update affected consumers.
+- **Rotatable resources** – Issue a fresh value via rotation (such as `AccountToken`) and update affected consumers. For a token, [replacing it](../providers/cloudflare/secrets.md#replace-a-token-instead-of-renewing-it) is safer.
 - **Non-rotatable resources** – Fail pre-flight validation with `UnobtainableCredentialError`, printing ready-to-run `--credential` and `--replace` commands (see [Recovery](./recovery.md)).
 
 ## Redaction
