@@ -570,46 +570,6 @@ it("takes an AWS resource in a deleted state for missing", () => {
   expect(generate(b, groupSpec).code).toContain(deleted);
 });
 
-it("uses a unique name as the key if the calls don't take the ID", () => {
-  const b = structuredClone(scheduleGroup);
-  const id = structuredClone(b.fields.find((field) => field.name === "Arn")!);
-  b.fields.push({ ...id, name: "GroupId" });
-  b.identity.fields = ["GroupId"];
-  const spec = { ...groupSpec, tags: false };
-  expect(() => generate(b, spec)).toThrow(/full key\.$/);
-  const key = ["Name"];
-  const unproven = "doesn't say that the config can set a unique Name";
-  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
-
-  const name = { fields: key, via: "read", unique: true, claims: {} } as never;
-  b.identity.lookups = [name];
-  expect(() => generate(b, spec)).toThrow('set key to ["Name"]');
-  const { code } = generate(b, { ...spec, key });
-  expect(code).toContain("Name: key.Name");
-  expect(code).toContain("Refusing to take over an existing");
-  expect(code).not.toContain("GroupId");
-
-  // A read can take only the ID. The list then has to have the name.
-  const call = (name: string) => b.calls.find((call) => call.name === name)!;
-  call("GetScheduleGroup").sends = [{ path: "GroupId", field: "GroupId" }];
-  expect(() => generate(b, { ...spec, key })).toThrow(
-    "set readCall to ListScheduleGroups",
-  );
-  const list = {
-    key,
-    readCall: "ListScheduleGroups",
-    omitRequests: ["ClientToken", "NamePrefix"],
-  };
-  expect(generate(b, { ...spec, ...list }).code).toContain(
-    "(entry) => [entry.Name], [key.Name]",
-  );
-
-  b.identity.lookups = [{ ...(name as object), conflicts: ["?"] } as never];
-  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
-  b.identity.lookups = [{ ...(name as object), fields: ["Arn"] } as never];
-  expect(() => generate(b, { ...spec, key: ["Arn"] })).toThrow("unique Arn");
-});
-
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
@@ -699,6 +659,46 @@ it("refuses an AWS update that only adds to a value", () => {
   update.name = step.oneOfCalls[0] = "AddMembers";
   b.fields.at(-1)!.updatedBy = ["AddMembers"];
   expect(() => generate(b, spec)).toThrow("only a part of Members");
+});
+
+it("uses a unique name as the key if the calls don't take the ID", () => {
+  const b = structuredClone(scheduleGroup);
+  const id = structuredClone(b.fields.find((field) => field.name === "Arn")!);
+  b.fields.push({ ...id, name: "GroupId" });
+  b.identity.fields = ["GroupId"];
+  const spec = { ...groupSpec, tags: false };
+  expect(() => generate(b, spec)).toThrow(/full key\.$/);
+  const key = ["Name"];
+  const unproven = "doesn't say that the config can set a unique Name";
+  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
+
+  const name = { fields: key, via: "read", unique: true, claims: {} } as never;
+  b.identity.lookups = [name];
+  expect(() => generate(b, spec)).toThrow('set key to ["Name"]');
+  const { code } = generate(b, { ...spec, key });
+  expect(code).toContain("Name: key.Name");
+  expect(code).toContain("Refusing to take over an existing");
+  expect(code).not.toContain("GroupId");
+
+  // A read can take only the ID. The list then has to have the name.
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  call("GetScheduleGroup").sends = [{ path: "GroupId", field: "GroupId" }];
+  expect(() => generate(b, { ...spec, key })).toThrow(
+    "set readCall to ListScheduleGroups",
+  );
+  const list = {
+    key,
+    readCall: "ListScheduleGroups",
+    omitRequests: ["ClientToken", "NamePrefix"],
+  };
+  expect(generate(b, { ...spec, ...list }).code).toContain(
+    "(entry) => [entry.Name], [key.Name]",
+  );
+
+  b.identity.lookups = [{ ...(name as object), conflicts: ["?"] } as never];
+  expect(() => generate(b, { ...spec, key })).toThrow(unproven);
+  b.identity.lookups = [{ ...(name as object), fields: ["Arn"] } as never];
+  expect(() => generate(b, { ...spec, key: ["Arn"] })).toThrow("unique Arn");
 });
 
 describe("the states of an AWS resource that changes", () => {
