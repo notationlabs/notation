@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/qconnect/ai-guardrail",
+  "level": "untested",
+  "name": "QConnectAIGuardrail",
+  "deletes": "ID, which AI agents use",
+  "newKeyEvidence": "The blueprint describes clientToken as the idempotency token of CreateAIGuardrail, and says that a request that conflicts with a resource of the same name fails with ConflictException. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "clientToken"
+  ],
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "topicPolicyConfig": {
+      "rejectClear": "AWS doesn't document how to remove the topic policies. Set another value instead."
+    },
+    "contentPolicyConfig": {
+      "rejectClear": "AWS doesn't document how to remove the content filters. Set another value instead."
+    },
+    "wordPolicyConfig": {
+      "rejectClear": "AWS doesn't document how to remove the word policies. Set another value instead."
+    },
+    "sensitiveInformationPolicyConfig": {
+      "rejectClear": "AWS doesn't document how to remove the policies for sensitive information. Set another value instead."
+    },
+    "contextualGroundingPolicyConfig": {
+      "rejectClear": "AWS doesn't document how to remove the grounding policies. Set another value instead."
+    }
+  }
+}
