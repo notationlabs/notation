@@ -368,7 +368,9 @@ const readOutput = async (key: AccessMcpPortalKey) => {
  * Untested. Replacement is disabled. One endpoint on a hostname of the account
  * through which MCP clients reach the tools of several MCP servers. An update
  * might remove a value that someone sets outside deploy for AllowCodeMode, if
- * the config leaves it out.
+ * the config leaves it out. An update that changes AllowCodeMode removes a
+ * value that someone sets outside deploy for CodeMode, if the config leaves it
+ * out.
  *
  * Follows the blueprint `cloudflare/access/mcp-portal` at version 1.0.0.
  */
@@ -416,7 +418,8 @@ export const AccessMcpPortal = accessMcpPortal
         params,
         readParams(current),
         ["CodeMode", "Description"],
-        [["CodeMode", "AllowCodeMode"]],
+        [],
+        { CodeMode: ["AllowCodeMode", null] },
       );
       try {
         await access.updateMcpPortal(

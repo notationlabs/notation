@@ -423,7 +423,9 @@ const readOutput = async (key: NotificationPolicyKey) => {
 
 /**
  * Untested. Replacement is disabled. Configures which account events trigger an
- * alert and where Cloudflare delivers it.
+ * alert and where Cloudflare delivers it. An update that changes AlertType
+ * removes a value that someone sets outside deploy for AlertInterval, Filters,
+ * if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/notifications/policy` at version 1.0.1.
  */

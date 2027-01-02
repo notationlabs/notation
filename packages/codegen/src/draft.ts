@@ -2913,13 +2913,33 @@ function unaskedOption(
 }
 
 /** Says which settings someone must not make outside deploy. */
-function lostSettings(operations: Operations): string {
+function lostSettings(
+  operations: Operations,
+  params: Param[],
+  fields: Decisions["fields"],
+): string {
   const names = updatesOf(operations).flatMap(({ loses = [] }) =>
     loses.map(({ name }) => name),
   );
-  return names.length
+  const lost = names.length
     ? ` An update might remove a value that someone sets outside deploy for ${names.join(", ")}, if the config leaves it out.`
     : "";
+  const dependents = new Map<string, string[]>();
+  for (const { name, path } of params) {
+    const decider = params.find(
+      (param) => param.path === fields[path]?.sentBackWith,
+    );
+    if (!decider) continue;
+    dependents.set(decider.name, [
+      ...(dependents.get(decider.name) ?? []),
+      name,
+    ]);
+  }
+  const dropped = [...dependents].map(
+    ([decider, settings]) =>
+      ` An update that changes ${decider} removes a value that someone sets outside deploy for ${settings.join(", ")}, if the config leaves it out.`,
+  );
+  return [lost, ...dropped].join("");
 }
 
 /** Returns the paths of all fields inside a field. */
@@ -5808,7 +5828,7 @@ function resourceModule(
         : "") +
       (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
       (spec?.key ? renameRisk(blueprint) : "") +
-      lostSettings(operations),
+      lostSettings(operations, params, spec.fields),
     77,
   )
     .map((line) => ` * ${line}`)

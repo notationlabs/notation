@@ -221,7 +221,8 @@ const readOutput = async (key: DigitalExperienceTestKey) => {
 /**
  * Untested. Replacement is disabled. A synthetic HTTP or traceroute test that
  * devices running the Cloudflare One Client run on a schedule against a public
- * or private endpoint.
+ * or private endpoint. An update that changes Targeted removes a value that
+ * someone sets outside deploy for TargetPolicies, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/digital-experience/test` at version 1.0.0.
  */

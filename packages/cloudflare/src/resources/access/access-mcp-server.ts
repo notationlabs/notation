@@ -303,7 +303,9 @@ const readOutput = async (key: AccessMcpServerKey) => {
  * Untested. Replacement is disabled. An upstream Model Context Protocol server
  * registered with Access, whose tools and prompts portals offer. An update
  * might remove a value that someone sets outside deploy for AuthCredentials,
- * AutomaticXaaEnabled, ClientSecret, if the config leaves it out.
+ * AutomaticXaaEnabled, ClientSecret, if the config leaves it out. An update
+ * that changes AutomaticXaaEnabled removes a value that someone sets outside
+ * deploy for XaaMode, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/access/mcp-server` at version 1.0.0.
  */
@@ -362,7 +364,8 @@ export const AccessMcpServer = accessMcpServer
         params,
         readParams(current),
         ["Description", "UpdatedPrompts", "UpdatedTools", "XaaMode"],
-        [["XaaMode", "AutomaticXaaEnabled"]],
+        [],
+        { XaaMode: ["AutomaticXaaEnabled", null] },
       );
       try {
         await access.updateMcpServer(

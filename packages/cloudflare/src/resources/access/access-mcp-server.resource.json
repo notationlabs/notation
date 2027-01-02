@@ -28,11 +28,11 @@
       "clear": false
     },
     "xaa_mode": {
-      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead."
+      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
+      "sentBackWith": "automatic_xaa_enabled"
     }
   },
   "updateCalls": [
     "PUT /accounts/{account_id}/access/ai-controls/mcp/servers/{id}"
-  ],
-  "exclusive": [["xaa_mode", "automatic_xaa_enabled"]]
+  ]
 }

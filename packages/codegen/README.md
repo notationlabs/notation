@@ -340,7 +340,7 @@ If the service refuses the update, the error names the settings that were sent b
 
 `exclusive` has pairs that the service refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and the service returns both, it sends only the first. If the config has just removed one of them, it sends neither, because the service can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that is deprecated, that repeats another one, that a read returns in an old state while a change waits, or that the service accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
 
-The meaning of a setting can depend on another one. For example, the method of a health monitor depends on its type. Set `sentBackWith` to the path of that other setting. The update then leaves the value out if it changes the other setting:
+The meaning of a setting can depend on another one. For example, the method of a health monitor depends on its type. Set `sentBackWith` to the path of that other setting. The update then leaves the value out if it changes the other setting, and the description of the resource says so:
 
 ```json
 "fields": {
