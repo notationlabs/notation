@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/amplify/backend-environment",
+  "level": "untested",
+  "deletes": "settings, and possibly the CloudFormation stack of the backend with its data",
+  "fields": {
+    "appId": {
+      "external": true
+    },
+    "stackName": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/schemas/schema",
+  "level": "untested",
+  "deletes": "versions",
+  "omitRequests": ["SchemaVersion", "ClientTokenId"],
+  "fields": {
+    "RegistryName": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

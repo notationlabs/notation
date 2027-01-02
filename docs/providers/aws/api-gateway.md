@@ -277,6 +277,158 @@ API Gateway can't remove a single member of a CORS configuration, such as `MaxAg
 
 `AllowCredentials: true` needs the origins listed, or `https://*`. Notation refuses it together with the origin `*`, as API Gateway does.
 
+## Custom domain
+
+These classes put an API on your own domain. Import them from `apiGateway` of `@notation/aws/resources`.
+
+> **These resources are Untested.** They only follow their blueprints, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `APIGatewayV2DomainName` | A custom domain, with its certificate and TLS settings | **Untested** |
+| `APIGatewayV2ApiMapping` | The path of a domain that leads to a stage of an API | **Untested** |
+
+```ts [infra/domain.ts]
+import { api } from "@notation/aws/api-gateway";
+import { apiGateway } from "@notation/aws/resources";
+
+export const ordersApi = api({ id: "orders-api" });
+
+export const domain = new apiGateway.APIGatewayV2DomainName("orders:domain", {
+  config: {
+    DomainName: "api.example.com",
+    DomainNameConfigurations: [
+      {
+        CertificateArn:
+          "arn:aws:acm:eu-west-1:123456789012:certificate/12345678-1234-1234-1234-123456789012",
+        EndpointType: "REGIONAL",
+        IpAddressType: "ipv4",
+        SecurityPolicy: "TLS_1_2",
+      },
+    ],
+  },
+});
+
+export const mapping = new apiGateway.APIGatewayV2ApiMapping("orders:mapping", {
+  config: {
+    DomainName: domain.outputRef("DomainName"),
+    ApiId: ordersApi.api.outputRef("ApiId"),
+    Stage: "$default",
+    ApiMappingKey: "orders",
+  },
+});
+```
+
+The certificate must be in ACM in the same region and already issued. HTTP and WebSocket APIs need `"REGIONAL"` and `"TLS_1_2"`. **Always set `EndpointType`, `IpAddressType` and `SecurityPolicy`.** AWS returns its own values for the ones you leave out, so every deploy would show a change.
+
+After the first deploy, point the DNS record of the domain at the API Gateway domain name that the AWS console shows. API Gateway allows a change of a domain every 30 seconds in an account.
+
+**A delete of the domain also deletes its API mappings and routing rules**, including those that Notation didn't create. A new domain gets another API Gateway domain name, so the DNS record has to change.
+
+| Parameter of the domain | Description |
+| :--- | :--- |
+| `DomainName` | Required. Can't change |
+| `DomainNameConfigurations` | Required. The endpoint, as above. `OwnershipVerificationCertificateArn` is for mutual TLS with an imported or private certificate |
+| `MutualTlsAuthentication` | `TruststoreUri` is an S3 URL of the certificates that clients must have, with an optional `TruststoreVersion`. Deploy turns mutual TLS off when you remove it |
+| `RoutingMode` | `"API_MAPPING_ONLY"` by default. `"ROUTING_RULE_ONLY"` and `"ROUTING_RULE_THEN_API_MAPPING"` only work with REST APIs |
+| `Tags` | An object. Deploy removes a tag that isn't in your code |
+
+`ApiMappingKey` is the path, and `""` by default for the root of the domain. Deploy can change the API, the stage and the path of a mapping, but not its domain.
+
+## Models and deployments
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `APIGatewayV2Model` | A JSON schema that a WebSocket API checks messages with | **Untested** |
+| `APIGatewayV2Deployment` | A snapshot of the routes and settings of an API | **Untested** |
+
+```ts [infra/chat.ts]
+import { apiGateway } from "@notation/aws/resources";
+
+export const chat = new apiGateway.Api("chat", {
+  config: {
+    ProtocolType: "WEBSOCKET",
+    RouteSelectionExpression: "$request.body.action",
+  },
+});
+
+export const message = new apiGateway.APIGatewayV2Model("chat:message", {
+  config: {
+    ApiId: chat.outputRef("ApiId"),
+    Name: "message",
+    ContentType: "application/json",
+    Schema: JSON.stringify({
+      type: "object",
+      properties: { text: { type: "string" } },
+    }),
+  },
+});
+```
+
+A route refers to a model by its name. After you rename a model, the route still has the old name. API Gateway refuses to delete a model that a route uses. HTTP APIs have no models.
+
+A stage without `AutoDeploy` serves the deployment in its `DeploymentId`:
+
+```ts [infra/release.ts]
+import { apiGateway } from "@notation/aws/resources";
+
+export const release = new apiGateway.APIGatewayV2Deployment("chat:release-1", {
+  config: { ApiId: "a1b2c3d4e5", Description: "Release 1" },
+});
+```
+
+**A deployment doesn't follow later changes of the API.** To release them, declare another deployment with a new resource ID, and set `DeploymentId` of the stage to its `DeploymentId`. API Gateway refuses a deployment of an API without routes, so the routes must exist first. It also refuses to delete a deployment that a stage uses.
+
+`StageName` moves that stage to the new deployment. Leave it out if Notation also manages the stage, because deploy would then see a change of the stage's `DeploymentId`. It fails for a stage with `AutoDeploy`.
+
+## Developer portal pages
+
+A portal product groups the documentation of your APIs in an API Gateway portal. Notation doesn't manage portals or portal products. Create them outside Notation, and use the ID of the product.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `APIGatewayV2ProductPage` | A page in Markdown | **Untested** |
+| `APIGatewayV2ProductRestEndpointPage` | The page of a method of a REST API | **Untested** |
+
+```ts [infra/portal.ts]
+import { apiGateway } from "@notation/aws/resources";
+
+export const start = new apiGateway.APIGatewayV2ProductPage("portal:start", {
+  config: {
+    PortalProductId: "a1b2c3d4e5",
+    DisplayContent: { Title: "Get started", Body: "# Get started" },
+  },
+});
+
+export const listOrders = new apiGateway.APIGatewayV2ProductRestEndpointPage(
+  "portal:list-orders",
+  {
+    config: {
+      PortalProductId: "a1b2c3d4e5",
+      RestEndpointIdentifier: {
+        IdentifierParts: {
+          RestApiId: "f6g7h8i9j0",
+          Stage: "prod",
+          Method: "GET",
+          Path: "/orders",
+        },
+      },
+      TryItState: "DISABLED",
+    },
+  },
+);
+```
+
+**A new page is a draft.** Add it to the product and publish the portal to show it, and publish again after each change. You can change `DisplayContent` of a page and `TryItState` of a method, and no other parameter.
+
+The page of a method shows the documentation in the REST API. Notation can't override its text, because AWS doesn't return the overrides in the form that it takes them. Don't add overrides outside Notation, because AWS doesn't document whether an update of `TryItState` keeps them.
+
+## Permissions of these resources
+
+Domains, mappings, models and deployments need `apigateway:POST`, `apigateway:GET`, `apigateway:PATCH` and `apigateway:DELETE` on their paths, such as `arn:aws:apigateway:eu-west-1::/domainnames/*` and `arn:aws:apigateway:eu-west-1::/apis/*`. The first Regional domain of an account also needs `iam:CreateServiceLinkedRole`.
+
+Portal pages need the permissions to create, get, update and delete them, such as `apigateway:CreateProductPage` and `apigateway:CreateProductRestEndpointPage`.
+
 ## Conflicts and interrupted creates
 
 Notation retries the API Gateway conflict for concurrent modifications. If the conflict persists, let other edits to the API finish. For a duplicate route, check the route key on that API. For a quota or a resource still in use, resolve the reported problem before retrying. For example, API Gateway refuses to delete an API or a stage while a custom domain name has an API mapping to it.

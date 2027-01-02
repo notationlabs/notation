@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/codeartifact/repository",
+  "level": "untested",
+  "deletes": "packages",
+  "fields": {
+    "domainName": {
+      "external": true
+    },
+    "domainOwner": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    },
+    "upstreams": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/apigatewayv2/product-rest-endpoint-page",
+  "level": "untested",
+  "deletes": false,
+  "omitFields": ["DisplayContent"],
+  "omitRequests": ["IncludeRawDisplayContent", "ResourceOwnerAccountId"],
+  "fields": {
+    "PortalProductId": {
+      "external": true
+    },
+    "RestEndpointIdentifier": {
+      "external": true
+    },
+    "TryItState": {
+      "required": true
+    }
+  }
+}
