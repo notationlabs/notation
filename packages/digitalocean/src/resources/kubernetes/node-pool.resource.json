@@ -1,0 +1,36 @@
+{
+  "blueprint": "digitalocean/kubernetes/node-pool",
+  "deletes": "nodes and the data on them",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "cluster_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change ClusterId, because a new NodePool would lose the nodes and the data on them. Put ClusterId back, or add a NodePool with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectClear": "DigitalOcean doesn't document what an update does without tags. Set a value instead of removing it",
+      "writeOnly": true
+    },
+    "labels": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without labels. Set a value instead of removing it"
+    },
+    "taints": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without taints. Set a value instead of removing it"
+    },
+    "size": {
+      "rejectReplace": "Notation can't change Size, because a new NodePool would lose the nodes and the data on them. Put Size back, or add a NodePool with another ID and remove this one when nothing uses it"
+    },
+    "gpu_partition_mode": {
+      "rejectReplace": "Notation can't change GpuPartitionMode, because a new NodePool would lose the nodes and the data on them. Put GpuPartitionMode back, or add a NodePool with another ID and remove this one when nothing uses it"
+    }
+  },
+  "name": "NodePool",
+  "omitFields": ["auto_scale", "min_nodes", "max_nodes"],
+  "omitEvidence": {
+    "auto_scale": "The resource never turns autoscaling on, and the docs say not to turn it on elsewhere.",
+    "min_nodes": "The resource never turns autoscaling on, and the docs say not to turn it on elsewhere.",
+    "max_nodes": "The resource never turns autoscaling on, and the docs say not to turn it on elsewhere."
+  }
+}

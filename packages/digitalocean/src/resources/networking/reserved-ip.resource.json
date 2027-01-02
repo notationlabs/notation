@@ -1,0 +1,21 @@
+{
+  "blueprint": "digitalocean/networking/reserved-ip",
+  "deletes": "address",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "droplet_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change DropletId, because a new ReservedIp would lose the address. Put DropletId back, or add a ReservedIp with another ID and remove this one when nothing uses it"
+    },
+    "project_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change ProjectId, because a new ReservedIp would lose the address. Put ProjectId back, or add a ReservedIp with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new ReservedIp would lose the address. Put Region back, or add a ReservedIp with another ID and remove this one when nothing uses it"
+    }
+  },
+  "updateCalls": [],
+  "name": "ReservedIp"
+}

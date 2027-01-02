@@ -1,0 +1,31 @@
+{
+  "blueprint": "digitalocean/droplets/autoscale-pool",
+  "deletes": "Droplets and their disks",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "droplet_template": {
+      "external": true,
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"The request must contain a full representation of the autoscale pool including existing attributes.\""
+    },
+    "name": {
+      "rejectReplace": "Notation can't change AutoscalePoolName, because a new AutoscalePool would lose the Droplets and their disks. Put AutoscalePoolName back, or add a AutoscalePool with another ID and remove this one when nothing uses it"
+    },
+    "config": {
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"The request must contain a full representation of the autoscale pool including existing attributes.\""
+    }
+  },
+  "waitStates": {
+    "status": []
+  },
+  "failedStates": {
+    "status": ["error"]
+  },
+  "waitForDelete": true,
+  "name": "AutoscalePool",
+  "secrets": {
+    "droplet_template.user_data": true
+  }
+}

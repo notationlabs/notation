@@ -1,0 +1,21 @@
+{
+  "blueprint": "digitalocean/registry/registry",
+  "deletes": "repositories and images",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "name": "ContainerRegistry",
+  "fields": {
+    "name": {
+      "rejectReplace": "Notation can't change RegistryName, because a new ContainerRegistry would lose the repositories and images. Put RegistryName back, or add a ContainerRegistry with another ID and remove this one when nothing uses it"
+    },
+    "subscription_tier_slug": {
+      "rejectReplace": "Notation can't change SubscriptionTierSlug, because a new ContainerRegistry would lose the repositories and images. Put SubscriptionTierSlug back, or add a ContainerRegistry with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new ContainerRegistry would lose the repositories and images. Put Region back, or add a ContainerRegistry with another ID and remove this one when nothing uses it"
+    },
+    "insights": {
+      "rejectReplace": "Notation can't change Insights, because a new ContainerRegistry would lose the repositories and images. Put Insights back, or add a ContainerRegistry with another ID and remove this one when nothing uses it"
+    }
+  }
+}

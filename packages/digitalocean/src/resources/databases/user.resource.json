@@ -1,0 +1,14 @@
+{
+  "blueprint": "digitalocean/databases/user",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "omitFields": ["access_cert", "access_key", "settings.mongo_user_settings"],
+  "fields": {
+    "database_cluster_uuid": {
+      "external": true
+    },
+    "settings": {}
+  },
+  "name": "User"
+}

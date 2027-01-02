@@ -1,0 +1,29 @@
+{
+  "blueprint": "digitalocean/networking/firewall",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "droplet_ids": {
+      "external": true
+    },
+    "tags": {
+      "external": true
+    },
+    "inbound_rules": {
+      "external": true,
+      "writeOnly": true
+    },
+    "outbound_rules": {
+      "external": true,
+      "writeOnly": true
+    }
+  },
+  "waitStates": {
+    "status": ["waiting"]
+  },
+  "failedStates": {
+    "status": ["failed"]
+  },
+  "name": "Firewall"
+}

@@ -1,0 +1,78 @@
+{
+  "blueprint": "digitalocean/droplets/droplet",
+  "deletes": "disk",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "name": {
+      "rejectReplace": "Notation can't change DropletName, because a new Droplet would lose the disk. Put DropletName back, or add a Droplet with another ID and remove this one when nothing uses it",
+      "required": true
+    },
+    "size": {
+      "rejectReplace": "Notation can't change Size, because a new Droplet would lose the disk. Put Size back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "image": {
+      "rejectReplace": "Notation can't change Image, because a new Droplet would lose the disk. Put Image back, or add a Droplet with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "backup_policy": {
+      "rejectReplace": "Notation can't change BackupPolicy, because a new Droplet would lose the disk. Put BackupPolicy back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "ssh_keys": {
+      "external": true,
+      "rejectReplace": "Notation can't change SshKeys, because a new Droplet would lose the disk. Put SshKeys back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectReplace": "Notation can't change Tags, because a new Droplet would lose the disk. Put Tags back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "volumes": {
+      "external": true,
+      "rejectReplace": "Notation can't change Volumes, because a new Droplet would lose the disk. Put Volumes back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "vpc_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change VpcUuid, because a new Droplet would lose the disk. Put VpcUuid back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "subnet_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change SubnetUuid, because a new Droplet would lose the disk. Put SubnetUuid back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new Droplet would lose the disk. Put Region back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "backups": {
+      "rejectReplace": "Notation can't change Backups, because a new Droplet would lose the disk. Put Backups back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "ipv6": {
+      "rejectReplace": "Notation can't change Ipv6, because a new Droplet would lose the disk. Put Ipv6 back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "monitoring": {
+      "rejectReplace": "Notation can't change Monitoring, because a new Droplet would lose the disk. Put Monitoring back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "user_data": {
+      "rejectReplace": "Notation can't change UserData, because a new Droplet would lose the disk. Put UserData back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "private_networking": {
+      "rejectReplace": "Notation can't change PrivateNetworking, because a new Droplet would lose the disk. Put PrivateNetworking back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "with_droplet_agent": {
+      "rejectReplace": "Notation can't change WithDropletAgent, because a new Droplet would lose the disk. Put WithDropletAgent back, or add a Droplet with another ID and remove this one when nothing uses it"
+    },
+    "public_networking": {
+      "rejectReplace": "Notation can't change PublicNetworking, because a new Droplet would lose the disk. Put PublicNetworking back, or add a Droplet with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "status": ["new"]
+  },
+  "failedStates": {},
+  "updateCalls": [],
+  "name": "Droplet",
+  "outputs": ["networks"],
+  "omitFields": ["names"],
+  "secrets": {
+    "user_data": true
+  },
+  "waitForDelete": true
+}

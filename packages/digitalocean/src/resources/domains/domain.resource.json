@@ -1,0 +1,15 @@
+{
+  "blueprint": "digitalocean/domains/domain",
+  "deletes": "DNS records",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "name": "Domain",
+  "fields": {
+    "name": {
+      "rejectReplace": "Notation can't change DomainName, because a new Domain would lose the DNS records. Put DomainName back, or add a Domain with another ID and remove this one when nothing uses it"
+    },
+    "ip_address": {
+      "rejectReplace": "Notation can't change IpAddress, because a new Domain would lose the DNS records. Put IpAddress back, or add a Domain with another ID and remove this one when nothing uses it"
+    }
+  }
+}

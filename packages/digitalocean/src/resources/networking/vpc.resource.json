@@ -1,0 +1,18 @@
+{
+  "blueprint": "digitalocean/networking/vpc",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "updateCall": "PATCH /v2/vpcs/{vpc_id}",
+  "omitFields": ["default"],
+  "fields": {
+    "description": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without description. Set a value instead of removing it"
+    }
+  },
+  "omitEvidence": {
+    "default": "DigitalOcean's API model says that the PATCH is \"To update a subset of information about a VPC\"."
+  },
+  "name": "Vpc",
+  "outputs": ["urn"]
+}

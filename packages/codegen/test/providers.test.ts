@@ -393,6 +393,18 @@ describe("a provider without a layout of its own", () => {
     expect(code).not.toContain(".volume(");
   });
 
+  it("trusts the evidence over a 404 that the blueprint can't explain", () => {
+    const vague = structuredClone(milestone);
+    Object.assign(vague.errors[0]!, { kind: "unknown" });
+    const decisions = { blueprint: vague.id, deletes: false as const };
+    const first = (code: string) =>
+      code.includes("const known = errorMetadata(error)?.status === 404 ?");
+    const proven = { ...decisions, notFoundEvidence: "A 404 means only that." };
+    expect(first(generate(vague, proven).code)).toBe(true);
+    const distrusted = { ...decisions, notFoundEvidence: false as const };
+    expect(first(generate(vague, distrusted).code)).toBe(false);
+  });
+
   it("doesn't take a 404 of a GraphQL API for a missing resource", () => {
     const { code } = generate(volume, volumeDecisions);
     expect(code).not.toContain("404");
@@ -458,6 +470,23 @@ describe("a provider without a layout of its own", () => {
     expect(() => generate(source, outputs)).toThrow(
       "name is not a top-level non-key output",
     );
+
+    // The same value can also be one that the create could send.
+    const region = withCall(volume, "Query.project", {
+      returns: [
+        ...volume.calls.find(({ name }) => name === "Query.project")!.returns,
+        { path: "volumes.edges[].node.region", field: "region" },
+      ],
+    } as Partial<Call>);
+    const shown = { ...volumeDecisions, outputs: ["region"] };
+    expect(() => generate(region, shown)).toThrow("is not a top-level");
+    const unsent = {
+      ...shown,
+      omitRequests: [...volumeDecisions.omitRequests, "input.region"],
+    };
+    const generated = generate(region, unsent).code;
+    expect(generated).toMatch(/Region: \{\s*propertyType: "computed"/);
+    expect(generated).not.toContain("region: params");
   });
 
   it("refuses a list that can lack the resource", () => {
@@ -912,6 +941,35 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain("Token: output?.token!");
   });
 
+  it("passes on a secret inside an object that the create returns", () => {
+    const source = withCall(milestone, calls.create, {
+      returns: [
+        map("number"),
+        map("title"),
+        { path: "access.connection", field: "connection" },
+      ],
+    } as Partial<Call>);
+    source.fields.push(
+      field("connection", "output", "object", {
+        fields: [
+          field("host", "output", "string"),
+          field("password", "output", "string", { sensitive: true }),
+        ],
+      }) as never,
+    );
+    const decisions = { blueprint: source.id, deletes: false as const };
+    const { code } = generate(source, decisions);
+    expect(code).toMatch(/ConnectionPassword: \{\s*propertyType: "credential"/);
+    expect(code).toContain(
+      "ConnectionPassword: output?.access?.connection?.password!",
+    );
+    const without = generate(source, {
+      ...decisions,
+      omitFields: ["connection"],
+    });
+    expect(without.code).not.toContain("Password");
+  });
+
   it("refuses a secret that deploy can't pass on", () => {
     const secret = (name: string, more = {}) => {
       const source = withCall(milestone, calls.create, {
@@ -922,7 +980,7 @@ describe("a provider without a layout of its own", () => {
       );
       if (name.includes(".")) {
         source.fields.push(
-          field(name.split(".")[0]!, "output", "object", {
+          field(name.split(/[.[]/)[0]!, "output", "list<object>", {
             fields: [field("secret", "output", "string", { sensitive: true })],
           }) as never,
         );
@@ -930,7 +988,7 @@ describe("a provider without a layout of its own", () => {
       }
       return () => generate(source, { blueprint: source.id, deletes: false });
     };
-    expect(secret("signing.secret")).toThrow("in an object");
+    expect(secret("signing[].secret")).toThrow("in a list");
     expect(
       secret("token", { omittedFromResponseWhen: "There is no URL." }),
     ).toThrow("doesn't always return");
@@ -1001,6 +1059,34 @@ describe("a provider without a layout of its own", () => {
     );
     const { code } = generate(source, { ...decisions, omitFields: ["token"] });
     expect(code).not.toContain("Token");
+  });
+
+  it("can refuse a change that the blueprint allows", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(
+      field("color", "input", "string", {
+        updatedBy: [calls.update],
+      }) as never,
+    );
+    for (const at of [0, 2])
+      source.calls[at]!.sends.push(map("color") as never);
+    source.calls[1]!.returns.push(map("color") as never);
+    const decisions = {
+      blueprint: source.id,
+      deletes: false as const,
+      fields: { color: { required: true } },
+    };
+    const message = "Put Title back.";
+    const fixed = generate(source, {
+      ...decisions,
+      fields: { ...decisions.fields, title: { rejectReplace: message } },
+    }).code;
+    const title = /Title: \{[^}]*immutable: true[^}]*rejectReplace/;
+    expect(fixed).toMatch(title);
+    expect(fixed).toContain(message);
+    // The update can need the value, so it repeats it.
+    expect(fixed).toMatch(/updateRequest[\s\S]*title: params\.Title/);
+    expect(generate(source, decisions).code).not.toMatch(title);
   });
 
   it("can replace a resource whose field only an unused call changes", () => {

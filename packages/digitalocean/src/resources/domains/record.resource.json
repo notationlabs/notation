@@ -1,0 +1,38 @@
+{
+  "blueprint": "digitalocean/domains/record",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "updateCall": "PATCH /v2/domains/{domain_name}/records/{domain_record_id}",
+  "fields": {
+    "domain_name": {
+      "external": true
+    },
+    "name": {
+      "required": true
+    },
+    "data": {
+      "required": true,
+      "writeOnly": true
+    },
+    "priority": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without priority. Set a value instead of removing it"
+    },
+    "port": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without port. Set a value instead of removing it"
+    },
+    "ttl": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without ttl. Set a value instead of removing it"
+    },
+    "weight": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without weight. Set a value instead of removing it"
+    },
+    "flags": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without flags. Set a value instead of removing it"
+    },
+    "tag": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without tag. Set a value instead of removing it"
+    }
+  },
+  "name": "Record"
+}

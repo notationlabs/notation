@@ -1,0 +1,36 @@
+{
+  "blueprint": "digitalocean/apps/app",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "name": "App",
+  "secrets": {
+    "spec.services[].envs[].value": true,
+    "spec.static_sites[].envs[].value": true,
+    "spec.jobs[].envs[].value": true,
+    "spec.workers[].envs[].value": true,
+    "spec.functions[].envs[].value": true
+  },
+  "fields": {
+    "spec": {
+      "writeOnly": true,
+      "external": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"Update an existing app by submitting a new app specification.\""
+    },
+    "project_id": {
+      "external": true
+    }
+  },
+  "omitFields": [
+    "active_deployment",
+    "in_progress_deployment",
+    "pending_deployment",
+    "pinned_deployment"
+  ],
+  "omitRequests": [
+    "Accept",
+    "Content-Type",
+    "update_all_source_versions",
+    "name"
+  ]
+}

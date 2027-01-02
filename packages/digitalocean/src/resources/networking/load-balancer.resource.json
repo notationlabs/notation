@@ -1,0 +1,71 @@
+{
+  "blueprint": "digitalocean/networking/load-balancer",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "droplet_ids": {
+      "external": true
+    },
+    "project_id": {
+      "external": true
+    },
+    "forwarding_rules": {
+      "external": true,
+      "writeOnly": true
+    },
+    "vpc_uuid": {
+      "external": true,
+      "rejectReplace": "DigitalOcean doesn't document that an update can change VpcUuid of a load balancer. Put VpcUuid back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "subnet_uuid": {
+      "external": true
+    },
+    "domains": {
+      "external": true,
+      "writeOnly": true
+    },
+    "target_load_balancer_ids": {
+      "external": true
+    },
+    "tag": {
+      "external": true
+    },
+    "health_check": {
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"Note that any attribute that is not provided will be reset to its default value.\""
+    },
+    "sticky_sessions": {
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"Note that any attribute that is not provided will be reset to its default value.\""
+    },
+    "firewall": {
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"Note that any attribute that is not provided will be reset to its default value.\""
+    },
+    "glb_settings": {
+      "writeOnly": true,
+      "membersEvidence": "DigitalOcean's API model says of this PUT: \"Note that any attribute that is not provided will be reset to its default value.\""
+    },
+    "region": {
+      "rejectReplace": "DigitalOcean doesn't document that an update can change Region of a load balancer. Put Region back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "network_stack": {
+      "rejectReplace": "DigitalOcean doesn't document that an update can change NetworkStack of a load balancer. Put NetworkStack back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "type": {
+      "rejectReplace": "DigitalOcean doesn't document that an update can change Type of a load balancer. Put Type back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "status": ["new"]
+  },
+  "failedStates": {
+    "status": ["errored"]
+  },
+  "name": "LoadBalancer",
+  "outputs": ["ip", "ipv6"],
+  "omitRequests": ["ip"],
+  "waitForDelete": true,
+  "exclusive": [["tag", "droplet_ids"]]
+}

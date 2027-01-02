@@ -1,0 +1,73 @@
+{
+  "blueprint": "digitalocean/databases/cluster",
+  "deletes": "databases, users and backups",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "secrets": {
+    "connection.uri": true,
+    "private_connection.uri": true,
+    "private_connection.database": false,
+    "private_connection.host": false,
+    "private_connection.port": false,
+    "private_connection.user": false,
+    "private_connection.ssl": false
+  },
+  "updateCalls": [
+    "PUT /v2/databases/{database_cluster_uuid}/resize",
+    "PUT /v2/databases/{database_cluster_uuid}/upgrade"
+  ],
+  "omitFields": [
+    "standby_connection",
+    "standby_private_connection",
+    "ui_connection",
+    "schema_registry_connection",
+    "users"
+  ],
+  "fields": {
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new Cluster would lose the databases, users and backups. Put Region back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "version": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without version. Set a value instead of removing it"
+    },
+    "storage_size_mib": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without storage_size_mib. Set a value instead of removing it"
+    },
+    "private_network_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change PrivateNetworkUuid, because a new Cluster would lose the databases, users and backups. Put PrivateNetworkUuid back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectReplace": "Notation can't change Tags, because a new Cluster would lose the databases, users and backups. Put Tags back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "project_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change ProjectId, because a new Cluster would lose the databases, users and backups. Put ProjectId back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change ClusterName, because a new Cluster would lose the databases, users and backups. Put ClusterName back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "engine": {
+      "rejectReplace": "Notation can't change Engine, because a new Cluster would lose the databases, users and backups. Put Engine back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "rules": {
+      "rejectReplace": "Notation can't change Rules, because a new Cluster would lose the databases, users and backups. Put Rules back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "storage_autoscale": {
+      "rejectReplace": "Notation can't change StorageAutoscale, because a new Cluster would lose the databases, users and backups. Put StorageAutoscale back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "do_settings": {
+      "rejectReplace": "Notation can't change DoSettings, because a new Cluster would lose the databases, users and backups. Put DoSettings back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "backup_restore": {
+      "rejectReplace": "Notation can't change BackupRestore, because a new Cluster would lose the databases, users and backups. Put BackupRestore back, or add a Cluster with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "status": ["creating", "resizing", "migrating", "forking"]
+  },
+  "failedStates": {},
+  "name": "Cluster",
+  "waitForDelete": true
+}

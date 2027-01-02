@@ -1,0 +1,113 @@
+{
+  "blueprint": "digitalocean/kubernetes/cluster",
+  "deletes": "workloads and the data on its nodes",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "deletedStates": {
+    "status.state": ["deleted"]
+  },
+  "omitRequests": ["disable_managed_gateway_api"],
+  "fields": {
+    "vpc_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change VpcUuid, because a new Cluster would lose the workloads and the data on its nodes. Put VpcUuid back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "worker_subnet_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change WorkerSubnetUuid, because a new Cluster would lose the workloads and the data on its nodes. Put WorkerSubnetUuid back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectClear": "DigitalOcean doesn't document what an update does without tags. Set a value instead of removing it",
+      "writeOnly": true
+    },
+    "node_pools": {
+      "external": true,
+      "rejectReplace": "Notation can't change NodePools, because a new Cluster would lose the workloads and the data on its nodes. Put NodePools back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "maintenance_policy": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without maintenance_policy. Set a value instead of removing it"
+    },
+    "auto_upgrade": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without auto_upgrade. Set a value instead of removing it"
+    },
+    "gpu_operator_ready": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without gpu_operator_ready. Set a value instead of removing it"
+    },
+    "surge_upgrade": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without surge_upgrade. Set a value instead of removing it"
+    },
+    "ha": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without ha. Set a value instead of removing it"
+    },
+    "control_plane_firewall": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without control_plane_firewall. Set a value instead of removing it"
+    },
+    "cluster_autoscaler_configuration": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without cluster_autoscaler_configuration. Set a value instead of removing it"
+    },
+    "sso": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without sso. Set a value instead of removing it"
+    },
+    "routing_agent": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without routing_agent. Set a value instead of removing it"
+    },
+    "p2p_oci_registry_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without p2p_oci_registry_plugin. Set a value instead of removing it"
+    },
+    "nfs_csi_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without nfs_csi_plugin. Set a value instead of removing it"
+    },
+    "amd_gpu_device_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without amd_gpu_device_plugin. Set a value instead of removing it"
+    },
+    "amd_gpu_device_metrics_exporter_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without amd_gpu_device_metrics_exporter_plugin. Set a value instead of removing it"
+    },
+    "nvidia_gpu_device_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without nvidia_gpu_device_plugin. Set a value instead of removing it"
+    },
+    "nvidia_gpu_dra_driver": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without nvidia_gpu_dra_driver. Set a value instead of removing it"
+    },
+    "amd_gpu_dra_driver": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without amd_gpu_dra_driver. Set a value instead of removing it"
+    },
+    "rdma_shared_dev_plugin": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without rdma_shared_dev_plugin. Set a value instead of removing it"
+    },
+    "coredns_autoscaler": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without coredns_autoscaler. Set a value instead of removing it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new Cluster would lose the workloads and the data on its nodes. Put Region back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "version": {
+      "rejectReplace": "Notation can't change Version, because a new Cluster would lose the workloads and the data on its nodes. Put Version back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "cluster_subnet": {
+      "rejectReplace": "Notation can't change ClusterSubnet, because a new Cluster would lose the workloads and the data on its nodes. Put ClusterSubnet back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "service_subnet": {
+      "rejectReplace": "Notation can't change ServiceSubnet, because a new Cluster would lose the workloads and the data on its nodes. Put ServiceSubnet back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "isolated_workers": {
+      "rejectReplace": "Notation can't change IsolatedWorkers, because a new Cluster would lose the workloads and the data on its nodes. Put IsolatedWorkers back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "max_pods_per_node": {
+      "rejectReplace": "Notation can't change MaxPodsPerNode, because a new Cluster would lose the workloads and the data on its nodes. Put MaxPodsPerNode back, or add a Cluster with another ID and remove this one when nothing uses it"
+    },
+    "insights": {
+      "rejectReplace": "Notation can't change Insights, because a new Cluster would lose the workloads and the data on its nodes. Put Insights back, or add a Cluster with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "status.state": ["provisioning", "upgrading"]
+  },
+  "failedStates": {
+    "status.state": ["error"]
+  },
+  "waitForDelete": true,
+  "name": "Cluster",
+  "outputs": ["endpoint", "ipv4"]
+}

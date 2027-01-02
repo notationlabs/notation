@@ -1,0 +1,24 @@
+{
+  "blueprint": "digitalocean/uptime/alert",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "check_id": {
+      "external": true
+    },
+    "threshold": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without threshold. Set a value instead of removing it"
+    },
+    "comparison": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without comparison. Set a value instead of removing it"
+    },
+    "notifications": {
+      "writeOnly": true
+    }
+  },
+  "name": "Alert",
+  "secrets": {
+    "notifications.slack[].url": true
+  }
+}

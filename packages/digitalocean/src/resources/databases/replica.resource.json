@@ -1,0 +1,51 @@
+{
+  "blueprint": "digitalocean/databases/replica",
+  "deletes": "copy of the data",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "database_cluster_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change DatabaseClusterUuid, because a new Replica would lose the copy of the data. Put DatabaseClusterUuid back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectReplace": "Notation can't change Tags, because a new Replica would lose the copy of the data. Put Tags back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "private_network_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change PrivateNetworkUuid, because a new Replica would lose the copy of the data. Put PrivateNetworkUuid back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change ReplicaName, because a new Replica would lose the copy of the data. Put ReplicaName back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new Replica would lose the copy of the data. Put Region back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "size": {
+      "rejectReplace": "Notation can't change Size, because a new Replica would lose the copy of the data. Put Size back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "storage_size_mib": {
+      "rejectReplace": "Notation can't change StorageSizeMib, because a new Replica would lose the copy of the data. Put StorageSizeMib back, or add a Replica with another ID and remove this one when nothing uses it"
+    },
+    "do_settings": {
+      "rejectReplace": "Notation can't change DoSettings, because a new Replica would lose the copy of the data. Put DoSettings back, or add a Replica with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "status": ["creating", "resizing", "migrating", "forking"]
+  },
+  "failedStates": {},
+  "omitFields": [],
+  "secrets": {
+    "connection.uri": true,
+    "private_connection.uri": true,
+    "private_connection.database": false,
+    "private_connection.host": false,
+    "private_connection.port": false,
+    "private_connection.user": false,
+    "private_connection.ssl": false
+  },
+  "name": "Replica",
+  "waitForDelete": true
+}

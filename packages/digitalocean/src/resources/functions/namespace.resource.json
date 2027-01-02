@@ -1,0 +1,19 @@
+{
+  "blueprint": "digitalocean/functions/namespace",
+  "deletes": "functions and triggers",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "secrets": {
+    "key": true
+  },
+  "name": "Namespace",
+  "fields": {
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new Namespace would lose the functions and triggers. Put Region back, or add a Namespace with another ID and remove this one when nothing uses it"
+    },
+    "label": {
+      "rejectReplace": "Notation can't change Label, because a new Namespace would lose the functions and triggers. Put Label back, or add a Namespace with another ID and remove this one when nothing uses it"
+    }
+  },
+  "outputs": ["api_host"]
+}

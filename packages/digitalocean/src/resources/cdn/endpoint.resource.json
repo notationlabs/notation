@@ -1,0 +1,20 @@
+{
+  "blueprint": "digitalocean/cdn/endpoint",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "ttl": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without ttl. Set a value instead of removing it"
+    },
+    "custom_domain": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without custom_domain. Set a value instead of removing it"
+    },
+    "certificate_id": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without certificate_id. Set a value instead of removing it",
+      "external": true
+    }
+  },
+  "name": "Endpoint",
+  "outputs": ["endpoint"]
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "digitalocean/volumes/snapshot",
+  "deletes": "saved data",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "resource_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change ResourceId, because a new Snapshot would lose the saved data. Put ResourceId back, or add a Snapshot with another ID and remove this one when nothing uses it"
+    },
+    "tags": {
+      "external": true,
+      "rejectReplace": "Notation can't change Tags, because a new Snapshot would lose the saved data. Put Tags back, or add a Snapshot with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change SnapshotName, because a new Snapshot would lose the saved data. Put SnapshotName back, or add a Snapshot with another ID and remove this one when nothing uses it"
+    }
+  },
+  "name": "Snapshot"
+}

@@ -487,7 +487,10 @@ export function generate(
     spec.key ?? draftContext(source, optional).keys,
     spec,
   );
-  const blueprint = withKey(withoutFields(marked, spec.omitFields), spec.key);
+  const blueprint = withKey(
+    withFixedFields(withoutFields(marked, spec.omitFields), spec),
+    spec.key,
+  );
   const context = draftContext(blueprint, optional, spec.key);
   const { index, paths } = context;
   // The fields that identify the resource. The decisions can add others that the
@@ -572,6 +575,7 @@ export function generate(
         ),
       );
       if (blueprint.provider === "AWS") call = withOnePath(call);
+      if (isSharedProvider(blueprint)) call = withoutOutputs(call);
     }
     calls.set(callName, call);
     return call;
@@ -589,6 +593,21 @@ export function generate(
             other.field === entry.field &&
             !spec.omitRequests.includes(other.path),
         );
+      if (leftOut) otherPaths.add(entry.path);
+      return !leftOut;
+    });
+    return { ...call, sends };
+  }
+  // The provider can choose a value unless the request has it, such as the
+  // address of a load balancer. The decisions can leave the choice to it, and
+  // show the value as an output.
+  function withoutOutputs(call: Call): Call {
+    const sends = call.sends.filter((entry) => {
+      const leftOut =
+        isMapped(entry) &&
+        spec.outputs.includes(entry.field) &&
+        spec.omitRequests.includes(entry.path) &&
+        !isRequiredBy(index.get(entry.field), call.name);
       if (leftOut) otherPaths.add(entry.path);
       return !leftOut;
     });
@@ -1874,7 +1893,9 @@ function generatedParams(
               ),
           )
         : undefined;
-    if (leftOut && !field.updatedBy?.some(isOwnCall)) {
+    const isForbidden =
+      choice?.rejectReplace !== undefined && isSharedProvider(blueprint);
+    if (leftOut && !isForbidden && !field.updatedBy?.some(isOwnCall)) {
       unsupported(
         `updateCalls leaves out ${leftOut.name}, which can change ${path}, so a change would replace the resource`,
       );
@@ -2701,6 +2722,31 @@ function withSecrets(
 }
 
 /**
+ * Returns the blueprint without the updates of the fields that the decisions
+ * forbid to change. A blueprint can say that an update changes a field when the
+ * call only takes it to find the resource, such as the region of a volume.
+ */
+function withFixedFields(blueprint: Blueprint, spec: Decisions): Blueprint {
+  if (!isSharedProvider(blueprint)) return blueprint;
+  const copy = structuredClone(blueprint);
+  const index = new FieldIndex(copy);
+  for (const [path, { rejectReplace }] of Object.entries(spec.fields)) {
+    if (!rejectReplace || !index.has(path)) continue;
+    const field = index.get(path);
+    const isSent = copy.calls.some(
+      (call) =>
+        namesCall(field.updatedBy, call.name) &&
+        sentFields(index, call).includes(path),
+    );
+    if (!isSent) continue;
+    for (const inside of [path, ...inputsInside(index, path)]) {
+      delete index.get(inside).updatedBy;
+    }
+  }
+  return copy;
+}
+
+/**
  * Returns the blueprint with the fields as outputs, which no request sends. A
  * read leaves out an output inside an input.
  */
@@ -2742,6 +2788,13 @@ function checkOmittedFields(
   const shared = isSharedLayout(
     layoutOf(index.blueprint.provider.toLowerCase()),
   );
+  const hasSecret = (path: string) =>
+    index
+      .paths()
+      .some(
+        (member) =>
+          index.ancestors(member).includes(path) && index.get(member).sensitive,
+      );
   for (const path of omitted) {
     const top = topField(index, path);
     const { role, sensitive, updatedBy } = index.get(top);
@@ -2757,7 +2810,7 @@ function checkOmittedFields(
     const managedElsewhere =
       shared &&
       index.ancestors(path).length === 0 &&
-      (role === "input" || Boolean(sensitive)) &&
+      (role === "input" || Boolean(sensitive) || hasSecret(path)) &&
       !resets;
     const refused = [path, ...inputsInside(index, path)].some(
       (member) =>
@@ -8673,9 +8726,12 @@ function createdKey(
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
   const members = [...assigned, ...secrets].map((param) => {
-    const returned = create.call.returns
-      .filter(isMapped)
-      .find((entry) => entry.field === param.path);
+    const returned =
+      "at" in param
+        ? { path: param.at }
+        : create.call.returns
+            .filter(isMapped)
+            .find((entry) => entry.field === param.path);
     if (!returned) {
       throw new Error(
         `${create.call.name} doesn't return ${param.path}, a key that ${blueprint.provider} assigns`,
@@ -8762,44 +8818,58 @@ function createdKey(
 function createdSecrets(
   { blueprint, index, layout, spec }: CallContext,
   create: Call,
-): { path: string; name: string; field: Field; item: string }[] {
+): { path: string; name: string; field: Field; item: string; at: string }[] {
   if (!spec || !isSharedLayout(layout)) return [];
   const returned = (path: string) =>
-    create.returns.find((entry) => isMapped(entry) && entry.field === path);
+    create.returns
+      .filter(isMapped)
+      .find((entry) => entry.field === path && !entry.path.includes("[]"));
   const refuse = (path: string, reason: string): never => {
     throw new Error(
       `${blueprint.id}: ${path} needs custom handling, because ${reason}.`,
     );
   };
-  const nested = index.paths().find((path) => {
-    const ancestors = index.ancestors(path);
-    return (
-      ancestors.length > 0 &&
-      index.get(path).sensitive &&
-      index.get(path).role === "output" &&
-      [path, ...ancestors].some(returned)
-    );
-  });
-  if (nested) refuse(nested, "the create returns this secret in an object");
-  return index.children("").flatMap((path) => {
+  return index.paths().flatMap((path) => {
     const field = index.get(path);
-    if (field.role !== "output" || !field.sensitive || !returned(path)) {
-      return [];
+    const ancestors = index.ancestors(path);
+    if (field.role !== "output" || !field.sensitive) return [];
+    const isReturned = create.returns.some(
+      (entry) => isMapped(entry) && [path, ...ancestors].includes(entry.field),
+    );
+    if (!isReturned) return [];
+    if (path.includes("[]")) {
+      refuse(path, "the create returns this secret in a list");
     }
     if (field.type !== "string") {
       refuse(path, `it's a secret of the type ${field.type}`);
     }
+    // The answer can have the secret in an object, such as the password of the
+    // connection to a database.
+    const holder = [path, ...ancestors]
+      .sort((a, b) => b.length - a.length)
+      .find(returned)!;
+    if (!holder) refuse(path, "the create returns this secret in a list");
+    const entry = returned(holder)!;
     // Deploy fails if a create doesn't return a credential.
-    const entry = returned(path)!;
-    if (field.omittedFromResponseWhen || "nullWhen" in entry) {
+    if (
+      [path, ...ancestors].some(
+        (part) => index.get(part).omittedFromResponseWhen,
+      ) ||
+      "nullWhen" in entry
+    ) {
       refuse(
         path,
         "the create doesn't always return this secret. If the resource can do without it, add it to omitFields",
       );
     }
-    const name = paramName(blueprint, path);
+    const name = path
+      .split(".")
+      .map((part) => paramName(blueprint, part))
+      .join("");
     const item = `${jsDocOf(field, "  ")}  ${name}: { propertyType: "credential", value: v.string() },`;
-    return [{ path, name, field, item }];
+    return [
+      { path, name, field, item, at: entry.path + path.slice(holder.length) },
+    ];
   });
 }
 

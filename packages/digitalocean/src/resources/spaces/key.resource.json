@@ -1,0 +1,20 @@
+{
+  "blueprint": "digitalocean/spaces/key",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "secrets": {
+    "access_key": false
+  },
+  "updateCall": "PATCH /v2/spaces/keys/{access_key}",
+  "completeList": "The call takes the access key in its path, and returns that key.",
+  "fields": {
+    "name": {
+      "required": true
+    },
+    "grants": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without grants. Set a value instead of removing it"
+    }
+  },
+  "name": "Key"
+}

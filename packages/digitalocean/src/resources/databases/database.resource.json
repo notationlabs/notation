@@ -1,0 +1,16 @@
+{
+  "blueprint": "digitalocean/databases/database",
+  "deletes": "data",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "database_cluster_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change DatabaseClusterUuid, because a new Database would lose the data. Put DatabaseClusterUuid back, or add a Database with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change DatabaseName, because a new Database would lose the data. Put DatabaseName back, or add a Database with another ID and remove this one when nothing uses it"
+    }
+  },
+  "name": "Database"
+}

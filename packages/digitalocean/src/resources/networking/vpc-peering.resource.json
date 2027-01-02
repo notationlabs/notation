@@ -1,0 +1,17 @@
+{
+  "blueprint": "digitalocean/networking/vpc-peering",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "vpc_ids": {
+      "external": true
+    }
+  },
+  "waitStates": {
+    "status": ["PROVISIONING"]
+  },
+  "failedStates": {},
+  "waitForDelete": true,
+  "name": "VpcPeering"
+}

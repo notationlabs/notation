@@ -1,0 +1,46 @@
+{
+  "blueprint": "digitalocean/volumes/volume",
+  "deletes": "data",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "updateCall": "POST /v2/volumes/{volume_id}/actions",
+  "sendValues": [
+    {
+      "call": "POST /v2/volumes/{volume_id}/actions",
+      "path": "type",
+      "value": "resize",
+      "evidence": "DigitalOcean's API model lists resize as the action that changes the size of a volume."
+    }
+  ],
+  "omitRequests": ["droplet_id", "page", "per_page"],
+  "omitFields": ["tags"],
+  "fields": {
+    "size_gigabytes": {
+      "required": true
+    },
+    "snapshot_id": {
+      "external": true,
+      "rejectReplace": "Notation can't change SnapshotId, because a new Volume would lose the data. Put SnapshotId back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "required": true,
+      "rejectReplace": "Notation can't change VolumeName, because a new Volume would lose the data. Put VolumeName back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "description": {
+      "rejectReplace": "Notation can't change Description, because a new Volume would lose the data. Put Description back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "filesystem_type": {
+      "rejectReplace": "Notation can't change FilesystemType, because a new Volume would lose the data. Put FilesystemType back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "filesystem_label": {
+      "rejectReplace": "Notation can't change FilesystemLabel, because a new Volume would lose the data. Put FilesystemLabel back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "A volume can't move to another region. Put Region back, or add a Volume with another ID and copy the data"
+    }
+  },
+  "omitEvidence": {
+    "tags": "In DigitalOcean's API model, the resize action takes only a type, a region and a size. Only the attach action takes tags."
+  },
+  "name": "Volume"
+}

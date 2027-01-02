@@ -1,0 +1,23 @@
+{
+  "blueprint": "digitalocean/projects/project",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "updateCall": "PATCH /v2/projects/{project_id}",
+  "omitFields": ["is_default"],
+  "fields": {
+    "description": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without description. Set a value instead of removing it"
+    },
+    "environment": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without environment. Set a value instead of removing it"
+    },
+    "purpose": {
+      "writeOnly": true
+    }
+  },
+  "omitEvidence": {
+    "is_default": "DigitalOcean's API model says that the PATCH is \"To update only specific attributes of a project\"."
+  },
+  "name": "Project"
+}

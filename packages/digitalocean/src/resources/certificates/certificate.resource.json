@@ -1,0 +1,27 @@
+{
+  "blueprint": "digitalocean/certificates/certificate",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "waitStates": {
+    "state": ["pending"]
+  },
+  "failedStates": {
+    "state": ["error"]
+  },
+  "name": "Certificate",
+  "fields": {
+    "private_key": {
+      "required": true
+    },
+    "leaf_certificate": {
+      "required": true
+    },
+    "type": {
+      "required": true,
+      "pattern": "^custom$"
+    }
+  },
+  "omitFields": ["dns_names"],
+  "newKeyEvidence": "DigitalOcean's API model describes this POST as \"Create a New Certificate\", and no call changes a certificate."
+}

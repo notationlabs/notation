@@ -1,0 +1,25 @@
+{
+  "blueprint": "digitalocean/databases/connection-pool",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "database_cluster_uuid": {
+      "external": true
+    },
+    "user": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without user. Set a value instead of removing it"
+    }
+  },
+  "omitFields": ["standby_connection", "standby_private_connection"],
+  "secrets": {
+    "connection.uri": true,
+    "private_connection.uri": true,
+    "private_connection.database": false,
+    "private_connection.host": false,
+    "private_connection.port": false,
+    "private_connection.user": false,
+    "private_connection.ssl": false
+  },
+  "name": "ConnectionPool"
+}

@@ -1,0 +1,31 @@
+{
+  "blueprint": "digitalocean/databases/kafka-topic",
+  "deletes": "messages",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "database_cluster_uuid": {
+      "external": true,
+      "rejectReplace": "Notation can't change DatabaseClusterUuid, because a new KafkaTopic would lose the messages. Put DatabaseClusterUuid back, or add a KafkaTopic with another ID and remove this one when nothing uses it"
+    },
+    "replication_factor": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without replication_factor. Set a value instead of removing it"
+    },
+    "partition_count": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without partition_count. Set a value instead of removing it",
+      "writeOnly": true
+    },
+    "config": {
+      "rejectReplace": "DigitalOcean doesn't document whether an update keeps the options that Config leaves out, so Notation can't change it. Put Config back, or add a KafkaTopic with another ID and remove this one when nothing uses it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change KafkaTopicName, because a new KafkaTopic would lose the messages. Put KafkaTopicName back, or add a KafkaTopic with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "state": ["configuring", "unknown"]
+  },
+  "failedStates": {},
+  "waitForDelete": true,
+  "name": "KafkaTopic"
+}
