@@ -1,6 +1,10 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryDBCluster } from "src/resources/memorydb";
 import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
+
+vi.mock("src/resources/utils/wait", async (original) =>
+  (await import("./short-waits")).shortWaits(original),
+);
 
 const ARN = "arn:aws:memorydb:eu-west-2:123456789012:cluster/shop";
 
@@ -74,6 +78,10 @@ beforeEach(() => {
         }
         Object.assign(target, settings, Object.fromEntries(changes));
         states = changes.length > 0 ? ["updating"] : [];
+      },
+      DeleteCluster() {
+        if (states.length > 0) throw awsError("InvalidClusterStateFault");
+        cluster = undefined;
       },
       ListTags: () => ({ TagList: tags }),
     },
@@ -156,6 +164,15 @@ it("waits while the cluster is busy", async () => {
   expect(cluster!.Description).toBe("two");
   refused = Array.from({ length: 20 }, busy);
   await expect(deploy(base)).rejects.toThrow("Busy");
+});
+
+it("deletes a cluster after its snapshot is ready", async () => {
+  await deploy(base);
+  fake.takeWrites();
+  states = ["snapshotting", "snapshotting", "snapshotting"];
+  await fake.destroy();
+  expect(fake.takeWrites().map(([call]) => call)).toEqual(["DeleteCluster"]);
+  expect(cluster).toBeUndefined();
 });
 
 it("refuses to remove a setting that AWS can't reset", async () => {

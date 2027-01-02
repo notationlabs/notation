@@ -429,6 +429,12 @@ function updateSteps(
     .map(([, name, request]) => [name, request]);
 }
 
+/**
+ * The states in which MemoryDB refuses a change or a delete. MemoryDB can take
+ * a snapshot soon after `SnapshotRetentionLimit` is set.
+ */
+const BUSY = ["creating", "updating", "snapshotting"];
+
 /** How often deploy sends a change again that MemoryDB refuses as busy. */
 const BUSY_RETRIES = 5;
 
@@ -547,7 +553,7 @@ export const MemoryDBCluster = memoryDBCluster
           checkState(
             "MemoryDBCluster",
             live.Status,
-            { changing: ["creating", "updating"], failed: [] },
+            { changing: BUSY, failed: [] },
             context,
           );
           const made = (context?.made ?? []) as string[];
@@ -599,14 +605,20 @@ export const MemoryDBCluster = memoryDBCluster
 
     delete: async (key, _state, context) =>
       keepContext(context, async () => {
+        const live = await readOutput(key).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (!live) return;
         if (context?.deleting) {
-          const output = await readOutput(key).catch((error) => {
-            if (ResourceNotFoundError.is(error)) return undefined;
-            throw error;
-          });
-          if (!output) return;
           throw waiting("the service to delete MemoryDBCluster", context);
         }
+        checkState(
+          "MemoryDBCluster",
+          live.Status,
+          { changing: BUSY, failed: [] },
+          context,
+        );
         const memoryDB = memoryDBClient();
         try {
           await memoryDB.deleteCluster(keyRequest(key));
