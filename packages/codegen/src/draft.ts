@@ -802,6 +802,16 @@ export function generate(
       `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
   }
+  // Deploy would lose the resource if the create threw, and would report an input
+  // that the service didn't apply as made if it didn't.
+  const [failures] = assigned.length
+    ? failurePaths(blueprint, create, read)
+    : [];
+  if (failures) {
+    unsupported(
+      `${create.call.name} can make the resource and list what it failed for in ${failures}`,
+    );
+  }
   if (
     spec.deletedWhenSet &&
     (!shape.members.some((entry) => entry.field === spec.deletedWhenSet) ||
@@ -3021,6 +3031,7 @@ function resourceModule(
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
+      checksFailures: body.code.some((code) => code.includes("checkFailures(")),
       findsEntry: Boolean(spec) && shape.list !== undefined,
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
@@ -3116,6 +3127,9 @@ type ImportedNames = {
   /** The functions of `src/resources/utils/wait`. */
   waits: string[];
 
+  /** Whether a call can list failures in its answer. */
+  checksFailures: boolean;
+
   /** Whether the read finds the resource in a list. */
   findsEntry: boolean;
 
@@ -3187,6 +3201,9 @@ function resourceImports(
     { from: client.clientModule, names: [client.clientName] },
     ...(names.waits.length
       ? [{ from: "src/resources/utils/wait", names: names.waits }]
+      : []),
+    ...(names.checksFailures
+      ? [{ from: "src/resources/utils/failures", names: ["checkFailures"] }]
       : []),
     ...(names.findsEntry
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
@@ -3534,6 +3551,53 @@ function tokenReplayProblem(
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
 type SentMapping = Mapping & { blueprintPath: string };
+
+/**
+ * Returns the paths at which an AWS call lists the entries of the request that
+ * it failed for. Such a call answers without an error. A list that the read maps
+ * to the same field is a part of the resource's state.
+ */
+function failurePaths(
+  blueprint: Blueprint,
+  { call }: DraftOperation,
+  read: DraftOperation,
+): string[] {
+  if (blueprint.provider !== "AWS") return [];
+  const fields = read.call.returns.filter(isMapped).map(({ field }) => field);
+  // Some blueprints have only the members of the entries, as `failed[].reason`.
+  const listOf = (path: string) => path.split("[]")[0]!;
+  // A member such as `failed[].id` can map to the key, which isn't a list.
+  const state = call.returns
+    .filter(isMapped)
+    .filter(
+      ({ path, field }) =>
+        fields.includes(field) &&
+        (path.replace(/\[\]$/, "") === listOf(path) || field.includes("[]")),
+    )
+    .map(({ path }) => listOf(path));
+  const paths = call.returns
+    .map(({ path }) => listOf(path))
+    .filter((path) => !state.includes(path))
+    .filter((path) =>
+      /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
+        path,
+      ),
+    );
+  return [...new Set(paths)];
+}
+
+/** Returns the statements that throw if an AWS call lists failures. */
+function failureChecks(
+  context: CallContext,
+  operation: DraftOperation,
+  read: DraftOperation,
+): string[] {
+  if (!context.spec) return [];
+  return failurePaths(context.blueprint, operation, read).map(
+    (path) =>
+      `checkFailures(${JSON.stringify(operation.call.name)}, output${propertyAccess(path)});`,
+  );
+}
 
 // A send that no field maps has no value in the params. A send whose members
 // are mapped, such as SetQueueAttributes' `Attributes`, is sent with them.
@@ -4240,11 +4304,22 @@ function operationBodies(
   };
 
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
+  const checksOf = (operation: DraftOperation) =>
+    failureChecks(context, operation, read);
+  // The statements that make a call whose output isn't used otherwise.
+  const make = (operation: DraftOperation, request: string) => {
+    const checks = checksOf(operation);
+    const made = `await ${call(operation, request)};`;
+    return checks.length
+      ? [`const output = ${made}`, ...checks].join("\n        ")
+      : made;
+  };
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
     (spec &&
-      (shape.list !== undefined ||
+      (checksOf(remove).length > 0 ||
+        shape.list !== undefined ||
         shape.deleted ||
         shape.waits ||
         takesOutput.size)),
@@ -4315,7 +4390,7 @@ function operationBodies(
             `const output = await ${call(create, "createRequest(params)")};`,
             ...created,
           ].join("\n        ")
-        : `await ${call(create, "createRequest(params)")};`,
+        : make(create, "createRequest(params)"),
       spec
         ? [
             "const known = matchError(error);",
@@ -4333,8 +4408,11 @@ function operationBodies(
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
     `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
-      `await ${call(remove, deleteRequest)};`,
+      deleted(),
       handler(remove, [
+        ...(checksOf(remove).length
+          ? ["if (ResourceNotFoundError.is(error)) return;"]
+          : []),
         `if (known?.kind === "not found") return;`,
         ...(spec?.deletionRefused
           ? [
@@ -4349,6 +4427,19 @@ function operationBodies(
     )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(waits?.delete)},`,
   ];
   return { code, helpers, matchError, mappers };
+
+  // The read throws if the resource is gone, as after an earlier attempt.
+  function deleted(): string {
+    const checks = checksOf(remove);
+    if (!checks.length) return `await ${call(remove, deleteRequest)};`;
+    return `const output = await ${call(remove, deleteRequest)};
+        try {
+          ${checks.join("\n          ")}
+        } catch (error) {
+          await readOutput(key);
+          throw error;
+        }`;
+  }
 
   // An operation that waits keeps its context when a call has to be repeated.
   function body(waits: unknown): string {
@@ -4382,7 +4473,7 @@ ${failed ? checkState(failed) : ""}        throw waiting("the service to delete 
     const sent =
       update &&
       tryCall(
-        `await ${call(update, `updateRequest(key, params${outputFor(update)})`)};`,
+        make(update, `updateRequest(key, params${outputFor(update)})`),
         ["throw mapToStandardError(error);"],
         "mapToStandardError",
         !tags,
@@ -4425,7 +4516,7 @@ ${sent}
         .map((param) => `${JSON.stringify(param.name)} in patch`);
       const wait = waits?.updates[i];
       const sent = tryCall(
-        `await ${call(op, `${updateRequest(updates, op)}(key, params${outputFor(op)})`)};`,
+        make(op, `${updateRequest(updates, op)}(key, params${outputFor(op)})`),
         ["throw mapToStandardError(error);"],
         "mapToStandardError",
         false,
