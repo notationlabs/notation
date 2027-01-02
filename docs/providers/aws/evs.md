@@ -1,6 +1,6 @@
 # Amazon Elastic VMware Service
 
-Amazon Elastic VMware Service (EVS) runs VMware Cloud Foundation on EC2 servers in your VPC. These resources add servers and Windows Server licences to an environment that already exists.
+Amazon Elastic VMware Service (EVS) runs VMware Cloud Foundation on EC2 servers in your VPC. An environment is the network for it. Servers and Windows Server licences belong to an environment.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production virtual machines first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -8,6 +8,7 @@ Amazon Elastic VMware Service (EVS) runs VMware Cloud Foundation on EC2 servers 
 | :--- | :--- | :--- |
 | [`EVSEnvironmentHost`](#host) | A server of an environment | **Untested** |
 | [`EVSVmEntitlement`](#windows-server-entitlement) | The Windows Server licence of a virtual machine | **Untested** |
+| [`EVSEnvironment`](#environment) | The network that VMware Cloud Foundation uses | **Untested** |
 
 Amazon EVS is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -15,7 +16,46 @@ Amazon EVS is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-evs")
 ```
 
-Import the classes from `@notation/aws/resources/evs`. Notation doesn't manage environments or connectors, so create them outside Notation and use their IDs.
+Import the classes from `@notation/aws/resources/evs`. Notation doesn't manage connectors, so create them outside Notation and use their IDs.
+
+## Environment
+
+An environment creates a network (VLAN) in your VPC for each part of VMware Cloud Foundation (VCF):
+
+```ts [infra/vmware.ts]
+import { EVSEnvironment } from "@notation/aws/resources/evs";
+
+export const vmware = new EVSEnvironment("vmware", {
+  config: {
+    EnvironmentName: "vmware",
+    VcfVersion: "SELF_DEPLOYED", // ← you install VCF yourself
+    TermsAccepted: true,
+    VpcId: "vpc-0123456789abcdef0",
+    ServiceAccessSubnetId: "subnet-0123456789abcdef0",
+    InitialVlans: {
+      vmkManagement: { cidr: "10.0.10.0/24" },
+      vmManagement: { cidr: "10.0.11.0/24" },
+      vMotion: { cidr: "10.0.12.0/24" },
+      vSan: { cidr: "10.0.13.0/24" },
+      vTep: { cidr: "10.0.14.0/24" },
+      edgeVTep: { cidr: "10.0.15.0/24" },
+      nsxUplink: { cidr: "10.0.16.0/24" },
+      hcx: { cidr: "10.0.17.0/24" },
+      expansionVlan1: { cidr: "10.0.18.0/24" },
+      expansionVlan2: { cidr: "10.0.19.0/24" },
+    },
+  },
+});
+```
+
+**Only `SELF_DEPLOYED` works.** For the other versions, AWS needs your VMware licence keys. Notation would store these as plain text, so it has no parameter for them. Leave out `ConnectivityInfo`, `Hosts`, `VcfHostnames` and `SiteId` as well, because AWS only takes them for the other versions. Add servers with [`EVSEnvironmentHost`](#host).
+
+- `TermsAccepted: true` accepts the terms of AWS and VMware for VCF, so read these first.
+- Only `Tags` can change.
+- Deploy waits until the environment is ready, which can take half an hour.
+- **If a deploy is interrupted while it creates the environment, look in AWS before you deploy again.** EVS can create a second environment for the same request.
+
+Before you destroy the environment, delete all its hosts and connectors. The destroy also deletes its networks.
 
 ## Host
 
@@ -69,3 +109,4 @@ Deploy needs these permissions of `evs`:
 | :--- | :--- |
 | Host | `CreateEnvironmentHost`, `ListEnvironmentHosts`, `DeleteEnvironmentHost` |
 | Entitlement | `CreateEntitlement`, `ListVmEntitlements`, `DeleteEntitlement` |
+| Environment | `CreateEnvironment`, `GetEnvironment`, `DeleteEnvironment`, `ListTagsForResource`, `TagResource`, `UntagResource` |

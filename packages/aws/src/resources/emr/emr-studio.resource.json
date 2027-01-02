@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/emr/studio",
+  "level": "untested",
+  "newKeyEvidence": "The blueprint says that CreateStudio assigns StudioId. It lists no unique name, and the request has no idempotency token.",
+  "deletes": "user and group assignments",
+  "tags": {
+    "resource": "StudioId"
+  },
+  "outputs": [
+    "Url"
+  ],
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
+    },
+    "VpcId": {
+      "external": true
+    },
+    "SubnetIds": {
+      "external": true
+    },
+    "ServiceRole": {
+      "external": true
+    },
+    "UserRole": {
+      "external": true
+    },
+    "WorkspaceSecurityGroupId": {
+      "external": true
+    },
+    "EngineSecurityGroupId": {
+      "external": true
+    },
+    "IdcInstanceArn": {
+      "external": true
+    },
+    "EncryptionKeyArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove EncryptionKeyArn. Set it to another value instead."
+    }
+  }
+}

@@ -12,6 +12,7 @@ Amazon DocumentDB is a database that works with MongoDB drivers. The data is in 
 | [`DocDBClusterSnapshot`](#cluster-snapshot) | A backup of a cluster | **Untested** |
 | [`DocDBEventSubscription`](#event-subscription) | Messages to an SNS topic | **Untested** |
 | [`DocDBElasticClusterSnapshot`](#elastic-cluster-snapshot) | A backup of an elastic cluster | **Untested** |
+| [`DocDBElasticCluster`](#elastic-cluster) | A database with shards | **Untested** |
 
 DocumentDB is an [optional service](./overview.md#optional-services), so install its package first. Elastic clusters have a package of their own:
 
@@ -20,11 +21,11 @@ DocumentDB is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-docdb-elastic")
 ```
 
-Notation doesn't manage elastic clusters, global clusters or parameter groups. Create them outside Notation and use their names or ARNs in your code.
+Notation doesn't manage global clusters or parameter groups. Create them outside Notation and use their names or ARNs in your code.
 
 ## What the resources have in common
 
-Import the classes from `@notation/aws/resources/docdb`, and `DocDBElasticClusterSnapshot` from `@notation/aws/resources/docdb-elastic`.
+Import the classes from `@notation/aws/resources/docdb`, and `DocDBElasticCluster` and `DocDBElasticClusterSnapshot` from `@notation/aws/resources/docdb-elastic`.
 
 - **Names are in lowercase and can't change.** DocumentDB, Neptune and RDS share the names in an account and region, so a name that one of them uses is taken. Deploy refuses to take over an existing resource.
 - **`Tags` is an object**, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code.
@@ -163,6 +164,40 @@ Without `EventCategories`, AWS sends every category. Without `SourceIds`, it sen
 
 **The name and `SourceIds` can't change.** Declare another subscription for other sources. Deploy doesn't notice if someone changes the sources in AWS. The other settings can change, but deploy refuses to remove `SourceType`, `EventCategories` or `Enabled`, because AWS doesn't say how. A deploy fails if DocumentDB can't publish to the topic, or if the topic is gone.
 
+## Elastic cluster
+
+An elastic cluster divides its data over shards, and each shard has its own instances:
+
+```ts [infra/database.ts]
+import { DocDBElasticCluster } from "@notation/aws/resources/docdb-elastic";
+
+export const catalog = new DocDBElasticCluster("docdb:catalog", {
+  config: {
+    ClusterName: "catalog",
+    AuthType: "SECRET_ARN",
+    AdminUserName: "shopadmin",
+    AdminUserPassword:
+      "arn:aws:secretsmanager:eu-west-1:123456789012:secret:catalog-AbCdEf", // ← the ARN of a secret
+    ShardCapacity: 2, // ← vCPUs of each instance
+    ShardCount: 1,
+    ShardInstanceCount: 2,
+    SubnetIds: ["subnet-0a1b2c3d", "subnet-4e5f6a7b"],
+    VpcSecurityGroupIds: ["sg-0123456789abcdef0"],
+    BackupRetentionPeriod: 7,
+    PreferredBackupWindow: "02:00-03:00",
+    PreferredMaintenanceWindow: "sun:04:00-sun:05:00",
+  },
+});
+```
+
+**Destroying an elastic cluster deletes its data and its automatic snapshots.** AWS takes no final snapshot. To keep the data, first deploy an [elastic cluster snapshot](#elastic-cluster-snapshot), and keep it. Notation can't create a cluster from a snapshot.
+
+- With `AuthType: "PLAIN_TEXT"`, `AdminUserPassword` is the password itself. Notation treats it as a secret in both cases. Deploy can't see it if someone changes the password in AWS.
+- `ClusterName`, `AdminUserName` and `KmsKeyId` can't change. The name is in lowercase.
+- Most settings are required, so that deploy can compare them with AWS.
+- AWS refuses to change or delete a stopped cluster, so start it first.
+- The output `ClusterArn` is the ARN that a snapshot needs.
+
 ## Elastic cluster snapshot
 
 A snapshot of an elastic cluster works the same way, but takes the ARN of the cluster:
@@ -194,3 +229,4 @@ DocumentDB uses the permissions of `rds`, except for elastic clusters:
 | Event subscription | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription` |
 | Tags of these resources | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource` |
 | Elastic cluster snapshot | `docdb-elastic:CreateClusterSnapshot`, `docdb-elastic:GetClusterSnapshot`, `docdb-elastic:DeleteClusterSnapshot`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource` |
+| Elastic cluster | `docdb-elastic:CreateCluster`, `docdb-elastic:GetCluster`, `docdb-elastic:UpdateCluster`, `docdb-elastic:DeleteCluster`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource`. For your own KMS key, also `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKey` |

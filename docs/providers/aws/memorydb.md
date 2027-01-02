@@ -10,6 +10,7 @@ Amazon MemoryDB is a database that keeps its data in memory and works with Valke
 | [`MemoryDBCluster`](#cluster) | A database in one region | **Untested** |
 | [`MemoryDBACL`](#access-control-list) | Which users can connect to a cluster | **Untested** |
 | [`MemoryDBMultiRegionCluster`](#multi-region-cluster) | A group of clusters that copy data between regions | **Untested** |
+| [`MemoryDBUser`](#user) | Who can connect, and which commands they can use | **Untested** |
 
 MemoryDB is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -17,7 +18,7 @@ MemoryDB is an [optional service](./overview.md#optional-services), so install i
 @pm.add("@notation/blueprints-aws-memorydb")
 ```
 
-Notation doesn't manage users, parameter groups or snapshots. Create them outside Notation and use their names in your code.
+Notation doesn't manage parameter groups or snapshots. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -87,6 +88,28 @@ These settings can't change: `SubnetGroupName`, `Port`, `TLSEnabled`, `KmsKeyId`
 
 **Leave out `MultiRegionClusterName`.** It adds the cluster to a multi-region cluster, but deploy can't delete such a cluster again, because AWS asks for this name in the delete.
 
+## User
+
+A user signs in with an IAM role, and its access string says which keys and commands it can use:
+
+```ts [infra/cache.ts]
+import { MemoryDBUser } from "@notation/aws/resources/memorydb";
+
+export const shopUser = new MemoryDBUser("memorydb:shop-app", {
+  config: {
+    UserName: "shop-app",
+    AuthenticationMode: { Type: "iam" },
+    AccessString: "on ~shop:* +@read +@write", // ← keys that start with "shop:"
+  },
+});
+```
+
+**A user can't have a password here.** Notation would store it as plain text, so deploy refuses `Passwords`. With `iam`, the application needs the permission `memorydb:Connect` for the cluster and the user, and the cluster must run Valkey, or Redis OSS 7.0 or later.
+
+`AccessString` and `Tags` can change. Deploy can't see it if someone changes `AuthenticationMode` in AWS.
+
+**Destroying a user also removes it from every access control list**, so applications that use it can no longer connect. If you create the user again, deploy can't add it back to those lists.
+
 ## Access control list
 
 An access control list (ACL) names the users that can connect to a cluster. A cluster takes its name as `ACLName`:
@@ -140,3 +163,4 @@ The engine must be Valkey 7.3 or later, on R7g nodes of size `xlarge` or larger.
 | Access control list | `memorydb:CreateAcl`, `memorydb:DescribeAcls`, `memorydb:DeleteAcl` |
 | Multi-region cluster | `memorydb:CreateMultiRegionCluster`, `memorydb:DescribeMultiRegionClusters`, `memorydb:UpdateMultiRegionCluster`, `memorydb:DeleteMultiRegionCluster` |
 | Tags of these resources | `memorydb:ListTags`, `memorydb:TagResource`, `memorydb:UntagResource` |
+| User | `memorydb:CreateUser`, `memorydb:DescribeUsers`, `memorydb:UpdateUser`, `memorydb:DeleteUser` |

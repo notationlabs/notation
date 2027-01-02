@@ -1,0 +1,17 @@
+{
+  "name": "WorkSpacesWebIpAccessSettings",
+  "blueprint": "aws/workspaces-web/ip-access-settings",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateIpAccessSettings creates the resource and returns its ARN, and that only a repeated clientToken returns an earlier result. The resource never repeats a token.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "customerManagedKey": { "external": true },
+    "displayName": {
+      "rejectClear": "AWS doesn't say how to remove displayName. Set it to another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove description. Set it to another value instead."
+    }
+  }
+}

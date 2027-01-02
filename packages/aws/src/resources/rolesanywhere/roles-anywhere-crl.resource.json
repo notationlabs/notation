@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/rolesanywhere/crl",
+  "level": "untested",
+  "deletes": "revocations, so AWS would accept the certificates again",
+  "updateCalls": ["UpdateCrl"],
+  "outputs": ["crlArn"],
+  "newKeyEvidence": "The blueprint says that AWS returns the ID and the ARN of the imported list. It records no lookup by name and no idempotency token, and AWS refuses an alias that another list has.",
+  "fields": {
+    "crlData": {
+      "text": true
+    },
+    "trustAnchorArn": {
+      "external": true,
+      "pattern": ":trust-anchor/",
+      "rejectReplace": "Import another revocation list for the other trust anchor instead"
+    },
+    "enabled": {
+      "required": true,
+      "rejectReplace": "Enable or disable the revocation list in AWS instead, and leave this value in the code as it is"
+    }
+  }
+}

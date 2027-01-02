@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/dataexchange/data-set",
+  "level": "untested",
+  "deletes": "revisions and assets",
+  "newKeyEvidence": "The blueprint says that AWS assigns Id when it creates the data set. It lists no unique name, and the request has no idempotency token.",
+  "outputs": [
+    "Arn"
+  ]
+}

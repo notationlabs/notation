@@ -2,11 +2,13 @@
 
 CodeBuild fetches source code and runs commands on it in a container, such as tests or a compiler. A project says where the source is, which machine runs the build, and where the results go.
 
-| Class                          | Manages                 |
-| :----------------------------- | :---------------------- |
-| [`CodeBuildProject`](#project) | The settings of a build |
+| Class                                   | Manages                                                  |
+| :-------------------------------------- | :------------------------------------------------------- |
+| [`CodeBuildProject`](#project)          | The settings of a build                                  |
+| [`CodeBuildFleet`](#fleet)              | Machines that are reserved for your builds. **Untested** |
+| [`CodeBuildReportGroup`](#report-group) | Where the reports of tests go. **Untested**              |
 
-Notation doesn't start builds, and it doesn't manage webhooks, report groups, fleets or source credentials.
+Notation doesn't start builds, and it doesn't manage webhooks or source credentials.
 
 CodeBuild is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,7 +16,7 @@ CodeBuild is an [optional service](./overview.md#optional-services), so install 
 @pm.add("@notation/blueprints-aws-codebuild")
 ```
 
-Import the class from the path of the service, `@notation/aws/resources/codebuild`.
+Import the classes from the path of the service, `@notation/aws/resources/codebuild`.
 
 ## Project
 
@@ -105,3 +107,57 @@ An update that CodeBuild refuses can still have changed some settings, such as t
 ### Permissions
 
 Deploy needs the permissions `CreateProject`, `BatchGetProjects`, `UpdateProject`, `UpdateProjectVisibility` and `DeleteProject` of `codebuild`, and `iam:PassRole` for each role that your code names. CodeBuild can also check permissions of the service role, such as `ec2:DescribeSubnets` for a project in a VPC.
+
+## Fleet
+
+> **`CodeBuildFleet` and `CodeBuildReportGroup` are Untested.** They only follow AWS's documentation. Try them on a stage without production builds first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+A fleet keeps machines ready, so that builds start at once:
+
+```ts [infra/build.ts]
+import { CodeBuildFleet } from "@notation/aws/resources/codebuild";
+
+export const machines = new CodeBuildFleet("shop:machines", {
+  config: {
+    FleetName: "shop-machines",
+    BaseCapacity: 1,
+    EnvironmentType: "LINUX_CONTAINER",
+    ComputeType: "BUILD_GENERAL1_SMALL",
+    OverflowBehavior: "QUEUE",
+  },
+});
+```
+
+**AWS charges for the machines of a fleet all the time**, also while no build runs. Use the fleet in a project with `fleet: { fleetArn: machines.outputRef("Arn") }` in its `Environment`.
+
+Everything except `FleetName` can change. Deploy refuses to remove an optional setting once it is set, because AWS doesn't document how. Set another value instead. `Tags` is a list, such as `[{ key: "team", value: "shop" }]`.
+
+With the compute type `"ATTRIBUTE_BASED_COMPUTE"`, AWS returns the machine that it chose in `ComputeConfiguration`. If that differs from your code, each deploy updates the fleet again, so copy the returned values to your code.
+
+Deploy waits until the fleet is active, and until it is gone after a destroy. AWS can go back to the old settings after an update that failed. The next deploy then finds the difference.
+
+Deploy needs the permissions `CreateFleet`, `BatchGetFleets`, `UpdateFleet` and `DeleteFleet` of `codebuild`, and `iam:PassRole` for the role of the fleet.
+
+## Report group
+
+A report group collects the results of tests or the code coverage of builds:
+
+```ts [infra/build.ts]
+import { CodeBuildReportGroup } from "@notation/aws/resources/codebuild";
+
+export const testReports = new CodeBuildReportGroup("shop:test-reports", {
+  config: {
+    ReportGroupName: "shop-test-reports",
+    Type: "TEST",
+    ExportConfig: { exportConfigType: "NO_EXPORT" },
+  },
+});
+```
+
+Use its output `Arn` in the `reports` section of the buildspec. With a name there, CodeBuild makes another report group.
+
+`ReportGroupName` and `Type` can't change. To keep the raw results, set `exportConfigType` to `"S3"` and add `s3Destination`. `Tags` is a list, as for a fleet. Deploy fails if the name already exists.
+
+**AWS refuses to delete a report group that has reports.** Delete the reports first, because deploy never deletes them.
+
+Deploy needs the permissions `CreateReportGroup`, `BatchGetReportGroups`, `UpdateReportGroup` and `DeleteReportGroup` of `codebuild`.

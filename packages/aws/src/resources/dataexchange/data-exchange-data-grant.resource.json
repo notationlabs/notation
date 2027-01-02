@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/dataexchange/data-grant",
+  "level": "untested",
+  "deletes": "access of the receiver",
+  "newKeyEvidence": "The blueprint says that AWS sets Id when it creates the data grant. It lists no unique name, and the request has no idempotency token.",
+  "fields": { "SourceDataSetId": { "external": true } }
+}

@@ -1,17 +1,19 @@
 # AWS Database Migration Service
 
-AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and notifications about DMS. They can also test the connection of a replication instance to a database.
+AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and replication tasks, which also copy between different kinds. They can test the connection of a replication instance to a database, and send notifications about DMS.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`DatabaseMigrationServiceReplicationSubnetGroup`](#replication-subnet-group) | The subnets that DMS can run in | **Untested** |
-| [`DatabaseMigrationServiceInstanceProfile`](#instance-profile) | The network and encryption settings of migration projects | **Untested** |
-| [`DatabaseMigrationServiceMigrationProject`](#migration-project) | A source database, a target database and an instance profile | **Untested** |
-| [`DatabaseMigrationServiceDataMigration`](#data-migration) | The tables to copy, and how to copy them | **Untested** |
-| [`DatabaseMigrationServiceEventSubscription`](#event-subscription) | An SNS topic that gets messages about DMS | **Untested** |
-| [`DatabaseMigrationServiceConnection`](#connection) | A tested connection to a database | **Untested** |
+| Class                                                                         | Manages                                                      | Status       |
+| :---------------------------------------------------------------------------- | :----------------------------------------------------------- | :----------- |
+| [`DatabaseMigrationServiceReplicationSubnetGroup`](#replication-subnet-group) | The subnets that DMS can run in                              | **Untested** |
+| [`DatabaseMigrationServiceInstanceProfile`](#instance-profile)                | The network and encryption settings of migration projects    | **Untested** |
+| [`DatabaseMigrationServiceMigrationProject`](#migration-project)              | A source database, a target database and an instance profile | **Untested** |
+| [`DatabaseMigrationServiceDataMigration`](#data-migration)                    | The tables to copy, and how to copy them                     | **Untested** |
+| [`DatabaseMigrationServiceEventSubscription`](#event-subscription)            | An SNS topic that gets messages about DMS                    | **Untested** |
+| [`DatabaseMigrationServiceConnection`](#connection)                           | A tested connection to a database                            | **Untested** |
+| [`DatabaseMigrationServiceEndpoint`](#endpoint)                               | The address and login of a database                          | **Untested** |
+| [`DatabaseMigrationServiceReplicationTask`](#replication-task)                | A copy between two endpoints                                 | **Untested** |
 
 DMS is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -19,7 +21,7 @@ DMS is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-database-migration-service")
 ```
 
-Notation doesn't manage certificates, data providers, endpoints, replication instances or serverless replications. Create them outside Notation and use their ARNs in your code.
+Notation doesn't manage certificates, data providers, replication instances or serverless replications. Create them outside Notation and use their ARNs in your code.
 
 ## What the resources have in common
 
@@ -211,15 +213,103 @@ Deploy waits for the result, and fails if the test fails. **Later deploys also f
 
 Both ARNs are fixed. Deploy refuses a pair that already has a connection, for example from a test in the console. If someone else tests the pair just before deploy does, deploy takes the connection over. Destroying the resource deletes only the record of the connection, and keeps the endpoint and the replication instance.
 
+## Endpoint
+
+An endpoint is the address and login of a source or target. This one is a MySQL database with its password in an environment variable:
+
+```ts [infra/dms.ts]
+import { DatabaseMigrationServiceEndpoint } from "@notation/aws/resources/database-migration-service";
+import { sources } from "@notation/std/resources";
+
+const ordersPassword = new sources.Env("dms:orders-password", {
+  config: { key: "ORDERS_PASSWORD", track: "hmac" },
+});
+
+export const source = new DatabaseMigrationServiceEndpoint("dms:source", {
+  config: {
+    EndpointIdentifier: `${app}-${stage}-orders`,
+    EndpointType: "source",
+    EngineName: "mysql",
+    ServerName: "orders.example.com",
+    Port: 3306,
+    Username: "dms",
+    Password: ordersPassword.credentials.value,
+  },
+});
+```
+
+Set `NOTATION_TRACK_KEY` too, which `track: "hmac"` needs. [Secrets](../../core/secrets.md) describes sources and `track`.
+
+Engines have more options in an object such as `S3Settings` or `PostgreSQLSettings`. State would store these objects as plain text, so **deploy refuses every password in them**:
+
+| Refused                                                    | What to use instead                                                                                       |
+| :--------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `Password` and `AuthPassword` in the settings of an engine | `Password` of the endpoint, or `SecretsManagerSecretId` and `SecretsManagerAccessRoleArn` in the settings |
+| `AsmPassword` and `SecurityDbEncryption` of Oracle         | `SecretsManagerOracleAsmSecretId` for the first. Notation doesn't support the second                      |
+| `SaslPassword` and `SslClientKeyPassword` of Kafka         | Notation doesn't support them                                                                             |
+| `AfterConnectScript`                                       | Notation doesn't support it, because a script can contain a secret                                        |
+
+`ExtraConnectionAttributes` can contain a secret too, so it takes one, as `Password` does. Deploy can't see a change of either outside Notation.
+
+- `KmsKeyId` and `ResourceIdentifier` can't change. Deploy refuses to remove any other setting, except `Tags`.
+- **AWS keeps an option that you remove from inside an object.** Set it to another value instead.
+- Deploy compares each object as a whole with what AWS returns. If AWS adds a default, each deploy updates the endpoint again. Add the value to your code.
+- AWS refuses an update while a task that uses the endpoint is starting or running.
+
+## Replication task
+
+A replication task copies tables, and can keep copying changes after that:
+
+```ts [infra/dms.ts]
+import { DatabaseMigrationServiceReplicationTask } from "@notation/aws/resources/database-migration-service";
+
+export const copyOrders = new DatabaseMigrationServiceReplicationTask(
+  "dms:copy-orders",
+  {
+    config: {
+      ReplicationTaskIdentifier: `${app}-${stage}-orders`,
+      SourceEndpointArn: source.outputRef("EndpointArn"),
+      TargetEndpointArn:
+        "arn:aws:dms:eu-west-1:123456789012:endpoint:NEWORDERS",
+      ReplicationInstanceArn: "arn:aws:dms:eu-west-1:123456789012:rep:ORDERS",
+      MigrationType: "full-load-and-cdc",
+      TableMappings: JSON.stringify({
+        rules: [
+          {
+            "rule-type": "selection",
+            "rule-id": "1",
+            "rule-name": "orders",
+            "object-locator": { "schema-name": "shop", "table-name": "%" },
+            "rule-action": "include",
+          },
+        ],
+      }),
+    },
+  },
+);
+```
+
+**Deploy doesn't start or stop the task.** Start it in the DMS console. Stop it there before you change or destroy it. Deploy doesn't delete a task while it runs.
+
+- The endpoints and `ResourceIdentifier` can't change, and deploy can't move the task to another replication instance. Only `Tags` can be removed again.
+- AWS returns `ReplicationTaskSettings` with all its defaults. Deploy compares the text, so copy the returned text to your code, or leave the setting out. Otherwise each deploy tries to update the task, and fails while it runs.
+- AWS's pages disagree on whether `MigrationType` can change. Deploy sends the change, and AWS might refuse it.
+- **Deploy fails while the status of the task is `failed`.** Fix the task in the console first.
+- Set either `CdcStartTime` or `CdcStartPosition`. Deploy can't see a change of the first outside Notation.
+
+**Destroying a task loses its progress and statistics.** It leaves the data in both databases.
+
 ## Permissions
 
-| Resource | Permissions |
-| :--- | :--- |
-| Replication subnet group | `dms:CreateReplicationSubnetGroup`, `dms:DescribeReplicationSubnetGroups`, `dms:ModifyReplicationSubnetGroup`, `dms:DeleteReplicationSubnetGroup` |
-| Instance profile | `dms:CreateInstanceProfile`, `dms:ListInstanceProfiles`, `dms:UpdateInstanceProfile`, `dms:DeleteInstanceProfile` |
-| Migration project | `dms:CreateMigrationProject`, `dms:ListMigrationProjects`, `dms:UpdateMigrationProject`, `dms:DeleteMigrationProject` |
-| Data migration | `dms:CreateDataMigration`, `dms:DescribeDataMigrations`, `dms:ModifyDataMigration`, `dms:DeleteDataMigration` |
-| Event subscription | `dms:CreateEventSubscription`, `dms:DescribeEventSubscriptions`, `dms:ModifyEventSubscription`, `dms:DeleteEventSubscription` |
-| Connection | `dms:TestConnection`, `dms:DescribeConnections`, `dms:DeleteConnection` |
-| Every resource with `Tags` | `dms:ListTagsForResource`, `dms:AddTagsToResource`, `dms:RemoveTagsFromResource` |
-| Instance profile, migration project, data migration | `iam:PassRole` for the roles |
+| Resource                                                      | Permissions                                                                                                                                       |
+| :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Replication subnet group                                      | `dms:CreateReplicationSubnetGroup`, `dms:DescribeReplicationSubnetGroups`, `dms:ModifyReplicationSubnetGroup`, `dms:DeleteReplicationSubnetGroup` |
+| Instance profile                                              | `dms:CreateInstanceProfile`, `dms:ListInstanceProfiles`, `dms:UpdateInstanceProfile`, `dms:DeleteInstanceProfile`                                 |
+| Migration project                                             | `dms:CreateMigrationProject`, `dms:ListMigrationProjects`, `dms:UpdateMigrationProject`, `dms:DeleteMigrationProject`                             |
+| Data migration                                                | `dms:CreateDataMigration`, `dms:DescribeDataMigrations`, `dms:ModifyDataMigration`, `dms:DeleteDataMigration`                                     |
+| Event subscription                                            | `dms:CreateEventSubscription`, `dms:DescribeEventSubscriptions`, `dms:ModifyEventSubscription`, `dms:DeleteEventSubscription`                     |
+| Connection                                                    | `dms:TestConnection`, `dms:DescribeConnections`, `dms:DeleteConnection`                                                                           |
+| Endpoint                                                      | `dms:CreateEndpoint`, `dms:DescribeEndpoints`, `dms:ModifyEndpoint`, `dms:DeleteEndpoint`                                                         |
+| Replication task                                              | `dms:CreateReplicationTask`, `dms:DescribeReplicationTasks`, `dms:ModifyReplicationTask`, `dms:DeleteReplicationTask`                             |
+| Every resource with `Tags`                                    | `dms:ListTagsForResource`, `dms:AddTagsToResource`, `dms:RemoveTagsFromResource`                                                                  |
+| Instance profile, migration project, data migration, endpoint | `iam:PassRole` for the roles                                                                                                                      |

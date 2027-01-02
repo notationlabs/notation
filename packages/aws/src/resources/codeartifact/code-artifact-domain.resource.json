@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/codeartifact/domain",
+  "level": "untested",
+  "deletes": "package groups and repositories",
+  "deletedStates": {
+    "status": ["Deleted"]
+  },
+  "newKeyEvidence": "The blueprint says that the name of a domain is unique in the account and Region, and lists ConflictException with status 409 for CreateDomain as a refusal. The request has no idempotency token.",
+  "fields": {
+    "encryptionKey": {
+      "external": true
+    }
+  },
+  "waitForDelete": true
+}

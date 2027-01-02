@@ -1,0 +1,45 @@
+{
+  "blueprint": "aws/budgets/budget",
+  "level": "untested",
+  "deletes": "notifications and their subscribers",
+  "tags": false,
+  "omitRequests": [
+    "Budget.CostFilters",
+    "NewBudget.CostFilters",
+    "ShowFilterExpression"
+  ],
+  "fields": {
+    "BillingViewArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the billing view. Set another value instead."
+    },
+    "BudgetLimitDimensions": {
+      "rejectClear": "AWS doesn't document how an update removes the limit dimensions. Set another value instead."
+    },
+    "SpendAttributions": {
+      "rejectClear": "AWS doesn't document how an update removes the spend attributions. Set another value instead."
+    },
+    "PlannedBudgetLimits": {
+      "rejectClear": "AWS doesn't document how an update removes the planned limits. Set another value instead."
+    },
+    "CostTypes": {
+      "rejectClear": "AWS doesn't document how an update removes the cost types. Set another value instead."
+    },
+    "AutoAdjustData": {
+      "rejectClear": "AWS doesn't document how an update removes the automatic adjustment. Set another value instead."
+    },
+    "Metrics": {
+      "rejectClear": "AWS doesn't document how an update removes the metrics. Set another value instead."
+    },
+    "BudgetLimit": {
+      "rejectClear": "AWS doesn't document how an update removes the limit. Set another value instead."
+    },
+    "TimePeriod": {
+      "rejectClear": "AWS doesn't document how an update removes the time period. Set another value instead."
+    }
+  },
+  "omitFields": ["FilterExpression", "NotificationsWithSubscribers"],
+  "omitEvidence": {
+    "FilterExpression": "Not known. AWS doesn't say whether UpdateBudget keeps a filter that the new budget leaves out, and nobody has tested it. The docs tell people not to add a filter in AWS."
+  }
+}

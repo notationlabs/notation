@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/memorydb/user",
+  "level": "untested",
+  "deletes": "memberships of access control lists",
+  "omitFields": ["AuthenticationMode.Passwords"],
+  "fields": {
+    "UserName": {
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "AuthenticationMode": {
+      "writeOnly": true
+    }
+  }
+}
