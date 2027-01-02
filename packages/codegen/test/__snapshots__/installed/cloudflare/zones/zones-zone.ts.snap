@@ -1,0 +1,362 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateZoneInput,
+  UpdateZoneInput,
+  GetZoneOutput,
+} from "@notation/blueprints-cloudflare/zones";
+import { values } from "@notation/blueprints-cloudflare/zones/zone";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { zones } from "src/api/zones";
+
+export type ZonesZoneKey = {
+  ZoneId: string;
+};
+
+export type ZonesZoneCreateParams = {
+  Account?: v.InferOutput<(typeof zonesZoneItems)["Account"]["value"]>;
+  ZoneName?: string;
+  Type?: (typeof values)["type"][number];
+};
+
+export type ZonesZoneUpdateParams = {
+  Type?: (typeof values)["type"][number];
+};
+
+export type ZonesZoneReadResult = {
+  Status?: (typeof values)["status"][number];
+  NameServers?: Array<string>;
+  OriginalNameServers?: Array<string>;
+  OriginalRegistrar?: string;
+  OriginalDnshost?: string;
+  VerificationKey?: string;
+  CnameSuffix?: string;
+  DevelopmentMode?: number;
+  Meta?: v.InferOutput<(typeof zonesZoneItems)["Meta"]["value"]>;
+  Owner?: v.InferOutput<(typeof zonesZoneItems)["Owner"]["value"]>;
+  Tenant?: v.InferOutput<(typeof zonesZoneItems)["Tenant"]["value"]>;
+  TenantUnit?: v.InferOutput<(typeof zonesZoneItems)["TenantUnit"]["value"]>;
+  Plan?: v.InferOutput<(typeof zonesZoneItems)["Plan"]["value"]>;
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  ActivatedOn?: string;
+};
+
+export type ZonesZoneSchema = {
+  Key: ZonesZoneKey;
+  CreateParams: ZonesZoneCreateParams;
+  UpdateParams: ZonesZoneUpdateParams;
+  ReadResult: ZonesZoneReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ZoneId.
+// TODO: paused is not a param, since POST /zones doesn't send it. It is set by
+//   PATCH /zones/{zone_id}.
+// TODO: vanity_name_servers is not a param, since POST /zones doesn't send it.
+//   It is set by PATCH /zones/{zone_id}.
+const zonesZone = resource<ZonesZoneSchema>({
+  type: "cloudflare/zones/ZonesZone",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const zonesZoneItems = {
+  /** The zone's identifier. */
+  ZoneId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: account.name: an output inside an input value, left out.
+  /** The account that has the zone. */
+  Account: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The account's identifier. */
+      id: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: At most 253 characters.
+  /**
+   * The domain.
+   *
+   * Constraint: At most 253 characters.
+   */
+  ZoneName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The default is `full`. Cloudflare sets up a `partial` zone only on a
+  //   Business or Enterprise plan.
+  /** Who serves the zone's DNS: Cloudflare (`full`), another provider (`partial`), or Cloudflare with records that it copies from another provider (`secondary`). `internal` is for a zone of Internal DNS. */
+  Type: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.type),
+  },
+  // TODO: API-created zones start as `pending`. For a standard `full` setup,
+  //   delegate only to the assigned `name_servers`. A multi-provider or
+  //   `secondary` setup can also list other providers’ nameservers. For
+  //   `partial`, keep the current nameservers and publish the verification TXT
+  //   record at the authoritative DNS provider. Cloudflare deletes a Free zone
+  //   after 28 days pending or 7 days moved.
+  /** Whether the zone is in use. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The nameservers Cloudflare assigns to the zone. */
+  NameServers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The domain's name servers before it moved to Cloudflare. */
+  OriginalNameServers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The domain's registrar when it moved to Cloudflare. */
+  OriginalRegistrar: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The domain's DNS provider when it moved to Cloudflare. */
+  OriginalDnshost: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The value of the TXT record that activates a `partial` zone. */
+  VerificationKey: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The suffix of the host names that a `partial` zone points to. Only a tenant can have one. */
+  CnameSuffix: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The seconds until development mode ends, or, as a negative number, since it ended. 0 when it was never on. */
+  DevelopmentMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Limits and states of the zone. */
+  Meta: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** How far the zone's setup is. */
+      step: v.optional(v.pipe(v.number(), v.integer())),
+      /** How many custom certificates the zone can have. */
+      custom_certificate_quota: v.optional(v.pipe(v.number(), v.integer())),
+      /** How many Page Rules the zone can have. */
+      page_rule_quota: v.optional(v.pipe(v.number(), v.integer())),
+      /** Whether Cloudflare has found phishing in the zone. */
+      phishing_detected: v.optional(v.boolean()),
+      /** Whether the zone has the proxy without DNS. */
+      cdn_only: v.optional(v.boolean()),
+      /** Whether the zone has DNS without the proxy. */
+      dns_only: v.optional(v.boolean()),
+      /** Whether the zone has advanced name servers. */
+      foundation_dns: v.optional(v.boolean()),
+    }),
+  },
+  /** Who owns the zone. */
+  Owner: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The owner's identifier. */
+      id: v.optional(v.string()),
+      /** `user` or `organization`. */
+      type: v.optional(v.string()),
+      /** The owner's name. */
+      name: v.optional(v.string()),
+    }),
+  },
+  /** The tenant that the zone's account belongs to. */
+  Tenant: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The tenant's identifier. */
+      id: v.optional(v.string()),
+      /** The tenant's name. */
+      name: v.optional(v.string()),
+    }),
+  },
+  /** The part of the tenant that the account belongs to. */
+  TenantUnit: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The unit's identifier. */
+      id: v.optional(v.string()),
+    }),
+  },
+  // TODO: Both the member and its change by PATCH are deprecated. Cloudflare's
+  //   docs say to use `/zones/{zone_id}/subscription`, which isn't part of this
+  //   blueprint.
+  /** The zone's plan. */
+  Plan: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The plan's identifier. */
+      id: v.optional(v.string()),
+      /** The plan's name. */
+      name: v.optional(v.string()),
+      /** The plan's short name, such as `free`. */
+      legacy_id: v.optional(v.string()),
+    }),
+  },
+  /** When the zone was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the zone was last changed. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When Cloudflare last verified ownership and activated the zone. */
+  ActivatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: ZonesZoneCreateParams): CreateZoneInput => ({
+  account: params.Account && { id: params.Account.id },
+  name: params.ZoneName,
+  type: params.Type,
+});
+
+const updateRequest = (
+  key: ZonesZoneKey,
+  params: ZonesZoneUpdateParams,
+): UpdateZoneInput => ({ zone_id: key.ZoneId, type: params.Type });
+
+const keyRequest = (key: ZonesZoneKey) => ({ zone_id: key.ZoneId });
+
+const readParams = (output: GetZoneOutput) => ({
+  Account: output.account,
+  ZoneName: output.name,
+  Type: output.type,
+  Status: output.status,
+  NameServers: output.name_servers,
+  OriginalNameServers: output.original_name_servers,
+  OriginalRegistrar: output.original_registrar,
+  OriginalDnshost: output.original_dnshost,
+  VerificationKey: output.verification_key,
+  CnameSuffix: output.cname_suffix,
+  DevelopmentMode: output.development_mode,
+  Meta: output.meta,
+  Owner: output.owner,
+  Tenant: output.tenant,
+  TenantUnit: output.tenant_unit,
+  Plan: output.plan,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+  ActivatedOn: output.activated_on,
+});
+
+/**
+ * A domain in a Cloudflare account, whose DNS and traffic Cloudflare serves.
+ *
+ * Follows the blueprint `cloudflare/zones/zone` at version 1.1.0.
+ */
+export const ZonesZone = zonesZone
+  .defineSchema(zonesZoneItems)
+  .defineOperations({
+    // TODO: A token without the permission gets 403 with code 0 and a message
+    //   that names `com.cloudflare.api.account.zone.create`, whatever the name
+    //   is. The API model names Zone Edit and DNS Edit.
+    // TODO: A subdomain can be a zone of its own only on an Enterprise account.
+    // TODO: A create with permission wasn't tested. So the errors in this
+    //   blueprint for a name that isn't a registered domain and for a subdomain
+    //   come only from Cloudflare's troubleshooting page, and it isn't known what
+    //   a create returns for a name that the account or another account already
+    //   has, or for a name with a hold.
+    create: async (params) => {
+      try {
+        const output = await zones.createZone(createRequest(params));
+        return { ZoneId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: 403 with code 9109 doesn't show that a zone is gone. A zone that
+    //   exists, which the token has no permission on, gets the same status and
+    //   code with the message `Unauthorized to access requested resource`. An
+    //   unknown ID gets `Invalid zone identifier`, also with a token that has no
+    //   zone permission. A deleted zone wasn't tested.
+    read: async (key) => {
+      let output: GetZoneOutput | undefined;
+      try {
+        output = await zones.getZone(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, zones.getZone);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ZonesZone was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A token without Zone Write gets 403 with code 9109 and the message
+    //   `Unauthorized to access requested resource`.
+    // TODO: A PATCH wasn't tested, so neither was how long a change of `paused`
+    //   or `type` takes.
+    // TODO: the request of PATCH /zones/{zone_id} leaves out paused, since the
+    //   create doesn't send paused.
+    // TODO: the request of PATCH /zones/{zone_id} leaves out
+    //   vanity_name_servers, since the create doesn't send vanity_name_servers.
+    // TODO: the request of PATCH /zones/{zone_id} leaves out plan.id, since
+    //   plan is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      try {
+        await zones.updateZone(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A deleted zone can be added again within 7 days. It gets other name
+    //   servers.
+    // TODO: What a delete does to the zone's records, routes, custom domains
+    //   and sending domains wasn't tested.
+    delete: async (key) => {
+      try {
+        await zones.deleteZone(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type ZonesZoneInstance = InstanceType<typeof ZonesZone>;

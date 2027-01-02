@@ -1266,3 +1266,8 @@ cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{wo
 cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status leaves out from.type, which no field maps
 cloudflare/workflows/instance update: PATCH /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status leaves out from.count, which no field maps. Occurrence starting at 1.
 cloudflare/workflows/workflow update: PUT /accounts/{account_id}/workflows/{workflow_name} leaves out jurisdiction, since the param is immutable, and PUT /accounts/{account_id}/workflows/{workflow_name} doesn't change it
+cloudflare/zones/hold delete: DELETE /zones/{zone_id}/hold leaves out hold_after, since the request is built from the key
+cloudflare/zones/hold update: PATCH /zones/{zone_id}/hold leaves out hold_after, since the create doesn't send hold_after. The blueprint doesn't record whether PATCH /zones/{zone_id}/hold keeps the value of a field that it leaves out
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out paused, since the create doesn't send paused
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out vanity_name_servers, since the create doesn't send vanity_name_servers
+cloudflare/zones/zone update: PATCH /zones/{zone_id} leaves out plan.id, since plan is an output, which the params don't have

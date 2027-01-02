@@ -320,6 +320,8 @@ const refused: Record<string, string> = {
     "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads sends enabled, which the request can't set",
   "cloudflare/r2/managed-domain":
     "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed sends enabled, which the request can't set",
+  "cloudflare/rulesets/ruleset":
+    "GET /accounts/{account_id}/rulesets/{ruleset_id} sends account_id, which the request can't set",
   "cloudflare/vectorize/vector":
     "POST /accounts/{account_id}/vectorize/v2/indexes/{index_name}/upsert sends body[].id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "cloudflare/web-analytics/site":
@@ -349,6 +351,10 @@ const typeErrors: Record<string, string[]> = {
   // The read returns the whole `config`, whose `redirect_url` is only an output.
   "cloudflare/access/identity-provider": [
     "TS2322 Type '(key: { readonly AccountId: string; readonly IdentityProviderId: ",
+  ],
+  // The read returns null for some outputs, such as the original name servers.
+  "cloudflare/zones/zone": [
+    "TS2322 Type '(key: { readonly ZoneId: string; }) => Promise<{ ZoneId: string; ",
   ],
   // The read needs the ARN in a list.
   "aws/batch/scheduling-policy": ["TS2769 No overload matches this call."],
