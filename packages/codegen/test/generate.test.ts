@@ -1412,9 +1412,49 @@ describe("what an AWS service does without a word", () => {
       expect(code).toMatch(/Port: v\.string/);
       expect(code).toMatch(/Path: v\.optional/);
 
+      called(patch, "UpdateGroup").onOmittedFields = "kept";
+      expect(() => choose(patch, proof)).toThrow(
+        "UpdateGroup keeps Config.Path when a request leaves it out",
+      );
+
       const mixed = config({});
       called(mixed, create).sends.push({ path: "Port", field: "Config.Port" });
       expect(() => choose(mixed, required)).toThrow("sent as a whole");
+    });
+
+    it("asks whether a list of values replaces the entries", () => {
+      const entries = (update: string) => {
+        const b = config({});
+        const list = named(b, "Config");
+        Object.assign(list, { type: "list<object>" });
+        list.fields = list.fields!.filter(({ name }) => name === "Path");
+        list.fields[0]!.requiredBy = [{ call: update }] as never;
+        list.updatedBy = [update];
+        const call = called(b, "UpdateGroup");
+        call.name = update;
+        call.sends = call.sends.filter(({ path }) => path !== "Config");
+        call.sends.push({ path: "Paths[]", field: "Config[].Path" });
+        const op = b.operations.find(({ name }) => name === "update")!;
+        op.steps.at(-1)!.oneOfCalls = [update];
+        return b;
+      };
+      const b = entries("UpdateGroup");
+      expect(() => choose(b, required)).toThrow(
+        "UpdateGroup might keep Config[].Path",
+      );
+      const evidence = { required: true, membersEvidence: "It replaces them." };
+      const proof = { fields: { Config: evidence } };
+      const sent = "Paths: params.Config?.map((entry) => entry.Path)";
+      expect(choose(b, proof)).toContain(sent);
+      named(b, "Config").onOmittedEntries = { entries: "removed" };
+      expect(choose(b, required)).toContain(sent);
+
+      // The names say that the calls only add or remove entries.
+      for (const name of ["AssignPaths", "UnassignPaths"]) {
+        expect(() => choose(entries(name), proof)).toThrow(
+          `${name} changes only a part of Config`,
+        );
+      }
     });
 
     it("compares a list whose members the read returns one by one", () => {

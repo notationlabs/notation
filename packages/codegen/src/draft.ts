@@ -1225,28 +1225,42 @@ function sendsMembers(index: FieldIndex, call: Call, path: string): boolean {
 }
 
 /**
- * Returns the optional members that an update sends one by one. The update might
- * keep the old value of one that the request leaves out. A list of values, such
- * as `SubnetIds[]`, has an entry for each member.
+ * Returns the members of a field that an update might keep when the config no
+ * longer has them: an optional member that the update sends one by one, and a
+ * member that it sends as a list of values, such as `SubnetIds[]`. `kept` has
+ * those that the blueprint says it keeps.
  */
 function keepableMembers(index: FieldIndex, path: string, { name }: Call) {
   const call = index.call(name);
   const sends = withoutRepeatedSends(index, call)
     .sends.filter(isMapped)
     .filter((entry) => topField(index, entry.field) === path);
-  if (
-    call.onOmittedFields === "removed" ||
-    sends.some((entry) => entry.field === path)
-  ) {
-    return [];
+  if (sends.some((entry) => entry.field === path)) {
+    return { members: [], kept: [] };
   }
-  return inputsInside(index, path).filter(
-    (member) =>
-      !isRequiredBy(index.get(member), name) &&
-      !sends.some(
-        (entry) => entry.field === member && entry.path.endsWith("[]"),
-      ),
-  );
+  const listed = sends
+    .filter((entry) => entry.path.endsWith("[]") && entry.field.includes("[]."))
+    .map((entry) => entry.field);
+  const optional =
+    call.onOmittedFields === "removed"
+      ? []
+      : inputsInside(index, path).filter(
+          (member) =>
+            !isRequiredBy(index.get(member), name) && !listed.includes(member),
+        );
+  const replacesList = index.get(path).onOmittedEntries?.entries === "removed";
+  return {
+    members: [...optional, ...(replacesList ? [] : listed)],
+    // `onOmittedFields` is only about the fields of the request itself.
+    kept:
+      call.onOmittedFields === "kept"
+        ? optional.filter((member) =>
+            sends.some(
+              (entry) => entry.field === member && !entry.path.includes("."),
+            ),
+          )
+        : [],
+  };
 }
 
 /**
@@ -1389,11 +1403,11 @@ function changesPart(
   const onCreate = pathsIn(create);
   const part = pathsIn(update).find(
     (name) =>
-      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+      (/^(add|append|remove|delete|assign|unassign|associate|disassociate|attach|detach)([A-Z]|$)/.test(
         name[0]!.toLowerCase() + name.slice(1),
       ) ||
         // Such as `UserIdsToAdd` and `UserIdsToRemove`.
-        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+        /To(Be)?(Add|Append|Remove|Delete|Assign|Unassign|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
           name,
         )) &&
       !onCreate.includes(name),
@@ -1409,11 +1423,11 @@ function changesPart(
   if (kept) {
     return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
-  return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
+  return /^(Batch)?(Remove|Unassign|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
     update.name,
   ) ||
     (isCollection &&
-      /^(Batch)?(Add|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
+      /^(Batch)?(Add|Assign|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
         update.name,
       ))
     ? `${update.name} changes only a part of ${path}`
@@ -1507,16 +1521,21 @@ function applyFieldChoices(
         }
       }
     }
-    const kept =
+    const { members, kept } =
       update && index.blueprint.provider === "AWS"
         ? keepableMembers(index, path, update.call)
-        : [];
-    if (kept.length && !choice?.membersEvidence) {
+        : { members: [], kept: [] };
+    if (kept.length) {
       unsupported(
-        `${update!.call.name} might keep ${kept.join(", ")} when a request leaves it out. Set membersEvidence in fields.${path} to the evidence that it removes or resets what is left out`,
+        `${update!.call.name} keeps ${kept.join(", ")} when a request leaves it out`,
       );
     }
-    if (!kept.length && choice?.membersEvidence) {
+    if (members.length && !choice?.membersEvidence) {
+      unsupported(
+        `${update!.call.name} might keep ${members.join(", ")} when a request leaves it out. Set membersEvidence in fields.${path} to the evidence that it removes or resets what is left out`,
+      );
+    }
+    if (!members.length && choice?.membersEvidence) {
       unsupported(`Leave out membersEvidence for ${path}`);
     }
     if (choice?.external && !hasReference) {
