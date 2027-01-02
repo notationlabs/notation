@@ -1,5 +1,11 @@
 # Blood release notes
 
+## Unreleased
+
+Deploy now keeps the secrets of a Worker that were never in your code, such as those that you added in the Cloudflare dashboard or with `wrangler secret put`.
+
+**Before, each deploy that updated the Worker deleted these secrets, and the plan didn't show it.** If you add secrets this way, check that each Worker still has them. Cloudflare can't give back the value of a deleted secret, so set each missing one again after you upgrade. Deploy still deletes a secret that you remove from your code. See [Workers](docs/providers/cloudflare/workers.md).
+
 ## v0.46.0
 
 State, plans, events and errors now have a salted hash in place of most sensitive values, such as an environment variable of a Lambda function. The first deploy replaces these values where the state already has them, without changing a cloud resource. Everyone who deploys an app has to upgrade together, CI included. See [State](docs/core/state.md#secret-values).

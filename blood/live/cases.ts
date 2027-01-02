@@ -71,7 +71,7 @@ export default { async queue() {} };`,
   const script = run.created.find((item) => item.kind === "worker")!.name;
   const queue = run.created.find((item) => item.kind === "queue")!.id;
   const consumer = run.created.find((item) => item.kind === "consumer")!.id;
-  async function check(batch: number, count: number) {
+  async function check(batch: number, count: number, flowVersions = count) {
     const path = "/workers/workers/" + script + "/versions";
     const versions = await account.cf(path);
     expect(versions).toHaveLength(count);
@@ -87,7 +87,7 @@ export default { async queue() {} };`,
       script_name: script,
       class_name: "Report",
     });
-    expect(await account.cf(flow + "/versions")).toHaveLength(count);
+    expect(await account.cf(flow + "/versions")).toHaveLength(flowVersions);
     expect(await account.cf(`/queues/${queue}/consumers`)).toMatchObject([
       { consumer_id: consumer, script, settings: { batch_size: batch } },
     ]);
@@ -105,6 +105,12 @@ export default { async queue() {} };`,
   run.checkOutput(denied);
   expect(denied.code).toBe(2);
   expect(denied.stderr).toContain("override-loss-protection");
+  // As `wrangler secret put` does, which deploys a new version.
+  await account.cf(`/workers/scripts/${script}/secrets`, "PUT", {
+    type: "secret_text",
+    name: "FROM_DASHBOARD",
+    text: randomUUID(),
+  });
   const allow = ["--override-loss-protection", id];
   const plan = await run.plan("typescript", "--replace", id, ...allow);
   const hash = plan.find((node) => node.id === id)!.instanceHash;
@@ -112,7 +118,13 @@ export default { async queue() {} };`,
   await run.deploy("blood", {}, ["--replace", id + "@" + hash, ...allow]);
   expect(db()).not.toBe(original);
   expect(await account.cf("/d1/database/" + original)).toBeUndefined();
-  await check(7, 2);
+  await check(7, 3, 2);
+  // Blood's update keeps the secret, which was never in the code.
+  const worker = "/workers/workers/" + script + "/versions";
+  const [{ id: latest }] = await account.cf(worker);
+  expect((await account.cf(worker + "/" + latest)).bindings).toContainEqual(
+    expect.objectContaining({ type: "secret_text", name: "FROM_DASHBOARD" }),
+  );
   await run.settled("typescript");
 }
 
