@@ -61,7 +61,7 @@ export type RDSDBClusterEndpointSchema = {
 const rdsdbClusterEndpoint = resource<RDSDBClusterEndpointSchema>({
   type: "aws/rds/RDSDBClusterEndpoint",
   provider: "@notation/aws/resources/rds",
-  deletes: false,
+  deletes: "endpoint, which clients connect to",
   requireCreateResult: true,
 });
 

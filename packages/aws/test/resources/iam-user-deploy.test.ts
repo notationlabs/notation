@@ -389,7 +389,7 @@ describe.each([
   });
 });
 
-it("replaces an IAMRole with its policy, which IAM won't delete first", async () => {
+it("refuses to replace an IAMRole, and deletes its policy first", async () => {
   const deploy = (Path: string) =>
     aws.deploy(() => {
       const ci = new IAMRole("role", {
@@ -405,14 +405,11 @@ it("replaces an IAMRole with its policy, which IAM won't delete first", async ()
     });
   await deploy("/");
   aws.calls = [];
-  await deploy("/ci/");
-  expect(aws.writes()).toEqual([
-    "DeleteRolePolicy",
-    "DeleteRole",
-    "CreateRole",
-    "PutRolePolicy",
-  ]);
+  await expect(deploy("/ci/")).rejects.toThrow("Replacing this IAMRole");
+  expect(aws.writes()).toEqual([]);
+  // IAM refuses to delete a role that still has a policy.
   await aws.destroy();
+  expect(aws.writes()).toEqual(["DeleteRolePolicy", "DeleteRole"]);
   expect(role).toBeUndefined();
 });
 

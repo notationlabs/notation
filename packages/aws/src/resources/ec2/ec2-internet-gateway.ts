@@ -32,7 +32,7 @@ export type EC2InternetGatewaySchema = {
 const ec2InternetGateway = resource<EC2InternetGatewaySchema>({
   type: "aws/ec2/EC2InternetGateway",
   provider: "@notation/aws/resources/ec2",
-  deletes: false,
+  deletes: "internet access of its VPC",
   // EC2 refuses to delete a VPC that has a gateway.
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,

@@ -65,7 +65,7 @@ export type IAMRoleSchema = {
 const iamRole = resource<IAMRoleSchema>({
   type: "aws/iam/IAMRole",
   provider: "@notation/aws/resources",
-  deletes: false,
+  deletes: "permissions, which other resources use",
   requireCreateResult: true,
 });
 
@@ -380,7 +380,8 @@ export const IAMRole = iamRole.defineSchema(iamRoleItems).defineOperations({
   },
 
   rejectChange: (previous, desired, { replace }) => {
-    if (replace) return undefined;
+    if (replace)
+      return "Replacing this IAMRole would delete its permissions, which other resources use.";
     if (!desired || isUnknownAfterApply(desired)) return undefined;
     if (
       previous.MaxSigninSessionDuration !== undefined &&

@@ -185,10 +185,9 @@ export const D1Database = d1DatabaseSchema.defineOperations({
     try {
       const { read_replication } = await d1.getDatabase(keyRequest(key));
       // The read leaves out the name and the jurisdiction. They are immutable,
-      // and drift in an immutable field plans a replace without calling
-      // `rejectReplace`. The name can drift, because Cloudflare can restore a
-      // deleted database with its ID and a new name, and a replace would then
-      // delete the restored data.
+      // and drift in them would make each deploy fail with `rejectReplace`. The
+      // name can drift, because Cloudflare can restore a deleted database with
+      // its ID and a new name.
       return {
         AccountId: key.AccountId,
         DatabaseId: key.DatabaseId,

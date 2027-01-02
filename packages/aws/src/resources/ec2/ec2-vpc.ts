@@ -6,6 +6,7 @@ import {
   configureNew,
   createdId,
   createError,
+  ipv6ReplaceReason,
   readOne,
   readOrMissing,
   remove,
@@ -50,7 +51,7 @@ const ec2Vpc = resource<EC2VpcSchema>({
   type: "aws/ec2/EC2Vpc",
   provider: "@notation/aws/resources/ec2",
   // EC2 refuses to delete a VPC that still contains anything.
-  deletes: false,
+  deletes: "network that other resources use",
   readLagsCreate: true,
 });
 
@@ -173,6 +174,24 @@ export const EC2Vpc = ec2VpcSchema.defineOperations({
   },
 
   delete: (key) => remove(() => ec2Client().deleteVpc(key)),
+
+  rejectChange: (previous, desired, context) =>
+    ipv6ReplaceReason("VPC", previous, desired, context, {
+      ipv6: [
+        "AmazonProvidedIpv6CidrBlock",
+        "Ipv6CidrBlock",
+        "Ipv6CidrBlockNetworkBorderGroup",
+        "Ipv6IpamPoolId",
+        "Ipv6NetmaskLength",
+        "Ipv6Pool",
+      ],
+      others: [
+        "CidrBlock",
+        "InstanceTenancy",
+        "Ipv4IpamPoolId",
+        "Ipv4NetmaskLength",
+      ],
+    }),
 });
 
 export type EC2VpcInstance = InstanceType<typeof EC2Vpc>;

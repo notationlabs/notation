@@ -556,7 +556,10 @@ it("refuses tags that would replace the resource when they change", () => {
   expect(() => generate(b, groupSpec)).toThrow("Set tags to false");
   expect(generate(b, { ...groupSpec, tags: false }).code).not.toContain("Tags");
   field.createOnly = true;
-  expect(generate(b, groupSpec).code).toContain("Tags");
+  expect(() => generate(b, groupSpec)).toThrow("or set rejectReplace");
+  const fields = { Tags: { rejectReplace: "Change the tags in AWS." } };
+  const refusing = generate(b, { ...groupSpec, fields }).code;
+  expect(refusing).toContain('rejectReplace: () => "Change the tags in AWS."');
 });
 
 describe("tags of an AWS resource whose read returns no ARN", () => {

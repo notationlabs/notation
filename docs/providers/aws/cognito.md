@@ -206,7 +206,7 @@ An app client asks for the scope as `https://orders.shop.example/read`. Cognito 
 
 If you remove a scope or the resource server, apps can't get new tokens with that scope.
 
-Deploy changes `Name` and `Scopes` in place, and replaces the resource server for a new `Identifier` or `UserPoolId`. `Scopes` holds all the scopes, up to 100, so deploy removes one that someone else added.
+Deploy changes `Name` and `Scopes` in place, and asks you to approve a replacement for a new `Identifier` or `UserPoolId`. `Scopes` holds all the scopes, up to 100, so deploy removes one that someone else added.
 
 ## Identity provider
 

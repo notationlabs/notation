@@ -42,7 +42,7 @@ export type IAMInstanceProfileSchema = {
 const iamInstanceProfile = resource<IAMInstanceProfileSchema>({
   type: "aws/iam/IAMInstanceProfile",
   provider: "@notation/aws/resources",
-  deletes: false,
+  deletes: "permissions of the instances that use it",
   requireCreateResult: true,
   // Only a new name replaces a profile, so both can exist.
   replaceCreatesFirst: true,

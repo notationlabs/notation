@@ -84,7 +84,7 @@ export const shop = new ECSCluster("shop", {
 
 | Parameter                         | Description                                                                         |
 | :-------------------------------- | :---------------------------------------------------------------------------------- |
-| `ClusterName`                     | Required. Unique in the account and Region. A change replaces the cluster           |
+| `ClusterName`                     | Required. Unique in the account and Region. Deploy refuses a change, unless you pass `--replace` and `--override-loss-protection` with the ID of the cluster |
 | `CapacityProviders`               | The names of the capacity providers, such as `"FARGATE"`. By default none           |
 | `DefaultCapacityProviderStrategy` | How tasks are divided between the capacity providers. By default none               |
 | `Settings`                        | Turns Container Insights on or off. By default `"disabled"`                         |
