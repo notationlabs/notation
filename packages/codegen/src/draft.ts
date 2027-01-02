@@ -3131,7 +3131,12 @@ function changesPart(
   if (kept) {
     return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
-  if (update !== create && /^(POST|DELETE) /.test(update.name)) {
+  if (
+    update !== create &&
+    /^(POST|DELETE) /.test(update.name) &&
+    // Other providers often change a single value with POST.
+    (isCollection || !isSharedProvider(index.blueprint))
+  ) {
     return `${update.name} might add to ${path} or remove from it, and not replace it`;
   }
   return /^(Batch)?(Remove|Unassign|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
@@ -6157,7 +6162,14 @@ function resourceImports(
       ? [{ from: "src/resources/utils/wait", names: names.waits }]
       : []),
     ...(names.checksFailures
-      ? [{ from: "src/resources/utils/failures", names: ["checkFailures"] }]
+      ? [
+          {
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/failures",
+            names: ["checkFailures"],
+          },
+        ]
       : []),
     ...(names.findsEntry.length && !sharedLayout
       ? [{ from: "src/resources/utils/find-entry", names: names.findsEntry }]
@@ -6199,7 +6211,14 @@ function resourceImports(
       ? [{ from: "src/resources/utils/resource-arn", names: names.arnHelpers }]
       : []),
     ...(names.sendsBack
-      ? [{ from: "src/resources/utils/sent-back", names: ["hideSentBack"] }]
+      ? [
+          {
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/sent-back",
+            names: ["hideSentBack"],
+          },
+        ]
       : []),
     ...(names.dropsEmpty
       ? [{ from: "src/resources/utils/without-empty", names: ["withoutEmpty"] }]
@@ -6207,7 +6226,9 @@ function resourceImports(
     ...(names.keepsUnset
       ? [
           {
-            from: "src/resources/utils/unset-settings",
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/unset-settings",
             names: ["explainUnsetSettings", "unsetSettings"],
           },
         ]

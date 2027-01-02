@@ -609,6 +609,41 @@ describe("a provider without a layout of its own", () => {
     expect(code.split("readParams = ")[1]!.split("});")[0]).not.toMatch(/env/i);
   });
 
+  it("accepts an update with POST for a single value, but not for a list", () => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    const decisions = { blueprint: post.id, deletes: false as const };
+    expect(generate(post, decisions).code).toContain("update: async");
+
+    post.fields.find(({ name }) => name === "title")!.type = "list<string>";
+    expect(() => generate(post, decisions)).toThrow("might add to title");
+  });
+
+  it("takes every shared helper from the resource package", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(
+      field("note", "input", "string", {
+        updatedBy: [calls.update],
+        clearedBy: [calls.update],
+        clearRequest: { value: "null" },
+        returnedBy: [calls.read],
+      }) as never,
+    );
+    for (const call of source.calls) {
+      if (call.name === calls.create || call.name === calls.update)
+        call.sends.push(map("note") as never);
+      if (call.name === calls.read) call.returns.push(map("note") as never);
+      if (call.name === calls.update) delete call.onOmittedFields;
+    }
+    const { code } = generate(source, { blueprint: source.id, deletes: false });
+    expect(code).toContain("unsetSettings(");
+    expect(code).not.toContain("src/resources/utils");
+  });
+
   it("still refuses an existing resource if the create returns only a secret", () => {
     const named = withCall(milestone, calls.create, {
       returns: [map("token")],
