@@ -14,6 +14,7 @@ import {
 import { amazonRoute53Client } from "src/resources/route53/client";
 import { describeE2e, runPrefix } from "../e2e";
 import { TrafficPolicy, trafficPolicyDocument } from "../route53";
+import { patiently } from "../settle";
 import { expectConflict } from "./conflict";
 import { example as recordSetExample } from "./amazon-route53-resource-record-set.example";
 
@@ -207,16 +208,20 @@ describeE2e("Route 53 in one deployment", () => {
     const route53 = amazonRoute53Client();
     const { Id } = await outputOf("collection");
     const change = (Action: "PUT" | "DELETE_IF_EXISTS") =>
-      route53.changeCidrCollection({
-        Id,
-        Changes: [
-          { LocationName: "office", Action, CidrList: ["192.0.2.0/24"] },
-        ],
-      });
+      patiently(() =>
+        route53.changeCidrCollection({
+          Id,
+          Changes: [
+            { LocationName: "office", Action, CidrList: ["192.0.2.0/24"] },
+          ],
+        }),
+      );
     await change("PUT");
     try {
       await expect(destroy()).rejects.toThrow("still has CIDR blocks");
-      const { CidrCollections = [] } = await route53.listCidrCollections({});
+      const { CidrCollections = [] } = await patiently(() =>
+        route53.listCidrCollections({}),
+      );
       expect(CidrCollections.map((entry) => entry.Id)).toContain(Id);
     } finally {
       await change("DELETE_IF_EXISTS");

@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/s3/intelligent-tiering-configuration",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "name": "BucketIntelligentTieringConfiguration",
   "acceptCreateRace": {

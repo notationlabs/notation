@@ -1,6 +1,7 @@
 import { matchError } from "@notation/blueprints-core";
 import { DAX, AwsError } from "@notation/blueprints-aws-dax";
 import { expect, it } from "vitest";
+import { mapToStandardError } from "src/resources/utils/errors";
 import { matchByCode } from "src/resources/utils/match-by-code";
 
 const kindOf = (call: string, code: string, status: number) => {
@@ -28,6 +29,20 @@ it("recognises an error whose code has another ending than in the blueprint", ()
   });
   matchByCode("redshift", error);
   expect(error.matched).toMatchObject({ kind: "not found" });
+});
+
+// The blueprints of these services don't list the code for the call.
+it.each([
+  ["route53", "ListTrafficPolicyVersions", "Throttling", 400],
+  ["route53", "ListCidrCollections", "Throttling", 400],
+  ["ecr", "DescribeRepositories", "ThrottlingException", 400],
+  ["s3", "GetBucketLogging", "SlowDown", 503],
+])("tries %s %s again after %s", (service, call, code, status) => {
+  const message = "Rate exceeded";
+  const error = new AwsError({ service, call, code, status, message });
+  expect(mapToStandardError(error)).toBe(error);
+  matchByCode(service, error);
+  expect(mapToStandardError(error)).toMatchObject({ throttled: true });
 });
 
 it("leaves other errors unknown", () => {

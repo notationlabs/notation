@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { collectResourceGraph, type BaseResource } from "@notation/resource";
+import { patiently } from "../settle";
 
 type Conflict = {
   /** Starts with `ne2e-`. */
@@ -72,10 +73,12 @@ export async function expectConflict({
     await owner.deploy();
     const record = (await owner.runtime.state.get(owner.subject.id))!;
     const read = () =>
-      owner.subject.read!(
-        owner.subject.keyOf(record.output),
-        undefined,
-        record.params,
+      patiently(() =>
+        owner.subject.read!(
+          owner.subject.keyOf(record.output),
+          undefined,
+          record.params,
+        ),
       );
     const before = await read();
     // A generated read leaves out the inputs that can't change, except the key.

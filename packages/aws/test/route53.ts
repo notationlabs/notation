@@ -5,7 +5,10 @@ import {
   ResourceNotFoundError,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import { mapToStandardError } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { amazonRoute53Client } from "src/resources/route53/client";
 
 /** The JSON of a traffic policy that always answers with one address. */
@@ -47,9 +50,14 @@ export const TrafficPolicy = resource<{
   } as const)
   .defineOperations({
     create: async ({ Name }) => {
-      const { TrafficPolicy } = await amazonRoute53Client().createTrafficPolicy(
-        { Name, Document: trafficPolicyDocument("192.0.2.1") },
-      );
+      const { TrafficPolicy } = await amazonRoute53Client()
+        .createTrafficPolicy({
+          Name,
+          Document: trafficPolicyDocument("192.0.2.1"),
+        })
+        .catch((error) => {
+          throw mapToStandardCreateError(error);
+        });
       if (!TrafficPolicy.Id) throw new ResourceCreationUnknownError(Name);
       return { Id: TrafficPolicy.Id };
     },

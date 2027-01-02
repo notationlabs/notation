@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import {
@@ -29,7 +29,6 @@ const cognitoGroupMembership = resource<CognitoGroupMembershipSchema>({
   type: "aws/cognito-identity-provider/CognitoGroupMembership",
   provider: "@notation/aws/resources/cognito-identity-provider",
   deletes: false,
-  untested: true,
   // Adding a user who is already in the group succeeds.
   requireCreateResult: true,
   // Each of them takes the membership with it when it is deleted.
@@ -51,11 +50,10 @@ const cognitoGroupMembershipSchema = cognitoGroupMembership.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. Puts a user of a user pool in a group.
- * Create fails when the user is in the group. Delete succeeds when the
- * membership, the user, the group or the pool is already gone. If someone else
- * adds the user between the read and the create, deploy takes the membership
- * over.
+ * Puts a user of a user pool in a group. Create fails when the user is in the
+ * group. Delete succeeds when the membership, the user, the group or the pool is
+ * already gone. If someone else adds the user between the read and the create,
+ * deploy takes the membership over.
  *
  * Follows the blueprint `aws/cognito-identity-provider/group-membership` at version 1.0.0.
  */
@@ -93,6 +91,11 @@ export const CognitoGroupMembership =
         throw callError(error);
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CognitoGroupMembership takes the user out of the group, and so takes away the access that the group gives. Declare another membership with its own ID, and then remove this one."
+        : undefined,
   });
 
 export type CognitoGroupMembershipInstance = InstanceType<
