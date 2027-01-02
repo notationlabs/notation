@@ -2,18 +2,22 @@
 
 A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests. Notation manages these smaller resources. It has no resource for the distribution itself yet, so create the distribution with another tool and pass it the IDs.
 
-| Class                                                                      | Manages                                                              | Status       |
-| :------------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
-| [`CloudFrontCachePolicy`](#cache-policy)                                   | The cache key, and how long objects stay in the cache                |              |
-| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)                  | The headers, cookies and query strings that go to the origin         |              |
-| [`CloudFrontOriginAccessControl`](#origin-access-control)                  | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
-| [`CloudFrontPublicKey`](#public-key)                                       | A public key that checks signed URLs and cookies                     |              |
-| [`CloudFrontKeyGroup`](#key-group)                                         | The public keys that signed URLs and cookies are checked with        | **Untested** |
-| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)             | Additional CloudWatch metrics for a distribution                     | **Untested** |
-| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)              | Logs of requests that go to a Kinesis data stream                    | **Untested** |
-| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy)    | The share of traffic that goes to a staging distribution             | **Untested** |
+| Class                                                                   | Manages                                                              | Status       |
+| :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
+| [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
+| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
+| [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
+| [`CloudFrontPublicKey`](#public-key)                                    | A public key that checks signed URLs and cookies                     |              |
+| [`CloudFrontKeyGroup`](#key-group)                                      | The public keys that signed URLs and cookies are checked with        | **Untested** |
+| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)          | Additional CloudWatch metrics for a distribution                     | **Untested** |
+| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)           | Logs of requests that go to a Kinesis data stream                    | **Untested** |
+| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy) | The share of traffic that goes to a staging distribution             | **Untested** |
 | [`CloudFrontFieldLevelEncryptionProfile`](#field-level-encryption-profile) | The form fields that CloudFront encrypts for the origin              | **Untested** |
 | [`CloudFrontResourcePolicy`](#resource-policy)                             | Who can use a VPC origin                                             | **Untested** |
+| [`CloudFrontResponseHeadersPolicy`](#response-headers-policy) | The headers that CloudFront adds to responses or removes | **Untested** |
+| [`CloudFrontVpcOrigin`](#vpc-origin) | An origin in a private subnet | **Untested** |
+| [`CloudFrontTrustStore`](#trust-store) | The certificate authorities that client certificates are checked with | **Untested** |
+| [`CloudFrontConnectionGroup`](#connection-group) | How viewers connect to the tenants of a multi-tenant distribution | **Untested** |
 
 > **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
 
@@ -27,7 +31,7 @@ Import the classes from the path of the service, `@notation/aws/resources/cloudf
 
 ## Changes and deletes
 
-Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration and [all but the comment of a public key](#public-key). **A change applies to every distribution that uses the resource.**
+Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration, a trust store or a connection group, and [all but the comment of a public key](#public-key). **A change applies to every distribution that uses the resource.**
 
 Each name must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
 
@@ -327,7 +331,7 @@ Notation has no class for the field-level encryption configuration that puts a p
 
 ## Resource policy
 
-This policy lets another account use a VPC origin. Notation has no class for the VPC origin:
+This policy lets another account use a [VPC origin](#vpc-origin):
 
 ```ts [infra/cdn.ts]
 import { CloudFrontResourcePolicy } from "@notation/aws/resources/cloudfront";
@@ -356,19 +360,122 @@ Both parameters are required, and `ResourceArn` can't change. Write the principa
 
 Deploy fails if the origin already has a policy. **If someone else adds a policy between this check and the create, deploy overwrites it.** Destroying the resource removes the policy, and the other account loses access. CloudFront refuses this while it still deploys a new origin.
 
+## Response headers policy
+
+This policy sets security headers and a header of your own, and removes `Server`:
+
+```ts [infra/headers.ts]
+import { CloudFrontResponseHeadersPolicy } from "@notation/aws/resources/cloudfront";
+
+export const headers = new CloudFrontResponseHeadersPolicy("headers", {
+  config: {
+    Name: "shop-headers",
+    Comment: "Headers of the shop",
+    CustomHeadersConfig: {
+      Quantity: 1,
+      Items: [{ Header: "x-shop", Value: "eu", Override: true }],
+    },
+    RemoveHeadersConfig: { Quantity: 1, Items: [{ Header: "Server" }] },
+  },
+});
+```
+
+The policy can also have a `CorsConfig`, a `SecurityHeadersConfig` and a `ServerTimingHeadersConfig`. `Quantity` is the number of `Items`.
+
+CloudFront also returns the headers that you leave out of a `SecurityHeadersConfig`, as empty objects. **If you don't set all six of them, every deploy shows a change** and sends the same settings again. The same happens without `AccessControlExposeHeaders` in a `CorsConfig`.
+
+## VPC origin
+
+A VPC origin lets CloudFront reach a load balancer or an EC2 instance in a private subnet:
+
+```ts [infra/origin.ts]
+import { CloudFrontVpcOrigin } from "@notation/aws/resources/cloudfront";
+
+export const api = new CloudFrontVpcOrigin("api-origin", {
+  config: {
+    VpcOriginEndpointConfig: {
+      Name: "shop-api",
+      Arn: "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/shop/0a1b2c3d4e5f6071",
+      HTTPPort: 80,
+      HTTPSPort: 443,
+      OriginProtocolPolicy: "https-only",
+      OriginSslProtocols: { Quantity: 1, Items: ["TLSv1.2"] },
+      IpAddressType: "ipv4",
+    },
+  },
+});
+```
+
+- **Always set `OriginSslProtocols` and `IpAddressType`.** Otherwise CloudFront returns its defaults, and every deploy tries to change the origin.
+- CloudFront refuses to change or delete the origin while a distribution uses it, even a disabled one.
+- Deploy waits for CloudFront, which can take 10 minutes for a create.
+- [Tags](#tags) can't change.
+
+## Trust store
+
+A trust store has the certificate authorities that CloudFront checks the certificates of viewers with. CloudFront reads them from a PEM file in S3:
+
+```ts [infra/trust.ts]
+import { CloudFrontTrustStore } from "@notation/aws/resources/cloudfront";
+
+export const partners = new CloudFrontTrustStore("partners", {
+  config: {
+    Name: "shop-partners",
+    CaCertificatesBundleSource: {
+      CaCertificatesBundleS3Location: {
+        Bucket: "shop-certificates",
+        Key: "partners-1.pem",
+        Region: "eu-west-1",
+      },
+    },
+  },
+});
+```
+
+**Deploy can't see that the content of the file changed.** Upload new certificates under another `Key`, or set `Version`, and change your code. Deploy also can't see whether someone loaded another file outside your code.
+
+`UseClientCertificateOCSPEndpoint` is optional and `false` by default. A change of it makes CloudFront read the file again, so keep the file. `Name` and the [tags](#tags) can't change.
+
+## Connection group
+
+A connection group has the domain name that viewers of several distribution tenants connect to:
+
+```ts [infra/tenants.ts]
+import { CloudFrontConnectionGroup } from "@notation/aws/resources/cloudfront";
+
+export const tenants = new CloudFrontConnectionGroup("tenants", {
+  config: { Name: "shop-tenants", Ipv6Enabled: true, Enabled: true },
+});
+
+export const target = tenants.outputRef("RoutingEndpoint");
+```
+
+`AnycastIpListId` and `ViewerFallback` are optional. You can change them, but not remove them. `Name` and the [tags](#tags) can't change.
+
+Point the DNS records of the tenants to the output `RoutingEndpoint`. **If you delete the group, this domain name is lost**, and a new group gets another one. Deploy first disables the group and then deletes it. CloudFront refuses both while a tenant uses the group.
+
+## Tags
+
+The VPC origin, trust store and connection group take tags as `Tags: { Items: [{ Key: "team", Value: "shop" }] }`. Deploy sets them only when it creates the resource, and refuses a later change. Change them in CloudFront instead and leave your code as it is.
+
 ## AWS permissions
 
 The identity that deploys needs the `cloudfront` actions of each resource that you use:
 
-| Resource                       | Actions                                                                                                                                         |
-| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cache policy                   | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                                 |
-| Origin request policy          | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                                 |
-| Origin access control          | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                                 |
-| Public key                     | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                         |
-| Key group                      | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                             |
-| Monitoring subscription        | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                     |
-| Real-time log configuration    | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role         |
-| Continuous deployment policy   | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy`     |
+| Resource                     | Actions                                                                                                                                     |
+| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
+| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
+| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
+| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                     |
+| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
+| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
+| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |
+| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy` |
 | Field-level encryption profile | `CreateFieldLevelEncryptionProfile`, `GetFieldLevelEncryptionProfile`, `UpdateFieldLevelEncryptionProfile`, `DeleteFieldLevelEncryptionProfile` |
 | Resource policy                | `PutResourcePolicy`, `GetResourcePolicy`, `DeleteResourcePolicy`                                                                                |
+| Response headers policy | `CreateResponseHeadersPolicy`, `GetResponseHeadersPolicy`, `UpdateResponseHeadersPolicy`, `DeleteResponseHeadersPolicy` |
+| VPC origin | `CreateVpcOrigin`, `GetVpcOrigin`, `UpdateVpcOrigin`, `DeleteVpcOrigin`, and `ec2:DescribeInstances` for an EC2 instance |
+| Trust store | `CreateTrustStore`, `GetTrustStore`, `UpdateTrustStore`, `DeleteTrustStore`, and `s3:GetObject` on the file, or `s3:GetObjectVersion` with `Version` |
+| Connection group | `CreateConnectionGroup`, `GetConnectionGroup`, `UpdateConnectionGroup`, `DeleteConnectionGroup` |
+| `Tags` of the last three | `TagResource` |
