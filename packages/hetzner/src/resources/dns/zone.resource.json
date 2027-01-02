@@ -11,8 +11,34 @@
   ],
   "fields": {
     "primary_nameservers": {
-      "membersEvidence": "Hetzner's API reference says of change_primary_nameservers: \"Overwrites the primary nameservers of a Zone.\""
+      "membersEvidence": "Hetzner's API reference says of change_primary_nameservers: \"Overwrites the primary nameservers of a Zone.\"",
+      "writeOnly": true
+    },
+    "zonefile": {
+      "rejectReplace": "Notation can't change Zonefile yet, because a new Zone would lose the DNS records. Put Zonefile back, or add a Zone with another ID and remove this one when nothing uses it"
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "name": {
+      "rejectReplace": "Notation can't change ZoneName yet, because a new Zone would lose the DNS records. Put ZoneName back, or add a Zone with another ID and remove this one when nothing uses it"
+    },
+    "mode": {
+      "rejectReplace": "Notation can't change Mode yet, because a new Zone would lose the DNS records. Put Mode back, or add a Zone with another ID and remove this one when nothing uses it"
+    },
+    "rrsets": {
+      "rejectReplace": "Notation can't change Rrsets yet, because a new Zone would lose the DNS records. Put Rrsets back, or add a Zone with another ID and remove this one when nothing uses it"
     }
   },
-  "newKeyEvidence": "Hetzner's API reference says that this POST creates a Zone, and that a name that is taken answers uniqueness_error."
+  "newKeyEvidence": "Hetzner's API reference says that this POST creates a Zone, and that a name that is taken answers uniqueness_error.",
+  "waitStates": {
+    "status": ["updating"]
+  },
+  "failedStates": {
+    "status": ["error"]
+  },
+  "secrets": {
+    "primary_nameservers[].tsig_key": true
+  },
+  "outputs": ["authoritative_nameservers"]
 }

@@ -39,7 +39,9 @@ export type PrimaryIpUpdateParams = {
   AutoDelete?: boolean;
 };
 
-export type PrimaryIpReadResult = {};
+export type PrimaryIpReadResult = {
+  Ip?: string;
+};
 
 export type PrimaryIpSchema = {
   Key: PrimaryIpKey;
@@ -88,6 +90,8 @@ const primaryIpItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Type yet, because a new PrimaryIp would lose the address. Put Type back, or add a PrimaryIp with another ID and remove this one when nothing uses it",
     value: v.picklist(values.type),
   },
   /**
@@ -99,6 +103,8 @@ const primaryIpItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Location yet, because a new PrimaryIp would lose the address. Put Location back, or add a PrimaryIp with another ID and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Type of resource to assign the Primary IP to. Omitted if the Primary IP should not get assigned. */
@@ -128,6 +134,12 @@ const primaryIpItems = {
     propertyType: "param",
     presence: "optional",
     value: v.boolean(),
+  },
+  /** IP address. */
+  Ip: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
   },
 } as const;
 
@@ -159,6 +171,7 @@ const readParams = (output: NonNullable<GetPrimaryIpOutput>) => ({
   PrimaryIPName: output.primary_ip?.name,
   Labels: output.primary_ip?.labels,
   AutoDelete: output.primary_ip?.auto_delete,
+  Ip: output.primary_ip?.ip,
 });
 
 const readOutput = async (key: PrimaryIpKey) => {

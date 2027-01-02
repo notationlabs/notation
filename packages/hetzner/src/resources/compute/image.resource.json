@@ -4,12 +4,11 @@
   "deletes": "saved disk",
   "level": "untested",
   "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
-  "updateCalls": [
-    "PUT /images/{id}"
-  ],
+  "updateCalls": ["PUT /images/{id}"],
   "fields": {
     "server_id": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change ServerId yet, because a new Image would lose the saved disk. Put ServerId back, or add a Image with another ID and remove this one when nothing uses it"
     },
     "description": {
       "rejectClear": "Notation can't remove Description yet. Set a value instead of removing it"

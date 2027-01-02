@@ -1,1 +1,9 @@
-export {};
+export * as certificates from "./certificates";
+export * as compute from "./compute";
+export * as dns from "./dns";
+export * as firewalls from "./firewalls";
+export * as floatingIps from "./floating-ips";
+export * as loadBalancers from "./load-balancers";
+export * as networks from "./networks";
+export * as primaryIps from "./primary-ips";
+export * as volumes from "./volumes";

@@ -74,6 +74,8 @@ const imageItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change ServerId yet, because a new Image would lose the saved disk. Put ServerId back, or add a Image with another ID and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /** Description of the Image, will be auto-generated if not set. */

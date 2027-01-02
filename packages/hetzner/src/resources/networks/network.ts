@@ -87,6 +87,8 @@ const networkItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Subnets yet. Put Subnets back, or add a Network with another ID and remove this one when nothing uses it",
     value: v.array(
       v.object({
         /** Type of subnet. */
@@ -105,6 +107,8 @@ const networkItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Routes yet. Put Routes back, or add a Network with another ID and remove this one when nothing uses it",
     value: v.array(
       v.object({
         /** Destination network or host of the route. Packages addressed for IPs matching the destination IP prefix will be send to the specified gateway. Must be one of * private IPv4 ranges of RFC1918 * or `0.0.0.0/0`. */

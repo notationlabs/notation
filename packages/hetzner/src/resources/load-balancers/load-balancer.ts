@@ -28,7 +28,7 @@ export type LoadBalancerKey = {
 export type LoadBalancerCreateParams = {
   LoadBalancerName: string;
   LoadBalancerType: string;
-  Algorithm?: v.InferOutput<(typeof loadBalancerItems)["Algorithm"]["value"]>;
+  Algorithm: v.InferOutput<(typeof loadBalancerItems)["Algorithm"]["value"]>;
   Services?: v.InferOutput<(typeof loadBalancerItems)["Services"]["value"]>;
   Targets?: v.InferOutput<(typeof loadBalancerItems)["Targets"]["value"]>;
   Labels?: Record<string, string>;
@@ -42,11 +42,15 @@ export type LoadBalancerCreateParams = {
 export type LoadBalancerUpdateParams = {
   LoadBalancerName: string;
   LoadBalancerType: string;
-  Algorithm?: v.InferOutput<(typeof loadBalancerItems)["Algorithm"]["value"]>;
+  Algorithm: v.InferOutput<(typeof loadBalancerItems)["Algorithm"]["value"]>;
   Labels?: Record<string, string>;
 };
 
-export type LoadBalancerReadResult = {};
+export type LoadBalancerReadResult = {
+  Ipv4Address?: string;
+  Ipv6Address?: string;
+  PrivateNet?: v.InferOutput<(typeof loadBalancerItems)["PrivateNet"]["value"]>;
+};
 
 export type LoadBalancerSchema = {
   Key: LoadBalancerKey;
@@ -58,7 +62,7 @@ export type LoadBalancerSchema = {
 const loadBalancer = resource<LoadBalancerSchema>({
   type: "hetzner/load-balancers/LoadBalancer",
   provider: "@notation/hetzner/resources",
-  deletes: false,
+  deletes: "address",
   untested: true,
 });
 
@@ -93,7 +97,7 @@ const loadBalancerItems = {
   /** Algorithm of the Load Balancer. */
   Algorithm: {
     propertyType: "param",
-    presence: "optional",
+    presence: "required",
     value: v.object({
       /** Type of the algorithm. */
       type: v.picklist(values["algorithm.type"]),
@@ -104,6 +108,8 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Services yet, because a new LoadBalancer would lose the address. Put Services back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.array(
       v.object({
         /** Protocol of the Load Balancer. */
@@ -215,6 +221,8 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Targets yet, because a new LoadBalancer would lose the address. Put Targets back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.array(
       v.object({
         /** Type of the resource. */
@@ -267,7 +275,7 @@ const loadBalancerItems = {
     presence: "optional",
     immutable: true,
     rejectReplace: () =>
-      "Notation can't change PublicInterface yet. Put PublicInterface back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
+      "Notation can't change PublicInterface yet, because a new LoadBalancer would lose the address. Put PublicInterface back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.boolean(),
   },
   /** Public network options of the Load Balancer. Only allowed if the public interface is enabled. */
@@ -275,6 +283,8 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change PublicNet yet, because a new LoadBalancer would lose the address. Put PublicNet back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.object({
       /**
        * ID of an existing Primary IP of type `ipv4` to assign to the Load Balancer. The Primary IP must be unassigned, must not be blocked and must be bound to the same Location as the Load Balancer.
@@ -295,6 +305,8 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Network yet, because a new LoadBalancer would lose the address. Put Network back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /** Name of network zone. */
@@ -302,6 +314,8 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change NetworkZone yet, because a new LoadBalancer would lose the address. Put NetworkZone back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.string(),
   },
   /** ID or name of Location to create Load Balancer in. */
@@ -309,7 +323,34 @@ const loadBalancerItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Location yet, because a new LoadBalancer would lose the address. Put Location back, or add a LoadBalancer with another ID and remove this one when nothing uses it",
     value: v.string(),
+  },
+  /** The public IPv4 address. */
+  Ipv4Address: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The public IPv6 address. */
+  Ipv6Address: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Private networks information. */
+  PrivateNet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** ID of the Network. */
+        network: v.optional(v.pipe(v.number(), v.integer())),
+        /** IP address (v4) of this Load Balancer in this Network. */
+        ip: v.optional(v.string()),
+      }),
+    ),
   },
 } as const;
 
@@ -361,6 +402,9 @@ const readParams = (output: NonNullable<GetLoadBalancerOutput>) => ({
   LoadBalancerType: output.load_balancer?.load_balancer_type?.name,
   Algorithm: output.load_balancer?.algorithm,
   Labels: output.load_balancer?.labels,
+  Ipv4Address: output.load_balancer?.public_net?.ipv4?.ip,
+  Ipv6Address: output.load_balancer?.public_net?.ipv6?.ip,
+  PrivateNet: output.load_balancer?.private_net,
 });
 
 const readOutput = async (key: LoadBalancerKey) => {
@@ -417,10 +461,6 @@ export const LoadBalancer = loadBalancer
     },
 
     update: async (key, patch, params) => {
-      if ("Algorithm" in patch && params.Algorithm === undefined)
-        throw new Error(
-          "Notation can't remove Algorithm yet. Set a value instead of removing it",
-        );
       if ("Labels" in patch && params.Labels === undefined)
         throw new Error(
           "Notation can't remove Labels yet. Set a value instead of removing it",
@@ -448,16 +488,12 @@ export const LoadBalancer = loadBalancer
         }
       }
       if ("Algorithm" in patch) {
-        const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "Algorithm",
-        ]);
         try {
           await loadBalancers.changeLoadBalancerAlgorithm(
-            changeLoadBalancerAlgorithmRequest(key, { ...params, ...unset }),
+            changeLoadBalancerAlgorithmRequest(key, params),
           );
         } catch (error) {
-          throw explainUnsetSettings(mapToStandardError(error), unset);
+          throw mapToStandardError(error);
         }
       }
     },
@@ -476,10 +512,9 @@ export const LoadBalancer = loadBalancer
     },
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace) return undefined;
+      if (replace)
+        return "Replacing this LoadBalancer would delete its address.";
       if (!desired || isUnknownAfterApply(desired)) return undefined;
-      if (previous.Algorithm !== undefined && desired.Algorithm === undefined)
-        return "Notation can't remove Algorithm yet. Set a value instead of removing it";
       if (previous.Labels !== undefined && desired.Labels === undefined)
         return "Notation can't remove Labels yet. Set a value instead of removing it";
       return undefined;

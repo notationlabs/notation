@@ -40,7 +40,9 @@ export type VolumeUpdateParams = {
   Labels?: Record<string, string>;
 };
 
-export type VolumeReadResult = {};
+export type VolumeReadResult = {
+  LinuxDevice?: string;
+};
 
 export type VolumeSchema = {
   Key: VolumeKey;
@@ -104,6 +106,8 @@ const volumeItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Format yet, because a new Volume would lose the data. Put Format back, or add a Volume with another ID and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Location to create the Volume in (can be omitted if Server is specified). */
@@ -111,6 +115,8 @@ const volumeItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Location yet, because a new Volume would lose the data. Put Location back, or add a Volume with another ID and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Resource to which to attach the Volume once it's created (Volume will be created in the same Location as the resource). */
@@ -130,6 +136,12 @@ const volumeItems = {
       /** Type of the Resource. */
       type: v.string(),
     }),
+  },
+  /** Device path on the file system for the Volume. */
+  LinuxDevice: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
   },
 } as const;
 
@@ -163,6 +175,7 @@ const readParams = (output: NonNullable<GetVolumeOutput>) => ({
   Size: output.volume?.size,
   VolumeName: output.volume?.name,
   Labels: output.volume?.labels,
+  LinuxDevice: output.volume?.linux_device,
 });
 
 const readOutput = async (key: VolumeKey) => {

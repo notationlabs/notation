@@ -38,7 +38,9 @@ export type FloatingIpUpdateParams = {
   Labels?: Record<string, string>;
 };
 
-export type FloatingIpReadResult = {};
+export type FloatingIpReadResult = {
+  Ip?: string;
+};
 
 export type FloatingIpSchema = {
   Key: FloatingIpKey;
@@ -71,6 +73,8 @@ const floatingIpItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change Type yet, because a new FloatingIp would lose the address. Put Type back, or add a FloatingIp with another ID and remove this one when nothing uses it",
     value: v.picklist(values.type),
   },
   /** Server the Floating IP is assigned to. `null` if not assigned. */
@@ -91,6 +95,8 @@ const floatingIpItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change HomeLocation yet, because a new FloatingIp would lose the address. Put HomeLocation back, or add a FloatingIp with another ID and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Description of the Resource. */
@@ -114,6 +120,12 @@ const floatingIpItems = {
     propertyType: "param",
     presence: "optional",
     value: v.record(v.string(), v.string()),
+  },
+  /** IP address. */
+  Ip: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
   },
 } as const;
 
@@ -144,6 +156,7 @@ const readParams = (output: NonNullable<GetFloatingIpOutput>) => ({
   Description: output.floating_ip?.description,
   FloatingIPName: output.floating_ip?.name,
   Labels: output.floating_ip?.labels,
+  Ip: output.floating_ip?.ip,
 });
 
 const readOutput = async (key: FloatingIpKey) => {

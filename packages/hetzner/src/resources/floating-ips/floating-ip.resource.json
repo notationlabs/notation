@@ -4,9 +4,7 @@
   "deletes": "address",
   "level": "untested",
   "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
-  "updateCalls": [
-    "PUT /floating_ips/{id}"
-  ],
+  "updateCalls": ["PUT /floating_ips/{id}"],
   "fields": {
     "server": {
       "rejectReplace": "Notation can't change Server yet, because a new FloatingIp would lose the address. Put Server back, or add a FloatingIp with another ID and remove this one when nothing uses it",
@@ -20,6 +18,13 @@
     },
     "labels": {
       "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "type": {
+      "rejectReplace": "Notation can't change Type yet, because a new FloatingIp would lose the address. Put Type back, or add a FloatingIp with another ID and remove this one when nothing uses it"
+    },
+    "home_location": {
+      "rejectReplace": "Notation can't change HomeLocation yet, because a new FloatingIp would lose the address. Put HomeLocation back, or add a FloatingIp with another ID and remove this one when nothing uses it"
     }
-  }
+  },
+  "outputs": ["ip"]
 }

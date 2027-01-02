@@ -11,7 +11,14 @@
   ],
   "fields": {
     "records": {
-      "membersEvidence": "Hetzner's API reference says of set_records: \"Overwrites the resource records (RRs) of an existing RRSet in the Zone.\""
+      "membersEvidence": "Hetzner's API reference says of set_records: \"Overwrites the resource records (RRs) of an existing RRSet in the Zone.\"",
+      "writeOnly": true
+    },
+    "zone": {
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     }
   }
 }

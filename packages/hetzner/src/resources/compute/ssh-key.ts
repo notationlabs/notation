@@ -19,17 +19,17 @@ import type {
 import { compute } from "src/api/compute";
 
 export type SshKeyKey = {
-  SSHKeyId: number;
+  SshKeyId: number;
 };
 
 export type SshKeyCreateParams = {
-  SSHKeyName: string;
+  SshKeyName: string;
   PublicKey: string;
   Labels?: Record<string, string>;
 };
 
 export type SshKeyUpdateParams = {
-  SSHKeyName: string;
+  SshKeyName: string;
   Labels?: Record<string, string>;
 };
 
@@ -55,14 +55,14 @@ const sshKeyItems = {
    *
    * Constraint: 1 to 9007199254740991
    */
-  SSHKeyId: {
+  SshKeyId: {
     propertyType: "computed",
     presence: "required",
     primaryKey: true,
     value: v.pipe(v.number(), v.integer()),
   },
   /** Name of the SSH key. */
-  SSHKeyName: {
+  SshKeyName: {
     propertyType: "param",
     presence: "required",
     value: v.string(),
@@ -83,7 +83,7 @@ const sshKeyItems = {
 } as const;
 
 const createRequest = (params: SshKeyCreateParams): CreateSshKeyInput => ({
-  name: params.SSHKeyName,
+  name: params.SshKeyName,
   public_key: params.PublicKey,
   labels: params.Labels,
 });
@@ -92,15 +92,15 @@ const updateRequest = (
   key: SshKeyKey,
   params: SshKeyUpdateParams,
 ): UpdateSshKeyInput => ({
-  id: key.SSHKeyId,
-  name: params.SSHKeyName,
+  id: key.SshKeyId,
+  name: params.SshKeyName,
   labels: params.Labels,
 });
 
-const keyRequest = (key: SshKeyKey) => ({ id: key.SSHKeyId });
+const keyRequest = (key: SshKeyKey) => ({ id: key.SshKeyId });
 
 const readParams = (output: NonNullable<GetSshKeyOutput>) => ({
-  SSHKeyName: output.ssh_key?.name,
+  SshKeyName: output.ssh_key?.name,
   Labels: output.ssh_key?.labels,
 });
 
@@ -136,11 +136,11 @@ export const SshKey = sshKey.defineSchema(sshKeyItems).defineOperations({
       if (output?.ssh_key?.id == null) {
         throw mapToCreatedError(
           new Error(
-            "Create did not return SSHKeyId. Check the provider before retrying.",
+            "Create did not return SshKeyId. Check the provider before retrying.",
           ),
         );
       }
-      return { SSHKeyId: output.ssh_key.id };
+      return { SshKeyId: output.ssh_key.id };
     } catch (error) {
       const known = matchError(error);
       if (known?.kind === "already exists") throw error;

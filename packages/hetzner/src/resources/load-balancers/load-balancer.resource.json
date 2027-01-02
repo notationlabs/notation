@@ -1,7 +1,7 @@
 {
   "blueprint": "hetzner/load-balancers/load-balancer",
   "name": "LoadBalancer",
-  "deletes": false,
+  "deletes": "address",
   "level": "untested",
   "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
   "updateCalls": [
@@ -16,25 +16,39 @@
   },
   "fields": {
     "public_interface": {
-      "rejectReplace": "Notation can't change PublicInterface yet. Put PublicInterface back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+      "rejectReplace": "Notation can't change PublicInterface yet, because a new LoadBalancer would lose the address. Put PublicInterface back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
     },
     "algorithm": {
-      "rejectClear": "Notation can't remove Algorithm yet. Set a value instead of removing it"
+      "required": true
     },
     "services": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change Services yet, because a new LoadBalancer would lose the address. Put Services back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
     },
     "targets": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change Targets yet, because a new LoadBalancer would lose the address. Put Targets back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
     },
     "labels": {
       "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     },
     "public_net": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change PublicNet yet, because a new LoadBalancer would lose the address. Put PublicNet back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
     },
     "network": {
+      "external": true,
+      "rejectReplace": "Notation can't change Network yet, because a new LoadBalancer would lose the address. Put Network back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "network_zone": {
+      "rejectReplace": "Notation can't change NetworkZone yet, because a new LoadBalancer would lose the address. Put NetworkZone back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "location": {
+      "rejectReplace": "Notation can't change Location yet, because a new LoadBalancer would lose the address. Put Location back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "private_net": {
       "external": true
     }
-  }
+  },
+  "outputs": ["ipv4_address", "ipv6_address", "private_net"]
 }

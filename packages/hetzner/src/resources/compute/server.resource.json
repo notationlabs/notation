@@ -4,9 +4,7 @@
   "deletes": "disk",
   "level": "untested",
   "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
-  "updateCalls": [
-    "PUT /servers/{id}"
-  ],
+  "updateCalls": ["PUT /servers/{id}"],
   "secrets": {
     "root_password": false,
     "private_net[].network": false,
@@ -30,23 +28,46 @@
       "rejectReplace": "Notation can't change UserData yet, because a new Server would lose the disk. Put UserData back, or add a Server with another ID and remove this one when nothing uses it"
     },
     "ssh_keys": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change SshKeys yet, because a new Server would lose the disk. Put SshKeys back, or add a Server with another ID and remove this one when nothing uses it",
+      "required": true
     },
     "volumes": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change Volumes yet, because a new Server would lose the disk. Put Volumes back, or add a Server with another ID and remove this one when nothing uses it"
     },
     "networks": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change Networks yet, because a new Server would lose the disk. Put Networks back, or add a Server with another ID and remove this one when nothing uses it"
     },
     "firewalls": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change Firewalls yet, because a new Server would lose the disk. Put Firewalls back, or add a Server with another ID and remove this one when nothing uses it"
     },
     "labels": {
       "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     },
     "public_net": {
+      "external": true,
+      "rejectReplace": "Notation can't change PublicNet yet, because a new Server would lose the disk. Put PublicNet back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "location": {
+      "rejectReplace": "Notation can't change Location yet, because a new Server would lose the disk. Put Location back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "start_after_create": {
+      "rejectReplace": "Notation can't change StartAfterCreate yet, because a new Server would lose the disk. Put StartAfterCreate back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "automount": {
+      "rejectReplace": "Notation can't change Automount yet, because a new Server would lose the disk. Put Automount back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "private_net": {
       "external": true
     }
   },
-  "waitForDelete": true
+  "waitForDelete": true,
+  "waitStates": {
+    "status": ["initializing", "starting", "migrating", "rebuilding"]
+  },
+  "failedStates": {},
+  "outputs": ["ipv4_address", "ipv6_network", "private_net"]
 }

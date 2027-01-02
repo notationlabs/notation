@@ -14,6 +14,12 @@
     },
     "expose_routes_to_vswitch": {
       "rejectClear": "Notation can't remove ExposeRoutesToVswitch yet. Set a value instead of removing it"
+    },
+    "subnets": {
+      "rejectReplace": "Notation can't change Subnets yet. Put Subnets back, or add a Network with another ID and remove this one when nothing uses it"
+    },
+    "routes": {
+      "rejectReplace": "Notation can't change Routes yet. Put Routes back, or add a Network with another ID and remove this one when nothing uses it"
     }
   }
 }

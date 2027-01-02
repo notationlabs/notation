@@ -4,9 +4,7 @@
   "deletes": "address",
   "level": "untested",
   "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
-  "updateCalls": [
-    "PUT /primary_ips/{id}"
-  ],
+  "updateCalls": ["PUT /primary_ips/{id}"],
   "fields": {
     "assignee_type": {
       "rejectReplace": "Notation can't change AssigneeType yet, because a new PrimaryIp would lose the address. Put AssigneeType back, or add a PrimaryIp with another ID and remove this one when nothing uses it"
@@ -20,6 +18,13 @@
     },
     "auto_delete": {
       "rejectClear": "Notation can't remove AutoDelete yet. Set a value instead of removing it"
+    },
+    "type": {
+      "rejectReplace": "Notation can't change Type yet, because a new PrimaryIp would lose the address. Put Type back, or add a PrimaryIp with another ID and remove this one when nothing uses it"
+    },
+    "location": {
+      "rejectReplace": "Notation can't change Location yet, because a new PrimaryIp would lose the address. Put Location back, or add a PrimaryIp with another ID and remove this one when nothing uses it"
     }
-  }
+  },
+  "outputs": ["ip"]
 }

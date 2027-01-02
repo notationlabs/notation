@@ -10,7 +10,15 @@
   ],
   "fields": {
     "rules": {
-      "membersEvidence": "Hetzner's API reference says of set_rules: \"Overwrites the existing rules with the given ones. Pass an empty array to remove all rules.\""
+      "membersEvidence": "Hetzner's API reference says of set_rules: \"Overwrites the existing rules with the given ones. Pass an empty array to remove all rules.\"",
+      "writeOnly": true
+    },
+    "apply_to": {
+      "rejectReplace": "Notation can't change ApplyTo yet. Put ApplyTo back, or add a Firewall with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     }
   }
 }
