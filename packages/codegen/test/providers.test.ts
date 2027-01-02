@@ -613,6 +613,18 @@ describe("a provider without a layout of its own", () => {
     expect(code.split("readParams = ")[1]!.split("});")[0]).not.toMatch(/env/i);
   });
 
+  it("trusts the evidence over a 404 that the blueprint can't explain", () => {
+    const vague = structuredClone(milestone);
+    Object.assign(vague.errors[0]!, { kind: "unknown" });
+    const decisions = { blueprint: vague.id, deletes: false as const };
+    const first = (code: string) =>
+      code.includes("const known = errorMetadata(error)?.status === 404 ?");
+    const proven = { ...decisions, notFoundEvidence: "A 404 means only that." };
+    expect(first(generate(vague, proven).code)).toBe(true);
+    const distrusted = { ...decisions, notFoundEvidence: false as const };
+    expect(first(generate(vague, distrusted).code)).toBe(false);
+  });
+
   it("accepts an update with POST for a single value, but not for a list", () => {
     const post = JSON.parse(
       JSON.stringify(milestone).replaceAll(
