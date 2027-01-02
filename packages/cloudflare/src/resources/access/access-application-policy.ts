@@ -17,7 +17,7 @@ import {
   invalidRuleError,
   policyFields,
   policyRequest,
-  readOwnParams,
+  readParams,
   refuseLostRules,
   storedParams,
   unmanagedMembers,
@@ -145,13 +145,13 @@ export const AccessApplicationPolicy =
       }
     },
 
-    read: async (key, _context, params) => {
+    read: async (key) => {
       try {
         const policy = await access.getApplicationPolicy(keyRequest(key));
         return {
           ...key,
           Precedence: policy.precedence,
-          ...readOwnParams(asPolicy(policy), params),
+          ...readParams(asPolicy(policy)),
         };
       } catch (error) {
         const known = matchError(error, access.getApplicationPolicy);
@@ -174,8 +174,7 @@ export const AccessApplicationPolicy =
         throw mapToStandardError(error);
       }
       const change = { patch, params, state };
-      const found = { ...key, Precedence: current.precedence };
-      if (refuseLostRules(asPolicy(current), change, found)) return;
+      refuseLostRules(asPolicy(current), change);
       try {
         await access.updateApplicationPolicy({
           ...keyRequest(key),

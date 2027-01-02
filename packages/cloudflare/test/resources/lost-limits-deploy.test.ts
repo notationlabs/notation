@@ -114,6 +114,10 @@ const refused = (deployed: Promise<void>) =>
     (error: Error) => error.message,
   );
 
+/** Deploys code that may be refused, because plan shows the outside setting. */
+const mayRefuse = (deployed: Promise<void>, name: string) =>
+  deployed.catch((error: Error) => expect(error.message).toContain(name));
+
 const everyone = [{ everyone: {} }];
 const email = { email: { email: "ana@example.com" } };
 const allow = {
@@ -349,14 +353,14 @@ it.each(named)(
     const changed = { ...config, ...change };
 
     expect(await refused(deploy(R, changed))).toContain(name);
-    // The old code works again. Neither these deploys nor the one that
-    // Cloudflare refuses may record the setting as one of the code.
-    await deploy(R, config);
-    await deploy(R, config, { driftDetection: false });
+    // Neither these deploys nor the one that Cloudflare refuses may make the
+    // setting look like one of the code.
+    await mayRefuse(deploy(R, config), name);
+    await mayRefuse(deploy(R, config, { driftDetection: false }), name);
     refusal = "refused";
     if (ours) await deploy(R, { ...config, ...ours }).catch(() => {});
     refusal = undefined;
-    await deploy(R, config);
+    await mayRefuse(deploy(R, config), name);
     expect(await refused(deploy(R, changed))).toContain(name);
     expect(writes).toBe(0);
     expect(live).toEqual(before);
@@ -385,7 +389,7 @@ it.each(named)(
     await refused(destroy(R, config));
     broken = [];
 
-    await deploy(R, config);
+    await mayRefuse(deploy(R, config), name);
     expect(live).toEqual(before);
     expect(await refused(deploy(R, { ...config, ...change }))).toContain(name);
     expect(live).toEqual(before);
@@ -412,7 +416,7 @@ it.each(
     Object.assign(live, theirs());
     const before = structuredClone(live);
 
-    await deploy(R, written);
+    await mayRefuse(deploy(R, written), name);
     expect(live).toEqual(before);
     expect(await refused(deploy(R, next))).toContain(name);
     expect(live).toEqual(before);
@@ -545,14 +549,14 @@ const linkedTo = (id: string, decision: string) => ({
   reusable: true,
 });
 
-it("removes a linked policy that gives access, and keeps one that denies", async () => {
+it("removes a linked policy that gives access, and not one that denies", async () => {
   await deploy(AccessApplication, app);
   live.policies = [linkedTo("evil", "bypass")];
   await deploy(AccessApplication, app);
   expect(live.policies).toEqual([]);
 
   live.policies = [linkedTo("no", "deny")];
-  await deploy(AccessApplication, app);
+  expect(await refused(deploy(AccessApplication, app))).toContain("Policies");
   expect(live.policies).toEqual([linkedTo("no", "deny")]);
   const renamed = deploy(AccessApplication, { ...app, AppName: "b" });
   expect(await refused(renamed)).toContain("Policies");
@@ -597,31 +601,98 @@ it.each<[string, any, any, () => object, string]>([
   },
 );
 
-it.each<[string, any, any, () => object]>([
+it.each<[string, any, any, object, object, string]>([
   [
-    "a justification with a prompt",
+    "the expiry of a token",
+    AccountToken,
+    token,
+    { ExpiresOn: later },
+    { expires_on: "2032-01-01T00:00:00Z" },
+    "ExpiresOn",
+  ],
+  [
+    "the session of a policy",
     AccessPolicy,
     policy,
-    () => ({
-      purpose_justification_required: true,
-      purpose_justification_prompt: "Why?",
-    }),
+    { SessionDuration: "1h" },
+    { session_duration: "24h" },
+    "SessionDuration",
   ],
   [
-    "a single login method without a choice",
-    AccessApplication,
-    app,
-    () => ({ allowed_idps: ["idp"], auto_redirect_to_identity: true }),
+    "the Identity of a Gateway rule",
+    GatewayRule,
+    rule,
+    { Identity: "ours" },
+    { identity: "theirs" },
+    "Identity",
   ],
-])("keeps %s when the code doesn't change", async (_, R, config, theirs) => {
-  await deploy(R, config);
-  Object.assign(live, theirs());
-  const before = structuredClone(live);
-  writes = 0;
-  await deploy(R, config);
-  expect(writes).toBe(0);
-  expect(live).toEqual(before);
+])(
+  "doesn't drop the removal of %s that someone else changed",
+  async (_, R, config, ours, theirs, name) => {
+    await deploy(R, { ...config, ...ours });
+    Object.assign(live, theirs);
+    expect(await refused(deploy(R, config))).toContain(name);
+  },
+);
+
+it("removes an exception that someone else adds to a policy that denies", async () => {
+  const denies = { ...policy, Decision: "deny" };
+  await deploy(AccessPolicy, denies);
+  live.exclude = [email];
+  await deploy(AccessPolicy, denies);
+  expect(live.exclude ?? []).toEqual([]);
 });
+
+it.each<[string, any, any, () => object, string]>([
+  [
+    "an exception of a group",
+    AccessGroup,
+    group,
+    () => ({ exclude: [email] }),
+    "Exclude",
+  ],
+  [
+    "another SSH user",
+    AccessPolicy,
+    { ...policy, ConnectionRules: { ssh: { allow_email_alias: true } } },
+    () => ({
+      connection_rules: {
+        ssh: { allow_email_alias: true, usernames: ["root"] },
+      },
+    }),
+    "ConnectionRules.ssh.usernames",
+  ],
+  [
+    "another day of a schedule",
+    GatewayRule,
+    { ...rule, Schedule: { mon: "08:00-12:00" } },
+    () => ({ schedule: { mon: "08:00-12:00", tue: "00:00-24:00" } }),
+    "Schedule.tue",
+  ],
+  [
+    "a destination",
+    AccessApplication,
+    {
+      ...app,
+      Domain: undefined,
+      Destinations: [{ type: "public", uri: "a.example.com" }],
+    },
+    () => ({
+      destinations: [
+        ...live.destinations,
+        { type: "public", uri: "a.example.com/admin" },
+      ],
+    }),
+    "Destinations",
+  ],
+])(
+  "doesn't hide %s that someone else adds",
+  async (_, R, config, theirs, name) => {
+    await deploy(R, config);
+    Object.assign(live, theirs());
+    expect(await refused(deploy(R, config))).toContain(name);
+  },
+);
 
 it.each<[string, any, any, object]>([
   [

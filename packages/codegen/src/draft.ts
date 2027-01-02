@@ -6198,7 +6198,7 @@ function resourceImports(
       ? [
           {
             from: "src/resources/utils/lost-limits",
-            names: ["lostSettings", "ownSettings", "refuseLostSettings"],
+            names: ["lostSettings", "refuseLostSettings"],
           },
         ]
       : []),
@@ -7717,7 +7717,7 @@ function operationBodies(
   const limitNames = JSON.stringify(limits.map(({ name }) => name));
   const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
   const readArguments =
-    takesConfig || encoded.length || unordered.length || limits.length
+    takesConfig || encoded.length || unordered.length
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
@@ -7773,7 +7773,7 @@ function operationBodies(
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
     const { sendsBack = [], keeps = [] } = op;
     const refusal = limits.length
-      ? `      if (refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}), (params) => ({ ...key, ...ownSettings(readParams(current), params, ${limitRule}) }), { patch, params, state })) return;\n`
+      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
       : "";
     if (!sendsBack.length && !keeps.length) {
       const checked = operations.laterUpdates?.length ? "" : sameKind;
@@ -7940,7 +7940,7 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...${limits.length ? `ownSettings(readParams(output${config}), params, ${limitRule})` : `readParams(output${config})`}${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}${config})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),

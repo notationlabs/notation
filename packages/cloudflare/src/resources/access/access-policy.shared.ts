@@ -13,11 +13,9 @@ import { errorsOf } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
   type Limits,
 } from "src/resources/utils/lost-limits";
-import { seconds } from "./duration";
 import {
   emailSchema,
   misplacedRule,
@@ -151,7 +149,7 @@ export type PolicyParams = {
 };
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it. `limits` has the exceptions.
+// sets the field outside notation, and clears it. An update refuses to clear a limit. See `limits`.
 export const policyFields = {
   /**
    * The name that the dashboard shows, at most 150 bytes in UTF-8. Two
@@ -401,57 +399,26 @@ const limits: Limits<PolicyParams> = {
     "ConnectionRules",
   ],
   lists: ["Exclude", "Require", "ApprovalGroups"],
-  kindOf: (path, value) => {
-    // It replaces the session of the application, which isn't known here. The
-    // default of an application is 24 hours.
-    if (path === "SessionDuration") {
-      return seconds(value) <= seconds("24h") ? "limit" : "unclear";
-    }
+  isLooser: (path, value, { Decision }) => {
+    // They take someone out of a policy that keeps visitors out.
+    if (path === "Exclude" || path === "Require") return Decision === "deny";
     // Without capabilities, Access allows all of them but port forwarding.
-    if (path === "ConnectionRules.ssh.capabilities") {
-      const { shell, exec, sftp, local_port_forwarding } = value as Record<
-        string,
-        boolean | undefined
-      >;
-      if (!local_port_forwarding) return "limit";
-      return shell && exec && sftp ? "looser" : "unclear";
-    }
-    const isUnclear =
-      path === "ConnectionRules.ssh.allow_email_alias" ||
-      path.startsWith("ConnectionRules.rdp");
-    return isUnclear ? "unclear" : "limit";
+    if (path !== "ConnectionRules.ssh.capabilities") return false;
+    return Object.values(value as object).every(Boolean);
   },
 };
 
-/** Returns the params of a policy, without the limits that `params` don't have. */
-export function readOwnParams(policy: GetPolicyOutput, params?: PolicyParams) {
-  const own = ownSettings(readParams(policy), params, limits);
-  // Each of these has a default, which plan compares with the read.
-  return {
-    ...own,
-    SessionDuration: own.SessionDuration ?? "",
-    PurposeJustificationRequired: own.PurposeJustificationRequired ?? false,
-    PurposeJustificationPrompt: own.PurposeJustificationPrompt ?? "",
-    ApprovalRequired: own.ApprovalRequired ?? false,
-    ConnectionRules: own.ConnectionRules ?? {},
-  };
-}
-
 /**
  * Throws if an update would remove a rule or a limit that the code never had,
- * such as a rule to exclude that someone else has added. Returns whether the
- * update has nothing to do. `found` has the other params that a read returns.
+ * such as a rule to exclude that someone else has added.
  */
 export function refuseLostRules(
   policy: GetPolicyOutput,
   change: { patch: object; params: PolicyParams; state: object },
-  found: object,
-): boolean {
-  return refuseLostSettings(
+): void {
+  refuseLostSettings(
     `The Access policy ${policy.name}`,
     lostSettings(readParams(policy), change, limits),
-    (params) => ({ ...found, ...readOwnParams(policy, params) }),
-    change,
   );
 }
 

@@ -14,7 +14,7 @@ import {
   invalidRuleError,
   policyFields,
   policyRequest,
-  readOwnParams,
+  readParams,
   refuseLostRules,
   storedParams,
   unmanagedMembers,
@@ -78,8 +78,7 @@ const keyRequest = (key: AccessPolicyKey) => ({
  * while an application uses it.
  *
  * Deploy sets a policy that was changed outside notation back to the config.
- * It keeps a limit that config never had, and refuses an update that would
- * remove it.
+ * It refuses to remove a limit that config never had.
  * It doesn't manage the policy's isolation, its independent MFA and its
  * resolution account, and an update keeps them.
  *
@@ -107,10 +106,10 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
     }
   },
 
-  read: async (key, _context, params) => {
+  read: async (key) => {
     try {
       const policy = await access.getPolicy(keyRequest(key));
-      return { ...key, ...readOwnParams(policy, params) };
+      return { ...key, ...readParams(policy) };
     } catch (error) {
       const known = matchError(error, access.getPolicy);
       if (known?.kind !== "not found") {
@@ -131,7 +130,7 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
       throw mapToStandardError(error);
     }
     const change = { patch, params, state };
-    if (refuseLostRules(current, change, key)) return;
+    refuseLostRules(current, change);
     try {
       await access.updatePolicy({
         ...keyRequest(key),

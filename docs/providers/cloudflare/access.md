@@ -121,7 +121,7 @@ export const helpdesk = new access.AccessApplication("application:helpdesk", {
 
 Deploy updates an application in place. It refuses to replace one, and Cloudflare can't change an application to or from `"saas"`.
 
-**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a shorter `SessionDuration`, a destination, `TargetCriteria`, a linked policy that denies, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
+**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a shorter `SessionDuration`, a destination, `TargetCriteria`, a linked policy that denies, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the application, and also fails when your code hasn't changed. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 **When you delete an application, everyone can reach its origin within seconds.** The delete also removes the application's audience tag, its own policies and its certificate authority. Deploy asks for approval first.
 
@@ -245,7 +245,7 @@ export const production = new access.AccessPolicy("policy:production", {
 
 Deploy updates a policy in place. The change reaches every application that uses the policy within seconds.
 
-**Deploy refuses an update that would remove a limit that your code never had**, such as an `Exclude` or `Require` rule, an approval or a session duration that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. The same is true for an `AccessApplicationPolicy`. Deploy doesn't know the session of the application. If someone added a `SessionDuration` of more than 24 hours, plan shows it, and deploy fails until you add it to your code or remove it in the dashboard.
+**Deploy refuses an update that would remove a limit that your code never had**, such as an `Exclude` or `Require` rule, an approval or a session duration that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the policy, and also fails when your code hasn't changed. The same is true for an `AccessApplicationPolicy`. If the policy has the decision `"deny"`, deploy removes such an `Exclude` or `Require` rule, because the rule lets someone in.
 
 **An update can still undo a stricter rule.** It sends all the rules in your code, so a person or a group that someone took out of `Include` can get access again. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
@@ -283,7 +283,7 @@ export const wiki = new access.AccessPolicy("policy:wiki", {
 
 A group takes the same [rules](#rules) as a policy. Deploy changes the name and the rules in place. If someone changes the name or `Include` outside Notation, the next deploy restores them. Every policy that uses the group then follows the new rules.
 
-**Deploy refuses an update that would remove an `Exclude` or `Require` rule that your code never had.** Add the rule to your code, or remove it in the dashboard. If someone takes a person out of `Include`, an update [can undo that](../../core/reconciliation.md#changes-that-an-update-can-undo). If you also changed the code of the resource, plan doesn't show this.
+**Deploy refuses an update that would remove an `Exclude` or `Require` rule that your code never had.** Add the rule to your code, or remove it in the dashboard. Until then, deploy can't change the group, and also fails when your code hasn't changed. If someone takes a person out of `Include`, an update [can undo that](../../core/reconciliation.md#changes-that-an-update-can-undo). If you also changed the code of the resource, plan doesn't show this.
 
 **Write each rule in the form that Cloudflare stores.** For example, write `192.0.2.1/32` and not `192.0.2.1`, and a country code in capitals. `AccessGroup` doesn't convert them as `AccessPolicy` does, so for another form each deploy updates the group again.
 
@@ -393,7 +393,7 @@ Cloudflare doesn't return the secret, so deploy can't notice that someone change
 
 **Deploy refuses an update that would remove a setting that your code never had**, such as the SCIM settings, or `restrict_to_account_members` in `Config`. Without SCIM, users that you remove from the identity provider can keep their access. The error names the setting. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
 
-Most settings in `Config` can give more or less access, such as `email_claim_name`. If `Config` has one that your code doesn't have, plan shows it, and deploy fails until you add it to your code or remove it in the dashboard. Cloudflare can also add such a setting itself. Add it to your code as Cloudflare returns it.
+If `Config` has a setting that your code doesn't have, plan shows it, and deploy also fails when your code hasn't changed. Cloudflare can also add such a setting itself. Add it to your code as Cloudflare returns it.
 
 **When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
 
@@ -532,7 +532,7 @@ Notation manages the population, but not its users. Deploy changes the name in p
 
 It outputs `PolicyId`.
 
-`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, such as a session duration, plan doesn't show it. Deploy keeps the limit, and [refuses an update](#change-or-delete-a-policy) that would remove it.
+`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, such as a session duration, deploy [refuses to remove it](#change-or-delete-a-policy).
 
 `AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Deploy doesn't notice when they change outside Notation, and keeps them when it updates the policy.
 
@@ -579,7 +579,7 @@ Only `"self_hosted"`, `"ssh"`, `"vnc"` and `"rdp"` take these:
 
 It outputs `AppId` and `Aud`. A `"saas"` application also outputs `SsoEndpoint`, `IdpEntityId` and `PublicKey`.
 
-`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it. Plan doesn't show a limit that your code never had, and deploy [refuses to remove it](#change-or-delete-an-application). Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
+`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, deploy [refuses to remove it](#change-or-delete-an-application). Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
 
 ### `AccessApplicationPolicy`
 

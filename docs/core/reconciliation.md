@@ -82,7 +82,7 @@ Plan doesn't show a setting that someone changed outside Notation if your code d
 
 An update can undo a change that someone made outside Notation. This matters most for a resource that controls access, because the update can let someone in again.
 
-**If your code for the resource hasn't changed**, plan shows a changed setting as drift, and deploy restores the value in your code. Plan doesn't show a setting that your code leaves out, unless the resource has a default for it.
+**If your code for the resource hasn't changed**, plan shows a changed setting as drift, and deploy restores the value in your code. Plan doesn't show a setting that your code leaves out, unless the resource has a default for it. For some resources, plan also doesn't show that someone removed a setting that your code has.
 
 **If you changed the code of the resource**, plan shows only your own change. But many updates send all the settings in your code, so they can undo another change too. For example:
 
@@ -99,11 +99,9 @@ An update can undo a change that someone made outside Notation. This matters mos
 
 To avoid this, change a resource that controls access in your code, and not in the console. If someone had to change it in the console, make the same change in your code before the next deploy. To see whether someone changed a setting that your code has, run `notation plan` before you edit your code.
 
-Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a limit that your code never had, and the error names the limit. Add it to your code, or remove it in the dashboard. Plan doesn't show such a limit, and deploy keeps it while your code for the resource doesn't change. If someone also changed a setting that your code has, deploy can't restore that setting until you have added or removed the limit.
+Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a setting that your code never had, if the setting can limit access. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
 
-For some settings, Notation doesn't know if they give more or less access, such as another email claim of a login method, or a rule in `Exclude` that someone replaced with another rule. Deploy then fails, also if your code hasn't changed, until you add the setting to your code or remove it in the dashboard. If a setting clearly gives more access, such as a linked policy that allows everyone, plan shows it and deploy removes it.
-
-A replacement creates a new resource without it.
+Deploy still removes a few settings that clearly give more access, such as a linked policy that allows everyone. A replacement creates a new resource without any of these settings.
 
 ## Replacement
 

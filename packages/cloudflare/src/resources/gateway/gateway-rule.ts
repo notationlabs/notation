@@ -16,7 +16,6 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
   type Limits,
 } from "src/resources/utils/lost-limits";
@@ -395,29 +394,15 @@ const limits: Limits<GatewayRuleUpdateParams> = {
     "Schedule",
     "Expiration",
   ],
-  kindOf: (path, value) => {
-    if (!path.startsWith("RuleSettings.")) return "limit";
-    const name = path.slice("RuleSettings.".length);
-    if (
-      [
-        "allow_child_bypass",
-        "bypass_parent_rule",
-        "insecure_disable_dnssec_validation",
-      ].includes(name) ||
-      (name === "untrusted_cert.action" && value === "pass_through")
-    ) {
-      return "looser";
-    }
-    const isLimit =
-      typeof value === "object" ||
-      ["check_session.", "untrusted_cert."].some((part) =>
-        name.startsWith(part),
-      ) ||
-      /^biso_admin_controls\.(dcp|dd|dk|dp|du|wm_id)$/.test(name) ||
-      (name.startsWith("biso_admin_controls.") &&
-        String(value).includes("disabled"));
-    return isLimit ? "limit" : "unclear";
-  },
+  isLooser: (path, value) =>
+    [
+      "RuleSettings.allow_child_bypass",
+      "RuleSettings.bypass_parent_rule",
+      "RuleSettings.insecure_disable_dnssec_validation",
+      // It only names the members that Cloudflare uses.
+      "RuleSettings.biso_admin_controls.version",
+    ].includes(path) ||
+    (path === "RuleSettings.untrusted_cert.action" && value === "pass_through"),
 };
 
 const ruleRequest = (
@@ -467,7 +452,6 @@ const readLimits = (
   Expiration: readExpiration(rule.expiration, params?.Expiration),
 });
 
-/** Returns the rule, without the limits that `params` don't have. */
 function readRule(
   key: GatewayRuleKey,
   rule: GetRuleOutput,
@@ -479,7 +463,7 @@ function readRule(
     Action: rule.action,
     Enabled: rule.enabled ?? false,
     Filters: rule.filters,
-    ...ownSettings(readLimits(rule, params), params, limits),
+    ...readLimits(rule, params),
     Description: rule.description || undefined,
     // Cloudflare chooses one if config has none.
     Precedence: params?.Precedence === undefined ? undefined : rule.precedence,
@@ -561,17 +545,7 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
         ...lostSettings(readLimits(rule, written), change, limits),
         ...lostUnmanaged(kept, settings, "RuleSettings"),
       ];
-      const readFor = (params: GatewayRuleUpdateParams) =>
-        readRule(key, rule, params);
-      if (
-        refuseLostSettings(
-          `The Gateway rule ${rule.name}`,
-          names,
-          readFor,
-          change,
-        )
-      )
-        return;
+      refuseLostSettings(`The Gateway rule ${rule.name}`, names);
       await gateway.replaceRule({
         ...keyRequest(key),
         ...ruleRequest(params),

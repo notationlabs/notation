@@ -134,8 +134,7 @@ it("doesn't remove a session duration and connection rules that were set outside
     connection_rules: { ssh: { usernames: ["root"] } },
   });
 
-  await run("deploy");
-  await expect(run("deploy", { Decision: "deny" })).rejects.toThrow(
+  await expect(run("deploy")).rejects.toThrow(
     "your code doesn't have: SessionDuration, ConnectionRules.ssh.usernames",
   );
   expect(writes()).toEqual(["POST"]);

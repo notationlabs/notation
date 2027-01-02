@@ -19,7 +19,6 @@ import { isPending } from "src/resources/is-pending";
 import { refuseReplace } from "src/resources/refuse-replace";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
   type Limits,
 } from "src/resources/utils/lost-limits";
@@ -298,7 +297,7 @@ const replaceMessage =
   "Deploy doesn't replace an Access application. That would delete its audience tag and its own policies, and everyone could reach the origin in between. To replace it, remove it from code and deploy, then add it back and deploy again.";
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it. `limits` has the exceptions. Cloudflare
+// sets the field outside notation, and clears it. An update refuses to clear a limit. Cloudflare
 // leaves out a field that isn't set.
 const accessApplicationSchema = accessApplication.defineSchema({
   AccountId: {
@@ -840,8 +839,6 @@ function readSamlApp(saas: GetApplicationOutput["saas_app"]) {
   };
 }
 
-const DEFAULT_SESSION = "24h";
-
 const limitsOf = (
   application: GetApplicationOutput,
 ): Limits<AccessApplicationUpdateParams> => ({
@@ -850,71 +847,40 @@ const limitsOf = (
     "TargetCriteria",
     "Policies",
     "AllowedIdps",
-    // Cloudflare takes it only together with a single one of `AllowedIdps`.
-    "AutoRedirectToIdentity",
     "SessionDuration",
     "EnableBindingCookie",
     "SameSiteCookieAttribute",
     "PathCookieAttribute",
   ],
   lists: ["Destinations", "TargetCriteria", "Policies"],
-  kindOf: (path, value, params) => {
+  isLooser: (path, value, params) => {
     if (path === "SessionDuration") {
-      const own = params.SessionDuration ?? DEFAULT_SESSION;
-      return seconds(value) < seconds(own) ? "limit" : "looser";
+      return seconds(value) >= seconds(params.SessionDuration ?? "24h");
     }
-    if (path === "SameSiteCookieAttribute") {
-      return value === "none" ? "looser" : "limit";
-    }
-    if (path === "TargetCriteria") return "unclear";
-    if (path === "Policies" && typeof value === "string") {
-      const decision = application.policies?.find(
-        ({ id }) => id === value,
-      )?.decision;
-      if (!decision) return "unclear";
-      return decision === "deny" ? "limit" : "looser";
-    }
-    return "limit";
+    if (path === "SameSiteCookieAttribute") return value === "none";
+    if (path !== "Policies") return false;
+    const policy = application.policies?.find(({ id }) => id === value);
+    return Boolean(policy?.decision && policy.decision !== "deny");
   },
 });
-
-/** Returns the params, without the limits that `params` don't have. */
-function readOwnParams(
-  application: GetApplicationOutput,
-  params?: AccessApplicationUpdateParams,
-) {
-  const own = ownSettings(
-    readParams(application),
-    params,
-    limitsOf(application),
-  );
-  return {
-    ...own,
-    AutoRedirectToIdentity: own.AutoRedirectToIdentity ?? false,
-    SessionDuration: own.SessionDuration ?? DEFAULT_SESSION,
-  };
-}
 
 /**
  * Throws if an update would remove a limit that the code never had, such as the
  * login methods that someone else has allowed. Without one of its destinations,
- * everyone could reach it. Returns whether the update has nothing to do.
+ * everyone could reach it.
  */
 function refuseLostLimits(
-  key: object,
   application: GetApplicationOutput,
   change: {
     patch: object;
     params: AccessApplicationUpdateParams;
     state: object;
   },
-): boolean {
+): void {
   const live = readParams(application);
-  return refuseLostSettings(
+  refuseLostSettings(
     `The Access application ${live.AppName}`,
     lostSettings(live, change, limitsOf(application)),
-    (params) => ({ ...key, ...readOwnParams(application, params) }),
-    change,
   );
 }
 
@@ -1012,10 +978,10 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     }
   },
 
-  read: async (key, _context, params) => {
+  read: async (key) => {
     try {
       const application = await access.getApplication(keyRequest(key));
-      return { ...key, ...readOwnParams(application, params) };
+      return { ...key, ...readParams(application) };
     } catch (error) {
       const known = matchError(error, access.getApplication);
       if (known?.kind !== "not found") {
@@ -1032,7 +998,7 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     } catch (error) {
       throw mapToStandardError(error);
     }
-    if (refuseLostLimits(key, current, { patch, params, state })) return;
+    refuseLostLimits(current, { patch, params, state });
     const request = {
       ...keyRequest(key),
       ...applicationRequest(params),

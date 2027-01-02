@@ -22,7 +22,6 @@ import {
 } from "src/resources/utils/unset-settings";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
 } from "src/resources/utils/lost-limits";
 
@@ -399,15 +398,9 @@ export const AccessMcpPortal = accessMcpPortal
       }
     },
 
-    read: async (key, _context, params) => {
+    read: async (key) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...ownSettings(readParams(output), params, {
-          names: ["SecureWebGateway"],
-          lists: ["SecureWebGateway"],
-        }),
-      };
+      return { ...key, ...readParams(output) };
     },
 
     update: async (key, patch, params, state) => {
@@ -424,25 +417,14 @@ export const AccessMcpPortal = accessMcpPortal
           "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one.",
         );
       const current = await readOutput(key);
-      if (
-        refuseLostSettings(
-          "This AccessMcpPortal",
-          lostSettings(
-            readParams(current),
-            { patch, params, state },
-            { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
-          ),
-          (params) => ({
-            ...key,
-            ...ownSettings(readParams(current), params, {
-              names: ["SecureWebGateway"],
-              lists: ["SecureWebGateway"],
-            }),
-          }),
+      refuseLostSettings(
+        "This AccessMcpPortal",
+        lostSettings(
+          readParams(current),
           { patch, params, state },
-        )
-      )
-        return;
+          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
+        ),
+      );
       const unset = unsetSettings(
         patch,
         params,

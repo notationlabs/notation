@@ -21,7 +21,6 @@ import {
 } from "src/resources/utils/unset-settings";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
 } from "src/resources/utils/lost-limits";
 
@@ -334,15 +333,9 @@ export const AccessMcpServer = accessMcpServer
       }
     },
 
-    read: async (key, _context, params) => {
+    read: async (key) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...ownSettings(readParams(output), params, {
-          names: ["SecureWebGateway"],
-          lists: ["SecureWebGateway"],
-        }),
-      };
+      return { ...key, ...readParams(output) };
     },
 
     update: async (key, patch, params, state) => {
@@ -370,25 +363,14 @@ export const AccessMcpServer = accessMcpServer
           "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
         );
       const current = await readOutput(key);
-      if (
-        refuseLostSettings(
-          "This AccessMcpServer",
-          lostSettings(
-            readParams(current),
-            { patch, params, state },
-            { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
-          ),
-          (params) => ({
-            ...key,
-            ...ownSettings(readParams(current), params, {
-              names: ["SecureWebGateway"],
-              lists: ["SecureWebGateway"],
-            }),
-          }),
+      refuseLostSettings(
+        "This AccessMcpServer",
+        lostSettings(
+          readParams(current),
           { patch, params, state },
-        )
-      )
-        return;
+          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
+        ),
+      );
       const unset = unsetSettings(
         patch,
         params,

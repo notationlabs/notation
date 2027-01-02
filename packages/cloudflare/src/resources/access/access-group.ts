@@ -13,7 +13,6 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
 import {
   lostSettings,
-  ownSettings,
   refuseLostSettings,
 } from "src/resources/utils/lost-limits";
 
@@ -1218,38 +1217,21 @@ export const AccessGroup = accessGroup
       }
     },
 
-    read: async (key, _context, params) => {
+    read: async (key) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...ownSettings(readParams(output), params, {
-          names: ["Exclude", "Require"],
-          lists: ["Exclude", "Require"],
-        }),
-      };
+      return { ...key, ...readParams(output) };
     },
 
     update: async (key, patch, params, state) => {
       const current = await readOutput(key);
-      if (
-        refuseLostSettings(
-          "This AccessGroup",
-          lostSettings(
-            readParams(current),
-            { patch, params, state },
-            { names: ["Exclude", "Require"], lists: ["Exclude", "Require"] },
-          ),
-          (params) => ({
-            ...key,
-            ...ownSettings(readParams(current), params, {
-              names: ["Exclude", "Require"],
-              lists: ["Exclude", "Require"],
-            }),
-          }),
+      refuseLostSettings(
+        "This AccessGroup",
+        lostSettings(
+          readParams(current),
           { patch, params, state },
-        )
-      )
-        return;
+          { names: ["Exclude", "Require"], lists: ["Exclude", "Require"] },
+        ),
+      );
       try {
         await access.replaceGroup(updateRequest(key, params));
       } catch (error) {
