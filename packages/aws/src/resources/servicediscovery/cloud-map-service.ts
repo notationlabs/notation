@@ -40,10 +40,12 @@ import {
   whileNew,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "servicediscovery",
-  () => import("@notation/blueprints-aws-servicediscovery/service"),
-);
+const values = (
+  await optionalPackage(
+    "servicediscovery",
+    () => import("@notation/blueprints-aws-servicediscovery/service"),
+  )
+).values;
 
 const NAME = "CloudMapService";
 

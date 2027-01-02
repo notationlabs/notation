@@ -35,14 +35,19 @@ import {
   type LiveLoadBalancer,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "elastic-load-balancing",
-  () => import("@notation/blueprints-aws-elastic-load-balancing/load-balancer"),
-);
-const { values: listenerValues } = await optionalPackage(
-  "elastic-load-balancing",
-  () => import("@notation/blueprints-aws-elastic-load-balancing/listener"),
-);
+const values = (
+  await optionalPackage(
+    "elastic-load-balancing",
+    () =>
+      import("@notation/blueprints-aws-elastic-load-balancing/load-balancer"),
+  )
+).values;
+const listenerValues = (
+  await optionalPackage(
+    "elastic-load-balancing",
+    () => import("@notation/blueprints-aws-elastic-load-balancing/listener"),
+  )
+).values;
 
 const NAME = "ElasticLoadBalancingLoadBalancer";
 
@@ -317,6 +322,11 @@ export const ElasticLoadBalancingLoadBalancer = elasticLoadBalancingLoadBalancer
       const client = elasticLoadBalancingClient();
       const { LoadBalancerName } = key;
       const live = await describeLoadBalancer(NAME, LoadBalancerName);
+      // Refuses a listener before the first change.
+      const listeners =
+        "Listeners" in patch
+          ? listenerChanges(live, params.Listeners, state.Listeners)
+          : undefined;
 
       const { SecurityGroups, HealthCheck } = params;
       if ("SecurityGroups" in patch && SecurityGroups) {
@@ -338,9 +348,7 @@ export const ElasticLoadBalancingLoadBalancer = elasticLoadBalancingLoadBalancer
       if ("LoadBalancerAttributes" in patch) {
         await setAttributes(key, params.LoadBalancerAttributes);
       }
-      if ("Listeners" in patch) {
-        await setListeners(key, live, params.Listeners, state, context);
-      }
+      if (listeners) await setListeners(key, listeners, context);
       if ("Tags" in patch) {
         const current = await readTags(key);
         await change(() =>
@@ -477,6 +485,9 @@ const fixedMessage = (name: string, port: number) =>
 const certificateMessage = (port: number) =>
   `The listener on port ${port} needs its certificate. Set another certificate instead of removing it.`;
 
+const otherCertificateMessage = (port: number) =>
+  `Port ${port} already has a listener with another certificate, and Notation can't confirm that this resource manages it. If it is yours, set SSLCertificateId to its current certificate and deploy. You can then change the certificate in another deploy. Otherwise, use another port.`;
+
 function rejectListenerChange(
   previous: Listener[] | undefined,
   desired: Listener[],
@@ -496,21 +507,26 @@ function rejectListenerChange(
   return undefined;
 }
 
+type ListenerChanges = {
+  certificates: [port: number, certificate: string][];
+  added: Listener[];
+  removed: number[];
+};
+
 /**
- * Makes the listeners on the ports of the config equal to it. Deletes only the
- * listeners on ports that the config had in the last deploy.
+ * Returns the changes that make the listeners on the ports of the config equal
+ * to it. `previous` has the listeners of the last deploy. Only those can be
+ * deleted or get another certificate, because others can belong to someone else.
  */
-async function setListeners(
-  { LoadBalancerName }: Key,
+function listenerChanges(
   live: LiveLoadBalancer,
   wanted: Listener[],
-  state: { Listeners?: Listener[] },
-  context: ResourceOperationContext | undefined,
-): Promise<void> {
-  const client = elasticLoadBalancingClient();
+  previous: Listener[] = [],
+): ListenerChanges {
+  const has = (listeners: Listener[], port: number) =>
+    listeners.some((entry) => entry.LoadBalancerPort === port);
+  const certificates: ListenerChanges["certificates"] = [];
   const added: Listener[] = [];
-  const certificates: [port: number, certificate: string][] = [];
-  // All checks come before the first change.
   for (const entry of wanted) {
     const port = entry.LoadBalancerPort;
     const found = listenerOn(live, port);
@@ -522,9 +538,22 @@ async function setListeners(
     if (fixed) throw new Error(fixedMessage(fixed, port));
     const certificate = entry.SSLCertificateId;
     if (certificate === found.SSLCertificateId) continue;
+    if (!has(previous, port)) throw new Error(otherCertificateMessage(port));
     if (!certificate) throw new Error(certificateMessage(port));
     certificates.push([port, certificate]);
   }
+  const removed = previous
+    .map(({ LoadBalancerPort }) => LoadBalancerPort)
+    .filter((port) => !has(wanted, port) && listenerOn(live, port));
+  return { certificates, added, removed };
+}
+
+async function setListeners(
+  { LoadBalancerName }: Key,
+  { certificates, added, removed }: ListenerChanges,
+  context: ResourceOperationContext | undefined,
+): Promise<void> {
+  const client = elasticLoadBalancingClient();
   for (const [LoadBalancerPort, SSLCertificateId] of certificates) {
     await changeCertificate(context, () =>
       client.setLoadBalancerListenerSSLCertificate({
@@ -542,13 +571,6 @@ async function setListeners(
       }),
     );
   }
-  const removed = (state.Listeners ?? [])
-    .map(({ LoadBalancerPort }) => LoadBalancerPort)
-    .filter(
-      (port) =>
-        !wanted.some((entry) => entry.LoadBalancerPort === port) &&
-        listenerOn(live, port),
-    );
   if (removed.length > 0) {
     await change(() =>
       client.deleteLoadBalancerListeners({

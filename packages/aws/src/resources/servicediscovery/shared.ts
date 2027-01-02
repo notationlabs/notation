@@ -70,6 +70,14 @@ export async function whileNew(
   }
 }
 
+/**
+ * Whether the answer to an earlier request of this create was lost, so that the
+ * resource can already exist. A token alone doesn't say that: deploy also keeps
+ * it after a request that Cloud Map refused for now.
+ */
+export const isAnswerLost = (context: Context): boolean =>
+  context?.lost === true;
+
 /** How often a create sends the same request again when its answer is lost. */
 const RESENDS = 5;
 
@@ -86,13 +94,16 @@ export async function create<T>(
   const token =
     typeof context?.token === "string" ? context.token : randomUUID();
   try {
-    return await calls.create(() => call(token), taken);
+    // Also after an error that deploy retries, such as a rate limit.
+    return await keepContext({ ...context, token }, () =>
+      calls.create(() => call(token), taken),
+    );
   } catch (error) {
     if (
       ResourceCreationUnknownError.is(error) &&
       Number(context?.waits ?? 0) < RESENDS
     ) {
-      throw waiting("an answer of Cloud Map", context, { token });
+      throw waiting("an answer of Cloud Map", context, { token, lost: true });
     }
     throw error;
   }

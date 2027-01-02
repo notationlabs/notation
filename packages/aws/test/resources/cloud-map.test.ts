@@ -452,6 +452,16 @@ describe("service", () => {
     expect(services.size).toBe(1);
   });
 
+  it("keeps the token of a lost create after an error that passes", async () => {
+    lost = ["CreateService"];
+    failures.CreateService = [undefined, awsError("DuplicateRequest")];
+    await deploy();
+    const sent = aws.takeWrites().map(([, input]) => input.CreatorRequestId);
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent).size).toBe(1);
+    expect(services.size).toBe(1);
+  });
+
   it("refuses a name that is taken", async () => {
     services.set("srv-9", { Name: "web" });
     await expect(deploy()).rejects.toThrow(/already has the service web/);
@@ -602,6 +612,15 @@ describe("instance", () => {
     await expect(aws.destroy()).resolves.toBeUndefined();
     expect(calls()).toEqual([]);
     expect(live().Attributes).toEqual({ theirs: "1" });
+  });
+
+  it("doesn't overwrite an instance that appears while deploy waits", async () => {
+    const other = { Id: "i-1", Attributes: { a: "other" } };
+    instances.set("srv-1/i-1", other);
+    failures.GetInstance = [missing("InstanceNotFound")];
+    failures.RegisterInstance = [awsError("DuplicateRequest")];
+    await expect(deploy()).rejects.toThrow(/already has the instance i-1/);
+    expect(live()).toEqual(other);
   });
 
   it("finishes a create whose answers were lost", async () => {

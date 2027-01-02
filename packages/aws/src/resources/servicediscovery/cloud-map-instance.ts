@@ -12,6 +12,7 @@ import {
   change,
   changeWithOperation,
   createWithOperation,
+  isAnswerLost,
   isStarted,
   ownId,
   read,
@@ -102,9 +103,9 @@ export const CloudMapInstance = cloudMapInstance
     create: async (params, context) => {
       const { InstanceId } = params;
       const taken = `The service ${params.ServiceId} already has the instance ${InstanceId}, and Notation can't confirm that this deployment registered it. An interrupted deploy can have done it. If nothing else manages it, deregister it and deploy again. Otherwise, choose another InstanceId.`;
-      // Cloud Map would overwrite the other instance. With a token, an earlier
-      // attempt of this create has sent its request, and can have made it.
-      if (!isStarted(context) && !context?.token) {
+      // Cloud Map would overwrite the other instance. After a lost answer, the
+      // instance can be the one that this create made.
+      if (!isStarted(context) && !isAnswerLost(context)) {
         if (await orMissing(describe(params))) throw new Error(taken);
       }
       await createWithOperation(

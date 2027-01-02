@@ -9,6 +9,7 @@ import {
   findCredentialMarkers,
   isCredentialMarker,
   isCredentialSource,
+  hideSensitive,
   onlyReplaceChanges,
   validateParams,
   type BaseCredentialSource,
@@ -111,7 +112,13 @@ import {
   type UnobtainableCredential,
 } from "./unobtainable-credential";
 import { assertSameType } from "./resource-type";
-import { messageScrubber, scrubFailure } from "./sensitive";
+import {
+  comparedSchema,
+  messageScrubber,
+  recordHider,
+  scrubFailure,
+} from "./sensitive";
+import { readPlanParams } from "./sensitive-outputs";
 import { createStepRunner, runOperation } from "./step-runner";
 
 /**
@@ -192,8 +199,9 @@ export async function planRecords(
     stage,
     executionId = randomUUID(),
   }: Omit<CreatePlanOptions, "state" | "aws" | "confirmTarget">,
-  stateNodes: StateNode[],
+  saved: StateNode[],
 ): Promise<Plan> {
+  const stateNodes = saved.map(recordHider({ resources, registry }));
   const resourceById = new Map(
     resources.map((resource) => [resource.id, resource]),
   );
@@ -304,25 +312,15 @@ export async function planRecords(
       // the version of the credential.
       source.setOutput(null as any);
       if (!record) return { ...node, decision: "create" };
-      const { diff, changed } = diffParams(
-        source.schema,
-        record.params,
-        params,
-        {
-          canUpdate: true,
-        },
-      );
+      const schema = comparedSchema(source, record.params, params);
+      const { diff, changed } = diffParams(schema, record.params, params, {
+        canUpdate: true,
+      });
       return {
         ...node,
         decision: "update",
         diff,
-        changes: paramChanges(
-          source.schema,
-          record.params,
-          params,
-          changed,
-          "state",
-        ),
+        changes: paramChanges(schema, record.params, params, changed, "state"),
       };
     }
     const { decision, output, diff, changes } = await runOperation(
@@ -558,7 +556,10 @@ export async function planRecords(
       // resource with no state.
       resource.setOutput(null as any);
       // Deploy generates a new name for the resource that it creates again.
-      params = fillPhysicalNames(known.unnamed, unknownNames(resource));
+      params = hideSensitive(
+        resource,
+        fillPhysicalNames(known.unnamed, unknownNames(resource)),
+      );
     } else if (
       action.decision === "drift-recreate" ||
       stateNode?.pendingDelete
@@ -725,12 +726,15 @@ export async function planRecords(
     resource.setOutput(output);
     // A repair keeps the names that the resource got when it was created.
     const names = nameFields(resource).map(({ field }) => field);
-    const params = fillPhysicalNames(
-      unnamed,
-      Object.fromEntries(names.map((name) => [name, first.params[name]])),
+    const params = hideSensitive(
+      resource,
+      fillPhysicalNames(
+        unnamed,
+        Object.fromEntries(names.map((name) => [name, first.params[name]])),
+      ),
     );
     const { changed, replaceFields } = diffParams(
-      resource.schema,
+      comparedSchema(resource, first.params, params),
       first.params,
       params,
       { canUpdate: Boolean(resource.update) },
@@ -1233,8 +1237,12 @@ export async function planKnownParams(
 }> {
   assertNoHiddenCredential(resource);
   const stateNode = await loadOutput(resource, state);
-  const unnamed = await resource.planParams({ recordedOutputs });
-  const params = await checkPlannedParams(resource, unnamed, stateNode, point);
+  const unnamed = await readPlanParams(resource, { recordedOutputs });
+  // A name that deploy generates is filled in by now.
+  const params = hideSensitive(
+    resource,
+    await checkPlannedParams(resource, unnamed, stateNode, point),
+  );
   return { stateNode, params, unnamed };
 }
 

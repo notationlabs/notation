@@ -11,6 +11,8 @@ import {
   isPlainObject,
   mapCredentialMarkers,
   resourceName,
+  clearSensitiveValues,
+  revealSensitive,
   toComparableParams,
   validateValues,
   type BaseResource,
@@ -20,6 +22,8 @@ import {
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { recordSecretValue, setEntry, sortedJson } from "@notation/utils";
 import type { CredentialConsumers } from "./apply-graph";
+import { revealForCall } from "./sensitive";
+import { readPlanParams } from "./sensitive-outputs";
 
 // The values of credentials, by version. They are kept here only, for the
 // life of the process, so a deploy in a new process starts with none. A
@@ -77,8 +81,9 @@ export function computeSourceCredentialVersion(
       sortedJson.encode([
         resourceName(source.qualifiedId),
         name,
-        toComparableParams(source.schema, params),
-        revision,
+        // Versions from before state had markers were made from the values.
+        revealForCall(source, toComparableParams(source.schema, params)),
+        revealForCall(source, revision),
       ]),
     )
     .digest("hex");
@@ -122,10 +127,11 @@ export function replaceLostCredential(version: string, next: string): void {
   replacedBy.set(version, next);
 }
 
-/** Forgets every value. For tests. */
+/** Forgets every value, also those of sensitive fields. For tests. */
 export function clearHeldCredentials(): void {
   held.clear();
   replacedBy.clear();
+  clearSensitiveValues();
 }
 
 /**
@@ -171,11 +177,15 @@ export function omitCredentials<T extends {} | null | void>(
 /**
  * The resource's output as `update`, `delete` and `rotate` receive it in
  * `state`: without its own credentials, and with `undefined` in place of
- * each credential that it takes.
+ * each credential that it takes, and of each sensitive value that is only in
+ * state.
  */
 export function getOperationState(resource: BaseResource): {} {
-  return mapCredentialMarkers(
-    resource.toState(omitCredentials(resource, resource.output)),
+  return revealSensitive(
+    mapCredentialMarkers(
+      resource.toState(omitCredentials(resource, resource.output)),
+      () => undefined,
+    ),
     () => undefined,
   ) as {};
 }
@@ -572,7 +582,7 @@ export async function getCredentialsToMint(
   const planned = new Map<BaseResource, Promise<Record<string, unknown>>>();
   const paramsOf = (resource: BaseResource) => {
     if (!planned.has(resource)) {
-      planned.set(resource, resource.planParams({ recordedOutputs }));
+      planned.set(resource, readPlanParams(resource, { recordedOutputs }));
     }
     return planned.get(resource)!;
   };

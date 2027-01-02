@@ -1,10 +1,6 @@
 // Checking level: standard
 import * as v from "valibot";
-import {
-  resource,
-  ResourceNotFoundError,
-  type ResourceOpts,
-} from "@notation/resource";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError, errorMetadata } from "@notation/blueprints-core";
 import type {
   RegisterTaskDefinitionInput,
@@ -16,10 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ecsClient } from "src/resources/ecs/client";
-import {
-  hideContainerValues,
-  revealContainerValues,
-} from "src/resources/ecs/container-values";
+import { sensitiveContainerValues } from "src/resources/ecs/container-values";
 import { checkFailures } from "src/resources/utils/failures";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
 
@@ -132,6 +125,7 @@ const ecsTaskDefinitionItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
+    sensitive: sensitiveContainerValues,
     value: v.array(
       v.object({
         /** The name of a container. */
@@ -736,13 +730,12 @@ const ecsTaskDefinitionItems = {
 
 const createRequest = (
   params: ECSTaskDefinitionCreateParams,
-  containerDefinitions: ECSTaskDefinitionCreateParams["ContainerDefinitions"],
 ): RegisterTaskDefinitionInput => ({
   family: params.Family,
   taskRoleArn: params.TaskRoleArn,
   executionRoleArn: params.ExecutionRoleArn,
   networkMode: params.NetworkMode,
-  containerDefinitions,
+  containerDefinitions: params.ContainerDefinitions,
   volumes: params.Volumes,
   placementConstraints: params.PlacementConstraints,
   requiresCompatibilities: params.RequiresCompatibilities,
@@ -794,18 +787,18 @@ const readOutput = async (key: ECSTaskDefinitionKey) => {
   return output;
 };
 
-const TaskDefinitionBase = ecsTaskDefinition
+/**
+ * Registers a revision of the containers, resources and roles for an ECS task.
+ *
+ * Follows the blueprint `aws/ecs/task-definition` at version 1.0.0.
+ */
+export const ECSTaskDefinition = ecsTaskDefinition
   .defineSchema(ecsTaskDefinitionItems)
   .defineOperations({
     create: async (params) => {
       const ecs = ecsClient();
-      const { containers, scrub } = revealContainerValues(
-        params.ContainerDefinitions,
-      );
       try {
-        const output = await ecs.registerTaskDefinition(
-          createRequest(params, containers),
-        );
+        const output = await ecs.registerTaskDefinition(createRequest(params));
         if (
           output == null ||
           output.taskDefinition.taskDefinitionArn == null ||
@@ -818,8 +811,8 @@ const TaskDefinitionBase = ecsTaskDefinition
         return { TaskDefinitionArn: output.taskDefinition.taskDefinitionArn };
       } catch (error) {
         const known = matchError(error);
-        if (known?.kind === "already exists") throw scrub(error);
-        throw scrub(mapToStandardCreateError(error, { known }));
+        if (known?.kind === "already exists") throw error;
+        throw mapToStandardCreateError(error, { known });
       }
     },
 
@@ -898,37 +891,5 @@ const TaskDefinitionBase = ecsTaskDefinition
       }
     },
   });
-
-type BaseInstance = InstanceType<typeof TaskDefinitionBase>;
-
-/**
- * Registers a revision of the containers, resources and roles for an ECS task.
- *
- * Follows the blueprint `aws/ecs/task-definition` at version 1.0.0.
- *
- * The config of an instance holds a hash in place of each environment variable
- * and log option that can hold a secret. See `hideContainerValues`.
- */
-export class ECSTaskDefinition extends TaskDefinitionBase {
-  // Set by the class from `defineOperations`, whose type leaves them abstract.
-  declare type: BaseInstance["type"];
-  declare provider: string;
-  declare schema: BaseInstance["schema"];
-  declare create: BaseInstance["create"];
-  declare read: NonNullable<BaseInstance["read"]>;
-  declare update: NonNullable<BaseInstance["update"]>;
-  declare delete: BaseInstance["delete"];
-  declare deriveParams: BaseInstance["deriveParams"];
-
-  constructor(
-    id: string,
-    options: ResourceOpts<ECSTaskDefinitionCreateParams, {}>,
-  ) {
-    super(id, {
-      ...options,
-      config: hideContainerValues(id, options?.config),
-    });
-  }
-}
 
 export type ECSTaskDefinitionInstance = InstanceType<typeof ECSTaskDefinition>;

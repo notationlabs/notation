@@ -364,6 +364,37 @@ describe("load balancer", () => {
     expect(calls()).toEqual([]);
   });
 
+  it.each([
+    ["another certificate", { SSLCertificateId: "arn:new" }],
+    ["no certificate", { SSLCertificateId: undefined }],
+  ])(
+    "refuses to change the certificate of another listener to %s",
+    async (_name, change) => {
+      await deploy();
+      shop().listeners.push({ Listener: https, PolicyNames: [] });
+      calls();
+      await expect(
+        deploy({
+          Listeners: [http, { ...https, ...change }],
+          SecurityGroups: ["sg-2"],
+        }),
+      ).rejects.toThrow(/Port 443 already has a listener with another/);
+      // Not even the security groups, which deploy changes first.
+      expect(calls()).toEqual([]);
+      expect(listenerOf(443).Listener).toEqual(https);
+    },
+  );
+
+  it("takes over a listener with the same certificate, and can then change it", async () => {
+    await deploy();
+    shop().listeners.push({ Listener: https, PolicyNames: [] });
+    await deploy({ Listeners: [http, https] });
+    calls();
+    const renewed = { ...https, SSLCertificateId: "arn:new" };
+    await deploy({ Listeners: [http, renewed] });
+    expect(calls()).toEqual(["SetLoadBalancerListenerSSLCertificate"]);
+  });
+
   it("keeps the attributes that someone else set", async () => {
     await deploy({
       LoadBalancerAttributes: { ConnectionSettings: { IdleTimeout: 30 } },

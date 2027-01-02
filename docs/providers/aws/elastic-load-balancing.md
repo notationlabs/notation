@@ -82,7 +82,7 @@ export const web = new ElasticLoadBalancingLoadBalancer("web", {
 - **Adding and removing** – Deploy creates the listeners that you add. When you remove one, deploy deletes it, and the traffic on its port stops.
 - **Certificates** – Deploy changes the certificate of a listener in place.
 - **Protocols and server ports** – AWS can't change them, so deploy refuses that. Use another port. If the traffic on the port may stop, remove the listener and deploy, then add the new one and deploy again.
-- **Ports in use** – If you add a port that already has a listener with the same settings, deploy takes that listener over. It refuses a listener with other settings.
+- **Ports in use** – If you add a port that already has a listener with the same settings, deploy takes that listener over. It refuses a listener with other settings, such as another certificate.
 
 ### Names that are taken
 
