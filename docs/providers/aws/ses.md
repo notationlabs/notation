@@ -19,7 +19,7 @@ Version 1 of SES is an [optional service](./overview.md#optional-services), so i
 
 Import the classes from the path of the service, `@notation/aws/resources/ses`.
 
-Notation doesn't manage receipt rule sets or email identities. Create the rule set outside Notation and make it active. Names are fixed, and deploy fails if the name already exists.
+Version 2 of the API has a resource for [email identities](./sesv2.md#email-identity). Notation doesn't manage receipt rule sets. Create the rule set outside Notation and make it active. Names are fixed, and deploy fails if the name already exists.
 
 ## Receipt rule
 
