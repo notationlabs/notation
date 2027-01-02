@@ -1764,15 +1764,8 @@ function possibleSecrets(
   keys: string[],
   spec: Decisions,
 ): string[] {
-  // Deploy also stores the key and these outputs. Only the create of another
-  // provider may return a secret, and it must not get lost.
-  const stored = [
-    ...keys,
-    ...spec.outputs,
-    ...createAnswers(index.blueprint)
-      .filter(isMapped)
-      .map((entry) => topField(index, entry.field)),
-  ];
+  // Deploy also stores the key and these outputs.
+  const stored = [...keys, ...spec.outputs];
   const isMarked = (path: string) => Boolean(index.get(path).sensitive);
   const typeOf = (path: string) => parseType(index.get(path).type).item;
   const paths = index
@@ -1811,11 +1804,47 @@ function possibleSecrets(
       index.ancestors(path).length > 0 &&
       tops.has(topField(index, path)),
   );
-  return [...named, ...shapeless];
+  // Only the create of another provider might return a secret, so it must not
+  // get lost. A needless question does less harm than a lost secret.
+  const answers = createAnswers(index.blueprint)
+    .filter(isMapped)
+    .map((entry) => entry.field);
+  const returned = index
+    .paths()
+    .filter(
+      (path) =>
+        index.get(path).role === "output" &&
+        !index.get(path).fields?.length &&
+        [path, ...index.ancestors(path)].some((part) =>
+          answers.includes(part),
+        ) &&
+        ![path, ...index.ancestors(path)].some(isMarked) &&
+        mightBeSecret(path, index.get(path).description),
+    );
+  return [...new Set([...named, ...shapeless, ...returned])];
 }
 
 const SECRET_NAME =
   /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i;
+
+/** Whether a name on the path or the description speaks of a secret. */
+function mightBeSecret(path: string, description = ""): boolean {
+  return (
+    path
+      .replace(/\[\]/g, "")
+      .split(".")
+      .some(
+        (name) =>
+          SECRET_NAME.test(name) ||
+          /secret|passw|passphrase|token|credential|private|connection_?(uri|url|string)|^key$|(?<!public)_?key$/i.test(
+            name,
+          ),
+      ) ||
+    /\b(secret|password|passphrase|credentials?|(private|access|api) key)\b/i.test(
+      description,
+    )
+  );
+}
 
 /** Returns what the create calls return, for a provider on the shared path. */
 function createAnswers(blueprint: Blueprint): Call["returns"] {
@@ -1849,11 +1878,7 @@ function withSecrets(
   const unmapped = createAnswers(blueprint)
     .filter((entry) => !isMapped(entry))
     .map(({ path }) => path)
-    .filter(
-      (path) =>
-        /connection_?(uri|url|string)s?$/i.test(path.replace(/\[\]/g, "")) ||
-        SECRET_NAME.test(path.replace(/\[\]/g, "").split(".").at(-1)!),
-    );
+    .filter((path) => mightBeSecret(path));
   const lost = unmapped.filter((path) => spec.secrets[path] !== false);
   if (lost.length) {
     refuse(
@@ -3868,6 +3893,25 @@ function waitsOf(
       (failedField && failedField !== waited))
   ) {
     unsupported("failedStates needs the field of waitStates");
+  }
+  if (shared) {
+    for (const decision of [
+      "waitStates",
+      "failedStates",
+      "deletedStates",
+    ] as const) {
+      for (const [field, chosenValues] of Object.entries(
+        spec[decision] ?? {},
+      )) {
+        const { values } = index.get(field);
+        const wrong = values && chosenValues.find((v) => !values.includes(v));
+        if (wrong) {
+          unsupported(
+            `${field} has no value ${wrong}, which ${decision} names. It has ${values.join(", ")}`,
+          );
+        }
+      }
+    }
   }
   // The names of states vary too much to guess what they mean. So codegen asks
   // about each of them that the blueprint doesn't explain.

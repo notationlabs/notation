@@ -581,6 +581,26 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain('Token: { propertyType: "credential"');
   });
 
+  it.each([
+    ["secrets", "key", ""],
+    ["connection", "uri", "The password is part of it."],
+  ])("asks about %s.%s that the create returns", (top, name, description) => {
+    const source = withCall(milestone, calls.create, {
+      returns: [map("number"), map("title"), map(top)],
+    });
+    source.fields.push(
+      field(top, "output", "object", {
+        fields: [{ ...field(name, "output", "string"), description }],
+      }) as never,
+    );
+    const decisions = { blueprint: source.id, deletes: false as const };
+    expect(() => generate(source, decisions)).toThrow(
+      `${top}.${name} might be a secret`,
+    );
+    const secrets = { [`${top}.${name}`]: false };
+    expect(() => generate(source, { ...decisions, secrets })).not.toThrow();
+  });
+
   it("can replace a resource whose field only an unused call changes", () => {
     const moved = structuredClone(milestone);
     moved.fields.push(
@@ -721,6 +741,13 @@ describe("a provider without a layout of its own", () => {
       expect(code).toContain(
         '{"changing":["CERT_PENDING"],"failed":["CERT_ERROR"]}',
       );
+      expect(() =>
+        generate(source, {
+          ...decisions,
+          waitStates,
+          failedStates: { state: ["ERROR"] },
+        }),
+      ).toThrow("state has no value ERROR, which failedStates names");
       expect(() =>
         generate(source, {
           ...decisions,
