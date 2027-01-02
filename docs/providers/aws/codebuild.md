@@ -2,13 +2,16 @@
 
 CodeBuild fetches source code and runs commands on it in a container, such as tests or a compiler. A project says where the source is, which machine runs the build, and where the results go.
 
-| Class                                   | Manages                                                  |
-| :-------------------------------------- | :------------------------------------------------------- |
-| [`CodeBuildProject`](#project)          | The settings of a build                                  |
-| [`CodeBuildFleet`](#fleet)              | Machines that are reserved for your builds. **Untested** |
-| [`CodeBuildReportGroup`](#report-group) | Where the reports of tests go. **Untested**              |
+| Class                                                      | Manages                                                                    |
+| :--------------------------------------------------------- | :------------------------------------------------------------------------- |
+| [`CodeBuildProject`](#project)                             | The settings of a build                                                    |
+| [`CodeBuildFleet`](#fleet)                                 | Machines that are reserved for your builds. **Untested**                   |
+| [`CodeBuildReportGroup`](#report-group)                    | Where the reports of tests go. **Untested**                                |
+| [`CodeBuildWebhook`](#webhook)                             | Starts builds on events of a repository. **Untested**                      |
+| [`CodeBuildManualWebhook`](#register-the-webhook-yourself) | The same, for a webhook that you register in GitHub yourself. **Untested** |
+| [`CodeBuildSourceCredential`](#source-credential)          | The login of an account for a source provider. **Untested**                |
 
-Notation doesn't start builds, and it doesn't manage webhooks or source credentials.
+Notation doesn't start builds.
 
 CodeBuild is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -102,7 +105,7 @@ CodeBuild can't use a new role for about 10 seconds, so deploy waits and tries a
 
 An update that CodeBuild refuses can still have changed some settings, such as the tags. Correct your code and deploy again.
 
-**Deleting a project also deletes a webhook that was added to it.** Its past builds stay in CodeBuild. Plan and deploy refuse to replace a project for the same reason, so declare another project for a new name.
+**Deleting a project also deletes its webhook.** Its past builds stay in CodeBuild. Plan and deploy refuse to replace a project for the same reason, so declare another project for a new name.
 
 ### Permissions
 
@@ -110,7 +113,7 @@ Deploy needs the permissions `CreateProject`, `BatchGetProjects`, `UpdateProject
 
 ## Fleet
 
-> **`CodeBuildFleet` and `CodeBuildReportGroup` are Untested.** They only follow AWS's documentation. Try them on a stage without production builds first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **Every class except `CodeBuildProject` is Untested.** They only follow AWS's documentation. Try them on a stage without production builds first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 A fleet keeps machines ready, so that builds start at once:
 
@@ -161,3 +164,126 @@ Use its output `Arn` in the `reports` section of the buildspec. With a name ther
 **AWS refuses to delete a report group that has reports.** Delete the reports first, because deploy never deletes them.
 
 Deploy needs the permissions `CreateReportGroup`, `BatchGetReportGroups`, `UpdateReportGroup` and `DeleteReportGroup` of `codebuild`.
+
+## Webhook
+
+> **`CodeBuildWebhook` and `CodeBuildManualWebhook` are Untested.** Deploy refuses to replace them.
+
+A webhook starts a build when something happens in the repository of a project:
+
+```ts [infra/build.ts]
+import { CodeBuildWebhook } from "@notation/aws/resources/codebuild";
+
+export const onPush = new CodeBuildWebhook("shop:on-push", {
+  config: {
+    ProjectName: tests.outputRef("Name"),
+    FilterGroups: [
+      [
+        { type: "EVENT", pattern: "PUSH" },
+        { type: "HEAD_REF", pattern: "^refs/heads/main$" },
+      ],
+    ],
+  },
+});
+```
+
+CodeBuild registers the webhook with the provider of the repository, so it needs access to it, such as a [source credential](#source-credential). A project has one webhook.
+
+| Parameter                | Description                                                                                                   |
+| :----------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `ProjectName`            | Required. Fixed                                                                                               |
+| `FilterGroups`           | The events that start a build. All filters of one group have to match, and each group needs an `EVENT` filter |
+| `BranchFilter`           | A regular expression for branches. AWS recommends `FilterGroups` instead                                      |
+| `BuildType`              | `"BUILD"`, `"BUILD_BATCH"` or `"RUNNER_BUILDKITE_BUILD"`                                                      |
+| `PullRequestBuildPolicy` | Whose pull requests need the comment of an approver before a build                                            |
+| `ScopeConfiguration`     | For the webhook of a whole organization, enterprise or group. Fixed                                           |
+
+**Without `FilterGroups`, every event starts a build**, and you pay for it. In a public repository, anyone can open a pull request, and its code then runs with the role of the project. Use the filter `ACTOR_ACCOUNT_ID` or `PullRequestBuildPolicy` to prevent this.
+
+- Don't add a webhook to a project that CodePipeline also runs. Each commit then starts two builds, and you pay for both.
+- AWS doesn't say what an update does to a setting that the request leaves out. So deploy sends the live value of each setting that your code doesn't have.
+- You can remove `BranchFilter`. Deploy refuses to remove the other settings, because AWS doesn't say how. Set another value instead.
+- If CodeBuild couldn't create the webhook, each deploy fails with its message. Fix the cause, delete the webhook in CodeBuild, and deploy again.
+- Deploy fails if the project already has a webhook. After an interrupted create, check it in CodeBuild, and delete it only if it is yours.
+
+The webhook has no outputs. Its secret stays in CodeBuild.
+
+### Register the webhook yourself
+
+With `CodeBuildManualWebhook`, CodeBuild doesn't register anything in GitHub. It returns the address and the secret for you to use there. Both are credentials, because the address contains a token:
+
+```ts [infra/build.ts]
+import { CodeBuildManualWebhook } from "@notation/aws/resources/codebuild";
+import { SystemsManagerParameter } from "@notation/aws/resources/ssm";
+
+export const hook = new CodeBuildManualWebhook("shop:hook", {
+  config: {
+    ProjectName: tests.outputRef("Name"),
+    FilterGroups: [[{ type: "EVENT", pattern: "PUSH" }]],
+  },
+});
+
+export const hookUrl = new SystemsManagerParameter("shop:hook-url", {
+  config: {
+    Name: "/shop/hook-url",
+    Type: "SecureString",
+    Value: hook.credentials.PayloadUrl,
+  },
+});
+
+export const hookSecret = new SystemsManagerParameter("shop:hook-secret", {
+  config: {
+    Name: "/shop/hook-secret",
+    Type: "SecureString",
+    Value: hook.credentials.Secret,
+  },
+});
+```
+
+The parameters are those of `CodeBuildWebhook`. State never holds the address or the secret.
+
+**If you add another resource that uses `Secret` in a later deploy, CodeBuild makes a new secret.** Set it in GitHub too, because CodeBuild refuses events with the old one. `PayloadUrl` doesn't change.
+
+Destroying the webhook makes the address useless. Delete the webhook in GitHub yourself.
+
+Both classes need the permissions `CreateWebhook`, `UpdateWebhook`, `DeleteWebhook` and `BatchGetProjects` of `codebuild`.
+
+## Source credential
+
+> **`CodeBuildSourceCredential` is Untested.** Deploy refuses to replace it.
+
+A source credential gives CodeBuild access to the repositories of one provider:
+
+```ts [infra/build.ts]
+import { CodeBuildSourceCredential } from "@notation/aws/resources/codebuild";
+import { sources } from "@notation/std/resources";
+
+const token = new sources.Env("github-token", {
+  config: { key: "CODEBUILD_GITHUB_TOKEN", track: "hmac" },
+});
+
+export const github = new CodeBuildSourceCredential("github", {
+  config: {
+    ServerType: "GITHUB",
+    AuthType: "PERSONAL_ACCESS_TOKEN",
+    Token: token.credentials.value,
+  },
+});
+```
+
+**All projects of the account in this region share it.** An account has one credential for each `ServerType` in a region, so declare it in only one app and stage. Deploy fails if there is one already, and never replaces it. Destroy removes the access of every project that uses it.
+
+| `AuthType`                | Needs                                                                                         |
+| :------------------------ | :-------------------------------------------------------------------------------------------- |
+| `"PERSONAL_ACCESS_TOKEN"` | `Token`                                                                                       |
+| `"BASIC_AUTH"`            | `Token` and `Username`, only for Bitbucket. For an API token, `Username` is the email address |
+| `"CODECONNECTIONS"`       | `Resource`, the ARN of a connection                                                           |
+| `"SECRETS_MANAGER"`       | `Resource`, the ARN of a secret that holds the token                                          |
+
+Only the CodeBuild console can connect with OAuth.
+
+`Token` must be a [credential](../../core/secrets.md), so that it never reaches the state. AWS never returns `Token` and `Username`, so deploy can't see a change of them outside Notation. `ServerType` is fixed.
+
+CodeBuild needs the token for each change. If you change something else, deploy can ask you to change the version of the credential source too.
+
+Deploy needs the permissions `ImportSourceCredentials`, `ListSourceCredentials` and `DeleteSourceCredentials` of `codebuild`.

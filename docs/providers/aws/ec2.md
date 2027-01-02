@@ -24,6 +24,7 @@ These classes manage instances. To keep several instances running, use an [Auto 
 | [`EC2Instance`](#instance) | One virtual server | **Untested** |
 | [`EC2Volume`](#volume) | A disk that outlives the instance that uses it | **Untested** |
 | [`EC2ElasticIp`](#elastic-ip) | A public IPv4 address that stays the same | **Untested** |
+| [`EC2ElasticIpAssociation`](#elastic-ip-association) | Which instance or network interface uses an Elastic IP | **Untested** |
 
 These classes manage less common parts of EC2, and are [Untested](#untested-resources):
 
@@ -46,6 +47,7 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2LocalGatewayVirtualInterface`](#local-gateway) | A connection from an Outpost to a network on premises | **Untested** |
 | [`EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`](#local-gateway) | Which interface group a local gateway route table uses | **Untested** |
 | [`EC2DhcpOptions`](#dhcp-options-and-network-acl) | The DNS servers and domain name that instances get | **Untested** |
+| [`EC2DhcpOptionsAssociation`](#dhcp-options-and-network-acl) | Which DHCP options a VPC uses | **Untested** |
 | [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | **Untested** |
 | [`EC2NetworkAclEntry`](#network-acl-entry) | A numbered rule of a network ACL | **Untested** |
 | [`EC2VpcCidrBlockAssociation`](#vpc-cidr-block-association) | One more range of addresses for a VPC | **Untested** |
@@ -59,6 +61,7 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification) | Messages to an SNS topic about the connections of an endpoint | **Untested** |
 | [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | **Untested** |
 | [`EC2CarrierGateway`](#gateways) | The gateway of a VPC in a Wavelength Zone | **Untested** |
+| [`EC2EgressOnlyInternetGateway`](#gateways) | IPv6 connections from a VPC to the internet, but not back | **Untested** |
 | [`EC2VpnGateway`](#gateways) | The AWS side of a VPN connection | **Untested** |
 | [`EC2VpnConcentrator`](#gateways) | A transit gateway attachment for the VPNs of many sites | **Untested** |
 | [`EC2CustomerGateway`](#vpn-connection) | Your side of a VPN connection | **Untested** |
@@ -71,6 +74,7 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2VirtualEdgeNetworkRouteServerPeer`](#secondary-network) | A BGP session in a secondary subnet | **Untested** |
 | [`EC2TransitGatewayRouteTable`](#transit-gateway-routing) | A route table of a transit gateway | **Untested** |
 | [`EC2TransitGatewayRoute`](#transit-gateway-routing) | A static route in that table | **Untested** |
+| [`EC2TransitGatewayRouteTableAssociation`](#transit-gateway-routing) | Which route table the traffic from an attachment uses | **Untested** |
 | [`EC2TransitGatewayPrefixListReference`](#transit-gateway-routing) | A route for all ranges in a prefix list | **Untested** |
 | [`EC2TransitGatewayRouteTableAnnouncement`](#transit-gateway-routing) | The announcement of a route table to a peer | **Untested** |
 | [`EC2TransitGatewayPolicyTable`](#transit-gateway-routing) | A set of rules that choose a route table | **Untested** |
@@ -82,7 +86,10 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2TransitGatewayMeteringPolicy`](#transit-gateway-attachments) | How the use of a transit gateway is metered | **Untested** |
 | [`EC2TransitGateway`](#transit-gateway) | A hub that connects VPCs and VPNs | **Untested** |
 | [`EC2TransitGatewayVpcAttachment`](#transit-gateway-vpc-attachment) | The connection between a VPC and a transit gateway | **Untested** |
-| [`EC2ClientVpnTargetNetwork`](#client-vpn-target-network) | The subnet that a Client VPN endpoint reaches | **Untested** |
+| [`EC2ClientVpnEndpoint`](#client-vpn) | The endpoint that people connect to with a VPN client | **Untested** |
+| [`EC2ClientVpnTargetNetwork`](#client-vpn) | The subnet that a Client VPN endpoint reaches | **Untested** |
+| [`EC2ClientVpnRoute`](#client-vpn) | Where a Client VPN endpoint sends the traffic for a range of addresses | **Untested** |
+| [`EC2ClientVpnAuthorizationRule`](#client-vpn) | Who can reach a network through a Client VPN endpoint | **Untested** |
 | [`EC2PlacementGroup`](#placement-group) | Where instances run relative to each other | **Untested** |
 | [`EC2InstanceEventWindow`](#instance-event-window) | The hours for scheduled maintenance of instances | **Untested** |
 | [`EC2CapacityManagerDataExport`](#capacity-manager-data-export) | An export of capacity data to S3 | **Untested** |
@@ -92,8 +99,11 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2IpamPrefixListResolver`](#ipam) | Rules that select address ranges for prefix lists | **Untested** |
 | [`EC2IpamExternalResourceVerificationToken`](#ipam) | A token that proves that you control an address range | **Untested** |
 | [`EC2VerifiedAccessTrustProvider`](#verified-access-trust-provider) | The identities that Verified Access trusts | **Untested** |
+| [`EC2VerifiedAccessInstance`](#verified-access-instance-and-group) | The trust providers and groups of Verified Access, and its logs | **Untested** |
+| [`EC2VerifiedAccessGroup`](#verified-access-instance-and-group) | Applications that share an access policy | **Untested** |
 | [`EC2KeyPair`](#key-pair) | A public key for access to new instances | **Untested** |
 | [`EC2Snapshot`](#snapshot) | A backup of an EBS volume | **Untested** |
+| [`EC2Image`](#machine-image) | A machine image (AMI), made from an instance | **Untested** |
 | [`EC2ImageUsageReport`](#image-usage-report) | A report of how a machine image is used | **Untested** |
 | [`EC2PublicIpv4Pool`](#public-ipv4-pool) | A pool for your own public IPv4 addresses | **Untested** |
 | [`EC2NetworkInsightsPath`](#network-analysis) | A path for Reachability Analyzer to test | **Untested** |
@@ -495,9 +505,35 @@ AWS charges for the address while you have it. The outputs are `AllocationId`, `
 
 **If you destroy the address or remove it from your code, AWS can give it to someone else.** So deploy refuses the delete while the address is associated with an instance or a network interface. Disassociate it first.
 
-Only `Tags` can change. `PublicIpv4Pool`, `NetworkBorderGroup`, `CustomerOwnedIpv4Pool` and `IpamPoolId` are fixed, and choose where the address comes from. Notation doesn't associate the address, set its reverse DNS name, or recover an address that you released.
+Only `Tags` can change. `PublicIpv4Pool`, `NetworkBorderGroup`, `CustomerOwnedIpv4Pool` and `IpamPoolId` are fixed, and choose where the address comes from. To use the address, [associate it](#elastic-ip-association). Notation doesn't set its reverse DNS name or recover an address that you released.
 
 If the reply to a create gets lost, the next deploy can't find the address. Look for it in EC2 before you deploy again. For a launch template, an instance and a volume, deploy repeats the same request, which can't make a second one.
+
+### Elastic IP association
+
+`EC2ElasticIpAssociation` gives an Elastic IP to an instance or to a network interface. It is [Untested](#untested-resources), like the address. This gives the address from above to the [bastion](#instance):
+
+```ts [infra/address.ts]
+import { EC2ElasticIpAssociation } from "@notation/aws/resources/ec2";
+
+export const bastionAddress = new EC2ElasticIpAssociation("bastion-address", {
+  config: {
+    AllocationId: address.outputRef("AllocationId"),
+    InstanceId: bastion.outputRef("InstanceId"),
+  },
+});
+```
+
+Set exactly one of `InstanceId` and `NetworkInterfaceId`. An instance with several network interfaces needs `NetworkInterfaceId`. `PrivateIpAddress` is optional, and chooses between several private addresses of an interface. All parameters are fixed. The outputs are `AssociationId` and `PublicIp`.
+
+**Deploy never takes an address away from something that uses it.** It fails in these two cases, so disassociate the old address first:
+
+- The Elastic IP already belongs to an instance or a network interface.
+- The instance, the interface or the private address already has another Elastic IP.
+
+If a deploy is interrupted while it creates the association, the next deploy fails for the same reason. Disassociate the address in EC2, and deploy again.
+
+If you destroy the association, the instance loses the public address, and you keep the address.
 
 ### Permissions of instances
 
@@ -509,6 +545,7 @@ Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for t
 | `EC2Instance` | `RunInstances`, `DescribeInstances`, `DescribeInstanceAttribute`, `ModifyInstanceAttribute`, `TerminateInstances`. For the settings of the same names, `ModifyInstanceMetadataOptions`, `ModifyInstanceMaintenanceOptions`, `MonitorInstances`, `UnmonitorInstances`, `DescribeInstanceCreditSpecifications` and `ModifyInstanceCreditSpecification` |
 | `EC2Volume` | `CreateVolume`, `DescribeVolumes`, `DescribeVolumesModifications`, `ModifyVolume`, `DeleteVolume`. For `AutoEnableIO`, `DescribeVolumeAttribute` and `ModifyVolumeAttribute` |
 | `EC2ElasticIp` | `AllocateAddress`, `DescribeAddresses`, `ReleaseAddress` |
+| `EC2ElasticIpAssociation` | `AssociateAddress`, `DescribeAddresses`, `DisassociateAddress` |
 
 An instance profile also needs `iam:PassRole` for its role. An image from Parameter Store also needs `ssm:GetParameters`.
 
@@ -521,6 +558,7 @@ A **fixed** parameter can't change after the resource is created. Deploy can't s
 AWS assigns the ID of most of these resources. If a deploy is interrupted during a create, the next deploy can't find the resource and may create another, so look for the first one in EC2. For `EC2CustomerGateway`, `EC2VpnConnection`, `EC2VpcCidrBlockAssociation` and `EC2TransitGatewayVpcAttachment`, the next deploy fails instead when it finds the first one. These classes are exceptions, because your code sets what identifies them:
 
 - `EC2TransitGatewayPrefixListReference`, `EC2TransitGatewayPolicyTableEntry` and `EC2PlacementGroup`
+- `EC2DhcpOptionsAssociation`, `EC2TransitGatewayRouteTableAssociation`, `EC2ClientVpnRoute` and `EC2ClientVpnAuthorizationRule`
 - `EC2VolumeAttachment`, `EC2NetworkAclEntry` and `EC2TransitGatewayRoute`
 - `EC2RouteServerAssociation`, `EC2RouteServerPropagation` and `EC2SecurityGroupVpcAssociation`
 - `EC2TransitGatewayRouteTablePropagation` and `EC2TransitGatewayMulticastGroupMember`
@@ -528,20 +566,24 @@ AWS assigns the ID of most of these resources. If a deploy is interrupted during
 
 For the classes in the last three groups, deploy first checks that the resource doesn't exist, and fails if it does. **If someone else creates the same resource between this check and the create, deploy takes it over.** A later destroy then deletes it.
 
-Every class takes `Tags`, which you can change in place, except `EC2NetworkInterfacePermission`, `EC2VpcEndpointConnectionNotification`, `EC2TransitGatewayPrefixListReference`, `EC2TransitGatewayPolicyTableEntry`, `EC2ClientVpnTargetNetwork`, `EC2VolumeAttachment`, `EC2NetworkAclEntry`, `EC2TransitGatewayRoute`, `EC2VpcCidrBlockAssociation` and the classes in the last three groups above. The output is the ID of the resource, such as `TrafficMirrorTargetId`.
+For the second group, deploy fails if the VPC, the attachment or the endpoint already has such an entry, and never takes it over. So if a deploy is interrupted while it creates one, the next deploy fails too. Check that the entry is yours, delete it in AWS, and deploy again. For `EC2DhcpOptionsAssociation` and `EC2TransitGatewayRouteTableAssociation`, deploy reads the current state first. If someone else makes a change between this check and the create, deploy can overwrite it.
+
+Every class takes `Tags`, which you can change in place, except `EC2NetworkInterfacePermission`, `EC2VpcEndpointConnectionNotification`, `EC2TransitGatewayPrefixListReference`, `EC2TransitGatewayPolicyTableEntry`, `EC2ClientVpnTargetNetwork`, `EC2ElasticIpAssociation`, `EC2VpcCidrBlockAssociation` and the classes in the last five groups above. The output is the ID of the resource, such as `TrafficMirrorTargetId`.
 
 Deploy waits until AWS has created, changed or deleted the resource, if AWS reports its state and the section of the class doesn't say otherwise.
 
 **Some of these resources cost money while they exist**, such as transit gateway attachments, VPN connections, route server endpoints and VPN concentrators. Check the prices of AWS first.
 
-Notation doesn't manage Client VPN endpoints. Create them outside Notation and use their IDs in your code.
-
 ### DHCP options and network ACL
 
-This declares DNS settings and a network ACL for the VPC of the shop:
+This declares DNS settings and a network ACL, and lets the VPC of the shop use the DNS settings:
 
 ```ts [infra/network.ts]
-import { EC2DhcpOptions, EC2NetworkAcl } from "@notation/aws/resources/ec2";
+import {
+  EC2DhcpOptions,
+  EC2DhcpOptionsAssociation,
+  EC2NetworkAcl,
+} from "@notation/aws/resources/ec2";
 
 export const dns = new EC2DhcpOptions("shop-dns", {
   config: {
@@ -552,10 +594,20 @@ export const dns = new EC2DhcpOptions("shop-dns", {
   },
 });
 
+export const shopDns = new EC2DhcpOptionsAssociation("shop-vpc-dns", {
+  config: { VpcId, DhcpOptionsId: dns.outputRef("DhcpOptionsId") },
+});
+
 export const acl = new EC2NetworkAcl("shop-acl", { config: { VpcId } });
 ```
 
-Notation can't yet use either of them for a VPC or subnet. Associate the DHCP options with the VPC, and the network ACL with its subnets, outside Notation. Undo this before you destroy them.
+A VPC uses one set of DHCP options at a time. `VpcId` is fixed, and `DhcpOptionsId` can change in place. Running instances get the new options when they renew their DHCP lease.
+
+**Deploy only replaces the options that AWS gives to a new VPC.** It fails if the VPC uses other options, because someone chose them. AWS doesn't mark its own set, so deploy recognizes it by its content: no tags, the DNS servers `AmazonProvidedDNS`, and the domain name of the region, such as `eu-west-2.compute.internal`.
+
+**Destroying the association sets the options of the VPC to `default`, and doesn't bring back the set from before.** AWS's documentation disagrees on whether `default` means AWS's default set or no options. Without options, instances might not get a DNS server, so check the VPC afterwards. Destroy leaves the VPC alone if it uses other options by then.
+
+Notation can't yet use the network ACL for a subnet. Associate it outside Notation, and undo this before you destroy it.
 
 **A new network ACL denies all traffic.** Add [entries](#network-acl-entry) to it before you associate a subnet.
 
@@ -743,6 +795,7 @@ Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. Notat
 ### Gateways
 
 - `EC2CarrierGateway` takes the `VpcId` of a VPC with a subnet in a Wavelength Zone.
+- `EC2EgressOnlyInternetGateway` lets instances open IPv6 connections to the internet, which can't open any to them. It takes `VpcId`, which is fixed. Declare an [`EC2Route`](#route) with its ID and the range `::/0` for each route table that should use it.
 - `EC2VpnGateway` takes `Type: "ipsec.1"`, and optionally `AmazonSideAsn` and `AvailabilityZone`. Attach it to a VPC outside Notation, and detach it before you destroy it.
 - `EC2VpnConcentrator` takes `Type: "ipsec.1"` and `TransitGatewayId`.
 
@@ -902,6 +955,9 @@ export const offices = new EC2TransitGatewayPrefixListReference("offices-vpn", {
 - **Policy table:** takes `TransitGatewayId`.
 - **Policy table entry:** `TransitGatewayPolicyTableId` and `PolicyRuleNumber`, such as `"10"`, are fixed. `PolicyRule` and `TargetRouteTableId` can change. If each deploy plans the same change of `PolicyRule`, AWS has filled in members that you left out, so add them to your code.
 - **Route table propagation:** takes `TransitGatewayRouteTableId` and `TransitGatewayAttachmentId`, and optionally `TransitGatewayRouteTableAnnouncementId`. All are fixed. An attachment can add its routes to several tables.
+- **Route table association:** takes `TransitGatewayRouteTableId` and `TransitGatewayAttachmentId`, which are both fixed. It chooses the table for the traffic that comes from the attachment.
+
+An attachment has one associated table at most. **Deploy fails if the attachment already has one**, because AWS doesn't document whether a second association replaces the first. By default, a transit gateway associates each new attachment with its default route table. Turn off default route table association on the gateway, or disassociate the attachment, before you deploy. After you destroy the association, the traffic from the attachment has no route table.
 
 Deploy fails if the route, the prefix list reference or the policy table entry already exists.
 
@@ -969,6 +1025,44 @@ export const beforeMigration = new EC2Snapshot("orders-before-migration", {
 ```
 
 **If you destroy the snapshot or remove it from your code, the backup is deleted.** You can only restore it if a retention rule of the Recycle Bin covers it. Deploy makes the snapshot once, and waits until it is complete, which can take long for a large volume. Notation doesn't manage who can use the snapshot or its storage tier.
+
+### Machine image
+
+A machine image (AMI) has a snapshot of each volume of an instance, and you can start other instances from it. This makes an image of a web server:
+
+```ts [infra/image.ts]
+import { EC2Image } from "@notation/aws/resources/ec2";
+
+export const webImage = new EC2Image("web-image", {
+  config: {
+    InstanceId: "i-0a1b2c3d4e5f67890",
+    Name: "web-2027-01",
+    Description: "Web server with nginx",
+  },
+});
+```
+
+**Deploy doesn't reboot the instance**, although EC2 would do so by default. The image then lacks data that the instance still has in its memory, and its files can be inconsistent. Set `NoReboot: false` to let EC2 reboot the instance first. Only the create uses this setting, so a later change does nothing.
+
+Deploy makes the image once, and never updates its content. For a newer image, declare another one with a new ID and a new `Name`. If a deploy is interrupted while it asks EC2 for the image, the next deploy fails because the name is taken. Deregister that image in EC2, or choose another name.
+
+| Parameter | Description |
+| :--- | :--- |
+| `InstanceId` | Required and fixed. The instance to copy |
+| `Name` | Required and fixed. Deploy fails if the account already has an image with this name in the region |
+| `Description` | Can change, but can't be removed |
+| `NoReboot` | `true` by default |
+| `SnapshotLocation`, `BootModeOverride`, `BlockDeviceMappings` | Fixed. Where the snapshots go, the boot mode, and other settings for the volumes |
+| `DeprecationTime` | When EC2 stops showing the image to others, in whole minutes, such as `"2028-01-31T00:00:00Z"` |
+| `LaunchPermissions` | Who else can use the image, such as `[{ UserId: "111122223333" }]` |
+
+**Whoever has a launch permission can read everything on the volumes of the image**, and `[{ Group: "all" }]` makes it public. If you set `LaunchPermissions`, deploy removes every permission that isn't in the list. If you leave it out, deploy doesn't look at the permissions. To stop sharing, set it to `[]` instead of removing it.
+
+**If you destroy the image or remove it from your code, nobody can start new instances from it.** Running instances go on. EC2 keeps the snapshots and charges for them, so delete the snapshots that the output `SnapshotIds` lists if you don't need them. A retention rule of the Recycle Bin can keep the image for a while.
+
+The other outputs are `ImageId` and `State`. Someone can disable an image in EC2, which also removes its launch permissions. Deploy then keeps the image as it is, with the state `"disabled"`.
+
+Notation can't copy an image, or register one from a snapshot. It doesn't manage the protection against deregistration, because AWS doesn't document how to read it. You can turn this protection on in EC2, and a destroy then fails.
 
 ### Snapshot lock
 
@@ -1369,11 +1463,111 @@ If the transit gateway belongs to another account, its owner may have to accept 
 
 A VPC can have one attachment to a transit gateway, and deploy fails if it already has one. **If you destroy the attachment, its routes and its place in the route tables of the transit gateway are gone.** AWS charges for each hour of an attachment.
 
-### Client VPN target network
+### Client VPN
 
-`EC2ClientVpnTargetNetwork` associates a subnet with a Client VPN endpoint. It takes `ClientVpnEndpointId` and `SubnetId`, which are both required and fixed. Associate one subnet in each Availability Zone at most.
+A Client VPN endpoint lets people connect to your network with a VPN client on their device. It needs three more parts: a subnet that it reaches, a rule that says who can reach which addresses, and a route for each network outside the VPC. This gives one group of people access to the VPC of the shop, and adds a route to the internet:
 
-**Deleting the association disconnects the clients that use it.** AWS charges for each association. Endpoints that use a transit gateway aren't supported. To delete the subnet, destroy the association first.
+```ts [infra/vpn.ts]
+import {
+  EC2ClientVpnAuthorizationRule,
+  EC2ClientVpnEndpoint,
+  EC2ClientVpnRoute,
+  EC2ClientVpnTargetNetwork,
+} from "@notation/aws/resources/ec2";
+
+const vpn = new EC2ClientVpnEndpoint("staff-vpn", {
+  config: {
+    VpcId,
+    ClientCidrBlock: "10.100.0.0/22",
+    ServerCertificateArn:
+      "arn:aws:acm:eu-west-2:123456789012:certificate/vpn-server",
+    AuthenticationOptions: [
+      {
+        Type: "federated-authentication",
+        FederatedAuthentication: {
+          SAMLProviderArn: "arn:aws:iam::123456789012:saml-provider/staff",
+        },
+      },
+    ],
+    ConnectionLogOptions: { Enabled: true, CloudwatchLogGroup: "staff-vpn" },
+  },
+});
+const ClientVpnEndpointId = vpn.outputRef("ClientVpnEndpointId");
+const SubnetId = subnet.outputRef("SubnetId");
+
+const network = new EC2ClientVpnTargetNetwork("staff-vpn-network", {
+  config: { ClientVpnEndpointId, SubnetId },
+});
+
+export const shop = new EC2ClientVpnAuthorizationRule("staff-to-shop", {
+  config: {
+    ClientVpnEndpointId,
+    TargetNetworkCidr: "10.0.0.0/16",
+    AccessGroupId: "shop-staff",
+  },
+});
+
+export const internet = new EC2ClientVpnRoute("staff-to-internet", {
+  config: {
+    ClientVpnEndpointId,
+    DestinationCidrBlock: "0.0.0.0/0",
+    TargetVpcSubnetId: SubnetId,
+  },
+});
+internet.dependOn(network); // ← EC2 refuses a route through another subnet
+```
+
+People can't use the internet route yet, because no rule lets them reach `0.0.0.0/0`. AWS charges for each associated subnet and for each connection.
+
+**If you destroy the endpoint or remove it from your code, everyone loses access.** A new endpoint has another DNS name, so each person needs a new configuration for their VPN client.
+
+#### Endpoint
+
+These parameters of `EC2ClientVpnEndpoint` are fixed:
+
+| Parameter | Description |
+| :--- | :--- |
+| `AuthenticationOptions` | Required. How people prove who they are. The `Type` is `"certificate-authentication"`, `"directory-service-authentication"` or `"federated-authentication"` |
+| `ClientCidrBlock` | The addresses for the clients, from a `/12` to a `/22`. They can't overlap those of the VPC or of a route |
+| `TransportProtocol` | `"udp"` by default, or `"tcp"` |
+| `EndpointIpAddressType`, `TrafficIpAddressType` | `"ipv4"` by default, `"ipv6"` or `"dual-stack"` |
+| `TransitGatewayConfiguration` | The transit gateway that the endpoint reaches, instead of `VpcId` and `SecurityGroupIds` |
+
+These can change in place:
+
+| Parameter | Description |
+| :--- | :--- |
+| `ServerCertificateArn` | Required. The certificate of the endpoint in ACM |
+| `ConnectionLogOptions` | Required. Where the log of connections goes, or `{ Enabled: false }` |
+| `VpcId`, `SecurityGroupIds` | The VPC, and up to five groups for the connections to it. Can't be removed. A new `VpcId` needs `SecurityGroupIds` |
+| `DnsServers` | Up to two addresses. **A change disconnects everyone** |
+| `SplitTunnel` | `true` sends only the traffic for the routes through the VPN. `false` by default |
+| `VpnPort` | `443` by default, or `1194` |
+| `SessionTimeoutHours`, `DisconnectOnSessionTimeout` | `8`, `10`, `12` or `24` hours, and whether people have to connect again after that. `24` and `true` by default |
+| `ClientConnectOptions` | A Lambda function that decides who can connect. Off by default |
+| `DevicePostureOptions` | The trust providers that check the devices. Off by default |
+| `ClientRouteEnforcementOptions` | Whether the clients undo changes to their routes. Off by default |
+| `ClientLoginBannerOptions` | A text that people see after they connect. Off by default |
+| `SelfServicePortal` | `"enabled"` by default, or `"disabled"`. Deploy can't read it, so it doesn't notice a change in AWS |
+| `Description` | Can't be removed |
+
+If you remove a parameter that has a default, deploy sets the default. An update only sends the settings that you changed. **AWS doesn't document that the others stay as they are**, so check the endpoint after a change.
+
+The outputs are `ClientVpnEndpointId`, `DnsName`, `SelfServicePortalUrl` and, with a transit gateway, `TransitGatewayAttachmentId`.
+
+Notation doesn't manage the certificate revocation list of the endpoint or its authorization policy. If you use certificates, import the revocation list outside Notation. Until then, a stolen certificate goes on working.
+
+#### Subnet, route and rule
+
+Every parameter of these classes is fixed:
+
+- `EC2ClientVpnTargetNetwork` takes `ClientVpnEndpointId` and `SubnetId`. Associate one subnet in each Availability Zone at most. Endpoints that use a transit gateway have no subnets, so they don't need this class.
+- `EC2ClientVpnRoute` takes `ClientVpnEndpointId`, `DestinationCidrBlock` and `TargetVpcSubnetId`. Leave out `TargetVpcSubnetId` only for an endpoint that uses a transit gateway. EC2 adds the route for the VPC itself when you associate a subnet, so don't declare that one. Notation doesn't support the target `local`.
+- `EC2ClientVpnAuthorizationRule` takes `ClientVpnEndpointId`, `TargetNetworkCidr`, and exactly one of `AccessGroupId` and `AuthorizeAllGroups: true`. The group is an ID in Active Directory or a name from your identity provider. **`AuthorizeAllGroups: true` lets in everyone who can connect**, and is the only choice for certificates.
+
+Routes and rules also take a `Description`. Write each range as its first address, such as `10.0.0.0/16` and not `10.0.0.7/16`.
+
+**Deleting an association disconnects the people that use it**, and deleting the last one disconnects everyone. To delete the subnet, destroy the association first. After you destroy a route or a rule, its addresses can't be reached through the VPN, unless another one allows it.
 
 ### Placement group
 
@@ -1475,6 +1669,59 @@ export const users = new EC2VerifiedAccessTrustProvider("users", {
 
 You can change `Description` and `SseSpecification`, but not remove them. The other parameters are fixed.
 
+### Verified Access instance and group
+
+Verified Access lets people open internal applications without a VPN. An instance has the trust providers, and a group has the policy that its applications share. This lets the staff with a verified email address use the applications of the shop:
+
+```ts [infra/access.ts]
+import {
+  EC2VerifiedAccessGroup,
+  EC2VerifiedAccessInstance,
+} from "@notation/aws/resources/ec2";
+
+const access = new EC2VerifiedAccessInstance("shop-access", {
+  config: {
+    AccessLogs: {
+      CloudWatchLogs: { Enabled: true, LogGroup: "shop-access" },
+    },
+  },
+});
+
+export const applications = new EC2VerifiedAccessGroup("shop-applications", {
+  config: {
+    VerifiedAccessInstanceId: access.outputRef("VerifiedAccessInstanceId"),
+    PolicyDocument: `permit(principal, action, resource)
+when { context.staff.user.email.verified == true };`, // ← `staff` is the PolicyReferenceName
+  },
+});
+```
+
+**Attach the trust provider to the instance outside Notation**, before you deploy a policy that uses it, and detach it before you destroy the instance. Notation doesn't manage the endpoints of a group either, so remove them before you destroy the group.
+
+`EC2VerifiedAccessInstance` takes these parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `AccessLogs` | `S3`, `CloudWatchLogs`, `KinesisDataFirehose`, `LogVersion` and `IncludeTrustContext` |
+| `CidrEndpointsCustomSubDomain` | The domain for endpoints that lead to a range of addresses. Point it to the name servers in the output `Nameservers`. If you destroy the instance, these name servers are gone |
+| `Description` | A text |
+| `FIPSEnabled` | Fixed. Whether the cryptography follows FIPS |
+
+If you set `AccessLogs`, deploy turns off each destination that it leaves out. If you leave it out, deploy doesn't look at the logs. `IncludeTrustContext: true` adds what the trust providers say about a person, such as their email address, to the logs.
+
+`EC2VerifiedAccessGroup` takes these parameters, which can all change in place:
+
+| Parameter | Description |
+| :--- | :--- |
+| `VerifiedAccessInstanceId` | Required |
+| `PolicyDocument` | The policy in the Cedar language. Deploy keeps it turned on |
+| `SseSpecification` | The KMS key that encrypts the data of the group |
+| `Description` | A text |
+
+If you leave out `PolicyDocument`, deploy doesn't look at the policy. **AWS doesn't document who can use the applications of a group without a policy, so set one.** The output is also `VerifiedAccessGroupArn`.
+
+You can't remove `Description`, `CidrEndpointsCustomSubDomain`, `AccessLogs`, its `LogVersion`, `PolicyDocument` or `SseSpecification` from your code once it is set, because AWS doesn't document how to clear them. To stop the logs, set `Enabled: false` for each destination.
+
 ### Permissions of untested resources
 
 For the classes that aren't in the second table, deploy needs the permissions of `ec2` to create, describe and delete each resource, such as `CreateVpnGateway`, `DescribeVpnGateways` and `DeleteVpnGateway`, and `CreateTags` and `DeleteTags` for tags. These are the exceptions and additions:
@@ -1499,6 +1746,11 @@ For the classes that aren't in the second table, deploy needs the permissions of
 | `EC2WindowsFastLaunch` | `EnableFastLaunch`, `DescribeFastLaunchImages`, `DisableFastLaunch`, and the permissions to launch the image |
 | `EC2AwsNetworkPerformanceMetricSubscription` | `EnableAwsNetworkPerformanceMetricSubscription`, `DescribeAwsNetworkPerformanceMetricSubscriptions`, `DisableAwsNetworkPerformanceMetricSubscription` |
 | `EC2TransitGateway` | `ModifyTransitGateway` |
+| `EC2DhcpOptionsAssociation` | `AssociateDhcpOptions`, `DescribeVpcs` and `DescribeDhcpOptions` |
+| `EC2TransitGatewayRouteTableAssociation` | `AssociateTransitGatewayRouteTable`, `DescribeTransitGatewayAttachments` and `DisassociateTransitGatewayRouteTable` |
+| `EC2Image` | `DeregisterImage` instead of `DeleteImage`, and `ModifyImageAttribute`. For `DeprecationTime`, `EnableImageDeprecation` and `DisableImageDeprecation`. For `LaunchPermissions`, `DescribeImageAttribute` |
+| `EC2ClientVpnEndpoint` | `ModifyClientVpnEndpoint` |
+| `EC2ClientVpnAuthorizationRule` | `AuthorizeClientVpnIngress`, `DescribeClientVpnAuthorizationRules` and `RevokeClientVpnIngress` |
 | `EC2ClientVpnTargetNetwork` | `AssociateClientVpnTargetNetwork`, `DescribeClientVpnTargetNetworks` and `DisassociateClientVpnTargetNetwork` |
 | `EC2InstanceEventWindow` | `ModifyInstanceEventWindow` |
 | `EC2IpamScope` | `ModifyIpamScope` |
@@ -1517,6 +1769,8 @@ For the classes that aren't in the second table, deploy needs the permissions of
 | `EC2NetworkInsightsAnalysis` | `StartNetworkInsightsAnalysis` instead of `Create`, and `DescribeNetworkInsightsAnalyses` |
 | `EC2NetworkInsightsAccessScopeAnalysis` | `StartNetworkInsightsAccessScopeAnalysis` instead of `Create`, and `DescribeNetworkInsightsAccessScopeAnalyses` |
 | `EC2VerifiedAccessTrustProvider` | `ModifyVerifiedAccessTrustProvider` |
+| `EC2VerifiedAccessInstance` | `ModifyVerifiedAccessInstance`. For `AccessLogs`, `DescribeVerifiedAccessInstanceLoggingConfigurations` and `ModifyVerifiedAccessInstanceLoggingConfiguration` |
+| `EC2VerifiedAccessGroup` | `ModifyVerifiedAccessGroup`, `GetVerifiedAccessGroupPolicy` and `ModifyVerifiedAccessGroupPolicy` |
 
 These classes need exactly the permissions in this table, and `CreateTags` and `DeleteTags` for tags:
 

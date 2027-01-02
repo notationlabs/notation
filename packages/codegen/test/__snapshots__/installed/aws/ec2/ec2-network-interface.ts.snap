@@ -14,6 +14,7 @@ import {
 import { ec2Client } from "src/resources/ec2/client";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
 import type { EC2ElasticIpInstance } from "src/resources/ec2/ec2-elastic-ip";
+import type { EC2ElasticIpAssociationInstance } from "src/resources/ec2/ec2-elastic-ip-association";
 import type { EC2InstanceInstance } from "src/resources/ec2/ec2-instance";
 import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
 import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
@@ -106,6 +107,7 @@ export type EC2NetworkInterfaceSchema = {
 export type EC2NetworkInterfaceDependencies = {
   securityGroup: EC2SecurityGroupInstance;
   elasticIPAddress: EC2ElasticIpInstance;
+  elasticIPAddressAssociation: EC2ElasticIpAssociationInstance;
   instance: EC2InstanceInstance;
   subnet: EC2SubnetInstance;
   vPC: EC2VpcInstance;
@@ -128,8 +130,6 @@ export type EC2NetworkInterfaceDependencies = {
 //   send it. It is set by ModifyNetworkInterfaceAttribute.
 // TODO: AssociatePublicIpAddress is not a param, since CreateNetworkInterface
 //   doesn't send it. It is set by ModifyNetworkInterfaceAttribute.
-// TODO: depend on aws/ec2/elastic-ip-association, which has no resource in the
-//   package yet.
 // TODO: depend on aws/ec2/network-interface-attachment, which has no resource
 //   in the package yet.
 const ec2NetworkInterface = resource<EC2NetworkInterfaceSchema>({

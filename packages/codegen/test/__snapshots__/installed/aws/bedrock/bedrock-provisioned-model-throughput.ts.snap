@@ -1,0 +1,333 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateProvisionedModelThroughputInput,
+  UpdateProvisionedModelThroughputInput,
+  GetProvisionedModelThroughputOutput,
+} from "@notation/blueprints-aws-bedrock";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { bedrockClient } from "src/resources/bedrock/client";
+import type { BedrockCustomModelInstance } from "src/resources/bedrock/bedrock-custom-model";
+
+const values = (
+  await optionalPackage(
+    "bedrock",
+    () =>
+      import("@notation/blueprints-aws-bedrock/provisioned-model-throughput"),
+  )
+).values;
+
+export type BedrockProvisionedModelThroughputKey = {
+  ProvisionedModelArn: string;
+};
+
+export type BedrockProvisionedModelThroughputCreateParams = {
+  ModelUnits: number;
+  ProvisionedModelName: string;
+  DesiredModelArn: string;
+  CommitmentDuration?: (typeof values)["commitmentDuration"][number];
+  TagsConfig?: v.InferOutput<
+    (typeof bedrockProvisionedModelThroughputItems)["TagsConfig"]["value"]
+  >;
+};
+
+export type BedrockProvisionedModelThroughputUpdateParams = {
+  ProvisionedModelName: string;
+  DesiredModelArn: string;
+};
+
+export type BedrockProvisionedModelThroughputReadResult = {
+  DesiredModelUnits?: number;
+  ModelArn?: string;
+  FoundationModelArn?: string;
+  Status?: (typeof values)["status"][number];
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  FailureMessage?: string;
+  CommitmentExpirationTime?: Date;
+};
+
+export type BedrockProvisionedModelThroughputSchema = {
+  Key: BedrockProvisionedModelThroughputKey;
+  CreateParams: BedrockProvisionedModelThroughputCreateParams;
+  UpdateParams: BedrockProvisionedModelThroughputUpdateParams;
+  ReadResult: BedrockProvisionedModelThroughputReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BedrockProvisionedModelThroughputDependencies = {
+  customModel: BedrockCustomModelInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ProvisionedModelArn.
+const bedrockProvisionedModelThroughput =
+  resource<BedrockProvisionedModelThroughputSchema>({
+    type: "aws/bedrock/BedrockProvisionedModelThroughput",
+    provider: "@notation/aws/resources/bedrock",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const bedrockProvisionedModelThroughputItems = {
+  /** The Amazon Resource Name (ARN) for this Provisioned Throughput. */
+  ProvisionedModelArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 1.
+  /**
+   * Number of model units to allocate.
+   *
+   * Constraint: at least 1
+   */
+  ModelUnits: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 63 characters, matching ^([0-9a-zA-Z][_-]?)+$.
+  /**
+   * The name for this Provisioned Throughput.
+   *
+   * Constraint: 1 to 63 characters, matching ^([0-9a-zA-Z][_-]?)+$
+   */
+  ProvisionedModelName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:(([0-9]{12}:custom-model/((imported)|([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}))(([:][a-z0-9-]{1,63}){0,2})?/[a-z0-9]{12})|(:foundation-model/([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([.]?[a-z0-9-]{1,63})([:][a-z0-9-]{1,63}){0,2})))|(([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([.]?[a-z0-9-]{1,63})([:][a-z0-9-]{1,63}){0,2}))|(([0-9a-zA-Z][_-]?)+)$.
+  /**
+   * The Amazon Resource Name (ARN) or name of the model to associate with this Provisioned Throughput.
+   *
+   * Constraint: 1 to 2048 characters, matching ^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:(([0-9]{12}:custom-model/((imported)|([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}))(([:][a-z0-9-]{1,63}){0,2})?/[a-z0-9]{12})|(:foundation-model/([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([.]?[a-z0-9-]{1,63})([:][a-z0-9-]{1,63}){0,2})))|(([a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([.]?[a-z0-9-]{1,63})([:][a-z0-9-]{1,63}){0,2}))|(([0-9a-zA-Z][_-]?)+)$
+   */
+  DesiredModelArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The commitment duration requested for the Provisioned Throughput. */
+  CommitmentDuration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.commitmentDuration),
+  },
+  // TODO: tagsConfig.tags: check: 0 to 200 entries.
+  // TODO: tagsConfig.tags[].key: check: 1 to 128 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: tagsConfig.tags[].value: check: 0 to 256 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: GetProvisionedModelThroughput doesn't return it.
+  /** Tags for the resource identified by the mapped ARN. */
+  TagsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Tags to associate with this Provisioned Throughput.
+       *
+       * Constraint: 0 to 200 entries
+       */
+      tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Key for the tag.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            key: v.string(),
+            /**
+             * Value for the tag.
+             *
+             * Constraint: 0 to 256 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The number of model units that was requested for this Provisioned Throughput. */
+  DesiredModelUnits: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Amazon Resource Name (ARN) of the model associated with this Provisioned Throughput. */
+  ModelArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the base model for which the Provisioned Throughput was created, or of the base model that the custom model for which the Provisioned Throughput was created was customized. */
+  FoundationModelArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the Provisioned Throughput. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The timestamp of the creation time for this Provisioned Throughput. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp of the last time that this Provisioned Throughput was modified. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A failure message for any issues that occurred during creation, updating, or deletion of the Provisioned Throughput. */
+  FailureMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The timestamp for when the commitment term for the Provisioned Throughput expires. */
+  CommitmentExpirationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: BedrockProvisionedModelThroughputCreateParams,
+): CreateProvisionedModelThroughputInput => ({
+  modelUnits: params.ModelUnits,
+  provisionedModelName: params.ProvisionedModelName,
+  modelId: params.DesiredModelArn,
+  commitmentDuration: params.CommitmentDuration,
+  tags: params.TagsConfig?.tags,
+});
+
+const updateRequest = (
+  key: BedrockProvisionedModelThroughputKey,
+  params: BedrockProvisionedModelThroughputUpdateParams,
+): UpdateProvisionedModelThroughputInput => ({
+  provisionedModelId: key.ProvisionedModelArn,
+  desiredProvisionedModelName: params.ProvisionedModelName,
+  desiredModelId: params.DesiredModelArn,
+});
+
+const keyRequest = (key: BedrockProvisionedModelThroughputKey) => ({
+  provisionedModelId: key.ProvisionedModelArn,
+});
+
+const readParams = (output: GetProvisionedModelThroughputOutput) => ({
+  ModelUnits: output.modelUnits,
+  ProvisionedModelName: output.provisionedModelName,
+  DesiredModelArn: output.desiredModelArn,
+  CommitmentDuration: output.commitmentDuration,
+  DesiredModelUnits: output.desiredModelUnits,
+  ModelArn: output.modelArn,
+  FoundationModelArn: output.foundationModelArn,
+  Status: output.status,
+  CreationTime: output.creationTime,
+  LastModifiedTime: output.lastModifiedTime,
+  FailureMessage: output.failureMessage,
+  CommitmentExpirationTime: output.commitmentExpirationTime,
+});
+
+/**
+ * Dedicated model inference capacity purchased in model units.
+ *
+ * Follows the blueprint `aws/bedrock/provisioned-model-throughput` at version 1.0.0.
+ */
+export const BedrockProvisionedModelThroughput =
+  bedrockProvisionedModelThroughput
+    .defineSchema(bedrockProvisionedModelThroughputItems)
+    .defineOperations({
+      // TODO: the request of CreateProvisionedModelThroughput leaves out
+      //   clientRequestToken, which no field maps. A unique, case-sensitive
+      //   identifier to ensure that the API request completes no more than one
+      //   time.
+      create: async (params) => {
+        const bedrock = bedrockClient();
+        try {
+          const output = await bedrock.createProvisionedModelThroughput(
+            createRequest(params),
+          );
+          return { ProvisionedModelArn: output.provisionedModelArn };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetProvisionedModelThroughputOutput | undefined;
+        const bedrock = bedrockClient();
+        try {
+          output = await bedrock.getProvisionedModelThroughput(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            bedrock.getProvisionedModelThroughput,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "BedrockProvisionedModelThroughput was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const bedrock = bedrockClient();
+        try {
+          await bedrock.updateProvisionedModelThroughput(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const bedrock = bedrockClient();
+        try {
+          await bedrock.deleteProvisionedModelThroughput(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            bedrock.deleteProvisionedModelThroughput,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<BedrockProvisionedModelThroughputDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      DesiredModelArn: deps.customModel.output.ModelArn,
+    }));
+
+export type BedrockProvisionedModelThroughputInstance = InstanceType<
+  typeof BedrockProvisionedModelThroughput
+>;
