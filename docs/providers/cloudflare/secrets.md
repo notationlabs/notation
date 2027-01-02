@@ -170,16 +170,29 @@ Keep these operational behaviours in mind when using `AccountToken`:
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
 - **Expiry in the past** – A create with an `ExpiresOn` that has passed fails before deploy calls Cloudflare, which would otherwise create the token already expired. An update to such a time fails with Cloudflare's error.
 - **Empty resource maps** – A policy that maps a resource to `{}` fails before deploy creates or updates the token. Cloudflare would refuse the update but still apply its other changes, such as a new `Name` or `Condition`.
-- **Automatic rotation** – Cloudflare returns `Value` only on creation and rotation. When a new deploy process needs the value (for new consumers, recreated secrets, or a re-run after a crash), Notation rolls the token, invalidating the old value and updating every consumer.
+- **Automatic rotation** – Cloudflare returns `Value` only on creation and rotation. When a new deploy process needs the value (for new consumers, recreated secrets, or a re-run after a crash), Notation rolls the token, invalidating the old value and updating every consumer. [Replacing the token](#replace-a-token-instead-of-renewing-it) is safer.
 - **Unknown create outcome** – When Cloudflare doesn't answer a token create, such as after a network failure or a 5xx error, the deploy fails and names the token. The same can happen without this error if the deploy is stopped while the create runs. The next deploy creates the token again. Notation never deletes a token it can't prove it created, and Cloudflare allows two tokens with the same name, so a token that the failed create made stays in the account with a lost value. Delete it in the dashboard: it has the token's name and isn't the `TokenId` that the deployment tracks.
 - **Manual replacement** – `notation deploy --credential` rejects `AccountToken` because `AccountToken` rotates automatically.
 
-To force a brand-new `TokenId` and generated `Name` on an `AccountToken`, preview and apply `--replace`:
+### Replace a token instead of renewing it
+
+When `notation plan` shows `new value for Value` for a token, deploy will renew it. The old value then stops working at once, before deploy has given the new one to every resource. If a resource fails to update or delete, it has no access until a later deploy succeeds.
+
+Until deploy does this by itself, it is safer to replace the token in that deploy:
 
 ```sh [Terminal]
 @pm.run("notation", "plan --replace orders-deploy-token")
 @pm.run("notation", "deploy --replace orders-deploy-token@<instanceHash>")
 ```
+
+Deploy creates a new token, gives its value to the resources that use it, and deletes the old token at the end. The old value works until then. If the deploy fails before the end, the old token stays, and a later deploy deletes it.
+
+Check these before you replace a token:
+
+- **The `TokenId` and the generated `Name` change.** R2's S3 access keys use the token's ID, so update them if you copied them somewhere else. Copies of the value outside the deployment stop working when deploy deletes the old token.
+- **A new token can take up to a minute to work.**
+- **Settings made in the dashboard aren't copied.** The new token has only the limits that are in your code.
+- **Don't replace the token of a [Pipelines sink](./pipelines.md#change-or-delete-a-sink) that a pipeline uses.** The pipeline keeps the old token, which the replacement deletes. A renewal has the same problem, because the old value stops working.
 
 ## Reference
 

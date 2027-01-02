@@ -1,20 +1,15 @@
-// Checking level: untested
+// Checking level: standard
 import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import * as v from "valibot";
 import { matchError } from "@notation/blueprints-core";
 import type { ListApiKeysOutput } from "@notation/blueprints-aws-appsync";
 import {
-  isUnknownAfterApply,
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
 } from "@notation/resource";
-import {
-  orMissing,
-  readOrMissing,
-  removedParam,
-} from "src/resources/utils/calls";
+import { orMissing, readOrMissing } from "src/resources/utils/calls";
 import {
   mapToStandardCreateError,
   mapToStandardError,
@@ -45,16 +40,15 @@ const apiKey = resource<AppSyncAccessKeySchema>({
   type: "aws/appsync/AppSyncAccessKey",
   provider: "@notation/aws/resources/appsync",
   deletes: "key, which every client that uses it needs",
-  untested: true,
   readLagsCreate: true,
   // AppSync deletes the keys of an API with it.
   blocksDeleteOf: [AppSyncGraphqlApi.type, AppSyncApi.type],
 });
 
 /**
- * Untested. Replacement is disabled. A key that clients send to a GraphQL API
- * or an Event API. Another resource takes it with `key.credentials.KeyValue`.
- * Create always makes another key.
+ * A key that clients send to a GraphQL API or an Event API. Another resource
+ * takes it with `key.credentials.KeyValue`. Create always makes another key, so
+ * deploy refuses to replace one.
  *
  * AppSync calls the key an ID. The state has only its SHA-256 hash, by which
  * deploy finds the key again in the list of the API.
@@ -73,8 +67,6 @@ export const AppSyncAccessKey = apiKey
       immutable: true,
       secondaryKey: true,
       value: v.pipe(v.string(), v.minLength(1)),
-      rejectReplace: () =>
-        "An API key can't move to another API. Keep the ApiId. To change it, declare another key with a new ID, move the clients to it, and then remove this one.",
     },
     /** The SHA-256 hash of the key, in hexadecimal. */
     KeyHash: {
@@ -153,15 +145,15 @@ export const AppSyncAccessKey = apiKey
       };
     },
 
-    update: async (key, _patch, { Expires, Description }) => {
-      const { id, description } = await findKey(key);
+    update: async (key, patch, { Expires, Description }) => {
+      const { id } = await findKey(key);
       try {
         await appSyncClient().updateApiKey({
           apiId: key.ApiId,
           id,
           expires: Expires,
-          // AWS doesn't say whether an update without it clears it.
-          description: Description ?? (description || undefined),
+          // AppSync keeps a description that the update leaves out.
+          description: Description ?? ("Description" in patch ? "" : undefined),
         });
       } catch (error) {
         throw withoutKey(error, id);
@@ -179,11 +171,9 @@ export const AppSyncAccessKey = apiKey
       }
     },
 
-    rejectChange: (previous, desired) =>
-      desired &&
-      !isUnknownAfterApply(desired) &&
-      removedParam(previous, desired, ["Description"])
-        ? "AWS doesn't say how to remove the Description of an API key. Set the text that you want instead."
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this AppSyncAccessKey would lock out every client that uses it. Declare another key with a new ID, move the clients to it, and then remove this one."
         : undefined,
   });
 

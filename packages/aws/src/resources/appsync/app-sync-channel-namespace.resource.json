@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/appsync/channel-namespace",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "fields": {
     "apiId": {
@@ -19,5 +19,10 @@
       "external": true,
       "clearByOmission": true
     }
+  },
+  "rejectReplacement": "Replacing this AppSyncChannelNamespace would cut off the clients of its channels. Declare another one with its own ID and name, move the clients to it, then remove this one.",
+  "blocksDeleteOf": {
+    "aws/appsync/AppSyncApi": "DeleteApi deletes the channel namespaces too. A read then answers that the API isn't found.",
+    "aws/appsync/AppSyncDataSource": "DeleteDataSource answers 'Data source is in use by one or more ChannelNamespaces' while a handler uses it."
   }
 }
