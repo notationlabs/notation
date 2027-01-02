@@ -23,6 +23,8 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/appsync/api-key": "The blueprint has no read operation",
+  "aws/appsync/graphql-schema": "The blueprint has no delete operation",
   "aws/auto-scaling/auto-scaling-group":
     "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
@@ -129,6 +131,10 @@ const refused: Record<string, string> = {
   "aws/rds/db-proxy-target-group": "The blueprint has no create operation",
   "aws/rds/option-group":
     "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
+  "aws/redshift/cluster-parameter-group":
+    "ModifyClusterParameterGroup sends Parameters, which the request can't set",
+  "aws/redshift/snapshot-copy-configuration":
+    "The blueprint has no read operation",
   "aws/route53/cidr-collection": "The blueprint has no read operation",
   "aws/route53/dnssec": "The blueprint has no create operation",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",

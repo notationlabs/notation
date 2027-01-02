@@ -11,9 +11,11 @@ Amazon Simple Email Service (SES) sends email for your app. These resources mana
 | [`SESv2EmailTemplate`](#email-template) | The subject and body of an email | **Untested** |
 | [`SESv2CustomVerificationEmailTemplate`](#custom-verification-email-template) | The email that asks someone to verify their address | **Untested** |
 | [`SESv2ContactList`](#contact-list) | A list of recipients and the topics they can choose | **Untested** |
+| [`SESv2ConfigurationSet`](#configuration-set) | The settings of the email that names it | **Untested** |
 | [`SESv2ConfigurationSetEventDestination`](#event-destination) | Where SES reports deliveries, bounces and complaints | **Untested** |
 | [`SESv2TenantResourceAssociation`](#tenant-resource-association) | What a tenant can use to send email | **Untested** |
 | [`SESv2DedicatedIpPool`](#dedicated-ip-pool) | A group of IP addresses that only you send from | **Untested** |
+| [`SESv2SuppressedDestination`](#suppressed-destination) | An address that SES sends nothing to | **Untested** |
 | [`SESv2MultiRegionEndpoint`](#multi-region-endpoint) | An endpoint that sends from two AWS Regions | **Untested** |
 
 SES is an [optional service](./overview.md#optional-services), so install its package first:
@@ -22,14 +24,14 @@ SES is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-sesv2")
 ```
 
-Notation doesn't manage configuration sets, tenants or the contacts in a list. Create them outside Notation and use their names in your code.
+Notation doesn't manage tenants or the contacts in a list. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
 Import the classes from the path of the service, `@notation/aws/resources/sesv2`.
 
 - **Names are fixed.** Deploy refuses a change of a name, and fails if the name already exists in the account and region.
-- **Notation manages the tags of an email identity only.** Tags that you add to the other resources in AWS stay as they are.
+- **Notation only manages the tags of an email identity and a configuration set.** Tags that you add to the other resources in AWS stay as they are.
 
 ## Email identity
 
@@ -183,6 +185,44 @@ An update sets the whole list of topics and attributes, so deploy removes the on
 
 Add contacts from your app. Notation has no resource for a contact, because a deploy could overwrite a person's choice to unsubscribe.
 
+## Configuration set
+
+A configuration set has settings for every email that names it. Your app names the set when it sends, or an [email identity](#email-identity) does with its `ConfigurationSetName`:
+
+```ts [infra/email.ts]
+import { SESv2ConfigurationSet } from "@notation/aws/resources/sesv2";
+
+export const receipts = new SESv2ConfigurationSet("email:receipts", {
+  config: {
+    ConfigurationSetName: `${app}--${stage}--receipts`,
+    DeliveryOptions: { TlsPolicy: "REQUIRE" },
+    ReputationOptions: { ReputationMetricsEnabled: true },
+    SuppressionOptions: { SuppressedReasons: ["BOUNCE", "COMPLAINT"] },
+  },
+});
+```
+
+Only `ConfigurationSetName` is required, and it's fixed. It has up to 64 letters, digits, hyphens and underscores.
+
+| Parameter | Description |
+| :--- | :--- |
+| `DeliveryOptions` | `TlsPolicy`, where `"REQUIRE"` delivers only over an encrypted connection. Also `SendingPoolName` for a [dedicated IP pool](#dedicated-ip-pool), `MaxDeliverySeconds` and `SharedPoolDeliveryMode` |
+| `TrackingOptions` | `CustomRedirectDomain` and `HttpsPolicy` for the links that track opens and clicks, and `MessageThreading` for replies |
+| `ReputationOptions` | `ReputationMetricsEnabled`, which sends the bounce and complaint rates to CloudWatch |
+| `SendingOptions` | `SendingEnabled`. SES sends nothing with the set if it's `false` |
+| `SuppressionOptions` | `SuppressedReasons`, the reasons to put an address on the suppression list, in place of those of the account. Also `SuppressionScope` and `ValidationOptions` |
+| `VdmOptions` | The dashboard and the Guardian of the Virtual Deliverability Manager |
+| `ArchivingOptions` | `ArchiveArn`, a Mail Manager archive that gets a copy of each email |
+| `MessageSecurityOptions` | `SigningScheme`, which signs email with S/MIME |
+| `ContactListOptions` | The [contact list](#contact-list) and the topic for the links to unsubscribe |
+| `Tags` | All the tags of the set. Deploy removes a tag that someone else added |
+
+- **Deploy leaves a setting alone that your code never had.** AWS doesn't document how to remove most settings, so deploy refuses to remove one from your code. Set the value that you want instead. You can remove `ContactListOptions` and `Tags`.
+- **Leave out `SendingOptions` if something else pauses the sending**, such as an alarm on your bounce rate. Otherwise each deploy turns it on again.
+- Notation doesn't manage or show `LastFreshStart`, which SES sets when it starts to count the reputation again.
+
+**SES refuses email that names a deleted set.** Before you delete one, remove it from your app and your identities. AWS doesn't document whether a delete also removes its event destinations, so declare them with `receipts.outputRef("ConfigurationSetName")`, as below. Deploy then deletes them first.
+
 ## Event destination
 
 SES can report what happens to each email that you send with a configuration set. This sends bounces and complaints to an SNS topic:
@@ -194,7 +234,7 @@ export const bounces = new SESv2ConfigurationSetEventDestination(
   "email:bounces",
   {
     config: {
-      ConfigurationSetName: "shop",
+      ConfigurationSetName: receipts.outputRef("ConfigurationSetName"),
       EventDestinationName: "bounces",
       Enabled: true,
       MatchingEventTypes: ["BOUNCE", "COMPLAINT"],
@@ -237,7 +277,7 @@ A pool groups dedicated IP addresses, so that a configuration set can send from 
 ```ts [infra/email.ts]
 import { SESv2DedicatedIpPool } from "@notation/aws/resources/sesv2";
 
-export const receipts = new SESv2DedicatedIpPool("email:receipts-pool", {
+export const receiptsPool = new SESv2DedicatedIpPool("email:receipts-pool", {
   config: {
     PoolName: `${app}--${stage}--receipts`,
     ScalingMode: "MANAGED",
@@ -248,6 +288,32 @@ export const receipts = new SESv2DedicatedIpPool("email:receipts-pool", {
 With `"MANAGED"`, SES decides how many addresses you need. With `"STANDARD"`, you request addresses and add them to the pool outside Notation. You can change `"STANDARD"` to `"MANAGED"`, but **SES can't change it back**.
 
 AWS doesn't document what a delete does to the addresses in the pool. Move them to another pool before you delete it.
+
+## Suppressed destination
+
+SES sends nothing to an address on the suppression list. It adds an address by itself after a hard bounce or a complaint. This adds one before the first email:
+
+```ts [infra/email.ts]
+import { SESv2SuppressedDestination } from "@notation/aws/resources/sesv2";
+
+export const blocked = new SESv2SuppressedDestination("email:blocked", {
+  config: {
+    EmailAddress: "old-address@example.com",
+    Reason: "COMPLAINT",
+  },
+});
+```
+
+`EmailAddress` is required, in lowercase. `Reason` is required, and is `"BOUNCE"` or `"COMPLAINT"`. Set `TenantName` for the list of a tenant, in place of that of the account.
+
+**The address is personal data, and Notation stores it in the state and shows it in plans.** Use this for the few addresses that belong to your setup. Add the addresses of your customers from your app.
+
+- Your account needs production access to SES before you can add an address.
+- Deploy refuses every change. Remove the resource and deploy, then add it again with the new value. SES can send to the address in between.
+- Deploy refuses an address that is already on the list. SES sends nothing to it, so you don't need the resource.
+- Deploy doesn't notice if the reason differs from your code.
+
+**SES can send to the address again after a delete.** Deploy and destroy refuse to remove an address for which SES has recorded a bounce or a complaint since you added it. If you want to send to it again, remove it in SES first.
 
 ## Multi-region endpoint
 
@@ -279,7 +345,9 @@ Deploy needs these permissions of `ses`:
 | Email template | `CreateEmailTemplate`, `GetEmailTemplate`, `UpdateEmailTemplate` and `DeleteEmailTemplate` |
 | Custom verification email template | `CreateCustomVerificationEmailTemplate`, `GetCustomVerificationEmailTemplate`, `UpdateCustomVerificationEmailTemplate` and `DeleteCustomVerificationEmailTemplate` |
 | Contact list | `CreateContactList`, `GetContactList`, `UpdateContactList` and `DeleteContactList` |
+| Configuration set | `CreateConfigurationSet`, `GetConfigurationSet`, `UpdateConfigurationSet`, `DeleteConfigurationSet`, `ListTagsForResource`, `TagResource`, `UntagResource`, and `PutConfigurationSetArchivingOptions`, `PutConfigurationSetDeliveryOptions`, `PutConfigurationSetReputationOptions`, `PutConfigurationSetSendingOptions`, `PutConfigurationSetSuppressionOptions`, `PutConfigurationSetTrackingOptions` and `PutConfigurationSetVdmOptions` |
 | Event destination | `CreateConfigurationSetEventDestination`, `GetConfigurationSetEventDestinations`, `UpdateConfigurationSetEventDestination` and `DeleteConfigurationSetEventDestination`, with `iam:PassRole` for the role of a Firehose destination |
 | Tenant resource association | `CreateTenantResourceAssociation`, `ListTenantResources` and `DeleteTenantResourceAssociation` |
 | Dedicated IP pool | `CreateDedicatedIpPool`, `GetDedicatedIpPool`, `PutDedicatedIpPoolScalingAttributes` and `DeleteDedicatedIpPool` |
+| Suppressed destination | `PutSuppressedDestination`, `GetSuppressedDestination` and `DeleteSuppressedDestination` |
 | Multi-region endpoint | `CreateMultiRegionEndpoint`, `GetMultiRegionEndpoint` and `DeleteMultiRegionEndpoint` |

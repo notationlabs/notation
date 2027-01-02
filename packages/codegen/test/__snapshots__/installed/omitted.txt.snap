@@ -608,6 +608,24 @@ aws/rds/db-snapshot read: DescribeDBSnapshots leaves out Marker, which no field 
 aws/rds/db-snapshot read: DescribeDBSnapshots leaves out DBInstanceIdentifier, since the request is built from the key
 aws/rds/db-snapshot read: DescribeDBSnapshots leaves out DbiResourceId, since the request is built from the key
 aws/rds/db-snapshot read: DescribeDBSnapshots leaves out SnapshotType, since the request is built from the key
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out ClusterIdentifier, which no field maps. The identifier of the cluster which generated the requested snapshots.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out SnapshotArn, which no field maps. The Amazon Resource Name (ARN) of the snapshot associated with the message to describe cluster snapshots.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out SnapshotType, which no field maps. The type of snapshots for which you are requesting information.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out StartTime, which no field maps. A value that requests only snapshots created at or after the specified time.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out EndTime, which no field maps. A time value that requests only snapshots created at or before the specified time.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out MaxRecords, which no field maps. The maximum number of response records to return in each call Accepts 20–100.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out Marker, which no field maps. An optional parameter that specifies the starting point to return a set of response records.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out OwnerAccount, which no field maps. The Amazon Web Services account used to create or copy the snapshot.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out TagKeys, which no field maps. A tag key or keys for which you want to return all matching cluster snapshots that are associated with the specified key or keys.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out TagValues, which no field maps. A tag value or values for which you want to return all matching cluster snapshots that are associated with the specified tag value or values.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out ClusterExists, which no field maps. A value that indicates whether to return snapshots only for an existing cluster.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out SortingEntities, which no field maps
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out SortingEntities[].Attribute, which no field maps, though DescribeClusterSnapshots requires it. The category for sorting the snapshots.
+aws/redshift/cluster-snapshot read: DescribeClusterSnapshots leaves out SortingEntities[].SortOrder, which no field maps. The order for listing the attributes.
+aws/redshift/cluster-snapshot delete: DeleteClusterSnapshot leaves out SnapshotClusterIdentifier, which no field maps. The unique identifier of the cluster the snapshot was created from.
+aws/redshift/cluster-snapshot update: ModifyClusterSnapshot leaves out Force, which no field maps. A Boolean option to override an exception if the retention period has already passed.
+aws/redshift/logging delete: DisableLogging leaves out LogDestinationType, since the request is built from the key
+aws/redshift/logging delete: DisableLogging leaves out LogExports, since the request is built from the key
 aws/redshift-serverless/namespace delete: DeleteNamespace leaves out finalSnapshotName, which no field maps. The name of the snapshot to be created before the namespace is deleted.
 aws/redshift-serverless/namespace delete: DeleteNamespace leaves out finalSnapshotRetentionPeriod, which no field maps. How long to retain the final snapshot.
 aws/redshift-serverless/namespace update: UpdateNamespace leaves out logDestinationType, which no field maps. The destination for the log data.
