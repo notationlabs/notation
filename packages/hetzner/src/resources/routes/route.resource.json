@@ -1,0 +1,7 @@
+{
+  "blueprint": "hetzner/routes/route",
+  "name": "Route",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden)."
+}

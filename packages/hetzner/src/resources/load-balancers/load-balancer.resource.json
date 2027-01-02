@@ -1,0 +1,40 @@
+{
+  "blueprint": "hetzner/load-balancers/load-balancer",
+  "name": "LoadBalancer",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /load_balancers/{id}",
+    "POST /load_balancers/{id}/actions/change_type",
+    "POST /load_balancers/{id}/actions/change_algorithm"
+  ],
+  "secrets": {
+    "targets[].targets[].use_private_ip": false,
+    "private_net[].network": false,
+    "private_net[].ip": false
+  },
+  "fields": {
+    "public_interface": {
+      "rejectReplace": "Notation can't change PublicInterface yet. Put PublicInterface back, or add a LoadBalancer with another ID and remove this one when nothing uses it"
+    },
+    "algorithm": {
+      "rejectClear": "Notation can't remove Algorithm yet. Set a value instead of removing it"
+    },
+    "services": {
+      "external": true
+    },
+    "targets": {
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "public_net": {
+      "external": true
+    },
+    "network": {
+      "external": true
+    }
+  }
+}

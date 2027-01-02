@@ -1,0 +1,19 @@
+{
+  "blueprint": "hetzner/networks/network",
+  "name": "Network",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /networks/{id}",
+    "POST /networks/{id}/actions/change_ip_range"
+  ],
+  "fields": {
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "expose_routes_to_vswitch": {
+      "rejectClear": "Notation can't remove ExposeRoutesToVswitch yet. Set a value instead of removing it"
+    }
+  }
+}

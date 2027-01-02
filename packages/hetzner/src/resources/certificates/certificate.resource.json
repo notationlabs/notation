@@ -1,0 +1,15 @@
+{
+  "blueprint": "hetzner/certificates/certificate",
+  "name": "Certificate",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /certificates/{id}"
+  ],
+  "fields": {
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    }
+  }
+}

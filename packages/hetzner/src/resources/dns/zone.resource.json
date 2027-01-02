@@ -1,0 +1,12 @@
+{
+  "blueprint": "hetzner/dns/zone",
+  "name": "Zone",
+  "deletes": "DNS records",
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /zones/{id_or_name}",
+    "POST /zones/{id_or_name}/actions/change_ttl",
+    "POST /zones/{id_or_name}/actions/change_primary_nameservers"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "blueprint": "hetzner/floating-ips/floating-ip",
+  "name": "FloatingIp",
+  "deletes": "address",
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /floating_ips/{id}"
+  ],
+  "fields": {
+    "server": {
+      "rejectReplace": "Notation can't change Server yet, because a new FloatingIp would lose the address. Put Server back, or add a FloatingIp with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "description": {
+      "rejectClear": "Notation can't remove Description yet. Set a value instead of removing it"
+    },
+    "name": {
+      "rejectClear": "Notation can't remove Name yet. Set a value instead of removing it"
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    }
+  }
+}

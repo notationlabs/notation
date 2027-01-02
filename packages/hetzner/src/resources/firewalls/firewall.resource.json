@@ -1,0 +1,11 @@
+{
+  "blueprint": "hetzner/firewalls/firewall",
+  "name": "Firewall",
+  "deletes": false,
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /firewalls/{id}",
+    "POST /firewalls/{id}/actions/set_rules"
+  ]
+}

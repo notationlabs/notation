@@ -1,0 +1,24 @@
+{
+  "blueprint": "hetzner/compute/image",
+  "name": "Image",
+  "deletes": "saved disk",
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /images/{id}"
+  ],
+  "fields": {
+    "server_id": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "Notation can't remove Description yet. Set a value instead of removing it"
+    },
+    "type": {
+      "rejectClear": "Notation can't remove Type yet. Set a value instead of removing it"
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    }
+  }
+}

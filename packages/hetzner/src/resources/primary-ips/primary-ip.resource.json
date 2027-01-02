@@ -1,0 +1,25 @@
+{
+  "blueprint": "hetzner/primary-ips/primary-ip",
+  "name": "PrimaryIp",
+  "deletes": "address",
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /primary_ips/{id}"
+  ],
+  "fields": {
+    "assignee_type": {
+      "rejectReplace": "Notation can't change AssigneeType yet, because a new PrimaryIp would lose the address. Put AssigneeType back, or add a PrimaryIp with another ID and remove this one when nothing uses it"
+    },
+    "assignee_id": {
+      "rejectReplace": "Notation can't change AssigneeId yet, because a new PrimaryIp would lose the address. Put AssigneeId back, or add a PrimaryIp with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "auto_delete": {
+      "rejectClear": "Notation can't remove AutoDelete yet. Set a value instead of removing it"
+    }
+  }
+}

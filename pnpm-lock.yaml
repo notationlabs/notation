@@ -1267,6 +1267,31 @@ importers:
         specifier: ^22.20.5
         version: 22.20.5
 
+  packages/hetzner:
+    dependencies:
+      '@notation/blueprints-core':
+        specifier: ^0.2.2
+        version: 0.2.2
+      '@notation/blueprints-hetzner':
+        specifier: ^0.2.0
+        version: 0.2.0
+      '@notation/core':
+        specifier: workspace:*
+        version: link:../core
+      '@notation/resource':
+        specifier: workspace:*
+        version: link:../resource
+      valibot:
+        specifier: ^1.5.0
+        version: 1.5.0(typescript@7.1.2)
+    devDependencies:
+      '@notation/reconciler':
+        specifier: workspace:*
+        version: link:../reconciler
+      '@types/node':
+        specifier: ^22.20.5
+        version: 22.20.5
+
   packages/infisical:
     dependencies:
       '@notation/resource':
@@ -4261,6 +4286,9 @@ packages:
 
   '@notation/blueprints-digitalocean@0.2.0':
     resolution: {integrity: sha512-LJ8PP0l4zsoZwVcZIy/qr8sor0cd8IB08wFONPBKSzzJYcf4LBFTauDKIssh7SWKixvAyxEYanZsD/2pusB07Q==}
+
+  '@notation/blueprints-hetzner@0.2.0':
+    resolution: {integrity: sha512-vk9AakyKLc9766w3QS5O52rL+NZexk7ozpdrWuBZfW85rsVWgslsQia/nmD7pvUgsjinqp7xhYp1mmIblI2UBQ==}
 
   '@notation/blueprints-railway@0.2.0':
     resolution: {integrity: sha512-89+gyeWdGCc4gaYOLRkYMW2cT5E2mC99Lrqw6SWhAgdnjicnlNx9KglgV6bBvPcK7wUy2WqwHsSnryYH2+GcjQ==}
@@ -12779,6 +12807,10 @@ snapshots:
       '@notation/blueprints-schema': 3.3.0
 
   '@notation/blueprints-digitalocean@0.2.0':
+    dependencies:
+      '@notation/blueprints-core': 0.3.0
+
+  '@notation/blueprints-hetzner@0.2.0':
     dependencies:
       '@notation/blueprints-core': 0.3.0
 

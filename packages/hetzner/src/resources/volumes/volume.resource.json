@@ -1,0 +1,23 @@
+{
+  "blueprint": "hetzner/volumes/volume",
+  "name": "Volume",
+  "deletes": "data",
+  "level": "untested",
+  "notFoundEvidence": "Hetzner's API reference describes the error not_found as an entity that wasn't found. It has separate errors for a wrong token (unauthorized) and for a token without permission (forbidden).",
+  "updateCalls": [
+    "PUT /volumes/{id}",
+    "POST /volumes/{id}/actions/resize"
+  ],
+  "fields": {
+    "automount": {
+      "rejectReplace": "Notation can't change Automount yet, because a new Volume would lose the data. Put Automount back, or add a Volume with another ID and remove this one when nothing uses it"
+    },
+    "assignee": {
+      "rejectReplace": "Notation can't change Assignee yet, because a new Volume would lose the data. Put Assignee back, or add a Volume with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    }
+  }
+}
