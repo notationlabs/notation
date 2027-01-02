@@ -32,6 +32,7 @@ export const decisions = z.strictObject({
   acceptCreateRace: z
     .strictObject({ createEvidence: text, readEvidence: text })
     .optional(),
+  listEvidence: text.optional(),
   tags: z
     .union([
       z.literal(false),
@@ -72,6 +73,7 @@ export const decisions = z.strictObject({
   deletionRefused: text.optional(),
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
+  missingReasons: z.record(text, z.array(text)).optional(),
   waitStates: z.record(text, z.array(text)).optional(),
   waitForDelete: z.boolean().optional(),
   outputs: z.array(text).default([]),

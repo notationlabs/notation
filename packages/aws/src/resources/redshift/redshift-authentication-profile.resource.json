@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/redshift/authentication-profile",
+  "level": "untested",
+  "deletes": false
+}
