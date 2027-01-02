@@ -166,7 +166,7 @@ export const ordersDeployTokenSecret = new secretsStore.SecretsStoreSecret(
 
 Keep these operational behaviours in mind when using `AccountToken`:
 
-- **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
+- **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; removing `Condition`, `ExpiresOn`, or `NotBefore` from your code clears those fields. A limit that someone set in the dashboard stays, if your code never had it.
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
 - **Expiry in the past** – A create with an `ExpiresOn` that has passed fails before deploy calls Cloudflare, which would otherwise create the token already expired. An update to such a time fails with Cloudflare's error.
 - **Empty resource maps** – A policy that maps a resource to `{}` fails before deploy creates or updates the token. Cloudflare would refuse the update but still apply its other changes, such as a new `Name` or `Condition`.

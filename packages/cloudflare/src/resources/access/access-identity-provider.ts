@@ -309,67 +309,124 @@ const changes = (
 const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
 
 /**
- * Returns the SCIM settings that an update has to send back, because the config
- * can't have them. Throws for any other setting that the config can't have. An
+ * Returns the settings that an update has to send back, because the config can't
+ * have them. Throws for a setting that isn't known to be safe to send back. An
  * update would remove it, and it could be one that limits who can log in.
  */
-function unknownSettings(
-  live: NonNullable<GetIdentityProviderOutput>,
-): Record<string, unknown> {
+function unknownSettings(live: NonNullable<GetIdentityProviderOutput>) {
   const unknown = (schema: v.GenericSchema, settings: unknown) =>
     Object.entries(unmanagedSettings(schema, settings)).filter(
-      ([name, value]) => !outputs.includes(name) && value,
+      ([name, value]) =>
+        !outputs.includes(name) && (value === false || !isEmpty(value)),
     );
+  const config = unknown(configSchema, live.config);
   const scim = unknown(scimConfigSchema, live.scim_config);
   const names = [
-    ...unknown(configSchema, live.config),
+    ...config,
     ...scim.filter(([name]) => name !== "group_member_deprovision"),
-  ].map(([name]) => name);
+  ]
+    .filter(([, value]) => value !== false)
+    .map(([name]) => name);
   if (names.length) {
     throw new Error(
       `The identity provider ${live.name} has settings that notation doesn't know: ${names.join(", ")}. An update would remove them, which could let more users log in. Change the provider in the Cloudflare dashboard, and make the same change in code.`,
     );
   }
-  return Object.fromEntries(scim);
+  return {
+    Config: Object.fromEntries(config),
+    ScimConfig: Object.fromEntries(scim),
+  };
 }
 
-/** The settings with a text or a list that can limit who can log in. */
-const limits = ["apps_domain", "idp_public_certs", "metadata_url", "prompt"];
+const isEmpty = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  value === false ||
+  value === "" ||
+  (typeof value === "object" && Object.keys(value).length === 0);
 
 /**
- * Throws if the provider has a setting that limits a login or removes access,
- * and the config leaves it out of an object that it does have. An update would
- * turn it off. Deploy can't tell if someone else has set it, or if the config
- * has just removed it.
+ * Returns the params for an update, which replaces the whole identity provider.
+ * Keeps the live value of everything that the code hasn't changed, because
+ * someone else could have made it stricter. The next deploy shows the
+ * difference as drift, and then the update restores what the code has.
+ *
+ * Throws if the code changes `Config` or `ScimConfig` and leaves out a setting
+ * that someone else has made there. Without it, more users could log in.
  */
-function checkLimits(
-  live: NonNullable<GetIdentityProviderOutput>,
+function nextParams(
+  live: AccessIdentityProviderUpdateParams,
+  last: Partial<AccessIdentityProviderUpdateParams>,
+  patch: object,
   params: AccessIdentityProviderUpdateParams,
-): void {
-  const missing = (
-    path: "Config" | "ScimConfig",
-    settings: Record<string, unknown> = {},
-  ) =>
-    Object.entries(settings)
-      .filter(
-        ([name, value]) =>
-          (params[path] as Record<string, unknown>)[name] === undefined &&
-          (value === true ||
-            (limits.includes(name) && value && String(value) !== "") ||
-            (name === "identity_update_behavior" && value !== "no_action")),
-      )
-      .map(([name]) => `${path}.${name}`);
-  const scim = readSettings(scimConfigSchema, live.scim_config);
-  const names = [
+): AccessIdentityProviderUpdateParams {
+  const lost: string[] = [];
+
+  const merge = (path: "Config" | "ScimConfig") => {
+    const from: Record<string, unknown> = live[path] ?? {};
+    const before: Record<string, unknown> = last[path] ?? {};
+    const to: Record<string, unknown> = params[path] ?? {};
+    // Otherwise the update repairs drift, or finishes an update that failed.
+    const isChanged = !isDeepStrictEqual(last[path], params[path]);
+    const merged = { ...to };
+    for (const [name, value] of Object.entries(from)) {
+      if (to[name] === undefined) {
+        const isRemoved = isChanged && isDeepStrictEqual(before[name], value);
+        const isDefault =
+          name === "identity_update_behavior" && value === "no_action";
+        if (!isRemoved && !isDefault && !isEmpty(value)) {
+          lost.push(`${path}.${name}`);
+        }
+      } else if (isChanged && isDeepStrictEqual(before[name], to[name])) {
+        merged[name] = value;
+      }
+    }
+    return merged;
+  };
+
+  /** Whether the code has just removed a param. */
+  const isRemoved = (name: "SamlCertificateSetId" | "ScimConfig") => {
+    // After an update that failed, the patch can name a param that the code
+    // never had. The state has only those that it had.
+    if (!(name in patch) || last[name] === undefined) return false;
+    if (live[name] !== undefined && !isDeepStrictEqual(live[name], last[name]))
+      lost.push(name);
+    return true;
+  };
+
+  const next = {
+    ...params,
     // The settings of another type don't apply.
-    ...(live.type === params.Type
-      ? missing("Config", readSettings(configSchema, live.config))
-      : []),
-    ...(params.ScimConfig ? missing("ScimConfig", scim) : []),
-  ];
-  if (names.length === 0) return;
+    Config: !("Config" in patch || "Type" in patch)
+      ? live.Config
+      : live.Type === params.Type
+        ? (merge("Config") as AccessIdentityProviderUpdateParams["Config"])
+        : params.Config,
+    IdentityProviderName:
+      "IdentityProviderName" in patch
+        ? params.IdentityProviderName
+        : live.IdentityProviderName,
+    SamlCertificateSetId:
+      params.SamlCertificateSetId === undefined
+        ? isRemoved("SamlCertificateSetId")
+          ? undefined
+          : live.SamlCertificateSetId
+        : "SamlCertificateSetId" in patch
+          ? params.SamlCertificateSetId
+          : (live.SamlCertificateSetId ?? params.SamlCertificateSetId),
+    ScimConfig:
+      params.ScimConfig === undefined
+        ? isRemoved("ScimConfig")
+          ? undefined
+          : live.ScimConfig
+        : "ScimConfig" in patch
+          ? (merge("ScimConfig") as typeof params.ScimConfig)
+          : (live.ScimConfig ?? params.ScimConfig),
+    Type: "Type" in patch ? params.Type : live.Type,
+  };
+  if (lost.length === 0) return next;
   throw new Error(
-    `The identity provider ${live.name} has settings that your code leaves out: ${names.join(", ")}. An update would turn them off, which could let more users log in or keep their access. Add them to your code. To turn one off, set it to false, or remove it in the Cloudflare dashboard.`,
+    `The identity provider ${live.IdentityProviderName} has settings that someone made outside deploy, and that your code leaves out: ${lost.join(", ")}. An update would remove them, which could let more users log in or keep their access. Add them to your code, or remove them in the Cloudflare dashboard.`,
   );
 }
 
@@ -399,11 +456,9 @@ function refusePlainSecret(config: object): void {
  * users, such as Microsoft Entra ID, Okta, a generic SAML or OIDC provider, or
  * a one-time PIN.
  *
- * An update keeps the `ScimConfig` and the `SamlCertificateSetId` that someone
- * set outside deploy, if the config leaves them out. It fails if the provider
- * has a setting that limits a login, such as `restrict_to_account_members`, and
- * `Config` or `ScimConfig` leaves it out. It removes the other settings that
- * `Config` leaves out, such as `claims`.
+ * An update keeps what someone set outside deploy, if your code didn't change
+ * that setting. It fails if your code changes `Config` or `ScimConfig`, and
+ * leaves out a setting that someone made there. The error names the setting.
  *
  * Follows the blueprint `cloudflare/access/identity-provider` at version 1.0.0.
  */
@@ -460,7 +515,7 @@ export const AccessIdentityProvider = accessIdentityProvider
 
     // The PUT turns off SCIM, and with it the removal of deprovisioned users, if
     // the request leaves out `scim_config`.
-    update: async (key, _patch, params, state) => {
+    update: async (key, patch, params, state) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
@@ -469,36 +524,35 @@ export const AccessIdentityProvider = accessIdentityProvider
       try {
         const live = await access.getIdentityProvider(keyRequest(key));
         if (!live) throw new Error("Cloudflare didn't return the provider.");
-        // After an update that failed, the patch can name a param that the
-        // config never had. The state has only those that it had.
-        const last = state as Partial<AccessIdentityProviderUpdateParams>;
-        const removed = Object.fromEntries(
-          (["SamlCertificateSetId", "ScimConfig"] as const)
-            .filter((name) => last[name] !== undefined && !params[name])
-            .map((name) => [name, undefined]),
-        );
-        checkLimits(live, params);
+        const current = readParams(live) as AccessIdentityProviderUpdateParams;
+        const next = nextParams(current, state, patch, params);
+        // After a refused update, going back to the old config changes nothing.
         if (needsSecret) {
-          // After a refused update, going back to the old config changes nothing.
-          const isSame = !changes(readParams(live, params), params);
-          if (isSame && Object.keys(removed).length === 0) return;
+          if (!changes(current, next)) return;
           throw new Error(NEEDS_SECRET);
         }
-        const keptScim = unknownSettings(live);
-        unset = unsetSettings<AccessIdentityProviderUpdateParams>(
-          removed,
-          params,
-          readParams(live),
-          ["SamlCertificateSetId", "ScimConfig"],
+        const unknown = unknownSettings(live);
+        unset = Object.fromEntries(
+          updatable
+            .filter((name) => !isDeepStrictEqual(next[name], params[name]))
+            .map((name) => [name, next[name]]),
         );
-        const sent = request({ ...params, ...unset });
+        const sent = request(next);
         // The config might have just removed SCIM.
         const scim = sent.scim_config
-          ? withUnmanaged(scimConfigSchema, sent.scim_config, keptScim)
+          ? withUnmanaged(
+              scimConfigSchema,
+              sent.scim_config,
+              unknown.ScimConfig,
+            )
           : {};
         await access.replaceIdentityProvider({
           ...keyRequest(key),
           ...sent,
+          config:
+            live.type === next.Type
+              ? withUnmanaged(configSchema, sent.config, unknown.Config)
+              : sent.config,
           scim_config: Object.keys(scim).length ? scim : undefined,
         });
       } catch (error) {

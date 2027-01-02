@@ -123,7 +123,9 @@ Cloudflare saves `Traffic`, `Identity` and `DevicePosture` in its own form. If e
 
 Without `Precedence`, Cloudflare chooses the place of the policy, and deploy keeps it. Gateway evaluates a lower number first.
 
-An update replaces the whole policy. Deploy removes the settings that you removed from your code, with two exceptions:
+An update keeps what someone set in the dashboard and your code leaves out, such as `Identity`, `Schedule` or the whole `RuleSettings`. **If your code has `RuleSettings`, an update removes each setting that `RuleSettings` leaves out**, also when someone made it in the dashboard.
+
+Deploy removes the settings that you removed from your code, with two exceptions:
 
 - **The headers in `add_headers` and `set_headers`** aren't managed, because the value of a header can be a secret, and plan refuses them in `RuleSettings`. Set them in the dashboard. Each update reads them from Cloudflare and sends them back, without saving them. Don't change them in the dashboard during a deploy, which could undo the change.
 - **A setting that Notation doesn't know** is sent back in the same way.

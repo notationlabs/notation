@@ -5,7 +5,7 @@
 An update of these Cloudflare resources no longer removes what someone else has set and your code leaves out. Before, the plan didn't show the removal.
 
 - `AccountToken` keeps its IP ranges, its expiry and its not-before time. An update sends only what you changed, so it no longer undoes a limit that someone else has made tighter.
-- `AccessIdentityProvider` keeps its SCIM settings and its SAML certificate set. Before, an update could turn off SCIM, so that users who were removed from your identity provider kept their access. Deploy now refuses an update if the provider has a setting that it doesn't know. It also refuses one if `Config` or `ScimConfig` leaves out a setting that limits a login, such as `restrict_to_account_members`. The error names the setting, so that you can add it to your code.
+- `AccessIdentityProvider` keeps its SCIM settings and its SAML certificate set. Before, an update could turn off SCIM, so that users who were removed from your identity provider kept their access. Deploy now refuses an update if the provider has a setting that it doesn't know. An update also keeps a setting in `Config` that someone has changed and your code hasn't. Deploy refuses an update that changes `Config` or `ScimConfig` if your code leaves out a setting that someone made there, such as `restrict_to_account_members`. The error names the setting, so that you can add it to your code.
 - `GatewayRule` keeps its expressions, description, settings, schedule and expiration.
 - `GatewayList` keeps its description.
 - `Queue` keeps its message retention period.

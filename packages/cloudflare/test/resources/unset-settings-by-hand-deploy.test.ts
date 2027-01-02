@@ -255,29 +255,96 @@ const secret = () => {
   }).credentials.value;
 };
 
+const okta = {
+  IdentityProviderName: "Okta",
+  Type: "oidc",
+  Config: { client_id: "c", idp_public_certs: ["A", "B"], force_authn: false },
+  ScimConfig: { enabled: true, user_deprovision: false },
+};
+
+it("doesn't undo what someone else has made stricter in a login method", async () => {
+  await deploy(AccessIdentityProvider, okta);
+  const config = {
+    client_id: "c",
+    idp_public_certs: ["A"],
+    force_authn: true,
+    email_claim_name: "verified_email",
+  };
+  const scim_config = { enabled: true, user_deprovision: true };
+  Object.assign(live, { config, scim_config });
+  const renamed = { ...okta, IdentityProviderName: "Okta 2" };
+  await deploy(AccessIdentityProvider, renamed);
+  expect(live).toMatchObject({ name: "Okta 2", config, scim_config });
+});
+
 it.each([
-  ["Config", { force_authn: true }, { force_authn: false }],
-  ["ScimConfig", { user_deprovision: true }, { user_deprovision: false }],
+  ["Config", "config", { force_authn: true }, { client_id: "c2" }],
+  ["Config", "config", { email_claim_name: "verified" }, { client_id: "c2" }],
+  [
+    "ScimConfig",
+    "scim_config",
+    { user_deprovision: true },
+    { seat_deprovision: true },
+  ],
 ] as const)(
-  "doesn't turn off a limit of a login method that %s leaves out",
-  async (name, theirs, ours) => {
+  "refuses to change a %s that leaves out a setting that someone else has made",
+  async (name, member, theirs, ours) => {
     const config = { ...provider, ScimConfig: { enabled: true } };
     await deploy(AccessIdentityProvider, config);
-    Object.assign(name === "Config" ? live.config : live.scim_config, theirs);
-    const renamed = { ...config, IdentityProviderName: "Okta 2" };
+    Object.assign(live[member], theirs);
+    const before = structuredClone(live);
+    const changed = { ...config, [name]: { ...config[name], ...ours } };
     const [limit] = Object.keys(theirs);
-    expect(await isRefused(deploy(AccessIdentityProvider, renamed))).toContain(
+    expect(await isRefused(deploy(AccessIdentityProvider, changed))).toContain(
       `${name}.${limit}`,
     );
-    expect(live.name).toBe("Okta");
+    // Without a change in code, the drift is refused too.
+    expect(await isRefused(deploy(AccessIdentityProvider, config))).toContain(
+      `${name}.${limit}`,
+    );
+    expect(live).toEqual(before);
 
-    await deploy(AccessIdentityProvider, {
-      ...renamed,
-      [name]: { ...config[name], ...ours },
-    });
-    expect(live.name).toBe("Okta 2");
+    const added = { ...changed, [name]: { ...changed[name], ...theirs } };
+    await deploy(AccessIdentityProvider, added);
+    expect(live[member]).toMatchObject({ ...theirs, ...ours });
   },
 );
+
+it("removes a setting of a login method that the config has removed, and keeps what it hasn't changed", async () => {
+  const Config = { ...okta.Config, support_groups: true };
+  await deploy(AccessIdentityProvider, { ...okta, Config });
+  live.config.idp_public_certs = ["A"];
+  await deploy(AccessIdentityProvider, okta);
+  expect(live.config).toEqual({ ...okta.Config, idp_public_certs: ["A"] });
+  // Now the plan shows the other certificate as drift, and deploy restores it.
+  await deploy(AccessIdentityProvider, okta);
+  expect(live.config).toEqual(okta.Config);
+});
+
+it("restores an expiry that someone else has removed from a token", async () => {
+  const config = { Policies: policies, ExpiresOn: limits.expires_on };
+  await deploy(AccountToken, config);
+  delete live.expires_on;
+  await deploy(AccountToken, {
+    ...config,
+    Policies: [{ ...policies[0], effect: "deny" }],
+  });
+  expect(live.expires_on).toBe(limits.expires_on);
+});
+
+it("keeps a shorter list of IP ranges when the config adds the other list", async () => {
+  const both = ["192.0.2.0/24", "198.51.100.0/24"];
+  const config = { Policies: policies, Condition: { requestIp: { in: both } } };
+  await deploy(AccountToken, config);
+  live.condition = { request_ip: { in: both.slice(0, 1) } };
+  const notIn = ["192.0.2.7/32"];
+  const requestIp = { in: both, notIn };
+  await deploy(AccountToken, { ...config, Condition: { requestIp } });
+  expect(live.condition.request_ip).toEqual({
+    in: both.slice(0, 1),
+    not_in: notIn,
+  });
+});
 
 it("doesn't update a login method again and again because of SCIM settings that the config leaves out", async () => {
   await deploy(AccessIdentityProvider, provider, secret);
@@ -330,6 +397,13 @@ it.each([
     { ScimConfig: { enabled: false } },
     { scim_config: scim },
   ],
+  [
+    "a Gateway rule",
+    GatewayRule,
+    rule,
+    { Identity: "x" },
+    { identity: "theirs" },
+  ],
 ])(
   "keeps a limit of %s after an update that failed and a return to the old config",
   async (_, R: any, config, added, theirs) => {
@@ -342,3 +416,23 @@ it.each([
     expect(live).toMatchObject(theirs);
   },
 );
+
+// Older versions recorded the SCIM settings that Cloudflare returned, also if
+// the config had none.
+it("doesn't turn off SCIM because an older version recorded it", async () => {
+  await deploy(AccessIdentityProvider, provider);
+  live.scim_config = scim;
+  const params = { AccountId: "acc", ...provider, IdentityProviderName: "B" };
+  const key = { AccountId: "acc", IdentityProviderId: "id1" };
+  const last = { ScimConfig: { identity_update_behavior: "no_action" } };
+  const resource = new AccessIdentityProvider("x", { config: provider } as any);
+  const update = (patch: object) =>
+    resource.update!(key, patch as any, params as any, last as any);
+
+  await update({ IdentityProviderName: "B" });
+  expect(live).toMatchObject({ name: "B", scim_config: scim });
+
+  // After an update that failed, the patch names every param.
+  await expect(update({ ScimConfig: undefined })).rejects.toThrow("ScimConfig");
+  expect(live.scim_config).toEqual(scim);
+});

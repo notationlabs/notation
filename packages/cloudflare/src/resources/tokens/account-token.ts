@@ -1,5 +1,6 @@
 // Checking level: standard
 
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { matchError, type ErrorEntry } from "@notation/blueprints-core";
 import type {
@@ -296,27 +297,33 @@ export const AccountToken = accountTokenSchema.defineOperations({
   update: async (key, patch, params, state) => {
     checkResources(params.Policies);
     const last = state as Partial<AccountTokenParams>;
-    const time = (name: "ExpiresOn" | "NotBefore") =>
-      name in patch
-        ? (params[name] ?? (last[name] ? null : undefined))
-        : undefined;
     const { name, policies } = tokenRequest(params);
     try {
+      const needsLive =
+        "Condition" in patch || params.ExpiresOn || params.NotBefore;
+      const live = needsLive
+        ? await tokens.getAccountToken(keyRequest(key))
+        : undefined;
+      const time = (
+        name: "ExpiresOn" | "NotBefore",
+        current: string | null | undefined,
+      ) => {
+        if (name in patch)
+          return params[name] ?? (last[name] ? null : undefined);
+        // `read` doesn't report a time that someone else has removed.
+        return current ? undefined : params[name];
+      };
       const condition =
-        "Condition" in patch
-          ? nextCondition(
-              readCondition(await tokens.getAccountToken(keyRequest(key))),
-              last.Condition,
-              params.Condition,
-            )
+        live && "Condition" in patch
+          ? nextCondition(readCondition(live), last.Condition, params.Condition)
           : undefined;
       await tokens.updateAccountToken({
         ...keyRequest(key),
         name,
         policies: "Policies" in patch ? policies : undefined,
         condition,
-        expires_on: time("ExpiresOn"),
-        not_before: time("NotBefore"),
+        expires_on: time("ExpiresOn", live?.expires_on),
+        not_before: time("NotBefore", live?.not_before),
       });
     } catch (error) {
       const known = matchError(error, tokens.updateAccountToken);
@@ -407,17 +414,27 @@ function readCondition(
 
 /**
  * Returns the condition for an update, which replaces the whole condition. Keeps
- * a list of IP ranges that neither the config nor the last deploy had, because
- * someone else has added it.
+ * the live value of a list of IP ranges that the config hasn't changed, because
+ * someone else could have made it stricter.
  */
 function nextCondition(
   live: AccountTokenCondition,
   last: AccountTokenCondition | undefined,
   next: AccountTokenCondition | undefined,
 ): ConditionRequest {
-  const ranges = (list: "in" | "notIn") =>
-    next?.requestIp?.[list] ??
-    (last?.requestIp?.[list] ? undefined : live.requestIp?.[list]);
+  const sorted = (ranges?: string[]) => ranges && [...ranges].sort();
+  const isSame = (list: "in" | "notIn") =>
+    isDeepStrictEqual(
+      sorted(last?.requestIp?.[list]),
+      sorted(next?.requestIp?.[list]),
+    );
+  // Otherwise the update repairs drift, or finishes an update that failed.
+  const isChanged = !isSame("in") || !isSame("notIn");
+  const ranges = (list: "in" | "notIn") => {
+    const [from, to] = [live.requestIp?.[list], next?.requestIp?.[list]];
+    if (to) return isChanged && isSame(list) ? (from ?? to) : to;
+    return last?.requestIp?.[list] ? undefined : from;
+  };
   const condition = { requestIp: { in: ranges("in"), notIn: ranges("notIn") } };
   return conditionRequest(sortedCondition(condition)) ?? {};
 }

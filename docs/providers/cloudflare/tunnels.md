@@ -127,7 +127,7 @@ The first rule that matches a request applies. The last rule must have no `hostn
 
 `originRequest` sets how `cloudflared` connects to one service. `OriginRequest`, next to `Ingress`, does the same for all of them.
 
-**Deploy replaces the whole configuration when you change it.** It removes the hostnames that someone added in the dashboard, so keep all of them in your code.
+**Deploy replaces the whole configuration when you change it.** It removes the hostnames that someone added in the dashboard, so keep all of them in your code. It keeps the `OriginRequest` that someone set outside deploy, if your code has none. If your code has `OriginRequest`, or an `originRequest` in a rule, deploy removes each setting that it leaves out, such as `access`.
 
 - **A tunnel that already has a configuration** isn't taken over, and the create fails. Move its hostnames to your code and reset it with [Cloudflare's API](https://developers.cloudflare.com/api/), with the request in the error. The tunnel serves no hostname until the next deploy. Don't change the configuration in the dashboard during the first deploy, which could replace that change.
 - **A tunnel with a local configuration** is refused too, because Cloudflare would change it to `"cloudflare"` for good, and `cloudflared` would no longer use its file.

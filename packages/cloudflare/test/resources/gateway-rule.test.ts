@@ -75,7 +75,8 @@ it("sends back what the config leaves out", async () => {
 it("clears what the config has removed", async () => {
   mockFetch(() => ok({ ...live, traffic: "old", identity: "theirs" }));
   const removed = { RuleSettings: undefined, Traffic: undefined };
-  await rule().update(key, removed as any, params as any, {} as any);
+  const last = { RuleSettings: { block_reason: "Old" }, Traffic: "old" };
+  await rule().update(key, removed as any, params as any, last as any);
   expect(sent()).toMatchObject({
     identity: "theirs",
     rule_settings: { ...headers, new_setting: true },

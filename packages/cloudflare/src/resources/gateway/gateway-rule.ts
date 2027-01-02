@@ -490,14 +490,23 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
 
   // The PUT removes what the request leaves out. So it also sends what only
   // Cloudflare has, and the precedence if config has none.
-  update: async (key, patch, params) => {
+  update: async (key, patch, params, state) => {
     let kept: Record<string, unknown> = {};
     let unset: Partial<GatewayRuleUpdateParams> = {};
     try {
       const rule = await gateway.getRule(keyRequest(key));
       kept = unmanagedSettings(settingsSchema, rule.rule_settings);
+      // After an update that failed, the patch can name a setting that the config
+      // never had. The state has only those that it had. Without an expression
+      // that someone else has added, an allow rule would match everyone.
+      const last = state as Record<string, unknown>;
+      const changed = Object.fromEntries(
+        Object.entries(patch).filter(
+          ([name, value]) => value !== undefined || last[name] !== undefined,
+        ),
+      );
       unset = unsetSettings<GatewayRuleUpdateParams>(
-        patch,
+        changed,
         params,
         {
           Traffic: rule.traffic,
