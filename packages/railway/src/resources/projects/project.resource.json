@@ -1,0 +1,19 @@
+{
+  "blueprint": "railway/projects/project",
+  "level": "untested",
+  "name": "Project",
+  "deletes": false,
+  "updateCalls": [
+    "Mutation.projectUpdate"
+  ],
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "baseEnvironmentId": {
+      "external": true
+    }
+  },
+  "readCall": "Query.projects",
+  "deleteCall": "Mutation.projectDelete"
+}

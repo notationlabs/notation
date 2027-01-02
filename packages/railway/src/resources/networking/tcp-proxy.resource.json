@@ -1,0 +1,32 @@
+{
+  "blueprint": "railway/networking/tcp-proxy",
+  "level": "untested",
+  "name": "TcpProxy",
+  "deletes": false,
+  "deletedStates": {
+    "syncStatus": [
+      "DELETED"
+    ]
+  },
+  "waitStates": {
+    "syncStatus": [
+      "CREATING",
+      "UPDATING",
+      "DELETING",
+      "UNSPECIFIED"
+    ]
+  },
+  "failedStates": {
+    "syncStatus": []
+  },
+  "fields": {
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    }
+  },
+  "completeList": "Railway's API schema describes the answer as \"All TCP proxies for a service instance\". The call takes no paging parameter.",
+  "waitForDelete": true
+}

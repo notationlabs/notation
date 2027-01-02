@@ -1,0 +1,34 @@
+{
+  "blueprint": "railway/networking/service-domain",
+  "level": "untested",
+  "name": "ServiceDomain",
+  "deletes": false,
+  "deletedStates": {
+    "syncStatus": [
+      "DELETED"
+    ]
+  },
+  "waitStates": {
+    "syncStatus": [
+      "CREATING",
+      "UPDATING",
+      "DELETING",
+      "UNSPECIFIED"
+    ]
+  },
+  "failedStates": {
+    "syncStatus": []
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    }
+  },
+  "completeList": "Railway's API schema describes the answer as \"All domains for a service instance\". The call takes no paging parameter."
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "railway/projects/project-token",
+  "level": "untested",
+  "name": "ProjectToken",
+  "deletes": false,
+  "secrets": {
+    "displayToken": false
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    }
+  }
+}

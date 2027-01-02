@@ -1,0 +1,21 @@
+{
+  "blueprint": "railway/services/service",
+  "level": "untested",
+  "name": "Service",
+  "deletes": false,
+  "secrets": {
+    "hasHiddenRegistryCredentialsFromTemplate": false
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    }
+  },
+  "updateCalls": [
+    "Mutation.serviceUpdate"
+  ],
+  "readCall": "Query.project"
+}

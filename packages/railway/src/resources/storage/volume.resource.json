@@ -1,0 +1,20 @@
+{
+  "blueprint": "railway/storage/volume",
+  "level": "untested",
+  "name": "Volume",
+  "deletes": false,
+  "omitRequests": [
+    "input.name"
+  ],
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    }
+  }
+}

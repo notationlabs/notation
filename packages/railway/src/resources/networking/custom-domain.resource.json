@@ -1,0 +1,36 @@
+{
+  "blueprint": "railway/networking/custom-domain",
+  "level": "untested",
+  "name": "CustomDomain",
+  "deletes": false,
+  "secrets": {
+    "status.verificationToken": false
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    }
+  },
+  "deletedStates": {
+    "syncStatus": [
+      "DELETED"
+    ]
+  },
+  "waitStates": {
+    "syncStatus": [
+      "CREATING",
+      "UPDATING",
+      "DELETING",
+      "UNSPECIFIED"
+    ]
+  },
+  "failedStates": {
+    "syncStatus": []
+  }
+}

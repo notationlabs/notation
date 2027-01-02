@@ -1,0 +1,22 @@
+{
+  "blueprint": "railway/projects/environment",
+  "level": "untested",
+  "name": "Environment",
+  "deletes": false,
+  "updateCalls": [
+    "Mutation.environmentRename"
+  ],
+  "omitFields": [
+    "clearanceDefault",
+    "config"
+  ],
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "sourceEnvironmentId": {
+      "external": true
+    }
+  },
+  "readCall": "Query.environments"
+}
