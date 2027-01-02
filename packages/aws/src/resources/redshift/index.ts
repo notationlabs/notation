@@ -13,3 +13,7 @@ export * from "./redshift-snapshot-copy-grant";
 export * from "./redshift-snapshot-schedule";
 export * from "./redshift-usage-limit";
 export * from "./redshift-cluster";
+export * from "./redshift-cluster-parameter-group";
+export * from "./redshift-cluster-snapshot";
+export * from "./redshift-logging";
+export * from "./redshift-snapshot-copy-configuration";

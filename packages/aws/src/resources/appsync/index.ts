@@ -6,3 +6,7 @@ export * from "./app-sync-resolver";
 export * from "./app-sync-api";
 export * from "./app-sync-function";
 export * from "./app-sync-graphql-api";
+export * from "./app-sync-access-key";
+export * from "./app-sync-domain-name-api-association";
+export * from "./app-sync-graphql-schema";
+export * from "./app-sync-source-api-association";

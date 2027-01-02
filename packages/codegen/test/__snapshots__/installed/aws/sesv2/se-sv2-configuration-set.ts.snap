@@ -1,0 +1,512 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConfigurationSetInput,
+  UpdateConfigurationSetInput,
+  GetConfigurationSetOutput,
+} from "@notation/blueprints-aws-sesv2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { seSv2Client } from "src/resources/sesv2/client";
+import type { SESv2DedicatedIpPoolInstance } from "src/resources/sesv2/se-sv2-dedicated-ip-pool";
+import type { MailManagerArchiveInstance } from "src/resources/mailmanager/mail-manager-archive";
+import type { MailManagerRuleSetInstance } from "src/resources/mailmanager/mail-manager-rule-set";
+import type { SESv2ContactListInstance } from "src/resources/sesv2/se-sv2-contact-list";
+
+const values = (
+  await optionalPackage(
+    "sesv2",
+    () => import("@notation/blueprints-aws-sesv2/configuration-set"),
+  )
+).values;
+
+export type SESv2ConfigurationSetKey = {
+  ConfigurationSetName: string;
+};
+
+export type SESv2ConfigurationSetCreateParams = {
+  ConfigurationSetName: string;
+  TrackingOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["TrackingOptions"]["value"]
+  >;
+  DeliveryOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["DeliveryOptions"]["value"]
+  >;
+  ReputationOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["ReputationOptions"]["value"]
+  >;
+  SendingOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["SendingOptions"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof seSv2ConfigurationSetItems)["Tags"]["value"]>;
+  SuppressionOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["SuppressionOptions"]["value"]
+  >;
+  VdmOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["VdmOptions"]["value"]
+  >;
+  ArchivingOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["ArchivingOptions"]["value"]
+  >;
+  MessageSecurityOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["MessageSecurityOptions"]["value"]
+  >;
+  ContactListOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["ContactListOptions"]["value"]
+  >;
+};
+
+export type SESv2ConfigurationSetUpdateParams = {
+  TrackingOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["TrackingOptions"]["value"]
+  >;
+  MessageSecurityOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["MessageSecurityOptions"]["value"]
+  >;
+  ContactListOptions?: v.InferOutput<
+    (typeof seSv2ConfigurationSetItems)["ContactListOptions"]["value"]
+  >;
+};
+
+export type SESv2ConfigurationSetReadResult = {};
+
+export type SESv2ConfigurationSetSchema = {
+  Key: SESv2ConfigurationSetKey;
+  CreateParams: SESv2ConfigurationSetCreateParams;
+  UpdateParams: SESv2ConfigurationSetUpdateParams;
+  ReadResult: SESv2ConfigurationSetReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SESv2ConfigurationSetDependencies = {
+  dedicatedIpPool: SESv2DedicatedIpPoolInstance;
+  archive: MailManagerArchiveInstance;
+  ruleSet: MailManagerRuleSetInstance;
+  contactList: SESv2ContactListInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const seSv2ConfigurationSet = resource<SESv2ConfigurationSetSchema>({
+  type: "aws/sesv2/SESv2ConfigurationSet",
+  provider: "@notation/aws/resources/sesv2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const seSv2ConfigurationSetItems = {
+  // TODO: check: At most 64 ASCII letters, digits, hyphens or underscores.
+  /**
+   * The name of the configuration set.
+   *
+   * Constraint: At most 64 ASCII letters, digits, hyphens or underscores.
+   */
+  ConfigurationSetName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: TrackingOptions.HttpsPolicy: OPTIONAL or an unspecified policy uses
+  //   HTTP for opens and the original link protocol for clicks. REQUIRE uses
+  //   HTTPS for both. REQUIRE_OPEN_ONLY uses HTTPS for opens and the original
+  //   link protocol for clicks.
+  // TODO: TrackingOptions.MessageThreading: An enabled configuration set uses
+  //   the sending identity’s custom MAIL FROM domain in the generated Reply-To
+  //   address. Replies go to the configured Mail Manager rule set.
+  // TODO: TrackingOptions.MessageThreading.ReplyToLocalPartPrefix: check: 0 to
+  //   16 characters, matching ^\A([A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)?\z$.
+  // TODO: TrackingOptions.MessageThreading.ReplyToDisplayName: check: 0 to 64
+  //   characters, matching ^\A[^\r\n"\\]*\z$.
+  // TODO: TrackingOptions.MessageThreading.ReplyRuleSetArn: check: 20 to 1011
+  //   characters, matching
+  //   ^arn:(aws|aws-[a-z-]+):ses:[a-z]{2,4}-[a-z-]+-[0-9]:[0-9]{1,20}:mailmanager-rule-set/rs-[a-z0-9]{24,62}$.
+  /** An object that defines the open and click tracking options for emails that you send using the configuration set. */
+  TrackingOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The domain to use for tracking open and click events. */
+      CustomRedirectDomain: v.optional(v.string()),
+      /** The https policy to use for tracking open and click events. */
+      HttpsPolicy: v.optional(
+        v.picklist(values["TrackingOptions.HttpsPolicy"]),
+      ),
+      /** An object that defines the message threading options for emails that you send using the configuration set. */
+      MessageThreading: v.optional(
+        v.object({
+          /** Specifies whether message threading is enabled for the configuration set. */
+          Status: v.optional(
+            v.picklist(values["TrackingOptions.MessageThreading.Status"]),
+          ),
+          /**
+           * The prefix of the local part of the Reply-To address that Amazon SES API v2 adds to your emails.
+           *
+           * Constraint: 0 to 16 characters, matching ^\A([A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)?\z$
+           */
+          ReplyToLocalPartPrefix: v.optional(v.string()),
+          /**
+           * The display name that Amazon SES API v2 adds to the Reply-To header of your emails.
+           *
+           * Constraint: 0 to 64 characters, matching ^\A[^\r\n"\\]*\z$
+           */
+          ReplyToDisplayName: v.optional(v.string()),
+          /**
+           * The Amazon Resource Name (ARN) of the Mail Manager rule set that processes the replies to your emails.
+           *
+           * Constraint: 20 to 1011 characters, matching ^arn:(aws|aws-[a-z-]+):ses:[a-z]{2,4}-[a-z-]+-[0-9]:[0-9]{1,20}:mailmanager-rule-set/rs-[a-z0-9]{24,62}$
+           */
+          ReplyRuleSetArn: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by PutConfigurationSetDeliveryOptions,
+  //   which the update doesn't make.
+  // TODO: DeliveryOptions.MaxDeliverySeconds: check: 300 to 50400.
+  // TODO: DeliveryOptions.SharedPoolDeliveryMode: Omitting this member from
+  //   PutConfigurationSetDeliveryOptions keeps its value. Set ACCOUNT to inherit
+  //   the account mode.
+  /** An object that defines the dedicated IP pool that is used to send emails that you send using the configuration set. */
+  DeliveryOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies whether messages that use the configuration set are required to use Transport Layer Security (TLS). */
+      TlsPolicy: v.optional(v.picklist(values["DeliveryOptions.TlsPolicy"])),
+      /** The name of the dedicated IP pool to associate with the configuration set. */
+      SendingPoolName: v.optional(v.string()),
+      /**
+       * The maximum amount of time, in seconds, that Amazon SES API v2 will attempt delivery of email.
+       *
+       * Constraint: 300 to 50400
+       */
+      MaxDeliverySeconds: v.optional(v.pipe(v.number(), v.integer())),
+      /** The shared pool delivery mode for email that you send with the configuration set from shared IP addresses. */
+      SharedPoolDeliveryMode: v.optional(
+        v.picklist(values["DeliveryOptions.SharedPoolDeliveryMode"]),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by
+  //   PutConfigurationSetReputationOptions, which the update doesn't make.
+  /** An object that defines whether or not Amazon SES collects reputation metrics for the emails that you send that use the configuration set. */
+  ReputationOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** If true, tracking of reputation metrics is enabled for the configuration set. */
+      ReputationMetricsEnabled: v.optional(v.boolean()),
+      /** The date and time (in Unix time) when the reputation metrics were last given a fresh start. */
+      LastFreshStart: v.optional(v.date()),
+    }),
+  },
+  // TODO: immutable, since it is changed by PutConfigurationSetSendingOptions,
+  //   which the update doesn't make.
+  /** An object that defines whether or not Amazon SES can send email that you send using the configuration set. */
+  SendingOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** If true, email sending is enabled for the configuration set. */
+      SendingEnabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/sesv2/tags,
+  //   UntagResource of aws/sesv2/tags, which the update doesn't make.
+  /** An array of objects that define the tags (keys and values) to associate with the configuration set. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** One part of a key-value pair that defines a tag. */
+        Key: v.string(),
+        /** The optional part of a key-value pair that defines a tag. */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by
+  //   PutConfigurationSetSuppressionOptions, which the update doesn't make.
+  /** An object that contains information about the suppression list preferences for the configuration set. */
+  SuppressionOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** A list that contains the reasons that email addresses are automatically added to the suppression list for your account or for a specific tenant. */
+      SuppressedReasons: v.optional(
+        v.array(v.picklist(values["SuppressionOptions.SuppressedReasons"])),
+      ),
+      /** The suppression scope for the configuration set. */
+      SuppressionScope: v.optional(
+        v.picklist(values["SuppressionOptions.SuppressionScope"]),
+      ),
+      ValidationOptions: v.optional(
+        v.object({
+          /** Specifies the condition threshold settings for suppression validation. */
+          ConditionThreshold: v.object({
+            /** Indicates whether Auto Validation is enabled for suppression. */
+            ConditionThresholdEnabled: v.picklist(
+              values[
+                "SuppressionOptions.ValidationOptions.ConditionThreshold.ConditionThresholdEnabled"
+              ],
+            ),
+            /** The overall confidence threshold used to determine suppression decisions. */
+            OverallConfidenceThreshold: v.optional(
+              v.object({
+                /** The confidence level threshold for suppression decisions. */
+                ConfidenceVerdictThreshold: v.picklist(
+                  values[
+                    "SuppressionOptions.ValidationOptions.ConditionThreshold.OverallConfidenceThreshold.ConfidenceVerdictThreshold"
+                  ],
+                ),
+              }),
+            ),
+          }),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by PutConfigurationSetVdmOptions,
+  //   which the update doesn't make.
+  /** An object that defines the VDM options for emails that you send using the configuration set. */
+  VdmOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies additional settings for your VDM configuration as applicable to the Dashboard. */
+      DashboardOptions: v.optional(
+        v.object({
+          /** Specifies the status of your VDM engagement metrics collection. */
+          EngagementMetrics: v.optional(
+            v.picklist(values["VdmOptions.DashboardOptions.EngagementMetrics"]),
+          ),
+        }),
+      ),
+      /** Specifies additional settings for your VDM configuration as applicable to the Guardian. */
+      GuardianOptions: v.optional(
+        v.object({
+          /** Specifies the status of your VDM optimized shared delivery. */
+          OptimizedSharedDelivery: v.optional(
+            v.picklist(
+              values["VdmOptions.GuardianOptions.OptimizedSharedDelivery"],
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by
+  //   PutConfigurationSetArchivingOptions, which the update doesn't make.
+  // TODO: ArchivingOptions.ArchiveArn: check: 20 to 1011 characters, matching
+  //   ^arn:(aws|aws-[a-z-]+):ses:[a-z]{2,4}-[a-z-]+-[0-9]:[0-9]{1,20}:mailmanager-archive/a-[a-z0-9]{24,62}$.
+  /** An object that defines the MailManager archiving options for emails that you send using the configuration set. */
+  ArchivingOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the MailManager archive where the Amazon SES API v2 will archive sent emails.
+       *
+       * Constraint: 20 to 1011 characters, matching ^arn:(aws|aws-[a-z-]+):ses:[a-z]{2,4}-[a-z-]+-[0-9]:[0-9]{1,20}:mailmanager-archive/a-[a-z0-9]{24,62}$
+       */
+      ArchiveArn: v.optional(v.string()),
+    }),
+  },
+  /** The message security options to apply to the configuration set, such as the signing scheme used for messages that you send with the configuration set. */
+  MessageSecurityOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The signing scheme that Amazon SES API v2 applies to messages sent with the configuration set. */
+      SigningScheme: v.optional(
+        v.union([
+          v.strictObject({
+            /** Use the default signing behavior. */
+            DefaultScheme: v.object({}),
+          }),
+          v.strictObject({
+            /** Sign messages sent with the configuration set using S/MIME. */
+            SmimeScheme: v.object({
+              /** The format of the S/MIME signature that Amazon SES API v2 applies to messages. */
+              SignatureFormat: v.optional(
+                v.picklist(
+                  values[
+                    "MessageSecurityOptions.SigningScheme.SmimeScheme.SignatureFormat"
+                  ],
+                ),
+              ),
+            }),
+          }),
+        ]),
+      ),
+    }),
+  },
+  // TODO: A supplied contact-list option replaces the stored option. SES
+  //   rejects a topic that does not exist on the specified list.
+  // TODO: ContactListOptions.ListManagementOptions.ContactListName: when the
+  //   aws/sesv2/contact-list doesn't exist, AWS refuses the call with
+  //   NotFoundException not found.
+  /** An object that contains the contact list, and optionally the topic, that Amazon SES applies to emails that you send using the configuration set. */
+  ContactListOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.union([
+      v.strictObject({
+        /** Specifies that Amazon SES applies no contact list or topic to emails that you send using the configuration set. */
+        NoContactListOptions: v.object({}),
+      }),
+      v.strictObject({
+        /** The contact list, and optionally the topic, to apply to emails that you send using the configuration set. */
+        ListManagementOptions: v.object({
+          /** The name of the contact list. */
+          ContactListName: v.string(),
+          /** The name of the topic. */
+          TopicName: v.optional(v.string()),
+        }),
+      }),
+    ]),
+  },
+} as const;
+
+const createRequest = (
+  params: SESv2ConfigurationSetCreateParams,
+): CreateConfigurationSetInput => ({
+  ConfigurationSetName: params.ConfigurationSetName,
+  TrackingOptions: params.TrackingOptions,
+  DeliveryOptions: params.DeliveryOptions,
+  ReputationOptions: params.ReputationOptions,
+  SendingOptions: params.SendingOptions,
+  Tags: params.Tags,
+  SuppressionOptions: params.SuppressionOptions,
+  VdmOptions: params.VdmOptions,
+  ArchivingOptions: params.ArchivingOptions,
+  MessageSecurityOptions: params.MessageSecurityOptions,
+  ContactListOptions: params.ContactListOptions,
+});
+
+const updateRequest = (
+  key: SESv2ConfigurationSetKey,
+  params: SESv2ConfigurationSetUpdateParams,
+): UpdateConfigurationSetInput => ({
+  ConfigurationSetName: key.ConfigurationSetName,
+  MessageSecurityOptions: params.MessageSecurityOptions,
+  TrackingOptions: params.TrackingOptions,
+  ContactListOptions: params.ContactListOptions ?? { NoContactListOptions: {} },
+});
+
+const keyRequest = (key: SESv2ConfigurationSetKey) => ({
+  ConfigurationSetName: key.ConfigurationSetName,
+});
+
+const readParams = (output: GetConfigurationSetOutput) => ({
+  TrackingOptions: output.TrackingOptions,
+  DeliveryOptions: output.DeliveryOptions,
+  ReputationOptions: output.ReputationOptions,
+  SendingOptions: output.SendingOptions,
+  Tags: output.Tags,
+  SuppressionOptions: output.SuppressionOptions,
+  VdmOptions: output.VdmOptions,
+  ArchivingOptions: output.ArchivingOptions,
+  MessageSecurityOptions: output.MessageSecurityOptions,
+  ContactListOptions: output.ContactListOptions,
+});
+
+/**
+ * Applies delivery, tracking, reputation, suppression, archiving, security and
+ * other settings to messages sent with the set.
+ *
+ * Follows the blueprint `aws/sesv2/configuration-set` at version 1.0.1.
+ */
+export const SESv2ConfigurationSet = seSv2ConfigurationSet
+  .defineSchema(seSv2ConfigurationSetItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AlreadyExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.createConfigurationSet(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetConfigurationSetOutput | undefined;
+      const seSv2 = seSv2Client();
+      try {
+        output = await seSv2.getConfigurationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.getConfigurationSet);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SESv2ConfigurationSet was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateConfigurationSet only when changing message security,
+    //   message threading or contact-list options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetArchivingOptions when changing archiving options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetDeliveryOptions when changing delivery options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetReputationOptions when changing reputation options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetSendingOptions when changing sending options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetSuppressionOptions when changing suppression options.
+    // TODO: after UpdateConfigurationSet, make
+    //   PutConfigurationSetTrackingOptions when changing tracking options.
+    // TODO: after UpdateConfigurationSet, make PutConfigurationSetVdmOptions
+    //   when changing VDM options.
+    update: async (key, _patch, params) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.updateConfigurationSet(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disassociate this configuration set from each tenant before
+    //   deleting it.
+    delete: async (key) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.deleteConfigurationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.deleteConfigurationSet);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<SESv2ConfigurationSetDependencies>()
+  .deriveParams(async () => ({}));
+
+export type SESv2ConfigurationSetInstance = InstanceType<
+  typeof SESv2ConfigurationSet
+>;
