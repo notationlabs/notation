@@ -1,0 +1,41 @@
+{
+  "blueprint": "aws/ecs/task-definition",
+  "level": "standard",
+  "deletes": false,
+  "deleteCall": "DeleteTaskDefinitions",
+  "fields": {
+    "taskRoleArn": {
+      "external": true
+    },
+    "executionRoleArn": {
+      "external": true
+    },
+    "containerDefinitions": {
+      "external": true
+    },
+    "volumes": {
+      "external": true
+    }
+  },
+  "beforeDelete": {
+    "call": "DeregisterTaskDefinition",
+    "when": {
+      "status": ["ACTIVE"]
+    },
+    "evidence": "It takes the ARN of this revision and leaves the other revisions of the family. ECS deletes a deregistered revision even while tasks or services use it, and they keep running."
+  },
+  "waitForDelete": false,
+  "deletedStates": {
+    "status": ["DELETE_IN_PROGRESS"]
+  },
+  "omitFields": [
+    "containerDefinitions[].environment",
+    "containerDefinitions[].logConfiguration.options",
+    "volumes[].dockerVolumeConfiguration.driverOpts"
+  ],
+  "secrets": {
+    "containerDefinitions[].environment[].value": true,
+    "containerDefinitions[].logConfiguration.options": true,
+    "volumes[].dockerVolumeConfiguration.driverOpts": true
+  }
+}
