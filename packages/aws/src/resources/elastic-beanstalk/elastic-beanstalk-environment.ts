@@ -87,7 +87,10 @@ const fixed = (name: string) =>
 const environmentSchema = resource<ElasticBeanstalkEnvironmentSchema>({
   type: "aws/elastic-beanstalk/ElasticBeanstalkEnvironment",
   provider: "@notation/aws/resources/elastic-beanstalk",
-  deletes: "instances with their files, load balancer and address",
+  // AWS also terminates what it made for the environment outside of the config,
+  // such as a database from the console, a template or `.ebextensions`.
+  deletes:
+    "instances with their files, load balancer, address, and any database or other resource that Elastic Beanstalk made",
   untested: true,
   // AWS refuses to delete an application with a running environment, and a
   // version that a running environment uses.
@@ -164,7 +167,7 @@ const environmentSchema = resource<ElasticBeanstalkEnvironmentSchema>({
  * Untested. Replacement is disabled. The servers that run a version of an
  * Elastic Beanstalk application.
  *
- * Follows the blueprint `aws/elastic-beanstalk/environment` at version 1.0.0.
+ * Follows the blueprint `aws/elastic-beanstalk/environment` at version 1.1.0.
  */
 export const ElasticBeanstalkEnvironment = environmentSchema.defineOperations({
   create: async (params) => {

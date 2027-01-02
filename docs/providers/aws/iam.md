@@ -12,6 +12,10 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMUser`](#user) | A user, without a password or keys | |
 | [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | |
 | [`IAMAccessKey`](#access-key) | A long-term access key of a user | **Untested** |
+| [`IAMGroupMembership`](#group-membership) | A user in a group | **Untested** |
+| [`IAMUserPolicyAttachment`](#attach-a-policy) | A managed policy of a user | **Untested** |
+| [`IAMGroupPolicyAttachment`](#attach-a-policy) | A managed policy of a group | **Untested** |
+| [`IAMServiceLinkedRole`](#service-linked-role) | A role that an AWS service uses | **Untested** |
 | [`IAMRolePolicy`](#role-policy) | A policy that is part of a role | |
 | [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | |
 | [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | **Untested** |
@@ -49,7 +53,7 @@ export const readFiles = new iam.IAMPolicy("read-files", {
 });
 ```
 
-Notation doesn't attach the policy. Attach it with another tool, and use the output `Arn`.
+`IAMPolicy` doesn't attach the policy. [Attach it](#attach-a-policy) to a user or a group with the output `Arn`. To attach it to a role, use another tool.
 
 **A change of `PolicyDocument` applies at once to everyone who has the policy.** IAM can't edit a document, so deploy makes a new version the default, and then deletes the version that was the default before. If someone changed the default version outside Notation, deploy replaces that one in the same way. It never deletes the other versions. A policy can have 5 versions, so if other tools made 4 more, delete one before you change the document.
 
@@ -157,7 +161,7 @@ export const support = new iam.IAMGroup("support", {
 });
 ```
 
-Notation doesn't manage the users of a group or the policies attached to it. Add them with another tool. Remove them all before you delete the group, because IAM refuses the delete otherwise.
+`IAMGroup` doesn't manage the users of the group or the policies attached to it. Add them with a [group membership](#group-membership) and a [policy attachment](#attach-a-policy). Deploy deletes those in your code before the group. Remove all others first, because IAM refuses the delete otherwise.
 
 Deploy refuses a new `GroupName`, because the new group would have no users. Declare a group with another ID and name, and move the users to it. A new `Path` changes the group in place, and also its `Arn`. **Policies that name the old ARN stop matching the group.**
 
@@ -211,13 +215,13 @@ export const backup = new iam.IAMUser("backup", {
 });
 ```
 
-The new user has no password, keys or permissions. Give it permissions with a [user policy](#user-policy), and a key with an [access key](#access-key). Notation doesn't manage its password, MFA devices, groups or attached policies.
+The new user has no password, keys or permissions. Give it permissions with a [user policy](#user-policy), an [attached policy](#attach-a-policy) or a [group](#group-membership), and a key with an [access key](#access-key). Notation doesn't manage its password or MFA devices.
 
 **Deploy removes a permissions boundary or a tag that isn't in your code.** If someone else sets the user's boundary, add it to your code first.
 
 Deploy refuses a new `UserName`, because the new user would have none of the old one's keys, groups and policies. A new `Path` changes the user in place, and also its `Arn`. **Policies that name the old ARN stop matching the user.**
 
-IAM refuses to delete a user that still has a password, keys, MFA devices, groups or policies. Deploy deletes the `IAMUserPolicy` and `IAMAccessKey` resources in your code first. Remove everything else with another tool.
+IAM refuses to delete a user that still has a password, keys, MFA devices, groups or policies. Deploy deletes the policies, attachments, memberships and access keys of the user that are in your code first. Remove everything else with another tool.
 
 | Parameter | Description |
 | :--- | :--- |
@@ -301,6 +305,94 @@ If a deploy can't tell whether IAM created a key, it fails and says so. The next
 | `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
 
 To turn a key off without deleting it, set `Status: "Inactive"`. You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
+
+## Group membership
+
+> **Group memberships are Untested**, as the [note above](#aws-iam) explains.
+
+This puts the user `backup` into the group `support`:
+
+```ts [infra/access.ts]
+export const backupInSupport = new iam.IAMGroupMembership("support:backup", {
+  config: {
+    GroupName: support.outputRef("GroupName"),
+    UserName: backup.outputRef("UserName"),
+  },
+});
+```
+
+The user gets all permissions of the group, and loses them when you remove the resource. The resource covers one user in one group. Deploy leaves other users of the group, and other groups of the user, as they are. A user can be in 10 groups.
+
+| Parameter | Description |
+| :--- | :--- |
+| `GroupName` | Required and fixed. The name of the group, in the same letter case as in IAM |
+| `UserName` | Required and fixed. The name of the user |
+
+To move a user to another group, add a membership with a new ID, deploy, and then remove the old one.
+
+Deploy fails if the user is already in the group. If someone adds the user between that check and the create, deploy takes the membership for its own, and later removes it. If a deploy is interrupted during the create, the next one refuses the membership that it finds. Remove the user from the group if the membership is yours, then deploy again.
+
+## Attach a policy
+
+> **Policy attachments are Untested**, as the [note above](#aws-iam) explains.
+
+`IAMUserPolicyAttachment` gives a managed policy to a user, and `IAMGroupPolicyAttachment` gives one to all users of a group:
+
+```ts [infra/access.ts]
+export const supportReadsFiles = new iam.IAMGroupPolicyAttachment("support:read-files", {
+  config: {
+    GroupName: support.outputRef("GroupName"),
+    PolicyArn: readFiles.outputRef("Arn"),
+  },
+});
+
+export const backupReads = new iam.IAMUserPolicyAttachment("backup:read-only", {
+  config: {
+    UserName: backup.outputRef("UserName"),
+    PolicyArn: "arn:aws:iam::aws:policy/ReadOnlyAccess",
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserName` or `GroupName` | Required and fixed. The name, not the ARN |
+| `PolicyArn` | Required and fixed. The whole ARN of a policy from your code or from AWS |
+
+Deploy leaves the other policies of the user or the group attached. A user can have 10 managed policies by default, and so can a group.
+
+To attach another policy instead, add an attachment with a new ID, deploy, and then remove the old one. **Deploy can't rename an `IAMPolicy` while an attachment uses it**, because that would replace the attachment.
+
+Deploy fails if the policy is already attached. If someone attaches it between that check and the create, deploy takes the attachment for its own, and later detaches it. If a deploy is interrupted during the create, the next one refuses the attachment that it finds. Detach the policy if the attachment is yours, then deploy again.
+
+## Service-linked role
+
+> **Service-linked roles are Untested**, as the [note above](#aws-iam) explains.
+
+Some AWS services work in your account through a role of their own. The service defines what the role can do. **Most services create their role when you first use them**, so declare it only if a service tells you to create it:
+
+```ts [infra/access.ts]
+export const autoScalingRole = new iam.IAMServiceLinkedRole("auto-scaling", {
+  config: {
+    AWSServiceName: "autoscaling.amazonaws.com",
+    CustomSuffix: "shop",
+    Description: "Auto Scaling groups of the shop",
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `AWSServiceName` | Required and fixed. The service that uses the role |
+| `CustomSuffix` | Fixed. The end of the role's name, for a second role of the same service. 1 to 64 letters, digits and `_+=,.@-`. Only some services accept it |
+| `Description` | Up to 1,000 Latin characters. Without it, deploy leaves the description as it is. Once set, it can't be removed, but it can be `""` |
+
+The outputs are `RoleName` and `Arn`.
+
+- **The role belongs to the whole account.** Other apps and stages can rely on it, so declare it in one place. Deploy asks you to approve its deletion.
+- Deploy fails if the account has the role, and never takes it over. Leave the role out of your code then. If a deploy was interrupted during the create, it may have made the role. Delete the role in IAM and deploy again.
+- Deploy waits until the service has agreed to the deletion. If something still uses the role, the deletion fails and the error names what the service reports. Delete that first.
+- Notation doesn't manage the tags of the role.
 
 ## Role policy
 
@@ -505,6 +597,10 @@ Deploy needs these `iam` actions for each resource that you use:
 | User | `CreateUser`, `GetUser`, `UpdateUser`, `DeleteUser`, `TagUser`, `UntagUser`, `PutUserPermissionsBoundary`, `DeleteUserPermissionsBoundary` |
 | User policy | `PutUserPolicy`, `GetUserPolicy`, `DeleteUserPolicy` |
 | Access key | `CreateAccessKey`, `ListAccessKeys`, `UpdateAccessKey`, `DeleteAccessKey` |
+| Group membership | `AddUserToGroup`, `ListGroupsForUser`, `RemoveUserFromGroup` |
+| User policy attachment | `AttachUserPolicy`, `ListAttachedUserPolicies`, `DetachUserPolicy` |
+| Group policy attachment | `AttachGroupPolicy`, `ListAttachedGroupPolicies`, `DetachGroupPolicy` |
+| Service-linked role | `CreateServiceLinkedRole`, `GetRole`, `UpdateRoleDescription`, `DeleteServiceLinkedRole`, `GetServiceLinkedRoleDeletionStatus`, and `PutRolePolicy` for some services |
 | Role policy | `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy` |
 | Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |
 | OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |

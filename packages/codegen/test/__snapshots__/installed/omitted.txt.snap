@@ -447,8 +447,13 @@ aws/lambda/function create: CreateFunction leaves out Publish, which no field ma
 aws/lambda/function create: CreateFunction leaves out PublishTo, which no field maps. Publishes to `$LATEST.PUBLISHED`.
 aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps. A version or alias of the function. The unpublished version, `$LATEST`, by default.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
+aws/lambda/layer-version-permission create: AddLayerVersionPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lambda/layer-version-permission delete: RemoveLayerVersionPermission leaves out RevisionId, since the request is built from the key
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/lambda/resource-policy create: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, since the request is built from the key
+aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
 aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
@@ -634,6 +639,28 @@ aws/s3/encryption delete: DeleteBucketEncryption leaves out ExpectedBucketOwner,
 aws/s3/encryption update: PutBucketEncryption leaves out ExpectedBucketOwner, which no field maps. The account ID that must own the bucket.
 aws/s3/encryption update: PutBucketEncryption leaves out ContentMD5, which no field maps. The MD5 digest of the body. The SDK computes a checksum itself.
 aws/s3/encryption update: PutBucketEncryption leaves out ChecksumAlgorithm, which no field maps. The checksum that the SDK computes for the body.
+aws/s3/logging create: PutBucketLogging leaves out ContentMD5, which no field maps. Digest of the request body. The SDK sets an integrity header itself.
+aws/s3/logging create: PutBucketLogging leaves out ChecksumAlgorithm, which no field maps. Algorithm of the checksum that the SDK sends.
+aws/s3/logging create: PutBucketLogging leaves out ExpectedBucketOwner, which no field maps. Account that must own the bucket, or S3 refuses the call.
+aws/s3/logging read: GetBucketLogging leaves out ExpectedBucketOwner, which no field maps. Account that must own the bucket, or S3 refuses the call.
+aws/s3/logging delete: PutBucketLogging leaves out ContentMD5, which no field maps. Digest of the request body. The SDK sets an integrity header itself.
+aws/s3/logging delete: PutBucketLogging leaves out ChecksumAlgorithm, which no field maps. Algorithm of the checksum that the SDK sends.
+aws/s3/logging delete: PutBucketLogging leaves out ExpectedBucketOwner, which no field maps. Account that must own the bucket, or S3 refuses the call.
+aws/s3/logging delete: PutBucketLogging leaves out BucketLoggingStatus.LoggingEnabled, since the request is built from the key
+aws/s3/logging update: PutBucketLogging leaves out ContentMD5, which no field maps. Digest of the request body. The SDK sets an integrity header itself.
+aws/s3/logging update: PutBucketLogging leaves out ChecksumAlgorithm, which no field maps. Algorithm of the checksum that the SDK sends.
+aws/s3/logging update: PutBucketLogging leaves out ExpectedBucketOwner, which no field maps. Account that must own the bucket, or S3 refuses the call.
+aws/s3/notification-configuration create: PutBucketNotificationConfiguration leaves out ExpectedBucketOwner, which no field maps. Refuse the call unless this account owns the bucket.
+aws/s3/notification-configuration create: PutBucketNotificationConfiguration leaves out SkipDestinationValidation, which no field maps. Save the configuration without checking that S3 can publish to each destination.
+aws/s3/notification-configuration read: GetBucketNotificationConfiguration leaves out ExpectedBucketOwner, which no field maps
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out ExpectedBucketOwner, which no field maps. Refuse the call unless this account owns the bucket.
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out SkipDestinationValidation, which no field maps. Save the configuration without checking that S3 can publish to each destination.
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out NotificationConfiguration.QueueConfigurations, since the request is built from the key
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out NotificationConfiguration.TopicConfigurations, since the request is built from the key
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out NotificationConfiguration.LambdaFunctionConfigurations, since the request is built from the key
+aws/s3/notification-configuration delete: PutBucketNotificationConfiguration leaves out NotificationConfiguration.EventBridgeConfiguration, since the request is built from the key
+aws/s3/notification-configuration update: PutBucketNotificationConfiguration leaves out ExpectedBucketOwner, which no field maps. Refuse the call unless this account owns the bucket.
+aws/s3/notification-configuration update: PutBucketNotificationConfiguration leaves out SkipDestinationValidation, which no field maps. Save the configuration without checking that S3 can publish to each destination.
 aws/s3/ownership-controls create: PutBucketOwnershipControls leaves out ContentMD5, which no field maps
 aws/s3/ownership-controls create: PutBucketOwnershipControls leaves out ChecksumAlgorithm, which no field maps
 aws/s3/ownership-controls create: PutBucketOwnershipControls leaves out ExpectedBucketOwner, which no field maps. Account that must own the bucket, or the request fails with 403.
@@ -677,6 +704,8 @@ aws/sfn/state-machine read: DescribeStateMachine leaves out stateMachineArn, whi
 aws/sfn/state-machine read: DescribeStateMachine leaves out includedData, which no field maps. ALL_DATA is the default. METADATA_ONLY replaces the definition of a machine or version with the string "{}" and does not require kms:Decrypt. For a labelled Map ARN, both modes return the processor definition.
 aws/sfn/state-machine update: UpdateStateMachine leaves out publish, which no field maps. Publish the resulting revision as a state machine version. Defaults to false.
 aws/sfn/state-machine update: UpdateStateMachine leaves out versionDescription, which no field maps. Description of up to 256 characters. Supplying this without publish set to true returns ValidationException.
+aws/sns/platform-application create: CreatePlatformApplication leaves out Attributes.Enabled, which no field maps. Accepted and ignored.
+aws/sns/platform-application update: SetPlatformApplicationAttributes leaves out Attributes.Enabled, since the create doesn't send Enabled
 aws/sns/subscription create: Subscribe leaves out ReturnSubscriptionArn, which no field maps. Return the ARN also when the subscription is pending.
 aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeName, which no field maps, though SetSubscriptionAttributes requires it. The attribute to change.
 aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeValue, which no field maps. The new value. Leaving it out removes RedrivePolicy or DeliveryPolicy, and is refused for other attributes except ReplayPolicy, which fails with a 500.

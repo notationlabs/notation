@@ -108,6 +108,7 @@ const refused: Record<string, string> = {
     "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
   "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/service-linked-role": "The blueprint has no read operation",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
@@ -131,13 +132,22 @@ const refused: Record<string, string> = {
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
     "ChangeTagsForResource sends AddTags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/s3/accelerate-configuration":
+    "PutBucketAccelerateConfiguration sends Status, which the request can't set",
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
+  "aws/s3/object-lock-configuration": "The blueprint has no delete operation",
+  "aws/s3/request-payment":
+    "PutBucketRequestPayment sends Payer, which the request can't set",
   "aws/s3/versioning": "The blueprint has no delete operation",
   "aws/secrets-manager/resource-policy":
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
+  "aws/secrets-manager/rotation": "The blueprint has no create operation",
+  "aws/secrets-manager/secret-version": "The blueprint has no read operation",
+  "aws/sesv2/email-identity-policy": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
+  "aws/sns/topic-permission": "The blueprint has no read operation",
   "aws/ssm/association":
     "UpdateAssociation sends AssociationVersion, which the create doesn't send, and removes the value when the request leaves it out",
   "aws/ssm/parameter":
@@ -288,6 +298,11 @@ const typeErrors: Record<string, string[]> = {
   ],
   // The draft calls DescribeVpcEndpoints without the IDs, which are a list.
   "aws/opensearch/vpc-endpoint": ["TS2769 No overload matches this call."],
+  // The drafts give members that the client requires as optional.
+  "aws/s3/logging": ["TS2769 No overload matches this call."],
+  "aws/s3/notification-configuration": [
+    "TS2769 No overload matches this call.",
+  ],
   // The draft calls SetSubscriptionAttributes without the attribute.
   "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
   // The draft calls UntagResource without the keys.

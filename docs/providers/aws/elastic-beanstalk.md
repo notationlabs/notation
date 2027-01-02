@@ -119,7 +119,7 @@ export const web = new ElasticBeanstalkEnvironment("shop-web", {
 
 You pay for the servers and the load balancer of an environment all the time. The outputs are `EnvironmentArn`, `CNAME` and `EndpointURL`.
 
-**Destroy terminates the environment with its servers, their files and its load balancer.** Elastic Beanstalk can also delete other resources that it made for the environment. That includes a database that someone added to it, unless its settings say to keep it.
+**Destroy terminates the environment with its servers, their files and its load balancer. It can also delete a database** or any other resource that Elastic Beanstalk made for the environment. Such a database can come from the console, a configuration template or the `.ebextensions` folder of your code. Deploy doesn't check for one, so the question before a destroy always names it. Before you approve, set the deletion policy of the database to keep it, or take a snapshot.
 
 | Parameter                                          | Description                                                                                          |
 | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |

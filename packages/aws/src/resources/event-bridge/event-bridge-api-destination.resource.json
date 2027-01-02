@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/eventbridge/api-destination",
+  "level": "untested",
+  "deletes": "ARN, which rules and pipes use",
+  "secrets": {
+    "InvocationEndpoint": true
+  },
+  "fields": {
+    "ConnectionArn": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    },
+    "InvocationRateLimitPerSecond": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the rate limit. Set another value instead."
+    }
+  },
+  "outputs": ["ApiDestinationArn"]
+}
