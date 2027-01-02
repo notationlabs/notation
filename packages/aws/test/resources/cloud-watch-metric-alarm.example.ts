@@ -38,6 +38,9 @@ export function example(prefix: string) {
     drift: {
       ...config,
       AlarmDescription: "drifted",
+      // CloudWatch returns several actions in a random order. The test reads
+      // the drift with the params of `changed`, which can't restore the order.
+      AlarmActions: [first.outputRef("TopicArn")],
       Tags: { run: prefix, added: "outside" },
     },
     // Leaves out most params, which deploy then has to remove.

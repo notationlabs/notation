@@ -1,0 +1,45 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/phone-number",
+  "level": "untested",
+  "name": "EndUserMessagingPhoneNumber",
+  "deletes": "phone number, which you can't get back",
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken makes RequestPhoneNumber repeat an earlier request. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "Status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "ClientToken",
+    "PhoneNumberIds",
+    "Owner",
+    "TwoWayEnabled",
+    "TwoWayChannelArn",
+    "TwoWayChannelRole",
+    "SelfManagedOptOutsEnabled"
+  ],
+  "fields": {
+    "OptOutListName": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the opt-out list. Set another value instead."
+    },
+    "PoolId": {
+      "external": true
+    },
+    "RegistrationId": {
+      "external": true
+    },
+    "DeletionProtectionEnabled": {
+      "required": true
+    },
+    "InternationalSendingEnabled": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set it to true or false instead."
+    }
+  },
+  "waitStates": {
+    "Status": [
+      "ASSOCIATING",
+      "DISASSOCIATING"
+    ]
+  }
+}

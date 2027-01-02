@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/fsx/storage-virtual-machine",
+  "level": "untested",
+  "deletes": "root volume, endpoints and every setting made with ONTAP",
+  "newKeyEvidence": "The blueprint describes ClientRequestToken as the idempotency token of CreateStorageVirtualMachine, and says that a token identifies a single request and that the service generates the ID. It records no other link to an earlier request. Deploy never repeats a token.",
+  "omitRequests": [
+    "ClientRequestToken",
+    "StorageVirtualMachineIds"
+  ],
+  "omitFields": [
+    "ActiveDirectoryConfiguration.SelfManagedActiveDirectoryConfiguration.Password"
+  ],
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "ActiveDirectoryConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove a storage virtual machine from its directory. Set another value instead."
+    },
+    "SvmAdminPassword": {
+      "rejectClear": "AWS doesn't document how to remove the administrator password. Set another value instead."
+    }
+  }
+}
