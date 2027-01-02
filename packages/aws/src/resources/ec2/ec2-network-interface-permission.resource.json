@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/ec2/network-interface-permission",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "PermissionState.State": ["revoked"]
+  },
+  "omitRequests": ["DryRun", "Force", "NetworkInterfacePermissionIds"],
+  "fields": {
+    "NetworkInterfaceId": {
+      "external": true
+    }
+  }
+}
