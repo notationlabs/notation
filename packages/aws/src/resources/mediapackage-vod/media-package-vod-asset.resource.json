@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/mediapackage-vod/asset",
+  "level": "untested",
+  "deletes": "playback URLs",
+  "waitStates": {},
+  "waitForDelete": true,
+  "fields": {
+    "PackagingGroupId": {
+      "external": true
+    },
+    "SourceRoleArn": {
+      "external": true
+    }
+  },
+  "name": "MediaPackageVodAsset"
+}

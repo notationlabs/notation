@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/greengrassv2/component-version",
+  "level": "untested",
+  "deletes": "recipe and artifacts",
+  "readCall": "DescribeComponent",
+  "fields": {
+    "inlineRecipe": {
+      "text": true
+    },
+    "lambdaFunction": {
+      "external": true
+    }
+  },
+  "omitFields": [
+    "lambdaFunction.componentLambdaParameters.environmentVariables"
+  ],
+  "secrets": {
+    "lambdaFunction.componentLambdaParameters.environmentVariables": true
+  },
+  "omitRequests": ["clientToken"],
+  "outputs": ["componentName", "componentVersion"]
+}

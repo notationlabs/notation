@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/appflow/flow",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateFlow"],
+  "fields": {
+    "kmsArn": {
+      "external": true
+    },
+    "sourceFlowConfig": {
+      "external": true
+    },
+    "destinationFlowConfigList": {
+      "external": true
+    },
+    "metadataCatalogConfig": {
+      "external": true,
+      "rejectClear": "It isn't known whether AWS removes the Data Catalog settings of a flow when an update leaves them out. Remove them in AppFlow instead."
+    },
+    "description": {
+      "clear": ""
+    }
+  },
+  "deletedStates": {
+    "flowStatus": ["Deleted"]
+  },
+  "omitRequests": ["clientToken", "forceDelete"],
+  "outputs": ["flowArn"]
+}

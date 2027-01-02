@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/directory-service/log-subscription",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    },
+    "LogGroupName": {
+      "external": true
+    }
+  }
+}

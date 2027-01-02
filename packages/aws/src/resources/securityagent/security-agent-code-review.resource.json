@@ -1,0 +1,37 @@
+{
+  "blueprint": "aws/securityagent/code-review",
+  "level": "untested",
+  "deletes": "code review and the results of its jobs",
+  "fields": {
+    "agentSpaceId": {
+      "external": true
+    },
+    "assets": {
+      "external": true
+    },
+    "serviceRole": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes serviceRole. Set the value that you want instead."
+    },
+    "logConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes logConfig. Set the value that you want instead."
+    },
+    "codeRemediationStrategy": {
+      "rejectClear": "AWS doesn't document how an update removes codeRemediationStrategy. Set the value that you want instead."
+    },
+    "validationMode": {
+      "rejectClear": "AWS doesn't document how an update removes validationMode. Set the value that you want instead."
+    },
+    "maxTaskHours": {
+      "rejectClear": "AWS doesn't document how an update removes maxTaskHours. Set the value that you want instead."
+    },
+    "reportDestination": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes reportDestination. Set the value that you want instead."
+    },
+    "reportFilters": {
+      "rejectClear": "AWS doesn't document how an update removes reportFilters. Set the value that you want instead."
+    }
+  }
+}

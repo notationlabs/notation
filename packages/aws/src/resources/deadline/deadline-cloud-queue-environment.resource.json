@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/deadline/queue-environment",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "farmId": {
+      "external": true
+    },
+    "queueId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken"]
+}
