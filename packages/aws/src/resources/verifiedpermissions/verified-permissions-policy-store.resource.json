@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/verifiedpermissions/policy-store",
+  "level": "untested",
+  "deletes": "policies, policy templates, schema and aliases",
+  "deleteCall": "DeletePolicyStore",
+  "beforeDelete": false,
+  "updateCalls": ["UpdatePolicyStore"],
+  "omitRequests": ["clientToken", "tags"],
+  "readCall": "GetPolicyStore",
+  "fields": {
+    "description": {
+      "clear": ""
+    },
+    "deletionProtection": {
+      "clear": "DISABLED"
+    },
+    "encryptionSettings": {
+      "external": true
+    }
+  },
+  "tags": false
+}

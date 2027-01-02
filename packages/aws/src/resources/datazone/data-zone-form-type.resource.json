@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/datazone/form-type",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["revision"],
+  "outputs": ["revision"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "owningProjectId": {
+      "external": true
+    }
+  }
+}

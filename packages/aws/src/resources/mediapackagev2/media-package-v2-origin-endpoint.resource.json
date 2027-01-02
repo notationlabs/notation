@@ -1,0 +1,44 @@
+{
+  "blueprint": "aws/mediapackagev2/origin-endpoint",
+  "level": "untested",
+  "deletes": "playback URLs",
+  "omitFields": ["Segment.OutputTimestampMode"],
+  "fields": {
+    "ChannelGroupName": {
+      "external": true
+    },
+    "ChannelName": {
+      "external": true
+    },
+    "Segment": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "clear": ""
+    },
+    "StartoverWindowSeconds": {
+      "rejectClear": "AWS does not document how to remove the startover window. Set it to another value instead."
+    },
+    "HlsManifests": {
+      "rejectClear": "AWS does not document how to remove the HLS manifests. Set it to another value instead."
+    },
+    "LowLatencyHlsManifests": {
+      "rejectClear": "AWS does not document how to remove the low-latency HLS manifests. Set it to another value instead."
+    },
+    "DashManifests": {
+      "rejectClear": "AWS does not document how to remove the DASH manifests. Set it to another value instead."
+    },
+    "MssManifests": {
+      "clear": []
+    },
+    "ForceEndpointErrorConfiguration": {
+      "rejectClear": "AWS does not document how to remove the failover settings. Set it to another value instead."
+    },
+    "UriSeparator": {
+      "clear": "UNDERSCORE"
+    }
+  },
+  "omitRequests": ["ClientToken", "ETag"],
+  "name": "MediaPackageV2OriginEndpoint"
+}
