@@ -843,13 +843,13 @@ export function generate(
       );
     }
     // Deploy polls only the main read.
-    const state = later.members.find(
+    const state = ownStates(statesOf(index, later), later).find(
       ({ path, field }) =>
         !path.includes("[") &&
         isState(field) &&
         index.get(field).role === "output" &&
         index.get(field).values?.some(isChanging) &&
-        !shape.members.some((entry) => entry.field === field),
+        !statesOf(index, shape).some((entry) => entry.field === field),
     );
     if (state && !spec.waitStates) {
       unsupported(
