@@ -28,6 +28,9 @@ const refused: Record<string, string> = {
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/bedrock/guardrail-version": "The blueprint has no read operation",
+  "aws/bedrock/imported-model": "The blueprint has no create operation",
+  "aws/bedrock/model-import-job": "The blueprint has no delete operation",
   "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
   "aws/cloudwatch-logs/resource-policy":
     "The blueprint aws/cloudwatch-logs/resource-policy has no calls",

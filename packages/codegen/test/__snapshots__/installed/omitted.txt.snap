@@ -131,6 +131,11 @@ aws/batch/job-definition read: DescribeJobDefinitions leaves out nextToken, whic
 aws/batch/job-queue read: DescribeJobQueues leaves out jobQueues, which no field maps. Filter by job queue name or ARN.
 aws/batch/job-queue read: DescribeJobQueues leaves out maxResults, which no field maps. The maximum number of results returned by DescribeJobQueues in paginated output.
 aws/batch/job-queue read: DescribeJobQueues leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeJobQueues request where maxResults was used and the results exceeded the value of that parameter.
+aws/bedrock/custom-model-deployment create: CreateCustomModelDeployment leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier to ensure that the operation completes no more than one time.
+aws/bedrock/guardrail create: CreateGuardrail leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier to ensure that the API request completes no more than once.
+aws/bedrock/guardrail read: GetGuardrail leaves out guardrailVersion, which no field maps. The version of the guardrail for which to get details.
+aws/bedrock/guardrail delete: DeleteGuardrail leaves out guardrailVersion, which no field maps. The version of the guardrail.
+aws/bedrock/provisioned-model-throughput create: CreateProvisionedModelThroughput leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier to ensure that the API request completes no more than one time.
 aws/cloudwatch-logs/log-anomaly-detector update: UpdateLogAnomalyDetector leaves out enabled, which no field maps, though UpdateLogAnomalyDetector requires it. Use this parameter to pause or restart the anomaly detector.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePrefix, which no field maps. Returns the log groups whose names begin with the prefix.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePattern, which no field maps. A case-sensitive substring of the name.
