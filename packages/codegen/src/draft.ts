@@ -3717,13 +3717,22 @@ function resourceModule(
     for (const path of spec.omitRequests) {
       const items = requests.omitted.filter((item) => item.path === path);
       if (!items.length) throw new Error(`Unknown request omission ${path}`);
-      const isSent = [
-        ...(shape.options ?? []).map((option) => option.path),
-        ...includedParts(context, input.operations.read, params).map(
-          ([, path]) => path,
+      const sent = [
+        input.operations.read,
+        ...(input.operations.laterReads ?? []),
+      ].flatMap((op) => [
+        ...(op === input.operations.read ? (shape.options ?? []) : []).map(
+          (option) => ({ call: op.call.name, path: option.path }),
         ),
-      ].includes(path);
-      if (isSent && items.every((item) => item.operation === "read")) {
+        ...includedParts(context, op, params).map(([, path]) => ({
+          call: op.call.name,
+          path,
+        })),
+      ]);
+      const isSent = (item: Omission) =>
+        item.operation === "read" &&
+        sent.some((one) => one.call === item.call && one.path === path);
+      if (items.every(isSent)) {
         throw new Error(
           `Remove ${path} from omitRequests, because the read needs it`,
         );
@@ -4880,15 +4889,18 @@ function requestBuilders(
   const laterReads = (operations.laterReads ?? []).map(
     (later) =>
       `const ${camel(later.call.name)}Request = (key: ${name}Key): ${client.inputType(later.call)} => (${literal(
-        requestEntries(
-          context.index,
-          later,
-          params,
-          fromKey,
-          omitted,
-          true,
-          true,
-        ),
+        [
+          ...requestEntries(
+            context.index,
+            later,
+            params,
+            fromKey,
+            omitted,
+            true,
+            true,
+          ),
+          ...includedParts(context, later, params),
+        ],
         later.call.name,
       )});`,
   );

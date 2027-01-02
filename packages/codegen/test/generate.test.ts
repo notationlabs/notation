@@ -1992,6 +1992,13 @@ describe("what an AWS service does without a word", () => {
       /getGroupConfigRead = [^]+?catch \(error\) \{\s+const known = [^\n]+\s+throw mapToStandardError\(error, \{ known \}\)/,
     );
 
+    const withTags = structuredClone(b);
+    const include = { path: "include", type: "list<enum>", values: ["TAGS"] };
+    called(withTags, "GetGroupConfig").sends.push(include as never);
+    expect(choose(withTags, choice("GetGroupConfig"))).toMatch(
+      /getGroupConfigRequest = [^;]+include: \["TAGS" as const\]/,
+    );
+
     expect(() => choose(b, choice("UpdateGroup"))).toThrow(
       "other calls of the read than UpdateGroup",
     );
