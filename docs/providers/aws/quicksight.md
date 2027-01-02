@@ -1,6 +1,6 @@
 # Amazon QuickSight
 
-Amazon QuickSight, which AWS now also calls Quick Sight and Quick, shows data in dashboards and answers questions about it. These resources manage who can do what in QuickSight, when its data refreshes, and how it connects to your network.
+Amazon QuickSight, which AWS now also calls Quick Sight and Quick, shows data in dashboards and answers questions about it. These resources manage datasets, templates, themes and chat agents, who can do what in QuickSight, when its data refreshes, and how it connects to your network.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -14,12 +14,18 @@ Amazon QuickSight, which AWS now also calls Quick Sight and Quick, shows data in
 | [`QuickSightApprovalPolicy`](#approval-policy) | Who must approve that something is shared or published | **Untested** |
 | [`QuickSightDlpSetting`](#dlp-setting) | What happens to content with a sensitivity label | **Untested** |
 | [`QuickSightLimitsProfile`](#limits-profile) | How much of a resource users can use | **Untested** |
+| [`QuickSightFolder`](#folder) | A shared folder for dashboards, datasets and other assets | **Untested** |
+| [`QuickSightDataSet`](#dataset) | The tables and columns that dashboards read | **Untested** |
+| [`QuickSightTemplate`](#template) | A copy of an analysis without its data | **Untested** |
+| [`QuickSightTheme`](#theme) | The colors, fonts and layout of a dashboard | **Untested** |
+| [`QuickSightAgent`](#agent) | A chat agent with its own instructions | **Untested** |
 | [`QuickSightSpace`](#space) | A place where people collect files and resources | **Untested** |
 | [`QuickSightRefreshSchedule`](#refresh-schedules) | When a dataset refreshes | **Untested** |
 | [`QuickSightKnowledgeBaseRefreshSchedule`](#refresh-schedules) | When a knowledge base refreshes | **Untested** |
 | [`QuickSightTemplateAlias`](#template-and-theme-aliases) | A name for a version of a template | **Untested** |
 | [`QuickSightThemeAlias`](#template-and-theme-aliases) | A name for a version of a theme | **Untested** |
 | [`QuickSightVPCConnection`](#vpc-connection) | Access from QuickSight to data in a VPC | **Untested** |
+| [`QuickSightRoleMembership`](#role-membership) | A group whose members all have a role | **Untested** |
 
 QuickSight is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -27,7 +33,7 @@ QuickSight is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-quicksight")
 ```
 
-Notation doesn't manage the QuickSight subscription, users, datasets, knowledge bases, templates, themes or dashboards. Create them outside Notation and use their names, IDs or ARNs in your code.
+Notation doesn't manage the QuickSight subscription, users, data sources, knowledge bases, analyses or dashboards. Create them outside Notation and use their names, IDs or ARNs in your code.
 
 ## What the resources have in common
 
@@ -36,7 +42,8 @@ Import the classes from the path of the service, `@notation/aws/resources/quicks
 - **The account ID is a parameter.** Set `AwsAccountId` to the ID of the AWS account that you deploy to. A limits profile calls it `AccountId`, and an approval policy has none.
 - **Names and IDs are fixed.** Deploy refuses a change of a name, an ID or a namespace, and fails if the resource already exists.
 - **Descriptions and some other settings are required.** AWS doesn't document whether an update that leaves out a setting also clears it.
-- **`Tags` is an object**, such as `{ team: "sales" }`. Deploy removes a tag that isn't in your code. Only namespaces, custom permissions, account customizations, DLP settings and VPC connections have tags here.
+- **`Tags` is an object**, such as `{ team: "sales" }`. Deploy removes a tag that isn't in your code. Spaces, groups, memberships, agents, approval policies, limits profiles, refresh schedules and aliases have no tags here.
+- **`Permissions` are only set at creation.** They apply to folders, datasets, templates and themes. Deploy refuses a change of them and can't see one that someone makes in QuickSight. Without `Permissions`, people can't see the resource in QuickSight until you share it.
 
 ## Namespace
 
@@ -92,6 +99,27 @@ export const maria = new QuickSightGroupMembership("quicksight:maria", {
 Use `"default"` as the `Namespace` if you don't use namespaces. An [approval policy](#approval-policy) takes the group's output `Arn`.
 
 Destroying a group takes away what its members could access through it, also if you added the members outside Notation. Destroying a membership keeps the user.
+
+## Role membership
+
+This gives everyone in a group the role of an author:
+
+```ts [infra/quicksight.ts]
+import { QuickSightRoleMembership } from "@notation/aws/resources/quicksight";
+
+export const authors = new QuickSightRoleMembership("quicksight:authors", {
+  config: {
+    AwsAccountId,
+    Namespace: "default",
+    Role: "AUTHOR",
+    MemberName: "bi-authors", // ← the name of the group
+  },
+});
+```
+
+`Role` is `"ADMIN"`, `"AUTHOR"`, `"READER"`, `"ADMIN_PRO"`, `"AUTHOR_PRO"` or `"READER_PRO"`. The group comes from the identity system that your QuickSight account uses, such as IAM Identity Center.
+
+A membership can't change. **After a destroy, people lose the role**, unless they also have it through another group. The group stays.
 
 ## Custom permissions
 
@@ -229,6 +257,166 @@ export const limits = new QuickSightLimitsProfile("quicksight:limits", {
 
 `unit` is `"MB"`, `"GB"`, `"HOURS"` or `"DAYS"`. QuickSight makes the ID of the profile, so two profiles can have the same name. Notation doesn't assign the profile to users.
 
+## Folder
+
+A shared folder groups assets, and people with access to the folder get access to what is in it:
+
+```ts [infra/quicksight.ts]
+import { QuickSightFolder } from "@notation/aws/resources/quicksight";
+
+export const salesFolder = new QuickSightFolder("quicksight:sales-folder", {
+  config: {
+    AwsAccountId,
+    FolderId: "sales",
+    Name: "Sales",
+    FolderType: "SHARED",
+    Permissions: [
+      {
+        Principal:
+          "arn:aws:quicksight:eu-west-1:123456789012:group/default/leads",
+        Actions: ["quicksight:DescribeFolder"],
+      },
+    ],
+  },
+});
+```
+
+Only `Name` and `Tags` can change. `ParentFolderArn` puts the folder inside another one, and deploy refuses to move it later. Add assets to the folder in QuickSight.
+
+Empty the folder before you destroy it. Notation doesn't know what QuickSight does when a deleted folder still has assets.
+
+## Dataset
+
+A dataset describes tables of a data source. This one imports the orders of a database into SPICE, which is QuickSight's own storage:
+
+```ts [infra/quicksight.ts]
+import { QuickSightDataSet } from "@notation/aws/resources/quicksight";
+
+export const orders = new QuickSightDataSet("quicksight:orders", {
+  config: {
+    AwsAccountId,
+    DataSetId: "orders",
+    Name: "Orders",
+    ImportMode: "SPICE",
+    PhysicalTableMap: {
+      orders: {
+        RelationalTable: {
+          DataSourceArn:
+            "arn:aws:quicksight:eu-west-1:123456789012:datasource/shop",
+          Schema: "public",
+          Name: "orders",
+          InputColumns: [
+            { Name: "id", Type: "STRING" },
+            { Name: "total", Type: "DECIMAL" },
+          ],
+        },
+      },
+    },
+  },
+});
+```
+
+**Destroying a dataset deletes the data that it imported and its refresh schedules.** The analyses and dashboards that use it stop working. The source database keeps its data.
+
+**An update replaces the whole dataset definition.** AWS doesn't support partial updates, so a deploy that changes the dataset can reset settings that only exist in QuickSight. That includes settings that this resource can't manage:
+
+- In `LogicalTableMap`, the filter conditions with their own type, the `ColumnIdMappings` of a source, and column descriptions. Write a filter as a `ConditionExpression` instead.
+
+Deploy refuses to update a dataset that has a `DataPrepConfiguration` or a `SemanticModelConfiguration`, because the update would remove them. The new data preparation experience of QuickSight adds them. Change such a dataset in QuickSight, and then make the same change in the code.
+
+Deploy also refuses an update that would change who can see which rows or columns: if `RowLevelPermissionTagConfiguration` has `TagRuleConfigurations` or a `MatchAllValue`, which this resource can't manage, or if the dataset has row or column rules that your code doesn't have. Add missing rules to the code, or remove them in QuickSight.
+
+The tags of a dataset can change in all these cases.
+
+An optional setting, such as `LogicalTableMap` or `ColumnLevelPermissionRules`, can change but not be removed once it is set. `FolderArns` and `UseAs` can't change.
+
+The state holds the text of a custom SQL query, so don't put a password or another secret in it.
+
+## Template
+
+A template is a copy of an analysis without its data, which you can use to create other analyses and dashboards. It names a placeholder for each dataset:
+
+```ts [infra/quicksight.ts]
+import { QuickSightTemplate } from "@notation/aws/resources/quicksight";
+
+export const report = new QuickSightTemplate("quicksight:report", {
+  config: {
+    AwsAccountId,
+    TemplateId: "sales-report",
+    Name: "Sales report",
+    VersionDescription: "First version",
+    SourceEntity: {
+      SourceAnalysis: {
+        Arn: "arn:aws:quicksight:eu-west-1:123456789012:analysis/sales",
+        DataSetReferences: [
+          {
+            DataSetPlaceholder: "orders",
+            DataSetArn:
+              "arn:aws:quicksight:eu-west-1:123456789012:dataset/orders",
+          },
+        ],
+      },
+    },
+  },
+});
+```
+
+`SourceEntity` takes an analysis or another template. This resource can't manage a `Definition`, which describes each sheet and visual in code.
+
+Each change makes a new version from the source and keeps the old ones. Deploy can't see that the source analysis changed, so change `VersionDescription` to copy it again. **Destroying a template deletes all its versions and aliases.**
+
+## Theme
+
+A theme starts from another theme, such as `CLASSIC`, and changes some of its colors, fonts or spacing:
+
+```ts [infra/quicksight.ts]
+import { QuickSightTheme } from "@notation/aws/resources/quicksight";
+
+export const acmeTheme = new QuickSightTheme("quicksight:acme-theme", {
+  config: {
+    AwsAccountId,
+    ThemeId: "acme-theme",
+    Name: "Acme",
+    BaseThemeId: "CLASSIC",
+    VersionDescription: "First version",
+    Configuration: {
+      DataColorPalette: { Colors: ["#1F4E79", "#F28E2B"] },
+    },
+  },
+});
+```
+
+Each change makes a new version and keeps the old ones. Deploy can't see a change of the base theme, description or configuration that someone makes in QuickSight, and the next update from your code makes a new version without it. **Destroying a theme deletes all its versions and aliases.**
+
+## Agent
+
+A chat agent answers questions with its own instructions, and can use the files of [spaces](#space):
+
+```ts [infra/quicksight.ts]
+import { QuickSightAgent } from "@notation/aws/resources/quicksight";
+
+export const salesAgent = new QuickSightAgent("quicksight:sales-agent", {
+  config: {
+    AwsAccountId,
+    AgentId: "sales-agent",
+    Name: "Sales agent",
+    Description: "Answers questions about sales",
+    WelcomeMessage: "Ask me about orders and revenue.",
+    StarterPrompts: ["Which product sold best last month?"],
+    Spaces: ["arn:aws:quicksight:eu-west-1:123456789012:space/sales"],
+    CustomPromptInput: {
+      NewPrompt: { Tone: "Short and factual answers" },
+    },
+  },
+});
+```
+
+- **Deploy refuses a change of `Spaces`, `ActionConnectors` and `AgentLifecycle`.** Change the spaces and connectors in QuickSight.
+- Deploy can't see a change of the instructions in `CustomPromptInput` that someone makes in QuickSight. The next update overwrites it.
+- Once they are set, `IconId` and `CustomPromptInput` can change but not be removed.
+- The state holds the instructions as plain text. Don't put secrets in them.
+- Share the agent in QuickSight, because this resource doesn't manage its permissions.
+
 ## Space
 
 People add files, dashboards, topics and other resources to a space. Notation manages only its name and description:
@@ -364,4 +552,8 @@ Deploy needs the permissions of `quicksight` to create, describe, update and del
 | Every resource with `Tags` | `quicksight:ListTagsForResource`, `quicksight:TagResource` and `quicksight:UntagResource` |
 | Space | `quicksight:TagResource` for some requests |
 | Knowledge base refresh schedule | `quicksight:PassDataSource` for some requests |
+| Folder, dataset, template, theme with `Tags` | `quicksight:TagResource` also to create them |
+| Dataset | `quicksight:PassDataSource` and `quicksight:PassDataSet`, and `quicksight:CreateFolderMembership` for `FolderArns` |
+| Template | `quicksight:DescribeAnalysis` or `quicksight:DescribeTemplate` for the source |
 | VPC connection | `iam:PassRole` for the role |
+| Role membership | `quicksight:ListRoleMemberships` to read, and no update permission. Also `quicksight:SetGroupMapping` and `quicksight:GetGroupMapping` for some requests |

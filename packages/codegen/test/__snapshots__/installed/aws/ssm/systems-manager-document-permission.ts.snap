@@ -1,0 +1,228 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  ModifyDocumentPermissionInput,
+  DescribeDocumentPermissionOutput,
+} from "@notation/blueprints-aws-ssm";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { systemsManagerClient } from "src/resources/ssm/client";
+import type { SystemsManagerDocumentInstance } from "src/resources/ssm/systems-manager-document";
+
+const values = (
+  await optionalPackage(
+    "ssm",
+    () => import("@notation/blueprints-aws-ssm/document-permission"),
+  )
+).values;
+
+export type SystemsManagerDocumentPermissionKey = {
+  Name: string;
+  PermissionType: (typeof values)["PermissionType"][number];
+};
+
+export type SystemsManagerDocumentPermissionCreateParams = {
+  Name: string;
+  PermissionType: (typeof values)["PermissionType"][number];
+};
+
+export type SystemsManagerDocumentPermissionUpdateParams = {};
+
+export type SystemsManagerDocumentPermissionReadResult = {
+  AccountSharingInfoList?: v.InferOutput<
+    (typeof systemsManagerDocumentPermissionItems)["AccountSharingInfoList"]["value"]
+  >;
+};
+
+export type SystemsManagerDocumentPermissionSchema = {
+  Key: SystemsManagerDocumentPermissionKey;
+  CreateParams: SystemsManagerDocumentPermissionCreateParams;
+  UpdateParams: SystemsManagerDocumentPermissionUpdateParams;
+  ReadResult: SystemsManagerDocumentPermissionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SystemsManagerDocumentPermissionDependencies = {
+  document: SystemsManagerDocumentInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const systemsManagerDocumentPermission =
+  resource<SystemsManagerDocumentPermissionSchema>({
+    type: "aws/ssm/SystemsManagerDocumentPermission",
+    provider: "@notation/aws/resources/ssm",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const systemsManagerDocumentPermissionItems = {
+  // TODO: check: matching ^[a-zA-Z0-9_\-.]{3,128}$.
+  /**
+   * The name of the document that you want to share.
+   *
+   * Constraint: matching ^[a-zA-Z0-9_\-.]{3,128}$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The permission type for the document. */
+  PermissionType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.picklist(values.PermissionType),
+  },
+  // TODO: Private sharing can select a version for each account and defaults to
+  //   the document default version. Public sharing includes all versions by
+  //   default.
+  /** A list of Amazon Web Services accounts where the current document is shared and the version shared with each account. */
+  AccountSharingInfoList: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The Amazon Web Services account ID where the current document is shared. */
+        AccountId: v.optional(v.string()),
+        /** The version of the current document shared with the account. */
+        SharedDocumentVersion: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: SystemsManagerDocumentPermissionCreateParams,
+): ModifyDocumentPermissionInput => ({
+  Name: params.Name,
+  PermissionType: params.PermissionType,
+});
+
+const updateRequest = (
+  key: SystemsManagerDocumentPermissionKey,
+  params: SystemsManagerDocumentPermissionUpdateParams,
+): ModifyDocumentPermissionInput => ({
+  Name: key.Name,
+  PermissionType: key.PermissionType,
+});
+
+const keyRequest = (key: SystemsManagerDocumentPermissionKey) => ({
+  Name: key.Name,
+  PermissionType: key.PermissionType,
+});
+
+const readParams = (output: DescribeDocumentPermissionOutput) => ({
+  AccountSharingInfoList: output.AccountSharingInfoList,
+});
+
+/**
+ * Manages public and private account access to a document through custom
+ * sharing.
+ *
+ * Follows the blueprint `aws/ssm/document-permission` at version 1.0.0.
+ */
+export const SystemsManagerDocumentPermission = systemsManagerDocumentPermission
+  .defineSchema(systemsManagerDocumentPermissionItems)
+  .defineOperations({
+    // TODO: Add account IDs for private sharing or use All for public sharing.
+    // TODO: the request of ModifyDocumentPermission leaves out AccountIdsToAdd,
+    //   which no field maps. The Amazon Web Services users that should have
+    //   access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   AccountIdsToRemove, which no field maps. The Amazon Web Services users
+    //   that should no longer have access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   SharedDocumentVersion, which no field maps. (Optional) The version of the
+    //   document to share.
+    create: async (params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.modifyDocumentPermission(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeDocumentPermission leaves out MaxResults,
+    //   which no field maps. The maximum number of items to return for this call.
+    // TODO: the request of DescribeDocumentPermission leaves out NextToken,
+    //   which no field maps. The token for the next set of items to return.
+    // TODO: DescribeDocumentPermission returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeDocumentPermissionOutput | undefined;
+      const systemsManager = systemsManagerClient();
+      try {
+        output = await systemsManager.describeDocumentPermission(
+          keyRequest(key),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SystemsManagerDocumentPermission was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Supply additions and removals as deltas to sharing. A document can
+    //   use custom public sharing or custom private sharing, and cannot combine
+    //   custom sharing with AWS RAM sharing.
+    // TODO: the request of ModifyDocumentPermission leaves out AccountIdsToAdd,
+    //   which no field maps. The Amazon Web Services users that should have
+    //   access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   AccountIdsToRemove, which no field maps. The Amazon Web Services users
+    //   that should no longer have access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   SharedDocumentVersion, which no field maps. (Optional) The version of the
+    //   document to share.
+    update: async (key, _patch, params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.modifyDocumentPermission(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Remove the account IDs that have access, or specify All to remove
+    //   public access. This removes sharing permissions for the named document.
+    // TODO: the request of ModifyDocumentPermission leaves out AccountIdsToAdd,
+    //   which no field maps. The Amazon Web Services users that should have
+    //   access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   AccountIdsToRemove, which no field maps. The Amazon Web Services users
+    //   that should no longer have access to the document.
+    // TODO: the request of ModifyDocumentPermission leaves out
+    //   SharedDocumentVersion, which no field maps. (Optional) The version of the
+    //   document to share.
+    delete: async (key) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.modifyDocumentPermission(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<SystemsManagerDocumentPermissionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    Name: deps.document.output.Name,
+  }));
+
+export type SystemsManagerDocumentPermissionInstance = InstanceType<
+  typeof SystemsManagerDocumentPermission
+>;

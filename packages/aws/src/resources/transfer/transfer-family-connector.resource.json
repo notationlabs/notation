@@ -1,0 +1,38 @@
+{
+  "blueprint": "aws/transfer/connector",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "AccessRole": {
+      "external": true
+    },
+    "As2Config": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes As2Config. Set it to another value instead."
+    },
+    "SftpConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes SftpConfig. Set it to another value instead."
+    },
+    "EgressConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes EgressConfig. Set it to another value instead."
+    },
+    "LoggingRole": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes LoggingRole. Set it to another value instead."
+    },
+    "Url": {
+      "rejectClear": "AWS doesn't say how an update removes Url. Set it to another value instead."
+    },
+    "SecurityPolicyName": {
+      "rejectClear": "AWS doesn't say how an update removes SecurityPolicyName. Set it to another value instead."
+    },
+    "IpAddressType": {
+      "rejectClear": "AWS doesn't say how an update removes IpAddressType. Set it to another value instead."
+    }
+  },
+  "outputs": ["Arn"],
+  "newKeyEvidence": "The blueprint says that CreateConnector creates the connector, and AWS assigns its ID. The blueprint lists ResourceExistsException for the create if the resource already exists. The request has no idempotency token. SecurityPolicyName is the name of a policy, not of the connector.",
+  "exclusive": [["As2Config", "SftpConfig"]]
+}

@@ -1,0 +1,748 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateBrokerInput,
+  UpdateBrokerInput,
+  DescribeBrokerOutput,
+} from "@notation/blueprints-aws-mq";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { mqClient } from "src/resources/mq/client";
+import type { MQConfigurationInstance } from "src/resources/mq/mq-configuration";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { MQBrokerInstance } from "src/resources/mq/mq-broker";
+
+const values = (
+  await optionalPackage(
+    "mq",
+    () => import("@notation/blueprints-aws-mq/broker"),
+  )
+).values;
+
+export type MQBrokerKey = {
+  BrokerId: string;
+};
+
+export type MQBrokerCreateParams = {
+  AuthenticationStrategy?: (typeof values)["AuthenticationStrategy"][number];
+  AutoMinorVersionUpgrade?: boolean;
+  BrokerName: string;
+  Configuration?: v.InferOutput<
+    (typeof mqBrokerItems)["Configuration"]["value"]
+  >;
+  DeploymentMode: (typeof values)["DeploymentMode"][number];
+  EncryptionOptions?: v.InferOutput<
+    (typeof mqBrokerItems)["EncryptionOptions"]["value"]
+  >;
+  EngineType: (typeof values)["EngineType"][number];
+  EngineVersion?: string;
+  HostInstanceType: string;
+  LdapServerMetadata?: v.InferOutput<
+    (typeof mqBrokerItems)["LdapServerMetadata"]["value"]
+  >;
+  Logs?: v.InferOutput<(typeof mqBrokerItems)["Logs"]["value"]>;
+  MaintenanceWindowStartTime?: v.InferOutput<
+    (typeof mqBrokerItems)["MaintenanceWindowStartTime"]["value"]
+  >;
+  PubliclyAccessible: boolean;
+  SecurityGroups?: Array<string>;
+  StorageSize?: number;
+  StorageType?: (typeof values)["StorageType"][number];
+  SubnetIds?: Array<string>;
+  Tags?: Record<string, string>;
+  Users?: v.InferOutput<(typeof mqBrokerItems)["Users"]["value"]>;
+  DataReplicationMode?: (typeof values)["DataReplicationMode"][number];
+  DataReplicationPrimaryBrokerArn?: string;
+};
+
+export type MQBrokerUpdateParams = {
+  AuthenticationStrategy?: (typeof values)["AuthenticationStrategy"][number];
+  AutoMinorVersionUpgrade?: boolean;
+  Configuration?: v.InferOutput<
+    (typeof mqBrokerItems)["Configuration"]["value"]
+  >;
+  EngineVersion?: string;
+  HostInstanceType: string;
+  LdapServerMetadata?: v.InferOutput<
+    (typeof mqBrokerItems)["LdapServerMetadata"]["value"]
+  >;
+  Logs?: v.InferOutput<(typeof mqBrokerItems)["Logs"]["value"]>;
+  MaintenanceWindowStartTime?: v.InferOutput<
+    (typeof mqBrokerItems)["MaintenanceWindowStartTime"]["value"]
+  >;
+  SecurityGroups?: Array<string>;
+  StorageSize?: number;
+  DataReplicationMode?: (typeof values)["DataReplicationMode"][number];
+};
+
+export type MQBrokerReadResult = {
+  BrokerArn?: string;
+  ActionsRequired?: v.InferOutput<
+    (typeof mqBrokerItems)["ActionsRequired"]["value"]
+  >;
+  BrokerInstances?: v.InferOutput<
+    (typeof mqBrokerItems)["BrokerInstances"]["value"]
+  >;
+  BrokerState?: (typeof values)["BrokerState"][number];
+  Configurations?: v.InferOutput<
+    (typeof mqBrokerItems)["Configurations"]["value"]
+  >;
+  Created?: Date;
+  PendingAuthenticationStrategy?: (typeof values)["PendingAuthenticationStrategy"][number];
+  PendingEngineVersion?: string;
+  PendingHostInstanceType?: string;
+  PendingLdapServerMetadata?: v.InferOutput<
+    (typeof mqBrokerItems)["PendingLdapServerMetadata"]["value"]
+  >;
+  PendingSecurityGroups?: Array<string>;
+  PendingStorageSize?: number;
+  DataReplicationMetadata?: v.InferOutput<
+    (typeof mqBrokerItems)["DataReplicationMetadata"]["value"]
+  >;
+  PendingDataReplicationMetadata?: v.InferOutput<
+    (typeof mqBrokerItems)["PendingDataReplicationMetadata"]["value"]
+  >;
+  PendingDataReplicationMode?: (typeof values)["PendingDataReplicationMode"][number];
+};
+
+export type MQBrokerSchema = {
+  Key: MQBrokerKey;
+  CreateParams: MQBrokerCreateParams;
+  UpdateParams: MQBrokerUpdateParams;
+  ReadResult: MQBrokerReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type MQBrokerDependencies = {
+  amazonMQConfiguration: MQConfigurationInstance;
+  aWSKMSKey: KMSKeyInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  eC2Subnet: EC2SubnetInstance;
+  amazonMQBroker: MQBrokerInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns BrokerId.
+// TODO: ResourceShareArns is not a param, since CreateBroker doesn't send it.
+//   It is set by UpdateBroker.
+// TODO: depend on aws/mq/configuration-revision, which has no resource in the
+//   package yet.
+// TODO: depend on aws/ram/resource-share, which has no resource in the package
+//   yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+const mqBroker = resource<MQBrokerSchema>({
+  type: "aws/mq/MQBroker",
+  provider: "@notation/aws/resources/mq",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const mqBrokerItems = {
+  /** The unique ID that Amazon MQ generates for the broker. */
+  BrokerId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Optional.
+   *
+   * Default: `SIMPLE`.
+   */
+  AuthenticationStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AuthenticationStrategy),
+  },
+  /**
+   * Enables automatic upgrades to new patch versions for brokers as new versions are released and supported by Amazon MQ.
+   *
+   * Default: `true`.
+   */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: Use an account-unique name of 1 to 50 letters, digits, hyphens
+  //   or underscores as documented for CreateBroker.
+  /**
+   * Account-unique broker name.
+   *
+   * Constraint: Use an account-unique name of 1 to 50 letters, digits, hyphens or underscores as documented for CreateBroker.
+   */
+  BrokerName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeBroker doesn't return it.
+  /** A list of information about the configuration. */
+  Configuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Required. */
+      Id: v.string(),
+      /** The revision number of the configuration. */
+      Revision: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** Required. */
+  DeploymentMode: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.DeploymentMode),
+  },
+  /** Encryption options for the broker. */
+  EncryptionOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The customer master key (CMK) to use for the A KMS (KMS). */
+      KmsKeyId: v.optional(v.string()),
+      /** Enables the use of an Amazon Web Services owned CMK using KMS (KMS). */
+      UseAwsOwnedKey: v.boolean(),
+    }),
+  },
+  /** Messaging engine used by the broker. */
+  EngineType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.EngineType),
+  },
+  /**
+   * The broker engine version.
+   *
+   * Default: chosen by the provider.
+   */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Broker compute instance type. */
+  HostInstanceType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Optional. */
+  LdapServerMetadata: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the location of the LDAP server such as Directory Service for Microsoft Active Directory. */
+      Hosts: v.array(v.string()),
+      /** The distinguished name of the node in the directory information tree (DIT) to search for roles or groups. */
+      RoleBase: v.string(),
+      /** Specifies the LDAP attribute that identifies the group name attribute in the object returned from the group membership query. */
+      RoleName: v.optional(v.string()),
+      /** The LDAP search filter used to find roles within the roleBase. */
+      RoleSearchMatching: v.string(),
+      /** The directory search scope for the role. */
+      RoleSearchSubtree: v.optional(v.boolean()),
+      /** Service account password. */
+      ServiceAccountPassword: v.string(),
+      /** Service account username. */
+      ServiceAccountUsername: v.string(),
+      /** Select a particular subtree of the directory information tree (DIT) to search for user entries. */
+      UserBase: v.string(),
+      /** Specifies the name of the LDAP attribute for the user group membership. */
+      UserRoleName: v.optional(v.string()),
+      /** The LDAP search filter used to find users within the userBase. */
+      UserSearchMatching: v.string(),
+      /** The directory search scope for the user. */
+      UserSearchSubtree: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: Logs.AuditLogGroup: an output inside an input value, left out.
+  // TODO: Logs.GeneralLogGroup: an output inside an input value, left out.
+  // TODO: Logs.Pending: an output inside an input value, left out.
+  /** Enables Amazon CloudWatch logging for brokers. */
+  Logs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Enables audit logging. */
+      Audit: v.optional(v.boolean()),
+      /** Enables general logging. */
+      General: v.optional(v.boolean()),
+    }),
+  },
+  /** The parameters that determine the WeeklyStartTime. */
+  MaintenanceWindowStartTime: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Required. */
+      DayOfWeek: v.picklist(values["MaintenanceWindowStartTime.DayOfWeek"]),
+      /** Required. */
+      TimeOfDay: v.string(),
+      /** The time zone, UTC by default, in either the Country/City format, or the UTC offset format. */
+      TimeZone: v.optional(v.string()),
+    }),
+  },
+  /**
+   * Enables connections from applications outside of the VPC that hosts the broker's subnets.
+   *
+   * Default: `false`.
+   */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The list of rules (1 minimum, 125 maximum) that authorize connections to brokers. */
+  SecurityGroups: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: Use multiples of 5 GB for a custom size, up to the maximum for
+  //   the instance type.
+  /**
+   * The broker's storage size in GB.
+   *
+   * Constraint: Use multiples of 5 GB for a custom size, up to the maximum for the instance type.
+   */
+  StorageSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The broker's storage type. */
+  StorageType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.StorageType),
+  },
+  /** The list of groups that define which subnets and IP ranges the broker can use from different Availability Zones. */
+  SubnetIds: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by CreateTags of aws/mq/tags,
+  //   DeleteTags of aws/mq/tags, which the update doesn't make.
+  /** Create tags when creating the broker. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: immutable, since it is changed by CreateUser of aws/mq/user,
+  //   UpdateUser of aws/mq/user, DeleteUser of aws/mq/user, which the update
+  //   doesn't make.
+  // TODO: Users[].Groups: check: Use at most 20 groups for ActiveMQ. Each group
+  //   name must be 2 to 100 characters using letters, digits, hyphens, periods,
+  //   underscores or tildes.
+  // TODO: Users[].Password: check: Use at least 12 characters and four distinct
+  //   characters. Do not include commas, colons or equals signs.
+  // TODO: Users[].Username: check: Use 2 to 100 letters, digits, hyphens,
+  //   periods or underscores. ActiveMQ also allows tildes. RabbitMQ reserves
+  //   guest.
+  // TODO: Users[].PendingChange: an output inside an input value, left out.
+  /** The list of broker users (persons or applications) who can access queues and topics. */
+  Users: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Enables access to the ActiveMQ Web Console for the ActiveMQ user. */
+        ConsoleAccess: v.optional(v.boolean()),
+        /**
+         * The list of groups (20 maximum) to which the ActiveMQ user belongs.
+         *
+         * Constraint: Use at most 20 groups for ActiveMQ. Each group name must be 2 to 100 characters using letters, digits, hyphens, periods, underscores or tildes.
+         */
+        Groups: v.optional(v.array(v.string())),
+        /**
+         * Required.
+         *
+         * Constraint: Use at least 12 characters and four distinct characters. Do not include commas, colons or equals signs.
+         */
+        Password: v.string(),
+        /**
+         * The username of the broker user.
+         *
+         * Constraint: Use 2 to 100 letters, digits, hyphens, periods or underscores. ActiveMQ also allows tildes. RabbitMQ reserves guest.
+         */
+        Username: v.string(),
+        /** Defines if this user is intended for CRDR replication purposes. */
+        ReplicationUser: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  /** Defines whether this broker is a part of a data replication pair. */
+  DataReplicationMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.DataReplicationMode),
+  },
+  // TODO: required when DataReplicationMode is CRDR, which the schema may not
+  //   check.
+  // TODO: DescribeBroker doesn't return it.
+  /** The Amazon Resource Name (ARN) of the primary broker that is used to replicate data from in a data replication pair, and is applied to the replica broker. */
+  DataReplicationPrimaryBrokerArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The broker's Amazon Resource Name (ARN). */
+  BrokerArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Actions required for a broker. */
+  ActionsRequired: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The code you can use to find instructions on the action required to resolve your broker issue. */
+        ActionRequiredCode: v.optional(v.string()),
+        /** Information about the action required to resolve your broker issue. */
+        ActionRequiredInfo: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** A list of information about allocated brokers. */
+  BrokerInstances: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The brokers web console URL. */
+        ConsoleURL: v.optional(v.string()),
+        /** The broker's wire-level protocol endpoints. */
+        Endpoints: v.optional(v.array(v.string())),
+        /** The IP address of the Elastic Network Interface (ENI) attached to the broker. */
+        IpAddress: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The broker's status. */
+  BrokerState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.BrokerState),
+  },
+  /** The list of all revisions for the specified configuration. */
+  Configurations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The broker's current configuration. */
+      Current: v.optional(
+        v.object({
+          /** Required. */
+          Id: v.optional(v.string()),
+          /** The revision number of the configuration. */
+          Revision: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The history of configurations applied to the broker. */
+      History: v.optional(
+        v.array(
+          v.object({
+            /** Required. */
+            Id: v.optional(v.string()),
+            /** The revision number of the configuration. */
+            Revision: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+      /** The broker's pending configuration. */
+      Pending: v.optional(
+        v.object({
+          /** Required. */
+          Id: v.optional(v.string()),
+          /** The revision number of the configuration. */
+          Revision: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  /** The time when the broker was created. */
+  Created: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The authentication strategy that will be applied when the broker is rebooted. */
+  PendingAuthenticationStrategy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.PendingAuthenticationStrategy),
+  },
+  /** The broker engine version to upgrade to. */
+  PendingEngineVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The broker's host instance type to upgrade to. */
+  PendingHostInstanceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The metadata of the LDAP server that will be used to authenticate and authorize connections to the broker after it is rebooted. */
+  PendingLdapServerMetadata: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the location of the LDAP server such as Directory Service for Microsoft Active Directory. */
+      Hosts: v.optional(v.array(v.string())),
+      /** The distinguished name of the node in the directory information tree (DIT) to search for roles or groups. */
+      RoleBase: v.optional(v.string()),
+      /** Specifies the LDAP attribute that identifies the group name attribute in the object returned from the group membership query. */
+      RoleName: v.optional(v.string()),
+      /** The LDAP search filter used to find roles within the roleBase. */
+      RoleSearchMatching: v.optional(v.string()),
+      /** The directory search scope for the role. */
+      RoleSearchSubtree: v.optional(v.boolean()),
+      /** Service account username. */
+      ServiceAccountUsername: v.optional(v.string()),
+      /** Select a particular subtree of the directory information tree (DIT) to search for user entries. */
+      UserBase: v.optional(v.string()),
+      /** Specifies the name of the LDAP attribute for the user group membership. */
+      UserRoleName: v.optional(v.string()),
+      /** The LDAP search filter used to find users within the userBase. */
+      UserSearchMatching: v.optional(v.string()),
+      /** The directory search scope for the user. */
+      UserSearchSubtree: v.optional(v.boolean()),
+    }),
+  },
+  /** The list of pending security groups to authorize connections to brokers. */
+  PendingSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The pending storage size in GB, to be applied on the next broker restart. */
+  PendingStorageSize: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The replication details of the data replication-enabled broker. */
+  DataReplicationMetadata: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Describes the replica/primary broker. */
+      DataReplicationCounterpart: v.optional(
+        v.object({
+          /** Required. */
+          BrokerId: v.optional(v.string()),
+          /** Required. */
+          Region: v.optional(v.string()),
+        }),
+      ),
+      /** Defines the role of this broker in a data replication pair. */
+      DataReplicationRole: v.optional(v.string()),
+    }),
+  },
+  /** The pending replication details of the data replication-enabled broker. */
+  PendingDataReplicationMetadata: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Describes the replica/primary broker. */
+      DataReplicationCounterpart: v.optional(
+        v.object({
+          /** Required. */
+          BrokerId: v.optional(v.string()),
+          /** Required. */
+          Region: v.optional(v.string()),
+        }),
+      ),
+      /** Defines the role of this broker in a data replication pair. */
+      DataReplicationRole: v.optional(v.string()),
+    }),
+  },
+  /** Describes whether this broker will be a part of a data replication pair after reboot. */
+  PendingDataReplicationMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.PendingDataReplicationMode),
+  },
+} as const;
+
+const createRequest = (params: MQBrokerCreateParams): CreateBrokerInput => ({
+  AuthenticationStrategy: params.AuthenticationStrategy,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  BrokerName: params.BrokerName,
+  Configuration: params.Configuration,
+  DeploymentMode: params.DeploymentMode,
+  EncryptionOptions: params.EncryptionOptions,
+  EngineType: params.EngineType,
+  EngineVersion: params.EngineVersion,
+  HostInstanceType: params.HostInstanceType,
+  LdapServerMetadata: params.LdapServerMetadata,
+  Logs: params.Logs,
+  MaintenanceWindowStartTime: params.MaintenanceWindowStartTime,
+  PubliclyAccessible: params.PubliclyAccessible,
+  SecurityGroups: params.SecurityGroups,
+  StorageSize: params.StorageSize,
+  StorageType: params.StorageType,
+  SubnetIds: params.SubnetIds,
+  Tags: params.Tags,
+  Users: params.Users,
+  DataReplicationMode: params.DataReplicationMode,
+  DataReplicationPrimaryBrokerArn: params.DataReplicationPrimaryBrokerArn,
+});
+
+const updateRequest = (
+  key: MQBrokerKey,
+  params: MQBrokerUpdateParams,
+): UpdateBrokerInput => ({
+  AuthenticationStrategy: params.AuthenticationStrategy,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  BrokerId: key.BrokerId,
+  Configuration: params.Configuration,
+  EngineVersion: params.EngineVersion,
+  HostInstanceType: params.HostInstanceType,
+  LdapServerMetadata: params.LdapServerMetadata,
+  Logs: params.Logs,
+  MaintenanceWindowStartTime: params.MaintenanceWindowStartTime,
+  SecurityGroups: params.SecurityGroups,
+  StorageSize: params.StorageSize ?? 0,
+  DataReplicationMode: params.DataReplicationMode,
+});
+
+const keyRequest = (key: MQBrokerKey) => ({ BrokerId: key.BrokerId });
+
+const readParams = (output: DescribeBrokerOutput) => ({
+  AuthenticationStrategy: output.AuthenticationStrategy,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  BrokerName: output.BrokerName,
+  DeploymentMode: output.DeploymentMode,
+  EncryptionOptions: output.EncryptionOptions,
+  EngineType: output.EngineType,
+  EngineVersion: output.EngineVersion,
+  HostInstanceType: output.HostInstanceType,
+  LdapServerMetadata: output.LdapServerMetadata,
+  Logs: output.Logs,
+  MaintenanceWindowStartTime: output.MaintenanceWindowStartTime,
+  PubliclyAccessible: output.PubliclyAccessible,
+  SecurityGroups: output.SecurityGroups,
+  StorageSize: output.StorageSize,
+  StorageType: output.StorageType,
+  SubnetIds: output.SubnetIds,
+  Tags: output.Tags,
+  Users: output.Users,
+  DataReplicationMode: output.DataReplicationMode,
+  BrokerArn: output.BrokerArn,
+  ActionsRequired: output.ActionsRequired,
+  BrokerInstances: output.BrokerInstances,
+  BrokerState: output.BrokerState,
+  Configurations: output.Configurations,
+  Created: output.Created,
+  PendingAuthenticationStrategy: output.PendingAuthenticationStrategy,
+  PendingEngineVersion: output.PendingEngineVersion,
+  PendingHostInstanceType: output.PendingHostInstanceType,
+  PendingLdapServerMetadata: output.PendingLdapServerMetadata,
+  PendingSecurityGroups: output.PendingSecurityGroups,
+  PendingStorageSize: output.PendingStorageSize,
+  DataReplicationMetadata: output.DataReplicationMetadata,
+  PendingDataReplicationMetadata: output.PendingDataReplicationMetadata,
+  PendingDataReplicationMode: output.PendingDataReplicationMode,
+});
+
+/**
+ * A managed ActiveMQ or RabbitMQ broker with its network, engine,
+ * authentication and maintenance settings.
+ *
+ * Follows the blueprint `aws/mq/broker` at version 1.0.1.
+ */
+export const MQBroker = mqBroker
+  .defineSchema(mqBrokerItems)
+  .defineOperations({
+    // TODO: the request of CreateBroker leaves out CreatorRequestId, which no
+    //   field maps. The unique ID that the requester receives for the created
+    //   broker.
+    create: async (params) => {
+      const mq = mqClient();
+      try {
+        const output = await mq.createBroker(createRequest(params));
+        return { BrokerId: output.BrokerId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeBrokerOutput | undefined;
+      const mq = mqClient();
+      try {
+        output = await mq.describeBroker(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, mq.describeBroker);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("MQBroker was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdateBroker, make RebootBroker when Changes need a restart
+    //   and the caller wants them applied before the next maintenance window.
+    // TODO: the request of UpdateBroker leaves out ResourceShareArns, since the
+    //   create doesn't send ResourceShareArns. The blueprint doesn't record
+    //   whether UpdateBroker keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const mq = mqClient();
+      try {
+        await mq.updateBroker(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const mq = mqClient();
+      try {
+        await mq.deleteBroker(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, mq.deleteBroker);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<MQBrokerDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SecurityGroups: deps.eC2SecurityGroup.output.GroupId,
+    SubnetIds: deps.eC2Subnet.output.SubnetId,
+    DataReplicationPrimaryBrokerArn: deps.amazonMQBroker.output.BrokerArn,
+  }));
+
+export type MQBrokerInstance = InstanceType<typeof MQBroker>;

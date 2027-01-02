@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/route53/traffic-policy-instance",
+  "level": "untested",
+  "deletes": "DNS records",
+  "newKeyEvidence": "Route 53 assigns the ID when it creates the instance. The blueprint lists TrafficPolicyInstanceAlreadyExists with status 409 for CreateTrafficPolicyInstance, so a create that meets an existing instance fails.",
+  "waitStates": {
+    "State": ["Creating"]
+  },
+  "fields": {
+    "HostedZoneId": {
+      "external": true
+    },
+    "TrafficPolicyId": {
+      "external": true
+    },
+    "TrafficPolicyVersion": {
+      "external": true
+    }
+  }
+}

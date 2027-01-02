@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/cleanrooms/collaboration",
+  "level": "untested",
+  "deletes": "members' access to its queries and results",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "members": {
+      "rejectReplace": "The members have to approve this change. Change it in AWS with a collaboration change request, and keep the old value in the config.",
+      "external": true
+    },
+    "creatorMemberAbilities": {
+      "rejectReplace": "The members have to approve this change. Change it in AWS with a collaboration change request, and keep the old value in the config."
+    },
+    "creatorMLMemberAbilities": {
+      "rejectReplace": "The members have to approve this change. Change it in AWS with a collaboration change request, and keep the old value in the config."
+    },
+    "creatorPaymentConfiguration": {
+      "rejectReplace": "The members have to approve this change. Change it in AWS with a collaboration change request, and keep the old value in the config."
+    },
+    "autoApprovedChangeRequestTypes": {
+      "rejectReplace": "The members have to approve this change. Change it in AWS with a collaboration change request, and keep the old value in the config."
+    },
+    "analyticsEngine": {
+      "rejectClear": "AWS doesn't document how an update removes AnalyticsEngine. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateCollaboration returns for the created resource. It says that collaboration names need not be unique, and CreateCollaboration takes no idempotency token."
+}

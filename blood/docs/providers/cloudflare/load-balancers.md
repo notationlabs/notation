@@ -8,10 +8,11 @@ A Cloudflare load balancer sends each visitor to a pool, which is a group of ser
 | :--- | :--- | :--- |
 | [`load_balancer_monitor`](#monitor) | A health check that the pools of an account can use | **Untested** |
 | [`user_load_balancer_monitor`](#user-monitor) | A health check that belongs to your Cloudflare user | **Untested** |
+| [`load_balancer_monitor_group`](#monitor-group) | Several monitors that decide together | **Untested** |
 
 `notation.cloudflare` has no function for a load balancer or a pool. Create them in the Cloudflare dashboard.
 
-Deploying a monitor requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Load Balancing: Monitors and Pools Write** permission (see [Cloudflare Overview](./overview.md)).
+Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Load Balancing: Monitors and Pools Write** permission (see [Cloudflare Overview](./overview.md)).
 
 ## Monitor
 
@@ -39,6 +40,27 @@ Deploy changes the monitor in place, and clears an option that you remove from y
 
 `user_load_balancer_monitor` takes the same options. Its monitor belongs to the Cloudflare user who owns the API token instead of the account. Always deploy it with a token of the same user. With another token, Cloudflare can't find the monitor, and deploy might create another one.
 
+## Monitor group
+
+With a monitor group, several monitors check the servers of a pool. A server is down if more than half of them say so. The group needs an Enterprise plan. This one uses the monitor `health` from above:
+
+```blood [infra/shop.blood]
+let checks = notation.cloudflare.load_balancer_monitor_group(
+    id: "shop-checks",
+    description: "Checks of the shop",
+    members: [
+        .{
+            monitor_id: .Output(health.monitor_id()),
+            enabled: true,
+            must_be_healthy: true, // ← the server is down if this check fails
+            monitoring_only: false, // ← true means that the check has no vote
+        },
+    ],
+)
+```
+
+`checks.monitor_group_id()` is the ID of the group. Choose the group for your pools in Cloudflare. Deploy changes the group in place. Deploy and destroy ask you to approve a delete, because pools use the ID. Choose another monitor for the pools first.
+
 ## Resources that already exist
 
 Deploy never takes over an existing resource. If a deploy stops while it creates one, check the Cloudflare dashboard for a copy that Notation doesn't know about. See [Recovery](../../core/recovery.md).
@@ -65,3 +87,11 @@ Deploy never takes over an existing resource. If a deploy stops while it creates
 | `retries` | Retries after a timeout |
 | `consecutive_down`, `consecutive_up` | Number of checks in a row that change the health of a server |
 | `description` | Description |
+
+`load_balancer_monitor_group(options: LoadBalancerMonitorGroupOptions) -> LoadBalancerMonitorGroup` declares `cloudflare/load-balancers/LoadBalancerMonitorGroup`, and `monitor_group_id()` returns its ID. Every option is required:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Resource ID in state, of 1 to 64 bytes |
+| `description` | Description |
+| `members` | List of `LoadBalancerMonitorGroupMembers`, with `monitor_id`, `enabled`, `must_be_healthy` and `monitoring_only` |

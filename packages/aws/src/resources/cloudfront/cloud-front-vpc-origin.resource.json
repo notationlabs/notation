@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/cloudfront/vpc-origin",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint's test created a VPC origin with a name in use. CloudFront refused it with EntityAlreadyExists, and accepted the same endpoint under another name.",
+  "fields": {
+    "Tags": {
+      "rejectReplace": "Notation sets the tags only when it creates the resource. Change them in CloudFront instead."
+    }
+  },
+  "waitStates": {
+    "Status": ["Deploying"]
+  },
+  "waitForDelete": true
+}

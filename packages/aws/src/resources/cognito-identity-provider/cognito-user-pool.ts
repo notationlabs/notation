@@ -11,6 +11,13 @@ import type {
   UpdateUserPoolInput,
 } from "@notation/blueprints-aws-cognito-identity-provider";
 import { tagsValue } from "src/resources/tags";
+import {
+  callError,
+  createError,
+  isNotFound,
+  knownError,
+  readError,
+} from "src/resources/utils/cognito-errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import {
   replaceTags,
@@ -19,14 +26,7 @@ import {
   type Tags,
 } from "src/resources/utils/tags";
 import { cognitoIdentityProviderClient } from "./client";
-import {
-  callError,
-  createError,
-  isNotFound,
-  knownError,
-  readError,
-} from "./errors";
-import { observedSettings, settingsToSend } from "./settings";
+import { observedSettings, settingsToSend } from "src/resources/utils/settings";
 
 const values = (
   await optionalPackage(

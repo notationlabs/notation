@@ -1,0 +1,50 @@
+{
+  "blueprint": "aws/datazone/project",
+  "level": "untested",
+  "deletes": "members and catalog inventory",
+  "newKeyEvidence": "DataZone assigns the ID. CreateProject has no idempotency token, so no request is linked to an earlier one, and the blueprint lists ConflictException with status 409 for CreateProject as the only answer to a conflict.",
+  "omitRequests": [
+    "skipDeletionCheck",
+    "environmentDeploymentDetails",
+    "projectProfileVersion",
+    "projectProfileAction"
+  ],
+  "secrets": {
+    "userParameters[].environmentParameters[].value": true
+  },
+  "omitFields": ["userParameters[].environmentParameters"],
+  "waitForDelete": true,
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "glossaryTerms": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes GlossaryTerms. Set it to another value instead."
+    },
+    "domainUnitId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes DomainUnitId. Set it to another value instead."
+    },
+    "projectProfileId": {
+      "external": true
+    },
+    "userParameters": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes UserParameters. Set it to another value instead."
+    },
+    "projectExecutionRole": {
+      "external": true
+    },
+    "membershipAssignments": {
+      "external": true
+    },
+    "resourceTags": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes ResourceTags. Set it to another value instead."
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "blueprint": "aws/kinesis-video/stream",
+  "level": "untested",
+  "waitForDelete": true,
+  "omitRequests": [
+    "StreamName",
+    "CurrentVersion"
+  ],
+  "deletes": "video data",
+  "readCall": "DescribeStream",
+  "tags": false,
+  "laterReadCalls": [
+    "DescribeStreamStorageConfiguration"
+  ],
+  "laterReadEvidence": {
+    "DescribeStreamStorageConfiguration": "It takes the ARN of any stream, and every stream has a default storage tier. It is HOT if the create sets none."
+  },
+  "updateCalls": [
+    "UpdateStream",
+    "UpdateStreamStorageConfiguration"
+  ],
+  "fields": {
+    "KmsKeyId": {
+      "external": true
+    },
+    "DeviceName": {
+      "rejectClear": "Kinesis Video Streams might keep the old device name. Set another one instead."
+    },
+    "MediaType": {
+      "rejectClear": "Kinesis Video Streams might keep the old media type. Set another one instead."
+    },
+    "DataRetentionInHours": {
+      "rejectReplace": "Deploy can't change the retention."
+    }
+  }
+}

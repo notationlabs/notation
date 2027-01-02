@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import {
+  ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type ResourceOperationContext,
@@ -12,7 +14,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { replaceTags, tagList, type Tags } from "src/resources/utils/tags";
-import { waiting } from "src/resources/utils/wait";
+import { keepContext, waiting } from "src/resources/utils/wait";
 
 export const tagsValue = v.pipe(
   v.record(
@@ -63,6 +65,33 @@ export async function remove(call: () => Promise<unknown>): Promise<void> {
   }
 }
 
+// About 7 minutes, as each wait is longer, up to a minute.
+const RELEASE_WAITS = 11;
+
+/**
+ * Makes a call that removes `id`, as `remove` does. Waits while EC2 says that
+ * something else uses it. A load balancer, a database or a cache keeps its
+ * network interfaces for some minutes after the service has deleted it.
+ */
+export const removeWhenFree = (
+  id: string,
+  context: ResourceOperationContext | undefined,
+  call: () => Promise<unknown>,
+): Promise<void> =>
+  keepContext(context, async () => {
+    try {
+      await remove(call);
+    } catch (error) {
+      if (
+        errorMetadata(error)?.code !== "DependencyViolation" ||
+        Number(context?.waits ?? 0) >= RELEASE_WAITS
+      ) {
+        throw error;
+      }
+      throw waiting(`other resources to release ${id}`, context);
+    }
+  });
+
 export async function setTags(
   id: string,
   current: Tags,
@@ -92,7 +121,7 @@ export async function setTags(
  * Whether EC2 might find the ID of the call later. It can report a new resource
  * as not found for a while. An ID that is wrong fails after about a minute.
  */
-const canAppear = (
+export const canAppear = (
   error: unknown,
   context: ResourceOperationContext | undefined,
 ) =>
@@ -114,6 +143,105 @@ export function createError(
     return waiting("EC2 to find a resource that this one needs", context);
   }
   return mapToStandardCreateError(error, { known });
+}
+
+/**
+ * Makes a create that takes a client token. EC2 returns the same resource for a
+ * repeated token. So when no clear answer arrives, the next attempt sends the
+ * same token, and can't make a second resource.
+ */
+export function createOnce<T>(
+  context: ResourceOperationContext | undefined,
+  create: (ClientToken: string) => Promise<T>,
+): Promise<T> {
+  // Set only after an attempt that might have made the resource.
+  const earlier =
+    typeof context?.token === "string" ? context.token : undefined;
+  const token = earlier ?? randomUUID();
+  return keepContext(context, async () => {
+    try {
+      return await create(token);
+    } catch (error) {
+      // EC2 has no capacity, so it made nothing, although the status is 500.
+      if (hasNoCapacity(error)) throw mapToStandardError(error);
+      if (awsCallMayHaveTakenEffect(error) && Number(context?.waits ?? 0) < 5) {
+        throw waiting("EC2 to answer the create", context, { token });
+      }
+      const thrown = createError(error, context);
+      if (!earlier || ResourceOperationPendingError.is(thrown)) throw thrown;
+      throw new ResourceCreationUnknownError((error as Error).message, {
+        cause: error,
+      });
+    }
+  });
+}
+
+export const codeOf = (error: unknown) =>
+  (errorMetadata(error) as { code?: string } | undefined)?.code;
+
+const hasNoCapacity = (error: unknown) =>
+  codeOf(error) === "InsufficientInstanceCapacity";
+
+/** Reads something that a create needs. Waits if EC2 can't find it yet. */
+export async function readNeeded<T>(
+  context: ResourceOperationContext | undefined,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!canAppear(error, context)) throw error;
+    throw waiting("EC2 to find a resource that this one needs", context);
+  }
+}
+
+/**
+ * Makes a create that takes no client token. When no clear answer arrives, the
+ * next attempt gets `sent` in its context. It must then look for the resource
+ * before it calls this again, because EC2 might have made it.
+ */
+export async function createSent<T>(
+  context: ResourceOperationContext | undefined,
+  create: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await create();
+  } catch (error) {
+    if (awsCallMayHaveTakenEffect(error) && Number(context?.waits ?? 0) < 5) {
+      throw waiting("EC2 to answer the create", context, { sent: true });
+    }
+    const thrown = createError(error, context);
+    if (!context?.sent || ResourceOperationPendingError.is(thrown)) {
+      throw thrown;
+    }
+    throw new ResourceCreationUnknownError((error as Error).message, {
+      cause: error,
+    });
+  }
+}
+
+/** Deletes something, and waits until EC2 no longer has it. */
+export const deleteAndWait = (
+  name: string,
+  context: ResourceOperationContext | undefined,
+  calls: { delete: () => Promise<unknown>; exists: () => Promise<boolean> },
+): Promise<void> =>
+  keepContext(context, async () => {
+    if (!context?.deleting) await remove(calls.delete);
+    if (await calls.exists()) {
+      throw waiting(`EC2 to delete ${name}`, context, { deleting: true });
+    }
+  });
+
+/** Whether a read finds the resource. */
+export async function isFound(read: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await read();
+    return true;
+  } catch (error) {
+    if (ResourceNotFoundError.is(error)) return false;
+    throw error;
+  }
 }
 
 /**

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/datasync/agent",
+  "level": "untested",
+  "deletes": "activation",
+  "newKeyEvidence": "The blueprint says that AWS assigns AgentArn when CreateAgent succeeds. It lists no unique name, and the request has no idempotency token.",
+  "fields": {
+    "Name": {
+      "rejectClear": "AWS doesn't say how to remove Name. Set it to another value instead."
+    },
+    "VpcEndpointId": { "external": true },
+    "SubnetArns": { "external": true },
+    "SecurityGroupArns": { "external": true }
+  }
+}

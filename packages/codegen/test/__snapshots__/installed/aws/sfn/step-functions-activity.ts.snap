@@ -10,6 +10,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { stepFunctionsClient } from "src/resources/sfn/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type StepFunctionsActivityKey = {
   ActivityArn: string;
@@ -36,11 +37,15 @@ export type StepFunctionsActivitySchema = {
   ReadResult: StepFunctionsActivityReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type StepFunctionsActivityDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: Activity names are scoped to an account and Region. Recreating a
 //   deleted name reused its ARN with a new creation time.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns ActivityArn.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const stepFunctionsActivity = resource<StepFunctionsActivitySchema>({
   type: "aws/sfn/StepFunctionsActivity",
   provider: "@notation/aws/resources/sfn",
@@ -241,7 +246,9 @@ export const StepFunctionsActivity = stepFunctionsActivity
         throw mapToStandardError(error);
       }
     },
-  });
+  })
+  .requireDependencies<StepFunctionsActivityDependencies>()
+  .deriveParams(async () => ({}));
 
 export type StepFunctionsActivityInstance = InstanceType<
   typeof StepFunctionsActivity

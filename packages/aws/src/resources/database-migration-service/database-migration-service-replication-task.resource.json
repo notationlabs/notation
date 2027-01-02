@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/database-migration-service/replication-task",
+  "level": "untested",
+  "omitRequests": ["WithoutSettings"],
+  "waitStates": {
+    "Status": ["creating", "modifying"]
+  },
+  "deletes": "progress and statistics",
+  "fields": {
+    "CdcStartTime": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove CdcStartTime. Set it to another value instead."
+    },
+    "ReplicationInstanceArn": {
+      "external": true,
+      "rejectReplace": "Deploy can't move a task to another replication instance. Keep the old value, and move the task in AWS."
+    },
+    "SourceEndpointArn": {
+      "external": true
+    },
+    "TargetEndpointArn": {
+      "external": true
+    },
+    "ReplicationTaskSettings": {
+      "rejectClear": "AWS doesn't say how to remove ReplicationTaskSettings. Set it to another value instead.",
+      "notSentBack": "A read returns the names of the log group and stream in it, which AWS refuses in an update."
+    },
+    "CdcStartPosition": {
+      "rejectClear": "AWS doesn't say how to remove CdcStartPosition. Set it to another value instead."
+    },
+    "CdcStopPosition": {
+      "rejectClear": "AWS doesn't say how to remove CdcStopPosition. Set it to another value instead."
+    },
+    "TaskData": {
+      "rejectClear": "AWS doesn't say how to remove TaskData. Set it to another value instead."
+    }
+  },
+  "exclusive": [["CdcStartTime", "CdcStartPosition"]]
+}

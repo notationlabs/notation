@@ -1,0 +1,108 @@
+namespace notation.cloudflare.access_identity_provider
+
+// TypeScript: packages/cloudflare/src/resources/access/access-identity-provider.ts
+
+priv fn config_members() -> Vec<str> {
+    [
+        "client_id", "scopes", "claims", "email_claim_name", "conditional_access_enabled",
+        "directory_id", "prompt", "support_groups", "centrify_account", "centrify_app_id",
+        "apps_domain", "use_login_hint", "auth_url", "certs_url", "pkce_enabled", "public_client",
+        "token_url", "issuer_url", "authorization_server_id", "okta_account", "onelogin_account",
+        "ping_env_id", "attributes", "email_attribute_name", "enable_encryption", "force_authn",
+        "header_attributes", "idp_public_certs", "max_sso_url_length", "metadata_url",
+        "sign_request", "sso_target_url", "restrict_to_account_members", "login_page_auto_prompt",
+    ]
+}
+
+priv fn scim_members() -> Vec<str> { ["enabled", "identity_update_behavior", "seat_deprovision", "user_deprovision"] }
+
+pub fn kind() -> notation.Kind {
+    let sensitive: Map<str, Vec<str>> = Map.new()
+    sensitive.insert("ClientSecret", [])
+    let keeps: Map<str, str> = Map.new()
+    keeps.insert("AccountId", "An identity provider can't move to another account. Replacing it would delete its ID, which policies use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage.")
+    notation.Kind {
+        primary: "IdentityProviderId",
+        secondary: ["AccountId"],
+        required: ["IdentityProviderId"],
+        stable: ["IdentityProviderId"],
+        updatable: ["Config", "ClientSecret", "IdentityProviderName", "SamlCertificateSetId", "ScimConfig", "Type"],
+        sensitive,
+        keeps,
+        protect: true,
+        loss: "Replacing this AccessIdentityProvider would delete its ID, which policies use, and its users' way to log in.",
+        deletes: "ID, which policies use, and its users' way to log in",
+        untested: true,
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/access/identity_providers/${notation.cloudflare.segment(i.text("IdentityProviderId"))?}"
+}
+
+priv fn body(i: notation.Instance) -> str {
+    let config = notation.members(notation.cloudflare.param(i, "Config"))
+    let secret = notation.cloudflare.param(i, "ClientSecret")
+    if !secret.is_null() { config.insert("client_secret", secret) }
+    std.json.encode(notation.cloudflare.object([
+        ("config", notation.value(config)),
+        ("name", notation.cloudflare.param(i, "IdentityProviderName")),
+        ("saml_certificate_set_id", notation.cloudflare.param(i, "SamlCertificateSetId")),
+        ("scim_config", notation.cloudflare.param(i, "ScimConfig")),
+        ("type", notation.cloudflare.param(i, "Type")),
+    ]))
+}
+
+priv fn is_unset(value: std.json.Value) -> bool {
+    value.is_null() || value.as_bool() == .Some(false) || value.as_str() == .Some("")
+        || (value.is_array() && value.len() == 0)
+}
+
+/// The members of `live` in `names`. Leaves out the secrets, what only Cloudflare
+/// sets, and what is unset if the code doesn't set it either.
+priv fn settings(live: std.json.Value, declared: std.json.Value, names: Vec<str>) -> Map<str, std.json.Value> {
+    let out = notation.pick(notation.members(live), names)
+    for name in names {
+        if out.get_cloned(name) is .Some(value) && is_unset(value) && notation.at(declared, name).is_null() {
+            let _ = out.remove(name)
+        }
+    }
+    out
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { method: "POST", path: "${notation.cloudflare.account_path(i)?}/access/identity_providers", body: body(i) }
+    let result = notation.cloudflare.api(request)?
+    notation.cloudflare.created("IdentityProviderId", notation.at(result, "id").as_str())?
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    if found.is_null() { fail .NotFound("AccessIdentityProvider was not found") }
+    let out = notation.cloudflare.key_of(i, ["AccountId", "IdentityProviderId"])
+    let declared = notation.cloudflare.param(i, "Config")
+    out.insert("Config", notation.value(settings(notation.at(found, "config"), declared, config_members())))
+    out.insert("IdentityProviderName", notation.at(found, "name"))
+    let certificates = notation.at(found, "saml_certificate_set_id")
+    out.insert("SamlCertificateSetId", if is_unset(certificates) { .Null } else { certificates })
+    let declared_scim = notation.cloudflare.param(i, "ScimConfig")
+    let scim = settings(notation.at(found, "scim_config"), declared_scim, scim_members())
+    out.insert("ScimConfig", if scim.len() == 0 && declared_scim.is_null() { .Null } else { notation.value(scim) })
+    out.insert("Type", notation.at(found, "type"))
+    out
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    // It isn't known if Cloudflare keeps a secret that the request leaves out.
+    if changed.contains("ClientSecret") && notation.cloudflare.param(i, "ClientSecret").is_null() {
+        fail .Refused("The client_secret of ${i.id} can't be removed, because it isn't known if Cloudflare then deletes the secret. Declare another identity provider with a new ID instead.")
+    }
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "PUT", path: path(i)?, body: body(i) })?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: path(i)? }) catch {
+        notation.Fault.NotFound(_) => return,
+        fault => fail fault,
+    }
+}

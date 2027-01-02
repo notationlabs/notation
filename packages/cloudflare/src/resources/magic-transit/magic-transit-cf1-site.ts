@@ -144,17 +144,13 @@ export const MagicTransitCf1Site = magicTransitCf1Site
     create: async (params) => {
       try {
         const output = await magicTransit.createCf1Site(createRequest(params));
-        if (output.length !== 1) {
+        const created = output?.map((entry) => entry.id) ?? [];
+        if (created.length !== 1 || created[0] == null || created[0] === "") {
           throw new Error(
-            `createCf1Site answered with ${output.length} entries for a request of one`,
+            `Create returned [${created.join(", ")}] instead of one Cf1SiteId. Check the provider before retrying.`,
           );
         }
-        if (output == null || output[0]!.id == null || output[0]!.id === "") {
-          throw new Error(
-            "Create did not return Cf1SiteId. Check the provider before retrying.",
-          );
-        }
-        return { Cf1SiteId: output[0]!.id };
+        return { Cf1SiteId: created[0] };
       } catch (error) {
         const known = matchError(error);
         if (known?.kind === "already exists") throw error;

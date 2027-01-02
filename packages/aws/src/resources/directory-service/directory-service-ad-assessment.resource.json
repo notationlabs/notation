@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/directory-service/ad-assessment",
+  "level": "untested",
+  "waitStates": {},
+  "deletes": "reports",
+  "newKeyEvidence": "The blueprint says that each StartADAssessment request starts a new assessment, and that the call assigns AssessmentId.",
+  "fields": {
+    "AssessmentConfiguration": { "external": true },
+    "DirectoryId": { "external": true }
+  }
+}

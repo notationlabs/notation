@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/application-insights/workload",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["AccountId"],
+  "fields": {
+    "ResourceGroupName": {
+      "external": true
+    },
+    "ComponentName": {
+      "external": true
+    },
+    "WorkloadName": {
+      "rejectClear": "AWS doesn't document how to remove the name. Set another name instead."
+    },
+    "Tier": {
+      "rejectClear": "AWS doesn't document how to remove the tier. Set another value instead."
+    },
+    "Configuration": {
+      "rejectClear": "AWS doesn't document how to remove the configuration. Set another value instead."
+    }
+  }
+}

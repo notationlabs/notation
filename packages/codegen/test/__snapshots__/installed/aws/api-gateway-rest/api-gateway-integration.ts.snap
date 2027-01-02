@@ -1,0 +1,413 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutIntegrationInput,
+  UpdateIntegrationInput,
+  GetIntegrationOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+import type { APIGatewayResourceInstance } from "src/resources/api-gateway-rest/api-gateway-resource";
+import type { APIGatewayResourceMethodInstance } from "src/resources/api-gateway-rest/api-gateway-resource-method";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/integration"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayIntegrationKey = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+};
+
+export type APIGatewayIntegrationCreateParams = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+  Type: (typeof values)["type"][number];
+  BackendHttpMethod?: string;
+  Uri?: string;
+  ConnectionType?: (typeof values)["connectionType"][number];
+  ConnectionId?: string;
+  Credentials?: string;
+  RequestParameters?: Record<string, string>;
+  RequestTemplates?: Record<string, string>;
+  PassthroughBehavior?: string;
+  CacheNamespace?: string;
+  CacheKeyParameters?: Array<string>;
+  ContentHandling?: (typeof values)["contentHandling"][number];
+  TimeoutInMillis?: number;
+  TlsConfig?: v.InferOutput<
+    (typeof apiGatewayIntegrationItems)["TlsConfig"]["value"]
+  >;
+  ResponseTransferMode?: (typeof values)["responseTransferMode"][number];
+  IntegrationTarget?: string;
+};
+
+export type APIGatewayIntegrationUpdateParams = {
+  BackendHttpMethod?: string;
+  Uri?: string;
+  ConnectionType?: (typeof values)["connectionType"][number];
+  ConnectionId?: string;
+  RequestParameters?: Record<string, string>;
+  RequestTemplates?: Record<string, string>;
+  PassthroughBehavior?: string;
+  CacheNamespace?: string;
+  CacheKeyParameters?: Array<string>;
+  ContentHandling?: (typeof values)["contentHandling"][number];
+  TimeoutInMillis?: number;
+  TlsConfig?: v.InferOutput<
+    (typeof apiGatewayIntegrationItems)["TlsConfig"]["value"]
+  >;
+  ResponseTransferMode?: (typeof values)["responseTransferMode"][number];
+  IntegrationTarget?: string;
+};
+
+export type APIGatewayIntegrationReadResult = {
+  IntegrationResponses?: v.InferOutput<
+    (typeof apiGatewayIntegrationItems)["IntegrationResponses"]["value"]
+  >;
+};
+
+export type APIGatewayIntegrationSchema = {
+  Key: APIGatewayIntegrationKey;
+  CreateParams: APIGatewayIntegrationCreateParams;
+  UpdateParams: APIGatewayIntegrationUpdateParams;
+  ReadResult: APIGatewayIntegrationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayIntegrationDependencies = {
+  role: IAMRoleInstance;
+  restApi: APIGatewayRestApiInstance;
+  resource: APIGatewayResourceInstance;
+  method: APIGatewayResourceMethodInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/api-gateway/vpc-link, which has no resource in the
+//   package yet.
+const apiGatewayIntegration = resource<APIGatewayIntegrationSchema>({
+  type: "aws/apiGatewayRest/APIGatewayIntegration",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayIntegrationItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Specifies a put integration request's resource ID. */
+  ResourceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The frontend method on which the integration is configured. */
+  HttpMethod: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Specifies a put integration input's type. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+  // TODO: A Lambda invocation integration uses POST as its backend HTTP method.
+  /** The HTTP method that API Gateway uses to call the backend. */
+  BackendHttpMethod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies Uniform Resource Identifier (URI) of the integration endpoint. */
+  Uri: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * The type of the network connection to the integration endpoint.
+   *
+   * Default: `INTERNET`.
+   */
+  ConnectionType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.connectionType),
+  },
+  // TODO: REST API private integrations can also use a VPC link V2 created
+  //   through the API Gateway V2 API.
+  /** The ID of the VpcLink used for the integration. */
+  ConnectionId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies whether credentials are required for a put integration. */
+  Credentials: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** A key-value map specifying request parameters that are passed from the method request to the back end. */
+  RequestParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Represents a map of Velocity templates that are applied on the request payload based on the value of the Content-Type header sent by the client. */
+  RequestTemplates: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Specifies the pass-through behavior for incoming requests based on the Content-Type header in the request, and the available mapping templates specified as the requestTemplates property on the Integration resource. */
+  PassthroughBehavior: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies a group of related cached parameters. */
+  CacheNamespace: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Every integration cache key parameter must also be declared in the
+  //   method request parameters.
+  /** A list of request parameters whose values API Gateway caches. */
+  CacheKeyParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Specifies how to handle request payload content type conversions. */
+  ContentHandling: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.contentHandling),
+  },
+  /** Custom timeout between 50 and 29,000 milliseconds. */
+  TimeoutInMillis: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Specifies the TLS configuration for an integration. */
+  TlsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Specifies whether or not API Gateway skips verification that the certificate for an integration endpoint is issued by a supported certificate authority.
+       *
+       * Default: `false`.
+       */
+      insecureSkipVerification: v.optional(v.boolean()),
+    }),
+  },
+  /** The response transfer mode of the integration. */
+  ResponseTransferMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.responseTransferMode),
+  },
+  // TODO: For a private VPC link V2 integration, set this to the target
+  //   Application or Network Load Balancer ARN.
+  /** The ALB or NLB ARN to send the request to. */
+  IntegrationTarget: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the integration's responses. */
+  IntegrationResponses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /** Specifies the status code that is used to map the integration response to an existing MethodResponse. */
+        statusCode: v.optional(v.string()),
+        /** Specifies the regular expression (regex) pattern used to choose an integration response based on the response from the back end. */
+        selectionPattern: v.optional(v.string()),
+        /** A key-value map specifying response parameters that are passed to the method response from the back end. */
+        responseParameters: v.optional(v.record(v.string(), v.string())),
+        /** Specifies the templates used to transform the integration response body. */
+        responseTemplates: v.optional(v.record(v.string(), v.string())),
+        /** Specifies how to handle response payload content type conversions. */
+        contentHandling: v.optional(
+          v.picklist(values["integrationResponses[].contentHandling"]),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayIntegrationCreateParams,
+): PutIntegrationInput => ({
+  restApiId: params.RestApiId,
+  resourceId: params.ResourceId,
+  httpMethod: params.HttpMethod,
+  type: params.Type,
+  integrationHttpMethod: params.BackendHttpMethod,
+  uri: params.Uri,
+  connectionType: params.ConnectionType,
+  connectionId: params.ConnectionId,
+  credentials: params.Credentials,
+  requestParameters: params.RequestParameters,
+  requestTemplates: params.RequestTemplates,
+  passthroughBehavior: params.PassthroughBehavior,
+  cacheNamespace: params.CacheNamespace,
+  cacheKeyParameters: params.CacheKeyParameters,
+  contentHandling: params.ContentHandling,
+  timeoutInMillis: params.TimeoutInMillis,
+  tlsConfig: params.TlsConfig,
+  responseTransferMode: params.ResponseTransferMode,
+  integrationTarget: params.IntegrationTarget,
+});
+
+const updateRequest = (
+  key: APIGatewayIntegrationKey,
+  params: APIGatewayIntegrationUpdateParams,
+): UpdateIntegrationInput => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+});
+
+const keyRequest = (key: APIGatewayIntegrationKey) => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+});
+
+const readParams = (output: GetIntegrationOutput) => ({
+  Type: output.type,
+  BackendHttpMethod: output.httpMethod,
+  Uri: output.uri,
+  ConnectionType: output.connectionType,
+  ConnectionId: output.connectionId,
+  Credentials: output.credentials,
+  RequestParameters: output.requestParameters,
+  RequestTemplates: output.requestTemplates,
+  PassthroughBehavior: output.passthroughBehavior,
+  CacheNamespace: output.cacheNamespace,
+  CacheKeyParameters: output.cacheKeyParameters,
+  ContentHandling: output.contentHandling,
+  TimeoutInMillis: output.timeoutInMillis,
+  TlsConfig: output.tlsConfig,
+  ResponseTransferMode: output.responseTransferMode,
+  IntegrationTarget: output.integrationTarget,
+  IntegrationResponses: output.integrationResponses,
+});
+
+/**
+ * The backend and request transformation configured for a REST API method.
+ *
+ * Follows the blueprint `aws/api-gateway/integration` at version 1.0.0.
+ */
+export const APIGatewayIntegration = apiGatewayIntegration
+  .defineSchema(apiGatewayIntegrationItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.putIntegration(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetIntegrationOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getIntegration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getIntegration);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayIntegration was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateIntegration leaves out patchOperations, which
+    //   no field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateIntegration leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateIntegration leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateIntegration leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateIntegration leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateIntegration(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteIntegration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteIntegration);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayIntegrationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    Credentials: deps.role.output.Arn,
+    RestApiId: deps.restApi.output.RestApiId,
+    ResourceId: deps.resource.output.ResourceId,
+    HttpMethod: deps.method.output.HttpMethod,
+  }));
+
+export type APIGatewayIntegrationInstance = InstanceType<
+  typeof APIGatewayIntegration
+>;

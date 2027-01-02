@@ -1,0 +1,304 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutWarmPoolInput,
+  DescribeWarmPoolOutput,
+} from "@notation/blueprints-aws-auto-scaling";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { autoScalingClient } from "src/resources/auto-scaling/client";
+import type { EC2LaunchTemplateInstance } from "src/resources/ec2/ec2-launch-template";
+import type { EC2ImageInstance } from "src/resources/ec2/ec2-image";
+import type { EC2InstanceInstance } from "src/resources/ec2/ec2-instance";
+
+const values = (
+  await optionalPackage(
+    "auto-scaling",
+    () => import("@notation/blueprints-aws-auto-scaling/warm-pool"),
+  )
+).values;
+
+export type AutoScalingWarmPoolKey = {
+  AutoScalingGroupName: string;
+};
+
+export type AutoScalingWarmPoolCreateParams = {
+  AutoScalingGroupName: string;
+  MaxGroupPreparedCapacity?: number;
+  MinSize?: number;
+  PoolState?: (typeof values)["PoolState"][number];
+  InstanceReusePolicy?: v.InferOutput<
+    (typeof autoScalingWarmPoolItems)["InstanceReusePolicy"]["value"]
+  >;
+};
+
+export type AutoScalingWarmPoolUpdateParams = {
+  MaxGroupPreparedCapacity?: number;
+  MinSize?: number;
+  PoolState?: (typeof values)["PoolState"][number];
+  InstanceReusePolicy?: v.InferOutput<
+    (typeof autoScalingWarmPoolItems)["InstanceReusePolicy"]["value"]
+  >;
+};
+
+export type AutoScalingWarmPoolReadResult = {
+  Instances?: v.InferOutput<
+    (typeof autoScalingWarmPoolItems)["Instances"]["value"]
+  >;
+  Status?: (typeof values)["Status"][number];
+};
+
+export type AutoScalingWarmPoolSchema = {
+  Key: AutoScalingWarmPoolKey;
+  CreateParams: AutoScalingWarmPoolCreateParams;
+  UpdateParams: AutoScalingWarmPoolUpdateParams;
+  ReadResult: AutoScalingWarmPoolReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AutoScalingWarmPoolDependencies = {
+  anEC2LaunchTemplate: EC2LaunchTemplateInstance;
+  anEC2AMI: EC2ImageInstance;
+  anEC2Instance: EC2InstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/auto-scaling/auto-scaling-group, which has no resource in
+//   the package yet.
+// TODO: depend on aws/auto-scaling/launch-configuration, which has no resource
+//   in the package yet.
+const autoScalingWarmPool = resource<AutoScalingWarmPoolSchema>({
+  type: "aws/auto-scaling/AutoScalingWarmPool",
+  provider: "@notation/aws/resources/auto-scaling",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const autoScalingWarmPoolItems = {
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  /**
+   * The name of the Auto Scaling group.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+   */
+  AutoScalingGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least -1.
+  // TODO: AWS targets the difference between the configured prepared capacity
+  //   and the group desired capacity. Without a configured value, AWS uses the
+  //   group maximum in its place. When the desired capacity exceeds the prepared
+  //   capacity, the pool can still maintain its configured minimum.
+  /**
+   * Specifies the maximum number of instances that are allowed to be in the warm pool or in any state except Terminated for the Auto Scaling group.
+   *
+   * Constraint: at least -1
+   */
+  MaxGroupPreparedCapacity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: at least 0.
+  /**
+   * Specifies the minimum number of instances to maintain in the warm pool.
+   *
+   * Constraint: at least 0
+   *
+   * Default: `0`.
+   */
+  MinSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * Sets the instance state to transition to after the lifecycle actions are complete.
+   *
+   * Default: `Stopped`.
+   */
+  PoolState: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.PoolState),
+  },
+  /** Indicates whether instances in the Auto Scaling group can be returned to the warm pool on scale in. */
+  InstanceReusePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether instances in the Auto Scaling group can be returned to the warm pool on scale in. */
+      ReuseOnScaleIn: v.optional(v.boolean()),
+    }),
+  },
+  /** The instances that are currently in the warm pool. */
+  Instances: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the instance. */
+        InstanceId: v.optional(v.string()),
+        /** The instance type of the EC2 instance. */
+        InstanceType: v.optional(v.string()),
+        /** The Availability Zone in which the instance is running. */
+        AvailabilityZone: v.optional(v.string()),
+        /** The Availability Zone ID where the instance was launched. */
+        AvailabilityZoneId: v.optional(v.string()),
+        /** A description of the current lifecycle state. */
+        LifecycleState: v.optional(
+          v.picklist(values["Instances[].LifecycleState"]),
+        ),
+        /** The last reported health status of the instance. */
+        HealthStatus: v.optional(v.string()),
+        /** The launch configuration associated with the instance. */
+        LaunchConfigurationName: v.optional(v.string()),
+        /** The launch template for the instance. */
+        LaunchTemplate: v.optional(
+          v.object({
+            /** The ID of the launch template. */
+            LaunchTemplateId: v.optional(v.string()),
+            /** The name of the launch template. */
+            LaunchTemplateName: v.optional(v.string()),
+            /** The version number, $Latest, or $Default. */
+            Version: v.optional(v.string()),
+          }),
+        ),
+        /** The ID of the Amazon Machine Image (AMI) used for the instance's current root volume. */
+        ImageId: v.optional(v.string()),
+        /** Indicates whether the instance is protected from termination by Amazon EC2 Auto Scaling when scaling in. */
+        ProtectedFromScaleIn: v.optional(v.boolean()),
+        /** The number of capacity units contributed by the instance based on its instance type. */
+        WeightedCapacity: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The status of a warm pool that is marked for deletion. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+} as const;
+
+const createRequest = (
+  params: AutoScalingWarmPoolCreateParams,
+): PutWarmPoolInput => ({
+  AutoScalingGroupName: params.AutoScalingGroupName,
+  MaxGroupPreparedCapacity: params.MaxGroupPreparedCapacity,
+  MinSize: params.MinSize,
+  PoolState: params.PoolState,
+  InstanceReusePolicy: params.InstanceReusePolicy,
+});
+
+const updateRequest = (
+  key: AutoScalingWarmPoolKey,
+  params: AutoScalingWarmPoolUpdateParams,
+): PutWarmPoolInput => ({
+  AutoScalingGroupName: key.AutoScalingGroupName,
+  MaxGroupPreparedCapacity: params.MaxGroupPreparedCapacity ?? -1,
+  MinSize: params.MinSize,
+  PoolState: params.PoolState,
+  InstanceReusePolicy: params.InstanceReusePolicy,
+});
+
+const keyRequest = (key: AutoScalingWarmPoolKey) => ({
+  AutoScalingGroupName: key.AutoScalingGroupName,
+});
+
+const readParams = (output: DescribeWarmPoolOutput) => ({
+  MaxGroupPreparedCapacity:
+    output.WarmPoolConfiguration?.MaxGroupPreparedCapacity,
+  MinSize: output.WarmPoolConfiguration?.MinSize,
+  PoolState: output.WarmPoolConfiguration?.PoolState,
+  InstanceReusePolicy: output.WarmPoolConfiguration?.InstanceReusePolicy,
+  Instances: output.Instances,
+  Status: output.WarmPoolConfiguration?.Status,
+});
+
+/**
+ * A group-scoped pool of pre-initialized EC2 instances for scale-out.
+ *
+ * Follows the blueprint `aws/auto-scaling/warm-pool` at version 1.0.0.
+ */
+export const AutoScalingWarmPool = autoScalingWarmPool
+  .defineSchema(autoScalingWarmPoolItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: Warm pools do not support groups with instance weighting or Spot
+    //   Instances in mixed instances groups. Stopped and hibernated instances
+    //   must use an EBS root device. Hibernation also requires EC2 hibernation
+    //   support.
+    create: async (params) => {
+      const autoScaling = autoScalingClient();
+      try {
+        await autoScaling.putWarmPool(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeWarmPool leaves out MaxRecords, which no
+    //   field maps. The maximum number of instances to return with this call.
+    // TODO: the request of DescribeWarmPool leaves out NextToken, which no
+    //   field maps. The token for the next set of instances to return.
+    // TODO: DescribeWarmPool returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeWarmPoolOutput | undefined;
+      const autoScaling = autoScalingClient();
+      try {
+        output = await autoScaling.describeWarmPool(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AutoScalingWarmPool was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Changes to the group launch template or launch configuration apply
+    //   to new instances. Start an instance refresh to update existing instances
+    //   in the warm pool.
+    update: async (key, _patch, params) => {
+      const autoScaling = autoScalingClient();
+      try {
+        await autoScaling.putWarmPool(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: ForceDelete deletes the pool with its instances and outstanding
+    //   lifecycle actions without waiting for instance termination.
+    //   DescribeWarmPool can report PendingDelete while deletion is in progress.
+    // TODO: the request of DeleteWarmPool leaves out ForceDelete, which no
+    //   field maps. Specifies that the warm pool is to be deleted along with all
+    //   of its associated instances, without waiting for all instances to be
+    //   terminated.
+    delete: async (key) => {
+      const autoScaling = autoScalingClient();
+      try {
+        await autoScaling.deleteWarmPool(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<AutoScalingWarmPoolDependencies>()
+  .deriveParams(async () => ({}));
+
+export type AutoScalingWarmPoolInstance = InstanceType<
+  typeof AutoScalingWarmPool
+>;

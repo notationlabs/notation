@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/iam/group-policy-attachment",
+  "name": "IAMGroupPolicyAttachment",
+  "level": "untested",
+  "deletes": false,
+  "readLagsCreate": true,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint of role-policy-attachment tested the same call for roles. Attaching a policy that is already attached changes nothing. An attachment has no fields but its key, so AttachGroupPolicy can change only the attachment with the same GroupName and PolicyArn.",
+    "readEvidence": "ListAttachedGroupPolicies returns every managed policy of the group, because its PathPrefix defaults to /. The patterns allow only a group name and the whole ARN of a policy, which is the form that the list returns."
+  },
+  "omitRequests": ["PathPrefix"],
+  "blocksDeleteOf": {
+    "aws/iam/IAMGroup": "IAM refuses to delete a group that has managed policies attached. The delete note of the blueprint aws/iam/group says to remove all members and detach managed policies first.",
+    "aws/iam/IAMPolicy": "IAM refuses to delete a customer managed policy that is attached, as the blueprint of role-policy-attachment tested."
+  },
+  "fields": {
+    "GroupName": {
+      "external": true,
+      "pattern": "^[\\w+=,.@-]{1,128}$"
+    },
+    "PolicyArn": {
+      "external": true,
+      "pattern": "^arn:[^:]+:iam::(aws|\\d{12}):policy/[\\w+=,.@/-]+$"
+    }
+  }
+}

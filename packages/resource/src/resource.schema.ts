@@ -18,6 +18,17 @@ export type DefineResourceApiSchema = {
 };
 
 /**
+ * The place of a sensitive value in a field. A `*` matches each map key or
+ * list index. For example, `{ path: ["Variables", "*"] }` shows the names of
+ * the variables. `except` lists the keys at the end of the path that can't
+ * hold a secret, and stay visible.
+ */
+export type SensitivePath = {
+  path: readonly string[];
+  except?: readonly string[];
+};
+
+/**
  * A schema item describes one property of a resource: what it does in the
  * engine, and the validator for its value.
  */
@@ -35,12 +46,14 @@ export type SchemaItem<T = any> = {
    */
   value: StandardSchemaV1<T, T>;
   /**
-   * Hides the value in plans and events. To hide only part of the field,
-   * give its path. A `*` matches each map key or list index. For example,
-   * `{ path: ["Variables", "*"] }` shows the variable names. State keeps
-   * the values.
+   * Keeps the value out of state, workflow logs, events, plans and errors,
+   * which have a salted hash or `HIDDEN` in its place. To hide only part of
+   * the field, give its path, or a list of paths.
+   *
+   * The value of a key stays in state, because deploy can't find or delete a
+   * resource without it.
    */
-  sensitive?: true | { path: readonly string[] };
+  sensitive?: true | SensitivePath | readonly SensitivePath[];
   hidden?: true;
   volatile?: true;
 } & (

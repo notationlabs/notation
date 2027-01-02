@@ -122,17 +122,13 @@ export const MagicTransitCf1SiteRamp = magicTransitCf1SiteRamp
         const output = await magicTransit.createCf1SiteRamp(
           createRequest(params),
         );
-        if (output.length !== 1) {
+        const created = output?.map((entry) => entry.id) ?? [];
+        if (created.length !== 1 || created[0] == null || created[0] === "") {
           throw new Error(
-            `createCf1SiteRamp answered with ${output.length} entries for a request of one`,
+            `Create returned [${created.join(", ")}] instead of one Cf1SiteRampId. Check the provider before retrying.`,
           );
         }
-        if (output == null || output[0]!.id == null || output[0]!.id === "") {
-          throw new Error(
-            "Create did not return Cf1SiteRampId. Check the provider before retrying.",
-          );
-        }
-        return { Cf1SiteRampId: output[0]!.id };
+        return { Cf1SiteRampId: created[0] };
       } catch (error) {
         const known = matchError(error);
         if (known?.kind === "already exists") throw error;

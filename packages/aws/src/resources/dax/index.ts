@@ -1,2 +1,3 @@
+export * from "./dax-cluster";
 export * from "./dax-parameter-group";
 export * from "./dax-subnet-group";

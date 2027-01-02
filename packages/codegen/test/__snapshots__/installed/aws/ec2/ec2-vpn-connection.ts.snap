@@ -1,0 +1,704 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVpnConnectionInput,
+  ModifyVpnConnectionInput,
+  DescribeVpnConnectionsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2CustomerGatewayInstance } from "src/resources/ec2/ec2-customer-gateway";
+import type { EC2VpnGatewayInstance } from "src/resources/ec2/ec2-vpn-gateway";
+import type { EC2TransitGatewayInstance } from "src/resources/ec2/ec2-transit-gateway";
+import type { EC2VpnConcentratorInstance } from "src/resources/ec2/ec2-vpn-concentrator";
+import type { EC2TransitGatewayVpcAttachmentInstance } from "src/resources/ec2/ec2-transit-gateway-vpc-attachment";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/vpn-connection"),
+  )
+).values;
+
+export type EC2VpnConnectionKey = {
+  VpnConnectionId: string;
+};
+
+export type EC2VpnConnectionCreateParams = {
+  CustomerGatewayId: string;
+  Type: (typeof values)["Type"][number];
+  VpnGatewayId?: string;
+  TransitGatewayId?: string;
+  VpnConcentratorId?: string;
+  PreSharedKeyStorage?: string;
+  Options?: v.InferOutput<(typeof ec2VpnConnectionItems)["Options"]["value"]>;
+};
+
+export type EC2VpnConnectionUpdateParams = {
+  CustomerGatewayId: string;
+  VpnGatewayId?: string;
+  TransitGatewayId?: string;
+};
+
+export type EC2VpnConnectionReadResult = {
+  Category?: string;
+  CoreNetworkArn?: string;
+  CoreNetworkAttachmentArn?: string;
+  GatewayAssociationState?: (typeof values)["GatewayAssociationState"][number];
+  Routes?: v.InferOutput<(typeof ec2VpnConnectionItems)["Routes"]["value"]>;
+  VgwTelemetry?: v.InferOutput<
+    (typeof ec2VpnConnectionItems)["VgwTelemetry"]["value"]
+  >;
+  PreSharedKeyArn?: string;
+  State?: (typeof values)["State"][number];
+  CustomerGatewayConfiguration?: string;
+};
+
+export type EC2VpnConnectionSchema = {
+  Key: EC2VpnConnectionKey;
+  CreateParams: EC2VpnConnectionCreateParams;
+  UpdateParams: EC2VpnConnectionUpdateParams;
+  ReadResult: EC2VpnConnectionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2VpnConnectionDependencies = {
+  customerGateway: EC2CustomerGatewayInstance;
+  vPNGateway: EC2VpnGatewayInstance;
+  transitGateway: EC2TransitGatewayInstance;
+  vPNConcentrator: EC2VpnConcentratorInstance;
+  transitGatewayVPCAttachment: EC2TransitGatewayVpcAttachmentInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VpnConnectionId.
+// TODO: Tags is not a param, since CreateVpnConnection doesn't send it. It is
+//   set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: LocalIpv4NetworkCidr is not a param, since CreateVpnConnection doesn't
+//   send it. It is set by ModifyVpnConnectionOptions.
+// TODO: RemoteIpv4NetworkCidr is not a param, since CreateVpnConnection doesn't
+//   send it. It is set by ModifyVpnConnectionOptions.
+// TODO: LocalIpv6NetworkCidr is not a param, since CreateVpnConnection doesn't
+//   send it. It is set by ModifyVpnConnectionOptions.
+// TODO: RemoteIpv6NetworkCidr is not a param, since CreateVpnConnection doesn't
+//   send it. It is set by ModifyVpnConnectionOptions.
+// TODO: TunnelBandwidth is not a param, since CreateVpnConnection doesn't send
+//   it. It is set by ModifyVpnConnectionOptions.
+// TODO: TunnelOptions is not a param, since CreateVpnConnection doesn't send
+//   it. It is set by ModifyVpnTunnelOptions.
+const ec2VpnConnection = resource<EC2VpnConnectionSchema>({
+  type: "aws/ec2/EC2VpnConnection",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2VpnConnectionItems = {
+  /** The ID of the VPN connection. */
+  VpnConnectionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the customer gateway. */
+  CustomerGatewayId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The type of VPN connection (ipsec.1). */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Type),
+  },
+  /** The ID of the virtual private gateway. */
+  VpnGatewayId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the transit gateway. */
+  TransitGatewayId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the VPN concentrator to associate with the VPN connection. */
+  VpnConcentratorId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyVpnTunnelOptions, which the
+  //   update doesn't make.
+  // TODO: DescribeVpnConnections doesn't return it.
+  /** Specifies the storage mode for the pre-shared key (PSK). */
+  PreSharedKeyStorage: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Options.TunnelOptions[].TunnelInsideCidr: check: A size /30 CIDR
+  //   block from the 169.254.0.0/16 range. The following CIDR blocks are reserved
+  //   and cannot be used:.
+  // TODO: Options.TunnelOptions[].TunnelInsideIpv6Cidr: check: A size /126 CIDR
+  //   block from the local fd00::/8 range.
+  // TODO: Options.TunnelOptions[].PreSharedKey: check: Allowed characters are
+  //   alphanumeric characters, periods (.), and underscores (_). Must be between
+  //   8 and 64 characters in length and cannot start with zero (0).
+  // TODO: Options.TunnelOptions[].Phase1LifetimeSeconds: check: A value between
+  //   900 and 28,800.
+  // TODO: Options.TunnelOptions[].Phase2LifetimeSeconds: check: A value between
+  //   900 and 3,600. The value must be less than the value for
+  //   Phase1LifetimeSeconds.
+  // TODO: Options.TunnelOptions[].RekeyMarginTimeSeconds: check: A value
+  //   between 60 and half of Phase2LifetimeSeconds.
+  // TODO: Options.TunnelOptions[].RekeyFuzzPercentage: check: A value between 0
+  //   and 100.
+  // TODO: Options.TunnelOptions[].ReplayWindowSize: check: A value between 64
+  //   and 2048.
+  // TODO: Options.TunnelOptions[].DPDTimeoutSeconds: check: A value greater
+  //   than or equal to 30.
+  // TODO:
+  //   Options.TunnelOptions[].Phase1AdditionalKeyExchanges[].AdditionalKeyExchangeRound:
+  //   check: 1 to 7.
+  // TODO:
+  //   Options.TunnelOptions[].Phase2AdditionalKeyExchanges[].AdditionalKeyExchangeRound:
+  //   check: 1 to 7.
+  // TODO: Options.TunnelOptions[].OutsideIpAddress: an output inside an input
+  //   value, left out.
+  // TODO: DescribeVpnConnections doesn't return it.
+  /** The options for the VPN connection. */
+  Options: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Indicate whether to enable acceleration for the VPN connection. */
+      EnableAcceleration: v.optional(v.boolean()),
+      /** Indicate whether the VPN tunnels process IPv4 or IPv6 traffic. */
+      TunnelInsideIpVersion: v.optional(
+        v.picklist(values["Options.TunnelInsideIpVersion"]),
+      ),
+      /** The tunnel options for the VPN connection. */
+      TunnelOptions: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The range of inside IPv4 addresses for the tunnel.
+             *
+             * Constraint: A size /30 CIDR block from the 169.254.0.0/16 range. The following CIDR blocks are reserved and cannot be used:
+             */
+            TunnelInsideCidr: v.optional(v.string()),
+            /**
+             * The range of inside IPv6 addresses for the tunnel.
+             *
+             * Constraint: A size /126 CIDR block from the local fd00::/8 range.
+             */
+            TunnelInsideIpv6Cidr: v.optional(v.string()),
+            /**
+             * The pre-shared key (PSK) to establish initial authentication between the virtual private gateway and customer gateway.
+             *
+             * Constraint: Allowed characters are alphanumeric characters, periods (.), and underscores (_). Must be between 8 and 64 characters in length and cannot start with zero (0).
+             */
+            PreSharedKey: v.optional(v.string()),
+            /**
+             * The lifetime for phase 1 of the IKE negotiation, in seconds.
+             *
+             * Constraint: A value between 900 and 28,800.
+             */
+            Phase1LifetimeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The lifetime for phase 2 of the IKE negotiation, in seconds.
+             *
+             * Constraint: A value between 900 and 3,600. The value must be less than the value for Phase1LifetimeSeconds.
+             */
+            Phase2LifetimeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The margin time, in seconds, before the phase 2 lifetime expires, during which the Amazon Web Services side of the VPN connection performs an IKE rekey.
+             *
+             * Constraint: A value between 60 and half of Phase2LifetimeSeconds.
+             */
+            RekeyMarginTimeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The percentage of the rekey window (determined by RekeyMarginTimeSeconds) during which the rekey time is randomly selected.
+             *
+             * Constraint: A value between 0 and 100.
+             */
+            RekeyFuzzPercentage: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The number of packets in an IKE replay window.
+             *
+             * Constraint: A value between 64 and 2048.
+             */
+            ReplayWindowSize: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The number of seconds after which a DPD timeout occurs.
+             *
+             * Constraint: A value greater than or equal to 30.
+             */
+            DPDTimeoutSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /** The action to take after DPD timeout occurs. */
+            DPDTimeoutAction: v.optional(
+              v.picklist(values["Options.TunnelOptions[].DPDTimeoutAction"]),
+            ),
+            /** One or more encryption algorithms that are permitted for the VPN tunnel for phase 1 IKE negotiations. */
+            Phase1EncryptionAlgorithms: v.optional(
+              v.array(
+                v.object({
+                  /** The value for the encryption algorithm. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** One or more encryption algorithms that are permitted for the VPN tunnel for phase 2 IKE negotiations. */
+            Phase2EncryptionAlgorithms: v.optional(
+              v.array(
+                v.object({
+                  /** The encryption algorithm. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** One or more integrity algorithms that are permitted for the VPN tunnel for phase 1 IKE negotiations. */
+            Phase1IntegrityAlgorithms: v.optional(
+              v.array(
+                v.object({
+                  /** The value for the integrity algorithm. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** One or more integrity algorithms that are permitted for the VPN tunnel for phase 2 IKE negotiations. */
+            Phase2IntegrityAlgorithms: v.optional(
+              v.array(
+                v.object({
+                  /** The integrity algorithm. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** One or more Diffie-Hellman group numbers that are permitted for the VPN tunnel for phase 1 IKE negotiations. */
+            Phase1DHGroupNumbers: v.optional(
+              v.array(
+                v.object({
+                  /** The Diffie-Hellmann group number. */
+                  Value: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+            ),
+            /** One or more Diffie-Hellman group numbers that are permitted for the VPN tunnel for phase 2 IKE negotiations. */
+            Phase2DHGroupNumbers: v.optional(
+              v.array(
+                v.object({
+                  /** The Diffie-Hellmann group number. */
+                  Value: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+            ),
+            /** The IKE versions that are permitted for the VPN tunnel. */
+            IKEVersions: v.optional(
+              v.array(
+                v.object({
+                  /** The IKE version. */
+                  Value: v.optional(v.string()),
+                }),
+              ),
+            ),
+            /** The action to take when the establishing the tunnel for the VPN connection. */
+            StartupAction: v.optional(
+              v.picklist(values["Options.TunnelOptions[].StartupAction"]),
+            ),
+            /** Options for logging VPN tunnel activity. */
+            LogOptions: v.optional(
+              v.object({
+                /** Options for sending VPN tunnel logs to CloudWatch. */
+                CloudWatchLogOptions: v.optional(
+                  v.object({
+                    /** Enable or disable VPN tunnel logging feature. */
+                    LogEnabled: v.optional(v.boolean()),
+                    /** The Amazon Resource Name (ARN) of the CloudWatch log group to send logs to. */
+                    LogGroupArn: v.optional(v.string()),
+                    /** Set log format. */
+                    LogOutputFormat: v.optional(
+                      v.picklist(
+                        values[
+                          "Options.TunnelOptions[].LogOptions.CloudWatchLogOptions.LogOutputFormat"
+                        ],
+                      ),
+                    ),
+                    /** Specifies whether to enable BGP logging for the VPN connection. */
+                    BgpLogEnabled: v.optional(v.boolean()),
+                    /** The Amazon Resource Name (ARN) of the CloudWatch log group where BGP logs will be sent. */
+                    BgpLogGroupArn: v.optional(v.string()),
+                    /** The desired output format for BGP logs to be sent to CloudWatch. */
+                    BgpLogOutputFormat: v.optional(
+                      v.picklist(
+                        values[
+                          "Options.TunnelOptions[].LogOptions.CloudWatchLogOptions.BgpLogOutputFormat"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** Turn on or off tunnel endpoint lifecycle control feature. */
+            EnableTunnelLifecycleControl: v.optional(v.boolean()),
+            /** One or more additional key exchange rounds that are permitted for the VPN tunnel for phase 1 IKE negotiations. */
+            Phase1AdditionalKeyExchanges: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The additional key exchange round number.
+                   *
+                   * Constraint: 1 to 7
+                   */
+                  AdditionalKeyExchangeRound: v.pipe(v.number(), v.integer()),
+                  /** The key exchange method numbers that are permitted for this round. */
+                  KeyExchangeMethods: v.optional(
+                    v.array(
+                      v.object({
+                        /** The key exchange method number. */
+                        Value: v.optional(v.pipe(v.number(), v.integer())),
+                      }),
+                    ),
+                  ),
+                  /** Indicates whether this round is mandatory. */
+                  Requirement: v.optional(
+                    v.picklist(
+                      values[
+                        "Options.TunnelOptions[].Phase1AdditionalKeyExchanges[].Requirement"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+            /** One or more additional key exchange rounds that are permitted for the VPN tunnel for phase 2 IKE negotiations. */
+            Phase2AdditionalKeyExchanges: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The additional key exchange round number.
+                   *
+                   * Constraint: 1 to 7
+                   */
+                  AdditionalKeyExchangeRound: v.pipe(v.number(), v.integer()),
+                  /** The key exchange method numbers that are permitted for this round. */
+                  KeyExchangeMethods: v.optional(
+                    v.array(
+                      v.object({
+                        /** The key exchange method number. */
+                        Value: v.optional(v.pipe(v.number(), v.integer())),
+                      }),
+                    ),
+                  ),
+                  /** Indicates whether this round is mandatory. */
+                  Requirement: v.optional(
+                    v.picklist(
+                      values[
+                        "Options.TunnelOptions[].Phase2AdditionalKeyExchanges[].Requirement"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** The IPv4 CIDR on the customer gateway (on-premises) side of the VPN connection. */
+      LocalIpv4NetworkCidr: v.optional(v.string()),
+      /** The IPv4 CIDR on the Amazon Web Services side of the VPN connection. */
+      RemoteIpv4NetworkCidr: v.optional(v.string()),
+      /** The IPv6 CIDR on the customer gateway (on-premises) side of the VPN connection. */
+      LocalIpv6NetworkCidr: v.optional(v.string()),
+      /** The IPv6 CIDR on the Amazon Web Services side of the VPN connection. */
+      RemoteIpv6NetworkCidr: v.optional(v.string()),
+      /** The type of IP address assigned to the outside interface of the customer gateway device. */
+      OutsideIpAddressType: v.optional(
+        v.picklist(values["Options.OutsideIpAddressType"]),
+      ),
+      /** The transit gateway attachment ID to use for the VPN tunnel. */
+      TransportTransitGatewayAttachmentId: v.optional(v.string()),
+      /** The desired bandwidth specification for the VPN tunnel, used when creating or modifying VPN connection options to set the tunnel's throughput capacity. standard supports up to 1.25 Gbps per tunnel, while large supports up to 5 Gbps per tunnel. */
+      TunnelBandwidth: v.optional(
+        v.picklist(values["Options.TunnelBandwidth"]),
+      ),
+      /** Indicate whether the VPN connection uses static routes only. */
+      StaticRoutesOnly: v.optional(v.boolean()),
+    }),
+  },
+  /** The category of the VPN connection. */
+  Category: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the core network. */
+  CoreNetworkArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the core network attachment. */
+  CoreNetworkAttachmentArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current state of the gateway association. */
+  GatewayAssociationState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.GatewayAssociationState),
+  },
+  /** The static routes associated with the VPN connection. */
+  Routes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The CIDR block associated with the local subnet of the customer data center. */
+        DestinationCidrBlock: v.optional(v.string()),
+        /** Indicates how the routes were provided. */
+        Source: v.optional(v.picklist(values["Routes[].Source"])),
+        /** The current state of the static route. */
+        State: v.optional(v.picklist(values["Routes[].State"])),
+      }),
+    ),
+  },
+  /** Information about the VPN tunnel. */
+  VgwTelemetry: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The number of accepted routes. */
+        AcceptedRouteCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** The date and time of the last change in status. */
+        LastStatusChange: v.optional(v.date()),
+        /** The Internet-routable IP address of the virtual private gateway's outside interface. */
+        OutsideIpAddress: v.optional(v.string()),
+        /** The status of the VPN tunnel. */
+        Status: v.optional(v.picklist(values["VgwTelemetry[].Status"])),
+        /** If an error occurs, a description of the error. */
+        StatusMessage: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) of the VPN tunnel endpoint certificate. */
+        CertificateArn: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the Secrets Manager secret storing the pre-shared key(s) for the VPN connection. */
+  PreSharedKeyArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current state of the VPN connection. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The configuration information for the VPN connection's customer gateway (in the native XML format). */
+  CustomerGatewayConfiguration: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2VpnConnectionCreateParams,
+): CreateVpnConnectionInput => ({
+  CustomerGatewayId: params.CustomerGatewayId,
+  Type: params.Type,
+  VpnGatewayId: params.VpnGatewayId,
+  TransitGatewayId: params.TransitGatewayId,
+  VpnConcentratorId: params.VpnConcentratorId,
+  PreSharedKeyStorage: params.PreSharedKeyStorage,
+  Options: params.Options,
+});
+
+const updateRequest = (
+  key: EC2VpnConnectionKey,
+  params: EC2VpnConnectionUpdateParams,
+): ModifyVpnConnectionInput => ({
+  VpnConnectionId: key.VpnConnectionId,
+  TransitGatewayId: params.TransitGatewayId,
+  CustomerGatewayId: params.CustomerGatewayId,
+  VpnGatewayId: params.VpnGatewayId,
+});
+
+const readRequest = (key: EC2VpnConnectionKey) => ({});
+
+const deleteRequest = (key: EC2VpnConnectionKey) => ({
+  VpnConnectionId: key.VpnConnectionId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeVpnConnectionsOutput["VpnConnections"]>[number],
+) => ({
+  CustomerGatewayId: output.CustomerGatewayId,
+  Type: output.Type,
+  VpnGatewayId: output.VpnGatewayId,
+  TransitGatewayId: output.TransitGatewayId,
+  VpnConcentratorId: output.VpnConcentratorId,
+  Category: output.Category,
+  CoreNetworkArn: output.CoreNetworkArn,
+  CoreNetworkAttachmentArn: output.CoreNetworkAttachmentArn,
+  GatewayAssociationState: output.GatewayAssociationState,
+  Routes: output.Routes,
+  VgwTelemetry: output.VgwTelemetry,
+  PreSharedKeyArn: output.PreSharedKeyArn,
+  State: output.State,
+  CustomerGatewayConfiguration: output.CustomerGatewayConfiguration,
+});
+
+/**
+ * Manages VPN connection in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/vpn-connection` at version 1.1.0.
+ */
+export const EC2VpnConnection = ec2VpnConnection
+  .defineSchema(ec2VpnConnectionItems)
+  .defineOperations({
+    // TODO: Select a customer gateway and an AWS-side target. AWS establishes
+    //   two tunnels for a standard Site-to-Site VPN connection.
+    // TODO: the request of CreateVpnConnection leaves out TagSpecifications,
+    //   which no field maps. The tags to apply to the VPN connection.
+    // TODO: the request of CreateVpnConnection leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateVpnConnection leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateVpnConnection leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateVpnConnection leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    // TODO: the request of CreateVpnConnection leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createVpnConnection(createRequest(params));
+        return { VpnConnectionId: output.VpnConnection.VpnConnectionId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match VpnConnectionId in the results. Follow pagination when the
+    //   request can return more than one page.
+    // TODO: the request of DescribeVpnConnections leaves out Filters, which no
+    //   field maps. One or more filters.
+    // TODO: the request of DescribeVpnConnections leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeVpnConnections leaves out Filters[].Values,
+    //   which no field maps. The filter values.
+    // TODO: the request of DescribeVpnConnections leaves out VpnConnectionIds,
+    //   which no field maps. One or more VPN connection IDs.
+    // TODO: the request of DescribeVpnConnections leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: DescribeVpnConnections sends no field of the key, so the request
+    //   doesn't name the resource.
+    read: async (key) => {
+      let output: DescribeVpnConnectionsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeVpnConnections(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeVpnConnections);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.VpnConnections?.find(
+        (entry) => entry.VpnConnectionId === key.VpnConnectionId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2VpnConnection was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make ModifyVpnConnection only when The request changes the settings
+    //   or state managed by ModifyVpnConnection.
+    // TODO: after ModifyVpnConnection, make ModifyVpnConnectionOptions when The
+    //   request changes the settings or state managed by
+    //   ModifyVpnConnectionOptions.
+    // TODO: after ModifyVpnConnection, make ModifyVpnTunnelOptions when The
+    //   request changes the settings or state managed by ModifyVpnTunnelOptions.
+    // TODO: after ModifyVpnConnection, make ModifyVpnTunnelCertificate when The
+    //   request changes the settings or state managed by
+    //   ModifyVpnTunnelCertificate.
+    // TODO: Changes to the target gateway or customer gateway can interrupt VPN
+    //   connectivity while AWS reprovisions endpoints.
+    // TODO: Change one tunnel at a time by specifying its outside IP. AWS can
+    //   interrupt traffic on that tunnel while applying the update.
+    // TODO: the request of ModifyVpnConnection leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyVpnConnection(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteVpnConnection leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteVpnConnection(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteVpnConnection);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2VpnConnectionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    CustomerGatewayId: deps.customerGateway.output.CustomerGatewayId,
+    VpnGatewayId: deps.vPNGateway.output.VpnGatewayId,
+    TransitGatewayId: deps.transitGateway.output.TransitGatewayId,
+    VpnConcentratorId: deps.vPNConcentrator.output.VpnConcentratorId,
+  }));
+
+export type EC2VpnConnectionInstance = InstanceType<typeof EC2VpnConnection>;

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/connect/instance",
+  "level": "untested",
+  "createCall": "CreateInstance",
+  "deletes": "whole contact centre, with its users, flows, phone numbers and settings",
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateInstance to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one.",
+  "outputs": ["Arn", "InstanceAccessUrl"],
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    }
+  }
+}

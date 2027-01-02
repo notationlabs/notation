@@ -1,0 +1,50 @@
+{
+  "blueprint": "aws/devops-agent/registered-service",
+  "level": "untested",
+  "secrets": {
+    "serviceDetails.mcpserversigv4.authorizationConfig.customHeaders": true,
+    "serviceDetails.mcpserver.authorizationConfig.customHeaders.headers": true,
+    "serviceDetails.mcpserver.authorizationConfig.oAuth3LO.exchangeParameters": true,
+    "serviceDetails.mcpserversplunk.authorizationConfig.customHeaders.headers": true,
+    "serviceDetails.mcpserversplunk.authorizationConfig.oAuth3LO.exchangeParameters": true,
+    "serviceDetails.mcpservergrafana.authorizationConfig.customHeaders.headers": true,
+    "serviceDetails.mcpservergrafana.authorizationConfig.oAuth3LO.exchangeParameters": true
+  },
+  "deletes": false,
+  "tags": false,
+  "newKeyEvidence": "The blueprint says that RegisterService returns an assigned service ID. It lists no unique name, and the request has no idempotency token.",
+  "omitFields": [
+    "serviceDetails.mcpserver.authorizationConfig.oAuthClientCredentials",
+    "serviceDetails.mcpserver.authorizationConfig.oAuth3LO.exchangeParameters",
+    "serviceDetails.mcpserver.authorizationConfig.oAuth3LO.clientSecret",
+    "serviceDetails.mcpserver.authorizationConfig.apiKey",
+    "serviceDetails.mcpserver.authorizationConfig.bearerToken",
+    "serviceDetails.mcpserver.authorizationConfig.customHeaders",
+    "serviceDetails.gitlab",
+    "serviceDetails.mcpserversplunk.authorizationConfig.oAuthClientCredentials",
+    "serviceDetails.mcpserversplunk.authorizationConfig.oAuth3LO.exchangeParameters",
+    "serviceDetails.mcpserversplunk.authorizationConfig.oAuth3LO.clientSecret",
+    "serviceDetails.mcpserversplunk.authorizationConfig.apiKey",
+    "serviceDetails.mcpserversplunk.authorizationConfig.bearerToken",
+    "serviceDetails.mcpserversplunk.authorizationConfig.customHeaders",
+    "serviceDetails.mcpservergrafana.authorizationConfig.oAuthClientCredentials",
+    "serviceDetails.mcpservergrafana.authorizationConfig.oAuth3LO.exchangeParameters",
+    "serviceDetails.mcpservergrafana.authorizationConfig.oAuth3LO.clientSecret",
+    "serviceDetails.mcpservergrafana.authorizationConfig.apiKey",
+    "serviceDetails.mcpservergrafana.authorizationConfig.bearerToken",
+    "serviceDetails.mcpservergrafana.authorizationConfig.customHeaders",
+    "serviceDetails.mcpserversigv4.authorizationConfig.customHeaders",
+    "serviceDetails.dynatrace.authorizationConfig",
+    "serviceDetails.servicenow.authorizationConfig",
+    "serviceDetails.mcpservernewrelic",
+    "serviceDetails.pagerduty",
+    "serviceDetails.remoteagent"
+  ],
+  "fields": {
+    "serviceDetails": { "external": true },
+    "kmsKeyArn": { "external": true },
+    "privateConnectionName": { "external": true },
+    "targetUrlPrivateConnectionName": { "external": true },
+    "exchangeUrlPrivateConnectionName": { "external": true }
+  }
+}

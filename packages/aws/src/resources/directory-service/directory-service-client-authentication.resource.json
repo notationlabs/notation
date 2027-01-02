@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/directory-service/client-authentication",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "Status": ["Disabled"]
+  },
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    }
+  }
+}

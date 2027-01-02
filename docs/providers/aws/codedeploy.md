@@ -1,13 +1,15 @@
 # AWS CodeDeploy
 
-AWS CodeDeploy moves new code to Lambda functions, ECS services and servers. Notation manages two parts of it: the rules for how fast a deployment moves, and the registration of your own servers.
+AWS CodeDeploy moves new code to Lambda functions, ECS services and servers. These resources say where your code runs, how a deployment moves, and which of your own servers take part. Notation doesn't start deployments.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                                     | Manages                               | Status       |
-| :-------------------------------------------------------- | :------------------------------------ | :----------- |
-| [`CodeDeployDeploymentConfig`](#deployment-configuration) | A named set of rules for a deployment | **Untested** |
-| [`CodeDeployOnPremisesInstance`](#on-premises-instance) | A server outside EC2 that CodeDeploy can deploy to | **Untested** |
+| Class                                                     | Manages                                            | Status       |
+| :-------------------------------------------------------- | :------------------------------------------------- | :----------- |
+| [`CodeDeployDeploymentConfig`](#deployment-configuration) | A named set of rules for a deployment              | **Untested** |
+| [`CodeDeployOnPremisesInstance`](#on-premises-instance)   | A server outside EC2 that CodeDeploy can deploy to | **Untested** |
+| [`CodeDeployApplication`](#application)                   | A name that groups deployment groups               | **Untested** |
+| [`CodeDeployDeploymentGroup`](#deployment-group)          | Where and how to deploy                            | **Untested** |
 
 CodeDeploy is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -15,9 +17,61 @@ CodeDeploy is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-codedeploy")
 ```
 
+## Application
+
+Import the classes from the path of the service, `@notation/aws/resources/codedeploy`. An application is a name for everything that you deploy together:
+
+```ts [infra/release.ts]
+import { CodeDeployApplication } from "@notation/aws/resources/codedeploy";
+
+export const shop = new CodeDeployApplication("shop", {
+  config: { ApplicationName: "shop", ComputePlatform: "Server" },
+});
+```
+
+`ComputePlatform` is `"Server"`, `"Lambda"` or `"ECS"`. Neither parameter can change.
+
+**Destroying an application deletes its deployment groups and the history of its deployments**, also groups that Notation didn't create. The installed code stays on the servers.
+
+## Deployment group
+
+This group deploys to EC2 instances with the tag `app: shop`, and goes back to the last version when a deployment fails:
+
+```ts [infra/release.ts]
+import { CodeDeployDeploymentGroup } from "@notation/aws/resources/codedeploy";
+
+export const servers = new CodeDeployDeploymentGroup("shop:servers", {
+  config: {
+    ApplicationName: shop.outputRef("ApplicationName"),
+    DeploymentGroupName: "servers",
+    ServiceRoleArn: "arn:aws:iam::123456789012:role/codedeploy",
+    DeploymentConfigName: "CodeDeployDefault.OneAtATime",
+    Ec2TagFilters: [{ Key: "app", Value: "shop", Type: "KEY_AND_VALUE" }],
+    AutoRollbackConfiguration: {
+      enabled: true,
+      events: ["DEPLOYMENT_FAILURE"],
+    },
+  },
+});
+```
+
+- The names of the application and the group can't change. Everything else can.
+- Deploy refuses to remove most settings once they are set, because AWS doesn't document how. Set another value instead. You can remove `AutoScalingGroups`, and deploy then detaches them.
+- Deploy compares each object or list as a whole. If AWS adds a value that your code leaves out, deploy updates the group every time. Add the value to your code.
+- Deploy can't see a change of `AutoScalingGroups` outside Notation.
+- Notation doesn't support `ec2TagSet` and `onPremisesTagSet`, which need several tags at once. An update doesn't send them.
+
+**Destroying a deployment group deletes the history of its deployments.** The servers keep the installed code.
+
+### Names and tags
+
+Deploy finds an application and a deployment group by name. If someone renames one outside Notation, deploy no longer finds it and creates a new one. Deploy fails if a name already exists.
+
+Notation doesn't manage the tags of an application or a deployment group.
+
 ## Deployment configuration
 
-Import the class from the path of the service, `@notation/aws/resources/codedeploy`. This configuration sends 10% of the traffic to a new version of a Lambda function, and the rest 5 minutes later:
+This configuration sends 10% of the traffic to a new version of a Lambda function, and the rest 5 minutes later:
 
 ```ts [infra/release.ts]
 import { CodeDeployDeploymentConfig } from "@notation/aws/resources/codedeploy";
@@ -79,10 +133,19 @@ Deploy needs the permissions `CreateDeploymentConfig`, `GetDeploymentConfig` and
 
 Set either `IamUserArn` or `IamSessionArn`, but not both.
 
-| Parameter | Description |
-| :--- | :--- |
-| `InstanceName` | Required. The name of the server in CodeDeploy, unique in the account and region |
-| `IamUserArn` | The ARN of the IAM user that the server signs in as. Each user can register one server |
-| `IamSessionArn` | The ARN of the role session that the server signs in as |
+| Parameter       | Description                                                                            |
+| :-------------- | :------------------------------------------------------------------------------------- |
+| `InstanceName`  | Required. The name of the server in CodeDeploy, unique in the account and region       |
+| `IamUserArn`    | The ARN of the IAM user that the server signs in as. Each user can register one server |
+| `IamSessionArn` | The ARN of the role session that the server signs in as                                |
 
 Deploy needs the permissions `RegisterOnPremisesInstance`, `GetOnPremisesInstance` and `DeregisterOnPremisesInstance` of `codedeploy`.
+
+### `CodeDeployApplication` and `CodeDeployDeploymentGroup`
+
+Deploy needs these permissions of `codedeploy`, and `iam:PassRole` for the role of a deployment group:
+
+| Resource         | Permissions                                                                                     |
+| :--------------- | :---------------------------------------------------------------------------------------------- |
+| Application      | `CreateApplication`, `GetApplication`, `DeleteApplication`                                      |
+| Deployment group | `CreateDeploymentGroup`, `GetDeploymentGroup`, `UpdateDeploymentGroup`, `DeleteDeploymentGroup` |

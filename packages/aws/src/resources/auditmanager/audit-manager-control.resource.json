@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/auditmanager/control",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns id, the unique identifier of the control. It records no unique name, and no token that links a request to an earlier one.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    },
+    "testingInformation": {
+      "rejectClear": "AWS doesn't document how an update removes the testing information. Set another value instead."
+    },
+    "actionPlanTitle": {
+      "rejectClear": "AWS doesn't document how an update removes the title of the action plan. Set another value instead."
+    },
+    "actionPlanInstructions": {
+      "rejectClear": "AWS doesn't document how an update removes the instructions of the action plan. Set another value instead."
+    }
+  },
+  "omitFields": ["controlMappingSources[].sourceId"]
+}

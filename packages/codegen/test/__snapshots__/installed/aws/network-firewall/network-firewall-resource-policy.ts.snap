@@ -1,0 +1,163 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutResourcePolicyInput,
+  DescribeResourcePolicyOutput,
+} from "@notation/blueprints-aws-network-firewall";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { networkFirewallClient } from "src/resources/network-firewall/client";
+
+export type NetworkFirewallResourcePolicyKey = {
+  ResourceArn: string;
+};
+
+export type NetworkFirewallResourcePolicyCreateParams = {
+  ResourceArn: string;
+  Policy: string;
+};
+
+export type NetworkFirewallResourcePolicyUpdateParams = {
+  Policy: string;
+};
+
+export type NetworkFirewallResourcePolicyReadResult = {};
+
+export type NetworkFirewallResourcePolicySchema = {
+  Key: NetworkFirewallResourcePolicyKey;
+  CreateParams: NetworkFirewallResourcePolicyCreateParams;
+  UpdateParams: NetworkFirewallResourcePolicyUpdateParams;
+  ReadResult: NetworkFirewallResourcePolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const networkFirewallResourcePolicy =
+  resource<NetworkFirewallResourcePolicySchema>({
+    type: "aws/network-firewall/NetworkFirewallResourcePolicy",
+    provider: "@notation/aws/resources/network-firewall",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const networkFirewallResourcePolicyItems = {
+  // TODO: check: 1 to 256 characters, matching ^arn:aws.
+  /**
+   * The Amazon Resource Name (ARN) of the account that you want to share your Network Firewall resources with.
+   *
+   * Constraint: 1 to 256 characters, matching ^arn:aws
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 395000 characters, matching \S.
+  /**
+   * The IAM policy statement that lists the accounts that you want to share your Network Firewall resources with and the operations that you want the accounts to be able to perform.
+   *
+   * Constraint: 1 to 395000 characters, matching \S
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: NetworkFirewallResourcePolicyCreateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: params.ResourceArn,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: NetworkFirewallResourcePolicyKey,
+  params: NetworkFirewallResourcePolicyUpdateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: key.ResourceArn,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: NetworkFirewallResourcePolicyKey) => ({
+  ResourceArn: key.ResourceArn,
+});
+
+const readParams = (output: DescribeResourcePolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * Controls cross-account sharing of Network Firewall resources through an IAM
+ * policy attached by ARN.
+ *
+ * Follows the blueprint `aws/network-firewall/resource-policy` at version 1.0.0.
+ */
+export const NetworkFirewallResourcePolicy = networkFirewallResourcePolicy
+  .defineSchema(networkFirewallResourcePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: For invitation-based sharing, the recipient uses AWS RAM to locate
+    //   and accept the share invitation after the accounts are added to the
+    //   resource policy.
+    create: async (params) => {
+      const networkFirewall = networkFirewallClient();
+      try {
+        await networkFirewall.putResourcePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeResourcePolicyOutput | undefined;
+      const networkFirewall = networkFirewallClient();
+      try {
+        output = await networkFirewall.describeResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, networkFirewall.describeResourcePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "NetworkFirewallResourcePolicy was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const networkFirewall = networkFirewallClient();
+      try {
+        await networkFirewall.putResourcePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteResourcePolicy removes the policy attached through
+    //   PutResourcePolicy.
+    delete: async (key) => {
+      const networkFirewall = networkFirewallClient();
+      try {
+        await networkFirewall.deleteResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, networkFirewall.deleteResourcePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type NetworkFirewallResourcePolicyInstance = InstanceType<
+  typeof NetworkFirewallResourcePolicy
+>;

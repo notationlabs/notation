@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/eventbridgev2/event-source",
+  "level": "untested",
+  "waitForDelete": true,
+  "waitStates": { "State": ["CREATING", "UPDATING"] },
+  "omitFields": ["Configuration.WebhookEventsConfiguration"],
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint says that EventBridge puts a generated ID in each EventSourceArn, and that only a repeated ClientToken returns an earlier result. It lists ResourceAlreadyExistsException for CreateEventSource.",
+  "fields": {
+    "EventBusArn": { "external": true },
+    "Configuration": { "external": true },
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
+    }
+  }
+}

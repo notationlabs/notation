@@ -181,8 +181,6 @@ const accessPolicyItems = {
   // TODO: A rule that names a Gateway list, a device posture check, a login
   //   method, or the identity provider of `azureAD`, `okta`, `saml`, `oidc` or
   //   `auth_context` is accepted when that resource does not exist.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /** The rules of which a visitor must match at least one. */
   Include: {
     propertyType: "param",
@@ -405,8 +403,6 @@ const accessPolicyItems = {
   //   12130 invalid input: `auth_context`, which only `require` takes.
   // TODO: A match stops the policy from matching, whatever `include` and
   //   `require` say.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /**
    * The rules of which a visitor must match none.
    *
@@ -630,8 +626,6 @@ const accessPolicyItems = {
   // TODO: Cloudflare refuses when decision is unset in every call that sets it
   //   with 12130 invalid input: `service_token_tag`.
   // TODO: A visitor that misses one of them does not match the policy.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /**
    * The rules of which a visitor must match all.
    *
@@ -922,8 +916,6 @@ const accessPolicyItems = {
   //   `email_list_uuid` is dropped.
   // TODO: approval_groups[].email_list_uuid: It is returned in the case that
   //   was sent.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /**
    * Who can approve.
    *
@@ -957,8 +949,6 @@ const accessPolicyItems = {
   //   commands and SFTP. A member that is left out of the object is `false`.
   // TODO: connection_rules.rdp.allowed_clipboard_local_to_remote_formats: An
   //   empty list is returned as if it wasn't sent.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /**
    * What a visitor can do on a target of the application.
    *
@@ -1150,10 +1140,15 @@ const keyRequest = (key: AccessPolicyKey) => ({
 const readParams = (output: GetPolicyOutput) => ({
   PolicyName: output.name,
   Decision: output.decision,
+  Include: output.include,
+  Exclude: output.exclude,
+  Require: output.require,
   SessionDuration: output.session_duration,
   PurposeJustificationRequired: output.purpose_justification_required,
   PurposeJustificationPrompt: output.purpose_justification_prompt,
   ApprovalRequired: output.approval_required,
+  ApprovalGroups: output.approval_groups,
+  ConnectionRules: output.connection_rules,
   Reusable: output.reusable,
   AppCount: output.app_count,
   AppId: output.app_id,

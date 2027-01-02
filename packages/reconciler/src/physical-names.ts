@@ -3,6 +3,7 @@ import {
   UNKNOWN_AFTER_APPLY,
   generatedPhysicalName,
   isUnknownAfterApply,
+  revealSensitive,
   type BaseResource,
   type NameScope,
   type PhysicalNameRule,
@@ -116,7 +117,7 @@ export function generateNames(
         resource.qualifiedId,
         randomInstance(),
         rule,
-        params,
+        revealSensitive(params),
       ),
     ]),
   );

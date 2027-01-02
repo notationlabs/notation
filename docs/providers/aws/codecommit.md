@@ -1,12 +1,13 @@
 # AWS CodeCommit
 
-CodeCommit hosts Git repositories. This resource creates a branch in a repository that already exists.
+CodeCommit hosts Git repositories. These resources work with a repository that already exists.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`CodeCommitBranch`](#branch) | A branch of a repository | **Untested** |
+| [`CodeCommitApprovalRuleTemplateAssociation`](#approval-rule-template-association) | An approval rule for a repository | **Untested** |
 
 CodeCommit is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,7 +15,7 @@ CodeCommit is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-codecommit")
 ```
 
-Import the class from the path of the service, `@notation/aws/resources/codecommit`.
+Import the classes from the path of the service, `@notation/aws/resources/codecommit`.
 
 ## Branch
 
@@ -39,3 +40,29 @@ All three parameters are required. `CommitId` is the full ID of the commit that 
 If someone deletes the branch outside Notation, the next deploy creates it again at `CommitId`.
 
 Deploy needs the permissions `CreateBranch`, `GetBranch` and `DeleteBranch` of `codecommit`.
+
+## Approval rule template association
+
+An approval rule template says who must approve a pull request. This applies a template to a repository:
+
+```ts [infra/repository.ts]
+import { CodeCommitApprovalRuleTemplateAssociation } from "@notation/aws/resources/codecommit";
+
+export const shopApprovals = new CodeCommitApprovalRuleTemplateAssociation(
+  "shop-approvals",
+  {
+    config: {
+      RepositoryName: "shop",
+      ApprovalRuleTemplateName: "two-approvals",
+    },
+  },
+);
+```
+
+Notation manages neither the template nor the repository, so create both first. They must be in the same account and region. CodeCommit adds the rule to new pull requests, and not to open ones.
+
+An association can't change. Deploy refuses one that already exists. If someone else creates the same one between the read and the create, deploy takes it over.
+
+**After a destroy, new pull requests no longer need the approval.** Pull requests that already have the rule keep it.
+
+Deploy needs the permissions `AssociateApprovalRuleTemplateWithRepository`, `ListAssociatedApprovalRuleTemplatesForRepository` and `DisassociateApprovalRuleTemplateFromRepository` of `codecommit`.

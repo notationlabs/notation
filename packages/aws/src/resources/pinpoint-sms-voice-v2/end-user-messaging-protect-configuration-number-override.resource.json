@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/protect-configuration-number-override",
+  "level": "untested",
+  "name": "EndUserMessagingProtectConfigurationNumberOverride",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the protect configuration and the destination number identify a rule, and that another pair is another rule.",
+    "readEvidence": "ListProtectConfigurationRuleSetNumberOverrides returns every rule of the protect configuration. The pattern allows only the E.164 form of the number, which the read returns."
+  },
+  "omitRequests": [
+    "ClientToken"
+  ],
+  "fields": {
+    "ProtectConfigurationId": {
+      "external": true
+    },
+    "DestinationPhoneNumber": {
+      "pattern": "^\\+[1-9][0-9]{1,14}$"
+    }
+  }
+}

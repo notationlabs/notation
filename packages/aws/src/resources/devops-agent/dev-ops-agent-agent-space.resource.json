@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/devops-agent/agent-space",
+  "level": "untested",
+  "sendValues": [
+    {
+      "call": "GetAgentSpace",
+      "path": "includedData",
+      "value": "ALL_DATA",
+      "evidence": "It sets how much of the space the response has. The space that the call finds depends only on agentSpaceId."
+    }
+  ],
+  "deletes": "associations, configuration and investigation data",
+  "omitRequests": ["clientToken"],
+  "tags": false,
+  "newKeyEvidence": "The blueprint says that CreateAgentSpace creates a space with an ID from the service, that AWS allows duplicate names, and that only a repeated client token returns an earlier response.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove description. Set it to another value instead."
+    },
+    "locale": {
+      "rejectClear": "AWS doesn't say how to remove locale. Set it to another value instead."
+    },
+    "kmsKeyArn": { "external": true },
+    "preferences": {
+      "rejectClear": "AWS doesn't say how to remove preferences. Set it to another value instead."
+    },
+    "awsSourceMode": {
+      "rejectClear": "AWS doesn't say how to remove awsSourceMode. Set it to another value instead."
+    }
+  }
+}

@@ -62,6 +62,7 @@ import {
   stateOutputRef,
   type AnyOutputRef,
   type Derived,
+  type IsUnknownOutput,
   type OutputReadListener,
   type CredentialRef,
   type DeepInputWith,
@@ -372,6 +373,8 @@ export interface BaseResource {
     recordedOutputs?: RecordedOutputs;
     /** See `OutputReadListener`. */
     onOutputRead?: OutputReadListener;
+    /** See `IsUnknownOutput`. */
+    isUnknownOutput?: IsUnknownOutput;
   }): Promise<Record<string, unknown>>;
   /** See `Resource.outputRef`. */
   outputRef(key: string): unknown;
@@ -382,6 +385,11 @@ export interface BaseResource {
    * values. With `param`, only the refs in that param.
    */
   getOutputRefs(options?: { param?: string }): AnyOutputRef[];
+  /**
+   * Marks each param that takes a sensitive output as sensitive in `schema`.
+   * Call it before the first use of `schema` to hide values.
+   */
+  protectSensitiveRefs(seen?: Set<BaseResource>): void;
   /** See `Resource["~state"]`. */
   readonly "~state": { outputRef(key: string): unknown };
   /**
@@ -771,7 +779,7 @@ export abstract class Resource<
     onOutputRead?: OutputReadListener;
   } = {}): Promise<T["params"]> {
     this.#sealed = true;
-    this.#protectSensitiveRefs();
+    this.protectSensitiveRefs();
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, false, reads);
     const derivedParams = await this.deriveParams({
@@ -807,15 +815,17 @@ export abstract class Resource<
   async planParams({
     recordedOutputs,
     onOutputRead,
+    isUnknownOutput,
   }: {
     recordedOutputs?: RecordedOutputs;
     onOutputRead?: OutputReadListener;
+    isUnknownOutput?: IsUnknownOutput;
   } = {}): Promise<Record<string, unknown>> {
     this.#sealed = true;
-    this.#protectSensitiveRefs();
-    const reads = { recordedOutputs, onOutputRead };
+    this.protectSensitiveRefs();
+    const reads = { recordedOutputs, onOutputRead, isUnknownOutput };
     const config = this.#resolveRefs(this.config, true, reads);
-    const views = createPlanViews(onOutputRead);
+    const views = createPlanViews(onOutputRead, isUnknownOutput);
     const derivedParams = await tryAtPlan(views, () =>
       this.deriveParams({
         id: this.qualifiedId,
@@ -839,10 +849,15 @@ export abstract class Resource<
   // An output ref can copy a sensitive value into an otherwise public
   // param. A derived ref can embed it in a longer string. Mark only this
   // instance, since other instances of the class have different inputs.
-  #protectSensitiveRefs(): void {
+  protectSensitiveRefs(seen: Set<BaseResource> = new Set()): void {
+    if (seen.has(this)) return;
+    seen.add(this);
+    const refs = this.getOutputRefs();
+    // The ref can name a param that is itself sensitive only in its resource.
+    for (const ref of refs) ref.resource.protectSensitiveRefs(seen);
     const sensitive = (ref: AnyOutputRef) =>
       Boolean(ref.resource.schema[ref.path[0]!]?.sensitive);
-    if (!this.getOutputRefs().some(sensitive)) return;
+    if (!refs.some(sensitive)) return;
     for (const [param, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param" || item.sensitive) continue;
       if (this.getOutputRefs({ param }).some(sensitive)) {
@@ -859,7 +874,7 @@ export abstract class Resource<
     const contributions = await this.#evaluateContributions(
       true,
       undefined,
-      reads.onOutputRead,
+      reads,
     );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param") continue;
@@ -897,7 +912,7 @@ export abstract class Resource<
     const contributions = await this.#evaluateContributions(
       plan,
       excludeContributionsFrom,
-      reads.onOutputRead,
+      reads,
     );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param" || !item.collect) continue;
@@ -923,9 +938,11 @@ export abstract class Resource<
   #resolveRefs(
     value: unknown,
     plan: boolean,
-    { recordedOutputs, onOutputRead }: OutputReads,
+    { recordedOutputs, onOutputRead, isUnknownOutput }: OutputReads,
   ): unknown {
-    const lookup: OutputLookup = plan ? planLookup : deployLookup;
+    const lookup: OutputLookup = plan
+      ? (token) => planLookup(token, isUnknownOutput)
+      : deployLookup;
     const lookupRecorded = recordedLookup(recordedOutputs, { plan });
     return resolveOutputRefs(value, (token) => {
       if (isStateRef(token)) return lookupRecorded(token);
@@ -946,7 +963,7 @@ export abstract class Resource<
   async #evaluateContributions(
     plan: boolean,
     exclude?: ReadonlySet<BaseResource>,
-    onOutputRead?: OutputReadListener,
+    { onOutputRead, isUnknownOutput }: OutputReads = {},
   ): Promise<EvaluatedContributions> {
     const evaluated: EvaluatedContributions = { items: [], unknown: false };
     for (const contribution of this.#contributions) {
@@ -965,7 +982,7 @@ export abstract class Resource<
         });
         continue;
       }
-      const views = createPlanViews(onOutputRead);
+      const views = createPlanViews(onOutputRead, isUnknownOutput);
       const values = await tryAtPlan(views, () =>
         contribution.compute({ deps: views.of(contribution.deps) }),
       );
@@ -1078,6 +1095,7 @@ function dependsOnAny(
 type OutputReads = {
   recordedOutputs?: RecordedOutputs;
   onOutputRead?: OutputReadListener;
+  isUnknownOutput?: IsUnknownOutput;
 };
 
 type EvaluatedContributions = {
@@ -1282,8 +1300,9 @@ export type ResourceOperationsOptions<
      * a cycle's placeholder. A value can be unknown at plan. The read uses
      * them to choose what to observe, such as parts that the key doesn't
      * name. It may return a value from `params` only for a part that it saw
-     * exists and whose value the provider never returns, such as a Worker
-     * secret's source.
+     * exists, and only in two cases: the provider never returns the value,
+     * such as a Worker secret's source, or it returned an equivalent one, such
+     * as a list without an order.
      */
     params?: T["params"],
   ) => Promise<T["result"]>;

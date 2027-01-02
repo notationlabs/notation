@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/s3/replication-configuration",
+  "level": "untested",
+  "deletes": false,
+  "name": "BucketReplicationConfiguration",
+  "acceptCreateRace": {
+    "createEvidence": "PutBucketReplication identifies the configuration by its bucket alone, and a bucket has one. The blueprint's identity has only Bucket.",
+    "readEvidence": "GetBucketReplication takes the same Bucket value as PutBucketReplication, so both reach the same bucket in every form of the name. It returns the whole configuration, or ReplicationConfigurationNotFoundError if the bucket has none. The blueprint's tests saw no stale read after a put."
+  },
+  "fields": {
+    "Bucket": {
+      "external": true
+    },
+    "Role": {
+      "external": true
+    },
+    "Rules": {
+      "external": true
+    }
+  },
+  "omitRequests": [
+    "ExpectedBucketOwner",
+    "Token",
+    "ChecksumAlgorithm",
+    "ContentMD5"
+  ],
+  "omitFields": []
+}

@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/sso-admin/application",
+  "level": "untested",
+  "deletes": "assignments",
+  "readCall": "DescribeApplication",
+  "updateCalls": ["UpdateApplication"],
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint says that CreateApplication returns the ARN of the application, and records no lookup by name. Its only documented link to an earlier request is ClientToken, which the resource doesn't send.",
+  "omitFields": ["PortalOptions.Visibility"],
+  "fields": {
+    "InstanceArn": {
+      "external": true
+    },
+    "ApplicationProviderArn": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    },
+    "PortalOptions": {
+      "rejectClear": "AWS doesn't say how to remove the portal options. Set it to another value instead."
+    },
+    "Status": {
+      "rejectClear": "AWS doesn't say how to remove the status. Set it to another value instead."
+    }
+  }
+}

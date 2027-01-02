@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/quicksight/role-membership",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request has only the account, the namespace, the role and the group. They are the whole key, so a repeated create can only affect the same membership.",
+    "readEvidence": "The blueprint says to list the groups of the role and look for the name of the group, page by page. Both calls take the same account, namespace and role."
+  },
+  "fields": {
+    "MemberName": {
+      "external": true
+    },
+    "Namespace": {
+      "external": true
+    }
+  }
+}

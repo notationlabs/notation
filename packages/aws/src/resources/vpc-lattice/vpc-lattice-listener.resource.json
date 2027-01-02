@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/vpc-lattice/listener",
+  "level": "untested",
+  "deletes": "listener rules",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateListener makes a new listener with an ID from AWS. The documented answer for a conflict is ConflictException. Listener names are unique within a service.",
+  "fields": {
+    "serviceId": {
+      "external": true
+    },
+    "defaultAction": {
+      "external": true
+    }
+  }
+}

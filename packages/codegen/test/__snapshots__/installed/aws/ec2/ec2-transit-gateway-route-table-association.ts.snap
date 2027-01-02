@@ -1,0 +1,237 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  AssociateTransitGatewayRouteTableInput,
+  GetTransitGatewayRouteTableAssociationsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2TransitGatewayRouteTableInstance } from "src/resources/ec2/ec2-transit-gateway-route-table";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () =>
+      import("@notation/blueprints-aws-ec2/transit-gateway-route-table-association"),
+  )
+).values;
+
+export type EC2TransitGatewayRouteTableAssociationKey = {
+  TransitGatewayRouteTableId: string;
+  TransitGatewayAttachmentId: string;
+};
+
+export type EC2TransitGatewayRouteTableAssociationCreateParams = {
+  TransitGatewayRouteTableId: string;
+  TransitGatewayAttachmentId: string;
+};
+
+export type EC2TransitGatewayRouteTableAssociationUpdateParams = {};
+
+export type EC2TransitGatewayRouteTableAssociationReadResult = {
+  Association?: v.InferOutput<
+    (typeof ec2TransitGatewayRouteTableAssociationItems)["Association"]["value"]
+  >;
+  ResourceType?: (typeof values)["ResourceType"][number];
+  State?: (typeof values)["State"][number];
+  ResourceId?: string;
+};
+
+export type EC2TransitGatewayRouteTableAssociationSchema = {
+  Key: EC2TransitGatewayRouteTableAssociationKey;
+  CreateParams: EC2TransitGatewayRouteTableAssociationCreateParams;
+  UpdateParams: EC2TransitGatewayRouteTableAssociationUpdateParams;
+  ReadResult: EC2TransitGatewayRouteTableAssociationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2TransitGatewayRouteTableAssociationDependencies = {
+  transitGatewayRouteTable: EC2TransitGatewayRouteTableInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ec2TransitGatewayRouteTableAssociation =
+  resource<EC2TransitGatewayRouteTableAssociationSchema>({
+    type: "aws/ec2/EC2TransitGatewayRouteTableAssociation",
+    provider: "@notation/aws/resources/ec2",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const ec2TransitGatewayRouteTableAssociationItems = {
+  /** The ID of the transit gateway route table. */
+  TransitGatewayRouteTableId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the attachment. */
+  TransitGatewayAttachmentId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GetTransitGatewayRouteTableAssociations doesn't return it.
+  /** The ID of the association. */
+  Association: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ID of the transit gateway route table. */
+      TransitGatewayRouteTableId: v.optional(v.string()),
+      /** The ID of the attachment. */
+      TransitGatewayAttachmentId: v.optional(v.string()),
+      /** The ID of the resource. */
+      ResourceId: v.optional(v.string()),
+      /** The resource type. */
+      ResourceType: v.optional(v.picklist(values["Association.ResourceType"])),
+      /** The state of the association. */
+      State: v.optional(v.picklist(values["Association.State"])),
+    }),
+  },
+  /** The resource type. */
+  ResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ResourceType),
+  },
+  /** The state of the association. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The ID of the resource. */
+  ResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2TransitGatewayRouteTableAssociationCreateParams,
+): AssociateTransitGatewayRouteTableInput => ({
+  TransitGatewayRouteTableId: params.TransitGatewayRouteTableId,
+  TransitGatewayAttachmentId: params.TransitGatewayAttachmentId,
+});
+
+const readRequest = (key: EC2TransitGatewayRouteTableAssociationKey) => ({
+  TransitGatewayRouteTableId: key.TransitGatewayRouteTableId,
+});
+
+const deleteRequest = (key: EC2TransitGatewayRouteTableAssociationKey) => ({
+  TransitGatewayRouteTableId: key.TransitGatewayRouteTableId,
+  TransitGatewayAttachmentId: key.TransitGatewayAttachmentId,
+});
+
+const readParams = (
+  output: NonNullable<
+    GetTransitGatewayRouteTableAssociationsOutput["Associations"]
+  >[number],
+) => ({
+  ResourceType: output.ResourceType,
+  State: output.State,
+  ResourceId: output.ResourceId,
+});
+
+/**
+ * Manages transit gateway route table association in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/transit-gateway-route-table-association` at version 1.1.0.
+ */
+export const EC2TransitGatewayRouteTableAssociation =
+  ec2TransitGatewayRouteTableAssociation
+    .defineSchema(ec2TransitGatewayRouteTableAssociationItems)
+    .defineOperations({
+      // TODO: An attachment can be associated with one transit gateway route
+      //   table.
+      // TODO: the request of AssociateTransitGatewayRouteTable leaves out DryRun,
+      //   which no field maps. Checks whether you have the required permissions for
+      //   the action, without actually making the request, and provides an error
+      //   response. If you have the required permissions, the error response is
+      //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+      create: async (params) => {
+        const ec2 = ec2Client();
+        try {
+          await ec2.associateTransitGatewayRouteTable(createRequest(params));
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: Match TransitGatewayRouteTableId, TransitGatewayAttachmentId in the
+      //   results. Follow pagination when the request can return more than one
+      //   page.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   Filters, which no field maps. One or more filters.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   Filters[].Name, which no field maps. The name of the filter.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   Filters[].Values, which no field maps. The filter values.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   MaxResults, which no field maps. The maximum number of results to return
+      //   with a single call.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   NextToken, which no field maps. The token for the next page of results.
+      // TODO: the request of GetTransitGatewayRouteTableAssociations leaves out
+      //   DryRun, which no field maps. Checks whether you have the required
+      //   permissions for the action, without actually making the request, and
+      //   provides an error response.
+      // TODO: GetTransitGatewayRouteTableAssociations returns its result in
+      //   pages, and the draft reads only the first page.
+      read: async (key) => {
+        let output: GetTransitGatewayRouteTableAssociationsOutput | undefined;
+        const ec2 = ec2Client();
+        try {
+          output = await ec2.getTransitGatewayRouteTableAssociations(
+            readRequest(key),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+        const entry = output?.Associations?.find(
+          (entry) =>
+            entry.TransitGatewayAttachmentId === key.TransitGatewayAttachmentId,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "EC2TransitGatewayRouteTableAssociation was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: the request of DisassociateTransitGatewayRouteTable leaves out
+      //   DryRun, which no field maps. Checks whether you have the required
+      //   permissions for the action, without actually making the request, and
+      //   provides an error response. If you have the required permissions, the
+      //   error response is DryRunOperation . Otherwise, it is
+      //   UnauthorizedOperation .
+      delete: async (key) => {
+        const ec2 = ec2Client();
+        try {
+          await ec2.disassociateTransitGatewayRouteTable(deleteRequest(key));
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+    })
+    .requireDependencies<EC2TransitGatewayRouteTableAssociationDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      TransitGatewayRouteTableId:
+        deps.transitGatewayRouteTable.output.TransitGatewayRouteTableId,
+    }));
+
+export type EC2TransitGatewayRouteTableAssociationInstance = InstanceType<
+  typeof EC2TransitGatewayRouteTableAssociation
+>;

@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/datazone/designation",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "deletionProtection": {
+      "clear": true
+    }
+  }
+}

@@ -543,6 +543,26 @@ describe("function contributions", () => {
     });
   });
 
+  it("plans an output unknown that the caller names", async () => {
+    const queue = deployed("orders");
+    const policy = new Policy("policy", { config: { PolicyName: "p" } });
+    contributeRead(policy, queue);
+    const fn = new Fn("fn", {
+      config: { FunctionName: "f", Role: queue.outputRef("QueueArn") },
+    });
+    const isUnknownOutput = (resource: unknown, key: string) =>
+      resource === queue && key === "QueueArn";
+
+    expect(await policy.planParams({ isUnknownOutput })).toEqual({
+      PolicyName: "p",
+      PolicyDocument: UNKNOWN_AFTER_APPLY,
+    });
+    expect(await fn.planParams({ isUnknownOutput })).toMatchObject({
+      FunctionName: "f",
+      Role: UNKNOWN_AFTER_APPLY,
+    });
+  });
+
   it("fails plan when the function throws without a pending read", async () => {
     const pending = new Queue("pending", { config: { QueueName: "pending" } });
     const policy = new Policy("policy", { config: { PolicyName: "p" } });

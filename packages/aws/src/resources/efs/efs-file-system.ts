@@ -244,7 +244,9 @@ const readOutput = async (key: EFSFileSystemKey) => {
 };
 
 /**
- * An Amazon EFS file system with Regional or One Zone storage.
+ * An Amazon EFS file system with Regional or One Zone storage. An update might
+ * remove a value that someone sets outside deploy for
+ * ProvisionedThroughputInMibps, if the config leaves it out.
  *
  * Follows the blueprint `aws/efs/file-system` at version 1.0.0.
  */

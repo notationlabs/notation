@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/omics/variant-store",
+  "level": "untested",
+  "deletes": "imported variants",
+  "omitRequests": ["force"],
+  "tags": {
+    "resource": "storeArn"
+  },
+  "deletedStates": {},
+  "fields": {
+    "reference": {
+      "external": true
+    },
+    "sseConfig": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

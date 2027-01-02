@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/license-manager/license-asset-group",
+  "level": "untested",
+  "name": "LicenseManagerAssetGroup",
+  "deletes": "usage data",
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken makes CreateLicenseAssetGroup repeat an earlier request. Deploy never repeats a token, so each create gets the ARN that AWS assigns.",
+  "deletedStates": {
+    "Status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "Status"
+  ],
+  "fields": {
+    "AssociatedLicenseAssetRulesetARNs": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "Properties": {
+      "rejectClear": "AWS doesn't document how to remove the properties. Set another value instead."
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/directory-service/conditional-forwarder",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    },
+    "RemoteDomainName": {
+      "pattern": "^([a-zA-Z0-9]+[.-])+[a-zA-Z0-9]+$"
+    },
+    "DnsIpAddrs": {
+      "rejectClear": "AWS does not document how to remove the IPv4 addresses. Set it to the value that you want instead."
+    },
+    "DnsIpv6Addrs": {
+      "rejectClear": "AWS does not document how to remove the IPv6 addresses. Set it to the value that you want instead."
+    }
+  }
+}

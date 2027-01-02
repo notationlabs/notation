@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/opensearchmemory/space",
+  "level": "untested",
+  "deletes": "events and memories",
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "omitFields": ["memoryStrategies"],
+  "newKeyEvidence": "The blueprint says that a new CreateSpace request fails with ConflictException if the name is in use, and that only a repeated clientToken returns the original space. Deploy never repeats a token.",
+  "fields": {
+    "encryptionConfiguration": {
+      "external": true
+    },
+    "eventExpiryDays": {
+      "rejectClear": "AWS doesn't document how an update removes the retention of events. Set another value instead."
+    },
+    "memoryExpiryDays": {
+      "rejectClear": "AWS can't remove this setting. Set it to 0 to keep new memories without a limit."
+    },
+    "extractionModelId": {
+      "rejectClear": "AWS can't remove this setting. Set it to the other model instead.",
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "updateCalls": ["UpdateSpace"]
+}

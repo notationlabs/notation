@@ -1,0 +1,166 @@
+{
+  "blueprint": "aws/odb/autonomous-database",
+  "level": "untested",
+  "deletes": "database",
+  "omitRequests": [
+    "clientToken",
+    "isRefreshableClone",
+    "localAdgAutoFailoverMaxDataLossLimit",
+    "longTermBackupSchedule",
+    "openMode",
+    "permissionLevel",
+    "refreshableMode",
+    "autoRefreshFrequencyInSeconds",
+    "autoRefreshPointLagInSeconds",
+    "timeOfAutoRefreshStart",
+    "isDisconnectPeer",
+    "peerDbId"
+  ],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A client-provided token to ensure the idempotency of the request.\" The resource never sends it. The name of a database must be unique in the account, and the only documented answer to a conflict is ConflictException.",
+  "omitFields": ["transportableTablespace"],
+  "deletedStates": {
+    "status": ["TERMINATED"]
+  },
+  "waitForDelete": true,
+  "secrets": {
+    "transportableTablespace.ttsBundleUrl": true,
+    "adminPassword": true
+  },
+  "fields": {
+    "encryptionKeyProvider": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionKeyProvider. Set it to another value instead."
+    },
+    "encryptionKeyConfiguration": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionKeyConfiguration. Set it to another value instead."
+    },
+    "adminPasswordSource": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes AdminPasswordSource. Set it to another value instead."
+    },
+    "adminPasswordSourceConfiguration": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes AdminPasswordSourceConfiguration. Set it to another value instead."
+    },
+    "odbNetworkId": {
+      "external": true
+    },
+    "resourcePoolLeaderId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes ResourcePoolLeaderId. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "displayName": {
+      "rejectClear": "AWS doesn't say how an update removes DisplayName. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dbName": {
+      "rejectClear": "AWS doesn't say how an update removes DbName. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "adminPassword": {
+      "rejectClear": "AWS doesn't say how an update removes AdminPassword. Set it to another value instead."
+    },
+    "computeCount": {
+      "rejectClear": "AWS doesn't say how an update removes ComputeCount. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dataStorageSizeInTBs": {
+      "rejectClear": "AWS doesn't say how an update removes DataStorageSizeInTBs. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dataStorageSizeInGBs": {
+      "rejectClear": "AWS doesn't say how an update removes DataStorageSizeInGBs. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dbWorkload": {
+      "rejectClear": "AWS doesn't say how an update removes DbWorkload. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "isAutoScalingEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsAutoScalingEnabled. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "isAutoScalingForStorageEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsAutoScalingForStorageEnabled. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "licenseModel": {
+      "rejectClear": "AWS doesn't say how an update removes LicenseModel. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dbVersion": {
+      "rejectClear": "AWS doesn't say how an update removes DbVersion. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "databaseEdition": {
+      "rejectClear": "AWS doesn't say how an update removes DatabaseEdition. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "standbyAllowlistedIpsSource": {
+      "rejectClear": "AWS doesn't say how an update removes StandbyAllowlistedIpsSource. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "autonomousMaintenanceScheduleType": {
+      "rejectClear": "AWS doesn't say how an update removes AutonomousMaintenanceScheduleType. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "backupRetentionPeriodInDays": {
+      "rejectClear": "AWS doesn't say how an update removes BackupRetentionPeriodInDays. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "byolComputeCountLimit": {
+      "rejectClear": "AWS doesn't say how an update removes ByolComputeCountLimit. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "cpuCoreCount": {
+      "rejectClear": "AWS doesn't say how an update removes CpuCoreCount. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "customerContactsToSendToOCI": {
+      "rejectClear": "AWS doesn't say how an update removes CustomerContactsToSendToOCI. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "privateEndpointIp": {
+      "rejectClear": "AWS doesn't say how an update removes PrivateEndpointIp. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "privateEndpointLabel": {
+      "rejectClear": "AWS doesn't say how an update removes PrivateEndpointLabel. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "resourcePoolSummary": {
+      "rejectClear": "AWS doesn't say how an update removes ResourcePoolSummary. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "scheduledOperations": {
+      "rejectClear": "AWS doesn't say how an update removes ScheduledOperations. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "standbyAllowlistedIps": {
+      "rejectClear": "AWS doesn't say how an update removes StandbyAllowlistedIps. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "allowlistedIps": {
+      "rejectClear": "AWS doesn't say how an update removes AllowlistedIps. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "isBackupRetentionLocked": {
+      "rejectClear": "AWS doesn't say how an update removes IsBackupRetentionLocked. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "isLocalDataGuardEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsLocalDataGuardEnabled. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "isMtlsConnectionRequired": {
+      "rejectClear": "AWS doesn't say how an update removes IsMtlsConnectionRequired. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    },
+    "dbToolsDetails": {
+      "rejectClear": "AWS doesn't say how an update removes DbToolsDetails. Set it to another value instead.",
+      "notSentBack": "Oracle refuses some settings together, such as CpuCoreCount and ComputeCount, and others in the same update as a change of the compute capacity."
+    }
+  }
+}

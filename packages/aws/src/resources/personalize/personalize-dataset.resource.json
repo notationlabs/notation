@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/personalize/dataset",
+  "level": "untested",
+  "deletes": "imported data and recorded events",
+  "fields": {
+    "schemaArn": {
+      "external": true
+    },
+    "datasetGroupArn": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateDataset. The request has no idempotency token.",
+  "waitStates": {
+    "status": [
+      "CREATE PENDING",
+      "CREATE IN_PROGRESS",
+      "DELETE PENDING",
+      "DELETE IN_PROGRESS"
+    ]
+  }
+}

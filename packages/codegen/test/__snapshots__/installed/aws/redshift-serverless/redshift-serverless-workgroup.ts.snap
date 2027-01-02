@@ -1,0 +1,580 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateWorkgroupInput,
+  UpdateWorkgroupInput,
+  GetWorkgroupOutput,
+} from "@notation/blueprints-aws-redshift-serverless";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { redshiftServerlessClient } from "src/resources/redshift-serverless/client";
+import type { RedshiftServerlessNamespaceInstance } from "src/resources/redshift-serverless/redshift-serverless-namespace";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2NetworkInterfaceInstance } from "src/resources/ec2/ec2-network-interface";
+
+const values = (
+  await optionalPackage(
+    "redshift-serverless",
+    () => import("@notation/blueprints-aws-redshift-serverless/workgroup"),
+  )
+).values;
+
+export type RedshiftServerlessWorkgroupKey = {
+  WorkgroupName: string;
+};
+
+export type RedshiftServerlessWorkgroupCreateParams = {
+  WorkgroupName: string;
+  NamespaceName: string;
+  BaseCapacity?: number;
+  EnhancedVpcRouting?: boolean;
+  ConfigParameters?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["ConfigParameters"]["value"]
+  >;
+  SecurityGroupIds?: Array<string>;
+  SubnetIds?: Array<string>;
+  PubliclyAccessible?: boolean;
+  Tags?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["Tags"]["value"]
+  >;
+  Port?: number;
+  MaxCapacity?: number;
+  PricePerformanceTarget?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["PricePerformanceTarget"]["value"]
+  >;
+  IpAddressType?: string;
+  TrackName?: string;
+  ExtraComputeForAutomaticOptimization?: boolean;
+};
+
+export type RedshiftServerlessWorkgroupUpdateParams = {
+  BaseCapacity?: number;
+  EnhancedVpcRouting?: boolean;
+  ConfigParameters?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["ConfigParameters"]["value"]
+  >;
+  SecurityGroupIds?: Array<string>;
+  SubnetIds?: Array<string>;
+  PubliclyAccessible?: boolean;
+  Port?: number;
+  MaxCapacity?: number;
+  PricePerformanceTarget?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["PricePerformanceTarget"]["value"]
+  >;
+  IpAddressType?: string;
+  TrackName?: string;
+  ExtraComputeForAutomaticOptimization?: boolean;
+};
+
+export type RedshiftServerlessWorkgroupReadResult = {
+  WorkgroupId?: string;
+  WorkgroupArn?: string;
+  Status?: (typeof values)["status"][number];
+  Endpoint?: v.InferOutput<
+    (typeof redshiftServerlessWorkgroupItems)["Endpoint"]["value"]
+  >;
+  CreationDate?: Date;
+  CustomDomainName?: string;
+  CustomDomainCertificateArn?: string;
+  CustomDomainCertificateExpiryTime?: Date;
+  WorkgroupVersion?: string;
+  PatchVersion?: string;
+  CrossAccountVpcs?: Array<string>;
+  PendingTrackName?: string;
+};
+
+export type RedshiftServerlessWorkgroupSchema = {
+  Key: RedshiftServerlessWorkgroupKey;
+  CreateParams: RedshiftServerlessWorkgroupCreateParams;
+  UpdateParams: RedshiftServerlessWorkgroupUpdateParams;
+  ReadResult: RedshiftServerlessWorkgroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RedshiftServerlessWorkgroupDependencies = {
+  redshiftServerlessNamespace: RedshiftServerlessNamespaceInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  eC2Subnet: EC2SubnetInstance;
+  eC2VPCEndpoint: EC2VpcEndpointInstance;
+  eC2VPC: EC2VpcInstance;
+  eC2NetworkInterface: EC2NetworkInterfaceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/acm/certificate, which has no resource in the package
+//   yet.
+const redshiftServerlessWorkgroup = resource<RedshiftServerlessWorkgroupSchema>(
+  {
+    type: "aws/redshift-serverless/RedshiftServerlessWorkgroup",
+    provider: "@notation/aws/resources/redshift-serverless",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const redshiftServerlessWorkgroupItems = {
+  // TODO: check: 3 to 64 characters, matching ^[a-z0-9-]+$.
+  /**
+   * The name of the created workgroup.
+   *
+   * Constraint: 3 to 64 characters, matching ^[a-z0-9-]+$
+   */
+  WorkgroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 64 characters, matching ^[a-z0-9-]+$.
+  /**
+   * The name of the namespace to associate with the workgroup.
+   *
+   * Constraint: 3 to 64 characters, matching ^[a-z0-9-]+$
+   */
+  NamespaceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Base capacity accepts 4 RPUs or multiples of 8 from 8 to 512
+  //   RPUs. Where AWS offers more than 512 RPUs, use increments of 32 up to 1024
+  //   RPUs.
+  // TODO: More than 32 TB of managed storage requires at least 8 base RPUs.
+  //   More than 128 TB requires at least 32 base RPUs. Changing base capacity may
+  //   cancel running queries.
+  /**
+   * The base data warehouse capacity of the workgroup in Redshift Processing Units (RPUs).
+   *
+   * Constraint: Base capacity accepts 4 RPUs or multiples of 8 from 8 to 512 RPUs. Where AWS offers more than 512 RPUs, use increments of 32 up to 1024 RPUs.
+   *
+   * Default: `128`.
+   */
+  BaseCapacity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The value that specifies whether to turn on enhanced virtual private cloud (VPC) routing, which forces Amazon Redshift Serverless to route traffic through your VPC instead of over the internet. */
+  EnhancedVpcRouting: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: Use individual query monitoring metrics or
+  //   wlm_json_configuration in a request. AWS does not accept both. The WLM JSON
+  //   parameter value can contain up to 8000 characters.
+  /**
+   * An array of parameters to set for advanced control over a database.
+   *
+   * Constraint: Use individual query monitoring metrics or wlm_json_configuration in a request. AWS does not accept both. The WLM JSON parameter value can contain up to 8000 characters.
+   */
+  ConfigParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The key of the parameter. */
+        parameterKey: v.optional(v.string()),
+        /** The value of the parameter to set. */
+        parameterValue: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** An array of security group IDs to associate with the workgroup. */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: Use subnets in supported Availability Zones. Supply at least two
+  //   subnets in two zones without enhanced VPC routing, or at least three
+  //   subnets spanning three zones with enhanced VPC routing.
+  // TODO: Without enhanced VPC routing, each subnet must have at least three
+  //   free addresses. When changing RPUs, each subnet also needs at least three
+  //   free addresses.
+  /** An array of VPC subnet IDs to associate with the workgroup. */
+  SubnetIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /**
+   * A value that specifies whether the workgroup can be accessed from a public network.
+   *
+   * Default: `false`.
+   */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/redshift-serverless/tags, UntagResource of
+  //   aws/redshift-serverless/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: tags[].key: check: 1 to 128 characters.
+  // TODO: tags[].value: check: 0 to 256 characters.
+  // TODO: GetWorkgroup doesn't return it.
+  /**
+   * A array of tag instances.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key to use in the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: Allowed ports are 5431–5455 and 8191–8215.
+  /**
+   * The custom port to use when connecting to a workgroup.
+   *
+   * Constraint: Allowed ports are 5431–5455 and 8191–8215.
+   *
+   * Default: `5439`.
+   */
+  Port: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The maximum data-warehouse capacity Amazon Redshift Serverless uses to serve queries. */
+  MaxCapacity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: pricePerformanceTarget.level: check: 1 to 100.
+  /** An object that represents the price performance target settings for the workgroup. */
+  PricePerformanceTarget: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether the price performance target is enabled for the workgroup. */
+      status: v.optional(v.picklist(values["pricePerformanceTarget.status"])),
+      /**
+       * The target price performance level for the workgroup.
+       *
+       * Constraint: 1 to 100
+       */
+      level: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: check: Supported types are ipv4 and dualstack.
+  // TODO: To enable dual-stack, use subnets with IPv6 CIDR blocks. The service
+  //   supports enabling IPv6 at create and on existing workgroups.
+  /**
+   * The IP address type that the workgroup supports.
+   *
+   * Constraint: Supported types are ipv4 and dualstack.
+   */
+  IpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters, matching ^[a-zA-Z0-9_]+$.
+  // TODO: AWS applies the new track name after moving the workgroup to the
+  //   latest release of that track. Check pendingTrackName while that change is
+  //   pending.
+  /**
+   * An optional parameter for the name of the track for the workgroup.
+   *
+   * Constraint: 1 to 256 characters, matching ^[a-zA-Z0-9_]+$
+   *
+   * Default: `"current"`.
+   */
+  TrackName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * If true, allocates additional compute resources for running automatic optimization operations.
+   *
+   * Default: `false`.
+   */
+  ExtraComputeForAutomaticOptimization: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The unique identifier of the workgroup. */
+  WorkgroupId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) that links to the workgroup. */
+  WorkgroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the workgroup. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The endpoint that is created from the workgroup. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The DNS address of the VPC endpoint. */
+      address: v.optional(v.string()),
+      /** The port that Amazon Redshift Serverless listens on. */
+      port: v.optional(v.pipe(v.number(), v.integer())),
+      /** An array of VpcEndpoint objects. */
+      vpcEndpoints: v.optional(
+        v.array(
+          v.object({
+            /** The connection endpoint ID for connecting to Amazon Redshift Serverless. */
+            vpcEndpointId: v.optional(v.string()),
+            /** The VPC identifier that the endpoint is associated with. */
+            vpcId: v.optional(v.string()),
+            /** One or more network interfaces of the endpoint. */
+            networkInterfaces: v.optional(
+              v.array(
+                v.object({
+                  /** The unique identifier of the network interface. */
+                  networkInterfaceId: v.optional(v.string()),
+                  /** The unique identifier of the subnet. */
+                  subnetId: v.optional(v.string()),
+                  /** The IPv4 address of the network interface within the subnet. */
+                  privateIpAddress: v.optional(v.string()),
+                  /** The availability Zone. */
+                  availabilityZone: v.optional(v.string()),
+                  /** The IPv6 address of the network interface within the subnet. */
+                  ipv6Address: v.optional(v.string()),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The creation date of the workgroup. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The custom domain name associated with the workgroup. */
+  CustomDomainName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The custom domain name’s certificate Amazon resource name (ARN). */
+  CustomDomainCertificateArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The expiration time for the certificate. */
+  CustomDomainCertificateExpiryTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Redshift Serverless version of your workgroup. */
+  WorkgroupVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The patch version of your Amazon Redshift Serverless workgroup. */
+  PatchVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of VPCs. */
+  CrossAccountVpcs: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The name for the track that you want to assign to the workgroup. */
+  PendingTrackName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: RedshiftServerlessWorkgroupCreateParams,
+): CreateWorkgroupInput => ({
+  workgroupName: params.WorkgroupName,
+  namespaceName: params.NamespaceName,
+  baseCapacity: params.BaseCapacity,
+  enhancedVpcRouting: params.EnhancedVpcRouting,
+  configParameters: params.ConfigParameters,
+  securityGroupIds: params.SecurityGroupIds,
+  subnetIds: params.SubnetIds,
+  publiclyAccessible: params.PubliclyAccessible,
+  tags: params.Tags,
+  port: params.Port,
+  maxCapacity: params.MaxCapacity,
+  pricePerformanceTarget: params.PricePerformanceTarget,
+  ipAddressType: params.IpAddressType,
+  trackName: params.TrackName,
+  extraComputeForAutomaticOptimization:
+    params.ExtraComputeForAutomaticOptimization,
+});
+
+const updateRequest = (
+  key: RedshiftServerlessWorkgroupKey,
+  params: RedshiftServerlessWorkgroupUpdateParams,
+): UpdateWorkgroupInput => ({
+  workgroupName: key.WorkgroupName,
+  baseCapacity: params.BaseCapacity,
+  enhancedVpcRouting: params.EnhancedVpcRouting,
+  configParameters: params.ConfigParameters,
+  publiclyAccessible: params.PubliclyAccessible,
+  subnetIds: params.SubnetIds,
+  securityGroupIds: params.SecurityGroupIds,
+  port: params.Port,
+  maxCapacity: params.MaxCapacity,
+  ipAddressType: params.IpAddressType,
+  pricePerformanceTarget: params.PricePerformanceTarget,
+  trackName: params.TrackName,
+  extraComputeForAutomaticOptimization:
+    params.ExtraComputeForAutomaticOptimization,
+});
+
+const keyRequest = (key: RedshiftServerlessWorkgroupKey) => ({
+  workgroupName: key.WorkgroupName,
+});
+
+const readParams = (output: GetWorkgroupOutput) => ({
+  NamespaceName: output.workgroup?.namespaceName,
+  BaseCapacity: output.workgroup?.baseCapacity,
+  EnhancedVpcRouting: output.workgroup?.enhancedVpcRouting,
+  ConfigParameters: output.workgroup?.configParameters,
+  SecurityGroupIds: output.workgroup?.securityGroupIds,
+  SubnetIds: output.workgroup?.subnetIds,
+  PubliclyAccessible: output.workgroup?.publiclyAccessible,
+  Port: output.workgroup?.port,
+  MaxCapacity: output.workgroup?.maxCapacity,
+  PricePerformanceTarget: output.workgroup?.pricePerformanceTarget,
+  IpAddressType: output.workgroup?.ipAddressType,
+  TrackName: output.workgroup?.trackName,
+  ExtraComputeForAutomaticOptimization:
+    output.workgroup?.extraComputeForAutomaticOptimization,
+  WorkgroupId: output.workgroup?.workgroupId,
+  WorkgroupArn: output.workgroup?.workgroupArn,
+  Status: output.workgroup?.status,
+  Endpoint: output.workgroup?.endpoint,
+  CreationDate: output.workgroup?.creationDate,
+  CustomDomainName: output.workgroup?.customDomainName,
+  CustomDomainCertificateArn: output.workgroup?.customDomainCertificateArn,
+  CustomDomainCertificateExpiryTime:
+    output.workgroup?.customDomainCertificateExpiryTime,
+  WorkgroupVersion: output.workgroup?.workgroupVersion,
+  PatchVersion: output.workgroup?.patchVersion,
+  CrossAccountVpcs: output.workgroup?.crossAccountVpcs,
+  PendingTrackName: output.workgroup?.pendingTrackName,
+});
+
+/**
+ * A workgroup provides compute capacity and a network endpoint for a namespace.
+ *
+ * Follows the blueprint `aws/redshift-serverless/workgroup` at version 1.0.0.
+ */
+export const RedshiftServerlessWorkgroup = redshiftServerlessWorkgroup
+  .defineSchema(redshiftServerlessWorkgroupItems)
+  .defineOperations({
+    // TODO: The namespace must exist before you create its workgroup. Each
+    //   workgroup is associated with one namespace.
+    create: async (params) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.createWorkgroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetWorkgroupOutput | undefined;
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        output = await redshiftServerless.getWorkgroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshiftServerless.getWorkgroup);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "RedshiftServerlessWorkgroup was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.updateWorkgroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting the workgroup also removes its usage limits, VPC endpoints
+    //   and access to those endpoints. The namespace can be associated with a new
+    //   workgroup.
+    delete: async (key) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.deleteWorkgroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshiftServerless.deleteWorkgroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RedshiftServerlessWorkgroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    NamespaceName: deps.redshiftServerlessNamespace.output.NamespaceName,
+    SecurityGroupIds: deps.eC2SecurityGroup.output.GroupId,
+    SubnetIds: deps.eC2Subnet.output.SubnetId,
+  }));
+
+export type RedshiftServerlessWorkgroupInstance = InstanceType<
+  typeof RedshiftServerlessWorkgroup
+>;

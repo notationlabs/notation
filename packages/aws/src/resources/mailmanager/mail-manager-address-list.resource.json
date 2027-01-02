@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/mailmanager/address-list",
+  "level": "untested",
+  "deletes": "addresses",
+  "newKeyEvidence": "The blueprint records AddressListId as the identifier that CreateAddressList returns for the resource that it creates. It says that the list name must be unique in the Region. It describes ClientToken as an idempotency token for the request, and the resource never repeats a token. It lists ConflictException as the answer to a conflict.",
+  "omitRequests": ["ClientToken"]
+}

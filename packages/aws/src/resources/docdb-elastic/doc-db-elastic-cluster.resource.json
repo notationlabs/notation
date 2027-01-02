@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/docdb-elastic/cluster",
+  "level": "untested",
+  "deletes": "data and automatic snapshots",
+  "createCall": "CreateCluster",
+  "newKeyEvidence": "The blueprint says that AWS requires a unique cluster name, and lists ConflictException with status 409 for CreateCluster. The only documented link to an earlier request is clientToken, which the resource never repeats.",
+  "fields": {
+    "clusterName": {
+      "pattern": "^[a-z](-?[a-z0-9])*$"
+    },
+    "vpcSecurityGroupIds": {
+      "external": true,
+      "required": true
+    },
+    "subnetIds": {
+      "external": true,
+      "required": true
+    },
+    "kmsKeyId": {
+      "external": true
+    },
+    "adminUserPassword": {
+      "external": true
+    },
+    "preferredMaintenanceWindow": {
+      "required": true
+    },
+    "preferredBackupWindow": {
+      "required": true
+    },
+    "backupRetentionPeriod": {
+      "required": true
+    },
+    "shardInstanceCount": {
+      "required": true
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/service-catalog/portfolio-product-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateProductWithPortfolio adds one product to one portfolio. The two IDs are the blueprint's identity, so it changes no other association.",
+    "readEvidence": "ListPortfoliosForProduct takes the same ProductId as the create, and returns every portfolio of the product by its ID. Service Catalog assigns both IDs, so each has one form."
+  },
+  "fields": {
+    "ProductId": {
+      "external": true
+    },
+    "PortfolioId": {
+      "external": true
+    },
+    "SourcePortfolioId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["AcceptLanguage"]
+}

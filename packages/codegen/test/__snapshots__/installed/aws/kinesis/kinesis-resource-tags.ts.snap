@@ -1,0 +1,180 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  TagResourceInput,
+  ListTagsForResourceOutput,
+} from "@notation/blueprints-aws-kinesis";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kinesisClient } from "src/resources/kinesis/client";
+
+export type KinesisResourceTagsKey = {
+  ResourceARN: string;
+};
+
+export type KinesisResourceTagsCreateParams = {
+  ResourceARN: string;
+  Tags: Record<string, string>;
+};
+
+export type KinesisResourceTagsUpdateParams = {
+  Tags: Record<string, string>;
+};
+
+export type KinesisResourceTagsReadResult = {
+  TagEntries?: v.InferOutput<
+    (typeof kinesisResourceTagsItems)["TagEntries"]["value"]
+  >;
+};
+
+export type KinesisResourceTagsSchema = {
+  Key: KinesisResourceTagsKey;
+  CreateParams: KinesisResourceTagsCreateParams;
+  UpdateParams: KinesisResourceTagsUpdateParams;
+  ReadResult: KinesisResourceTagsReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const kinesisResourceTags = resource<KinesisResourceTagsSchema>({
+  type: "aws/kinesis/KinesisResourceTags",
+  provider: "@notation/aws/resources/kinesis",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kinesisResourceTagsItems = {
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^arn:aws.*:kinesis:.*:\d{12}:.*(stream|channel|queue)/\S+$.
+  /**
+   * The Amazon Resource Name (ARN) of the Kinesis resource to which to add tags.
+   *
+   * Constraint: 1 to 2048 characters, matching ^arn:aws.*:kinesis:.*:\d{12}:.*(stream|channel|queue)/\S+$
+   */
+  ResourceARN: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 200 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: ListTagsForResource doesn't return it.
+  /**
+   * An array of tags to be added to the Kinesis resource.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "required",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: ListTagsForResource doesn't return it.
+  /** Tag keys and values returned by the read call. */
+  TagEntries: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        Key: v.optional(v.string()),
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: KinesisResourceTagsCreateParams,
+): TagResourceInput => ({ Tags: params.Tags, ResourceARN: params.ResourceARN });
+
+const updateRequest = (
+  key: KinesisResourceTagsKey,
+  params: KinesisResourceTagsUpdateParams,
+): TagResourceInput => ({ Tags: params.Tags, ResourceARN: key.ResourceARN });
+
+const keyRequest = (key: KinesisResourceTagsKey) => ({
+  ResourceARN: key.ResourceARN,
+});
+
+const readParams = (
+  output: NonNullable<ListTagsForResourceOutput["Tags"]>[number],
+) => ({});
+
+/**
+ * A set of tags attached to a data stream, queue or enhanced fan-out consumer.
+ *
+ * Follows the blueprint `aws/kinesis/resource-tags` at version 1.0.0.
+ */
+export const KinesisResourceTags = kinesisResourceTags
+  .defineSchema(kinesisResourceTagsItems)
+  .defineOperations({
+    // TODO: the request of TagResource leaves out StreamId, which no field
+    //   maps. Reserved for future use.
+    create: async (params) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.tagResource(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of ListTagsForResource leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    // TODO: find the resource's entry, since the entries of Tags have no field
+    //   of the key.
+    read: async (key) => {
+      let output: ListTagsForResourceOutput | undefined;
+      const kinesis = kinesisClient();
+      try {
+        output = await kinesis.listTagsForResource(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.listTagsForResource);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Tags?.at(0);
+      if (!entry) {
+        throw new ResourceNotFoundError("KinesisResourceTags was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of TagResource leaves out StreamId, which no field
+    //   maps. Reserved for future use.
+    update: async (key, _patch, params) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.tagResource(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: UntagResource removes the specified keys. To remove all tags, list
+    //   them and supply all of their keys.
+    // TODO: the request of UntagResource leaves out TagKeys, which no field
+    //   maps, though UntagResource requires it. A list of tag key-value pairs.
+    // TODO: the request of UntagResource leaves out StreamId, which no field
+    //   maps. Reserved for future use.
+    delete: async (key) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.untagResource(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.untagResource);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type KinesisResourceTagsInstance = InstanceType<
+  typeof KinesisResourceTags
+>;

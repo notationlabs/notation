@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/cleanrooms/id-namespace-association",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetIdNamespaceAssociation",
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "inputReferenceConfig": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "idMappingConfig": {
+      "rejectClear": "AWS doesn't document how an update removes IdMappingConfig. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateIdNamespaceAssociation returns for the created resource. CreateIdNamespaceAssociation takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

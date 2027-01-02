@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/workspaces-web/user-settings",
+  "level": "untested",
+  "name": "WorkSpacesWebUserSettings",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "omitFields": ["brandingConfigurationInput"],
+  "omitEvidence": {
+    "brandingConfigurationInput": "AWS documents that an update of user settings with branding can supply only the branding fields to change."
+  },
+  "fields": {
+    "customerManagedKey": {
+      "external": true
+    },
+    "disconnectTimeoutInMinutes": {
+      "rejectClear": "AWS doesn't document how to remove this setting from user settings. Set the value that you want."
+    },
+    "idleDisconnectTimeoutInMinutes": {
+      "rejectClear": "AWS doesn't document how to remove this setting from user settings. Set the value that you want."
+    },
+    "deepLinkAllowed": {
+      "rejectClear": "AWS doesn't document how to remove this setting from user settings. Set the value that you want."
+    },
+    "toolbarConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this setting from user settings. Set the value that you want."
+    },
+    "webAuthnAllowed": {
+      "rejectClear": "AWS doesn't document how to remove this setting from user settings. Set the value that you want."
+    }
+  }
+}

@@ -6,7 +6,10 @@ import {
   declareDetached,
   generatedPhysicalName,
   isCredentialSource,
+  hideSensitive,
   onlyReplaceChanges,
+  revealSensitive,
+  sensitivePaths,
   resourceName,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -19,6 +22,7 @@ import {
   type NameScope,
   type ResourceDeletion,
   type ResourceType,
+  type SchemaItem,
 } from "@notation/resource";
 import {
   addCredentialMarkers,
@@ -32,6 +36,8 @@ import {
   keepsResource,
   isRequestedOnly,
   revealCredentials,
+  revealForCall,
+  revealForLookup,
   type CredentialTarget,
   createStepRunner,
   decideAction,
@@ -42,11 +48,13 @@ import {
   guardChanges,
   omitCredentials,
   paramsWithoutChange,
+  operationScrubber,
   PendingAttemptsExhaustedError,
   placeholderParamsBlocker,
   readDriftOperation,
   readRemoteOperation,
   recordSecretStrings,
+  recordedUrls,
   replaceOrder,
   reportWait,
   runOperation,
@@ -236,7 +244,7 @@ export function providerSession(
     }
     if (request.op === "urls") {
       const { id, params, output } = request;
-      return { urls: inCode(id).publicUrls?.({ params, output }) ?? [] };
+      return { urls: recordedUrls(inCode(id), { params, output }) };
     }
     if (request.op === "source") {
       const read = request.request;
@@ -272,6 +280,7 @@ export function providerSession(
     }
     if (request.op === "cascade") {
       const { id, previous, params } = request;
+      hideSensitive(inCode(id), params);
       assertChangeAllowed(id, inCode(id).rejectChange, previous, params, {
         replace: true,
       });
@@ -471,7 +480,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     sensitive: Object.fromEntries(
       entries.flatMap(([field, item]) =>
         "sensitive" in item && item.sensitive
-          ? [[field, item.sensitive === true ? [] : item.sensitive.path]]
+          ? [[field, sensitivePath(item)]]
           : [],
       ),
     ),
@@ -541,12 +550,29 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
   };
 }
 
+/**
+ * The path that the Blood engine hides in a field. It takes one path, without
+ * exceptions, so it hides the whole field of any other item.
+ */
+function sensitivePath(item: SchemaItem): readonly string[] {
+  const [first, ...others] = sensitivePaths(item);
+  return first && !first.except && !others.length ? first.path : [];
+}
+
 async function decide(
   resource: BaseResource,
   request: Change,
   events: EmitStep<OperationEvent>,
 ) {
-  const { previous, params, requested, partial, mayKeep } = request;
+  const { requested, partial, mayKeep } = request;
+  // The TypeScript engine writes markers to state, and the Blood engine
+  // writes the values. Two markers are equal if their values are.
+  const params = hideSensitive(resource, request.params);
+  const previous = {
+    ...request.previous,
+    params: hideSensitive(resource, request.previous.params),
+    output: hideSensitive(resource, request.previous.output),
+  };
   resource.setOutput(previous.output);
   let action: ResourceAction =
     previous.lastOperation === "creating"
@@ -574,7 +600,12 @@ async function decide(
     const settled = unchanged ?? (partial ? params : undefined);
     if (settled) {
       const driftRead = request.observed
-        ? { kind: "present" as const, readAt: Date.now(), ...request.observed }
+        ? {
+            kind: "present" as const,
+            readAt: Date.now(),
+            ...request.observed,
+            output: hideSensitive(resource, request.observed.output),
+          }
         : await runOperation(
             readDriftOperation(createStepRunner(), {
               resource,
@@ -612,7 +643,9 @@ async function decide(
     replaceFields: replace ?? [],
     order: replace ? replaceOrder(resource, isRequestedOnly(replace)) : null,
     diff: "diff" in action ? action.diff : {},
-    ...("observed" in action && { observed: action.observed }),
+    ...("observed" in action && {
+      observed: revealSensitive(action.observed),
+    }),
   };
 }
 
@@ -621,9 +654,18 @@ async function operation(
   request: Operation,
   events: EmitStep<OperationEvent>,
 ) {
-  const { params, outputs } = request.instance;
+  const { outputs } = request.instance;
   const step = createStepRunner();
+  const scrub = operationScrubber({
+    resource,
+    resourceParams: request.instance.params,
+    ...(request.op === "update" && { recordedParams: request.previous }),
+  });
   try {
+    const params =
+      request.op === "create" || request.op === "update"
+        ? revealForCall(resource, request.instance.params)
+        : request.instance.params;
     if (request.op === "read" || request.op === "observe") {
       const { output, remote, invalidFields } = await runOperation(
         readRemoteOperation(step, {
@@ -641,16 +683,16 @@ async function operation(
           invalidFields,
           request.sent,
         );
-        return {
+        return revealSensitive({
           output: {
             params: resource.toState(observed),
             output: resource.toState(
               addCredentialMarkers(resource, { ...outputs, ...output }),
             ),
           },
-        };
+        });
       }
-      return { output, invalidFields };
+      return { output: revealSensitive(output), invalidFields };
     }
     if (request.op === "rotate") {
       const rotate = resource.rotate?.[request.name];
@@ -682,7 +724,9 @@ async function operation(
             }
             return omitCredentials(
               resource,
-              resource.toResult(await resource.find(params)),
+              resource.toResult(
+                await resource.find(revealForLookup(resource, params)),
+              ),
             );
           }
           case "create": {
@@ -716,7 +760,7 @@ async function operation(
               assertComputedFields(resource, fields);
               await validateValues(resource, fields, "create");
             } catch (error) {
-              problem = scrubSecretValues(
+              problem = scrub(
                 error instanceof Error ? error.message : String(error),
               );
             }
@@ -797,9 +841,7 @@ async function operation(
           : "refused";
     return {
       fault,
-      message: scrubSecretValues(
-        error instanceof Error ? error.message : String(error),
-      ),
+      message: scrub(error instanceof Error ? error.message : String(error)),
     };
   }
 }

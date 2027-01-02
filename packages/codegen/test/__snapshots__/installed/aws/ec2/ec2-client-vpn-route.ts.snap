@@ -1,0 +1,268 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClientVpnRouteInput,
+  DescribeClientVpnRoutesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2ClientVpnEndpointInstance } from "src/resources/ec2/ec2-client-vpn-endpoint";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/client-vpn-route"),
+  )
+).values;
+
+export type EC2ClientVpnRouteKey = {
+  ClientVpnEndpointId: string;
+  DestinationCidrBlock: string;
+  TargetVpcSubnetId: string;
+};
+
+export type EC2ClientVpnRouteCreateParams = {
+  ClientVpnEndpointId: string;
+  DestinationCidrBlock: string;
+  TargetVpcSubnetId: string;
+  Description?: string;
+};
+
+export type EC2ClientVpnRouteUpdateParams = {};
+
+export type EC2ClientVpnRouteReadResult = {
+  Status?: v.InferOutput<(typeof ec2ClientVpnRouteItems)["Status"]["value"]>;
+  Type?: string;
+  Origin?: string;
+  DestinationCidr?: string;
+  TargetSubnet?: string;
+  TransitGatewayAttachmentId?: string;
+};
+
+export type EC2ClientVpnRouteSchema = {
+  Key: EC2ClientVpnRouteKey;
+  CreateParams: EC2ClientVpnRouteCreateParams;
+  UpdateParams: EC2ClientVpnRouteUpdateParams;
+  ReadResult: EC2ClientVpnRouteReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2ClientVpnRouteDependencies = {
+  clientVPNEndpoint: EC2ClientVpnEndpointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ec2ClientVpnRoute = resource<EC2ClientVpnRouteSchema>({
+  type: "aws/ec2/EC2ClientVpnRoute",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2ClientVpnRouteItems = {
+  /** The ID of the Client VPN endpoint to which to add the route. */
+  ClientVpnEndpointId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: derive DestinationCidrBlock, or leave it a param that the user sets.
+  /** The IPv4 address range, in CIDR notation, of the route destination. */
+  DestinationCidrBlock: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the subnet through which you want to route traffic. */
+  TargetVpcSubnetId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** A brief description of the route. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The current state of the route. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The state of the Client VPN endpoint route. */
+      Code: v.optional(v.picklist(values["Status.Code"])),
+      /** A message about the status of the Client VPN endpoint route, if applicable. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The route type. */
+  Type: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates how the route was associated with the Client VPN endpoint. associate indicates that the route was automatically added when the target network was associated with the Client VPN endpoint. add-route indicates that the route was manually added using the CreateClientVpnRoute action. */
+  Origin: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The IPv4 address range, in CIDR notation, of the route destination. */
+  DestinationCidr: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the subnet through which traffic is routed. */
+  TargetSubnet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Transit Gateway attachment, if the route targets a Transit Gateway. */
+  TransitGatewayAttachmentId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2ClientVpnRouteCreateParams,
+): CreateClientVpnRouteInput => ({
+  ClientVpnEndpointId: params.ClientVpnEndpointId,
+  DestinationCidrBlock: params.DestinationCidrBlock,
+  TargetVpcSubnetId: params.TargetVpcSubnetId,
+  Description: params.Description,
+});
+
+const readRequest = (key: EC2ClientVpnRouteKey) => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+});
+
+const deleteRequest = (key: EC2ClientVpnRouteKey) => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+  TargetVpcSubnetId: key.TargetVpcSubnetId,
+  DestinationCidrBlock: key.DestinationCidrBlock,
+});
+
+const readParams = (
+  output: NonNullable<DescribeClientVpnRoutesOutput["Routes"]>[number],
+) => ({
+  Description: output.Description,
+  Status: output.Status,
+  Type: output.Type,
+  Origin: output.Origin,
+  DestinationCidr: output.DestinationCidr,
+  TargetSubnet: output.TargetSubnet,
+  TransitGatewayAttachmentId: output.TransitGatewayAttachmentId,
+});
+
+/**
+ * Manages client VPN route in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/client-vpn-route` at version 1.1.0.
+ */
+export const EC2ClientVpnRoute = ec2ClientVpnRoute
+  .defineSchema(ec2ClientVpnRouteItems)
+  .defineOperations({
+    // TODO: When using an associated subnet as the target, choose an associated
+    //   subnet that can reach the destination. Create equivalent routes for each
+    //   target subnet when clients should have the same routing through every
+    //   association.
+    // TODO: the request of CreateClientVpnRoute leaves out ClientToken, which
+    //   no field maps. Unique, case-sensitive identifier that you provide to
+    //   ensure the idempotency of the request.
+    // TODO: the request of CreateClientVpnRoute leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.createClientVpnRoute(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match ClientVpnEndpointId, DestinationCidrBlock, TargetVpcSubnetId
+    //   in the results. Follow pagination when the request can return more than
+    //   one page.
+    // TODO: the request of DescribeClientVpnRoutes leaves out Filters, which no
+    //   field maps. One or more filters.
+    // TODO: the request of DescribeClientVpnRoutes leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeClientVpnRoutes leaves out Filters[].Values,
+    //   which no field maps. The filter values.
+    // TODO: the request of DescribeClientVpnRoutes leaves out MaxResults, which
+    //   no field maps. The maximum number of results to return for the request in
+    //   a single page.
+    // TODO: the request of DescribeClientVpnRoutes leaves out NextToken, which
+    //   no field maps. The token to retrieve the next page of results.
+    // TODO: the request of DescribeClientVpnRoutes leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: DescribeClientVpnRoutes returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeClientVpnRoutesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeClientVpnRoutes(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeClientVpnRoutes);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Routes?.find(
+        (entry) => entry.ClientVpnEndpointId === key.ClientVpnEndpointId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2ClientVpnRoute was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of DeleteClientVpnRoute leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteClientVpnRoute(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteClientVpnRoute);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2ClientVpnRouteDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClientVpnEndpointId: deps.clientVPNEndpoint.output.ClientVpnEndpointId,
+  }));
+
+export type EC2ClientVpnRouteInstance = InstanceType<typeof EC2ClientVpnRoute>;

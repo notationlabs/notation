@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/acm-pca/certificate-authority-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The CA and the associated resource together identify the association, and the create takes only these two. Reassociating the same resource and CA succeeds.",
+    "readEvidence": "ListCertificateAuthorityAssociations takes the CA and returns each AssociatedResourceArn. An ARN has one form."
+  },
+  "fields": {
+    "CertificateAuthorityArn": {
+      "external": true
+    },
+    "AssociatedResourceArn": {
+      "external": true
+    }
+  }
+}

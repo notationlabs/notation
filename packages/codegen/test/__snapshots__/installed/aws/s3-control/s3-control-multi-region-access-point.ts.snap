@@ -1,0 +1,288 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateMultiRegionAccessPointInput,
+  GetMultiRegionAccessPointOutput,
+} from "@notation/blueprints-aws-s3-control";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3ControlClient } from "src/resources/s3-control/client";
+
+const values = (
+  await optionalPackage(
+    "s3-control",
+    () =>
+      import("@notation/blueprints-aws-s3-control/multi-region-access-point"),
+  )
+).values;
+
+export type S3ControlMultiRegionAccessPointKey = {
+  AccountId: string;
+  Name: string;
+};
+
+export type S3ControlMultiRegionAccessPointCreateParams = {
+  AccountId: string;
+  Name: string;
+  PublicAccessBlock?: v.InferOutput<
+    (typeof s3ControlMultiRegionAccessPointItems)["PublicAccessBlock"]["value"]
+  >;
+  Regions: v.InferOutput<
+    (typeof s3ControlMultiRegionAccessPointItems)["Regions"]["value"]
+  >;
+};
+
+export type S3ControlMultiRegionAccessPointUpdateParams = {};
+
+export type S3ControlMultiRegionAccessPointReadResult = {
+  Alias?: string;
+  CreatedAt?: Date;
+  Status?: (typeof values)["Status"][number];
+  ProposedPolicy?: string;
+  IsPublic?: boolean;
+};
+
+export type S3ControlMultiRegionAccessPointSchema = {
+  Key: S3ControlMultiRegionAccessPointKey;
+  CreateParams: S3ControlMultiRegionAccessPointCreateParams;
+  UpdateParams: S3ControlMultiRegionAccessPointUpdateParams;
+  ReadResult: S3ControlMultiRegionAccessPointReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   PutMultiRegionAccessPointPolicy, SubmitMultiRegionAccessPointRoutes.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Routes is not a param, since CreateMultiRegionAccessPoint doesn't send
+//   it. It is set by SubmitMultiRegionAccessPointRoutes.
+// TODO: Policy is not a param, since CreateMultiRegionAccessPoint doesn't send
+//   it. It is set by PutMultiRegionAccessPointPolicy.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3ControlMultiRegionAccessPoint =
+  resource<S3ControlMultiRegionAccessPointSchema>({
+    type: "aws/s3-control/S3ControlMultiRegionAccessPoint",
+    provider: "@notation/aws/resources/s3-control",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const s3ControlMultiRegionAccessPointItems = {
+  // TODO: check: 0 to 64 characters, matching ^\d{12}$.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /**
+   * The Amazon Web Services account ID for the owner of the Multi-Region Access Point.
+   *
+   * Constraint: 0 to 64 characters, matching ^\d{12}$
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 50 characters, matching
+  //   ^[a-z0-9][-a-z0-9]{1,48}[a-z0-9]$.
+  /**
+   * The name of the Multi-Region Access Point associated with this request.
+   *
+   * Constraint: 0 to 50 characters, matching ^[a-z0-9][-a-z0-9]{1,48}[a-z0-9]$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  PublicAccessBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies whether Amazon S3 should block public access control lists (ACLs) for buckets in this account. */
+      BlockPublicAcls: v.optional(v.boolean()),
+      /** Specifies whether Amazon S3 should ignore public ACLs for buckets in this account. */
+      IgnorePublicAcls: v.optional(v.boolean()),
+      /** Specifies whether Amazon S3 should block public bucket policies for buckets in this account. */
+      BlockPublicPolicy: v.optional(v.boolean()),
+      /** Specifies whether Amazon S3 should restrict public bucket policies for buckets in this account. */
+      RestrictPublicBuckets: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: Use no more than one bucket from each Region. A bucket can be in
+  //   another account when the bucket owner authorizes access.
+  // TODO: Regions[].Bucket: check: 3 to 255 characters.
+  // TODO: Regions[].BucketAccountId: check: 0 to 64 characters, matching
+  //   ^\d{12}$.
+  // TODO: Regions[].Region: an output inside an input value, left out.
+  /** The buckets in different Regions that are associated with the Multi-Region Access Point. */
+  Regions: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name of the associated bucket for the Region.
+         *
+         * Constraint: 3 to 255 characters
+         */
+        Bucket: v.string(),
+        /**
+         * The Amazon Web Services account ID that owns the Amazon S3 bucket that's associated with this Multi-Region Access Point.
+         *
+         * Constraint: 0 to 64 characters, matching ^\d{12}$
+         */
+        BucketAccountId: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 200 characters, matching ^[a-zA-Z0-9\:.-]{3,200}$.
+  /**
+   * The Multi-Region Access Point ARN.
+   *
+   * Constraint: 0 to 200 characters, matching ^[a-zA-Z0-9\:.-]{3,200}$
+   */
+  Alias: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the Multi-Region Access Point create request was received. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The current status of the Multi-Region Access Point. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  // TODO: GetMultiRegionAccessPoint doesn't return it.
+  /** Policy document pending propagation. */
+  ProposedPolicy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetMultiRegionAccessPoint doesn't return it.
+  /** Whether the Multi-Region Access Point policy is public. */
+  IsPublic: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: S3ControlMultiRegionAccessPointCreateParams,
+): CreateMultiRegionAccessPointInput => ({
+  AccountId: params.AccountId,
+  Details: {
+    Name: params.Name,
+    PublicAccessBlock: params.PublicAccessBlock,
+    Regions: params.Regions,
+  },
+});
+
+const readRequest = (key: S3ControlMultiRegionAccessPointKey) => ({
+  AccountId: key.AccountId,
+  Name: key.Name,
+});
+
+const deleteRequest = (key: S3ControlMultiRegionAccessPointKey) => ({
+  AccountId: key.AccountId,
+  Details: { Name: key.Name },
+});
+
+const readParams = (output: GetMultiRegionAccessPointOutput) => ({
+  PublicAccessBlock: output.AccessPoint?.PublicAccessBlock,
+  Regions: output.AccessPoint?.Regions,
+  Alias: output.AccessPoint?.Alias,
+  CreatedAt: output.AccessPoint?.CreatedAt,
+  Status: output.AccessPoint?.Status,
+});
+
+/**
+ * A global access point that routes requests to S3 buckets in several AWS
+ * Regions.
+ *
+ * Follows the blueprint `aws/s3-control/multi-region-access-point` at version 1.0.0.
+ */
+export const S3ControlMultiRegionAccessPoint = s3ControlMultiRegionAccessPoint
+  .defineSchema(s3ControlMultiRegionAccessPointItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   MultiRegionAccessPointAlreadyOwnedByYou already exists.
+    // TODO: Pass the RequestTokenARN from CreateMultiRegionAccessPoint to
+    //   DescribeMultiRegionAccessPointOperation. The AWS SDK example waits for
+    //   RequestStatus SUCCEEDED. Inspect ResponseDetails.ErrorDetails for
+    //   asynchronous failures even when the poll returns HTTP 200.
+    // TODO: the request of CreateMultiRegionAccessPoint leaves out ClientToken,
+    //   which no field maps, though CreateMultiRegionAccessPoint requires it. An
+    //   idempotency token used to identify the request and guarantee that
+    //   requests are unique.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.createMultiRegionAccessPoint(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetMultiRegionAccessPoint, make
+    //   GetMultiRegionAccessPointPolicy.
+    // TODO: after GetMultiRegionAccessPoint, make
+    //   GetMultiRegionAccessPointPolicyStatus.
+    // TODO: after GetMultiRegionAccessPoint, make
+    //   GetMultiRegionAccessPointRoutes.
+    read: async (key) => {
+      let output: GetMultiRegionAccessPointOutput | undefined;
+      const s3Control = s3ControlClient();
+      try {
+        output = await s3Control.getMultiRegionAccessPoint(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "S3ControlMultiRegionAccessPoint was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Pass the RequestTokenARN from DeleteMultiRegionAccessPoint to
+    //   DescribeMultiRegionAccessPointOperation. The AWS SDK example waits for
+    //   RequestStatus SUCCEEDED. Inspect ResponseDetails.ErrorDetails for
+    //   asynchronous failures even when the poll returns HTTP 200.
+    // TODO: the request of DeleteMultiRegionAccessPoint leaves out ClientToken,
+    //   which no field maps, though DeleteMultiRegionAccessPoint requires it. An
+    //   idempotency token used to identify the request and guarantee that
+    //   requests are unique.
+    delete: async (key) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.deleteMultiRegionAccessPoint(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type S3ControlMultiRegionAccessPointInstance = InstanceType<
+  typeof S3ControlMultiRegionAccessPoint
+>;

@@ -1,0 +1,252 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAccessGrantsInstanceInput,
+  AssociateAccessGrantsIdentityCenterInput,
+  GetAccessGrantsInstanceOutput,
+} from "@notation/blueprints-aws-s3-control";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3ControlClient } from "src/resources/s3-control/client";
+
+export type S3ControlAccessGrantsInstanceKey = {
+  AccountId: string;
+};
+
+export type S3ControlAccessGrantsInstanceCreateParams = {
+  AccountId: string;
+  IdentityCenterArn: string;
+  Tagging?: v.InferOutput<
+    (typeof s3ControlAccessGrantsInstanceItems)["Tagging"]["value"]
+  >;
+};
+
+export type S3ControlAccessGrantsInstanceUpdateParams = {
+  IdentityCenterArn: string;
+};
+
+export type S3ControlAccessGrantsInstanceReadResult = {
+  CreatedAt?: Date;
+  AccessGrantsInstanceId?: string;
+  AccessGrantsInstanceArn?: string;
+  IdentityCenterApplicationArn?: string;
+};
+
+export type S3ControlAccessGrantsInstanceSchema = {
+  Key: S3ControlAccessGrantsInstanceKey;
+  CreateParams: S3ControlAccessGrantsInstanceCreateParams;
+  UpdateParams: S3ControlAccessGrantsInstanceUpdateParams;
+  ReadResult: S3ControlAccessGrantsInstanceReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const s3ControlAccessGrantsInstance =
+  resource<S3ControlAccessGrantsInstanceSchema>({
+    type: "aws/s3-control/S3ControlAccessGrantsInstance",
+    provider: "@notation/aws/resources/s3-control",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const s3ControlAccessGrantsInstanceItems = {
+  // TODO: check: 0 to 64 characters, matching ^\d{12}$.
+  /**
+   * The Amazon Web Services account ID of the S3 Access Grants instance.
+   *
+   * Constraint: 0 to 64 characters, matching ^\d{12}$
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: required, since AssociateAccessGrantsIdentityCenter refuses a request
+  //   without it, though CreateAccessGrantsInstance accepts one.
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:[^:]+:sso::(\d{12}){0,1}:instance/.*$.
+  /**
+   * ARN of the associated IAM Identity Center instance, if configured.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:[^:]+:sso::(\d{12}){0,1}:instance/.*$
+   */
+  IdentityCenterArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Tagging.Tags: check: 0 to 50 entries.
+  // TODO: Tagging.Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tagging.Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: GetAccessGrantsInstance doesn't return it.
+  /** The tag set attached to this resource. */
+  Tagging: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Web Services resource tags that you are adding to the S3 Access Grants instance.
+       *
+       * Constraint: 0 to 50 entries
+       */
+      Tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The key of the key-value pair of a tag added to your Amazon Web Services resource.
+             *
+             * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+             */
+            Key: v.string(),
+            /**
+             * The value of the key-value pair of a tag added to your Amazon Web Services resource.
+             *
+             * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+             */
+            Value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The date and time when you created the S3 Access Grants instance. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The ID of the S3 Access Grants instance. */
+  AccessGrantsInstanceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the Amazon Web Services IAM Identity Center instance that you are associating with your S3 Access Grants instance. */
+  AccessGrantsInstanceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** If you associated your S3 Access Grants instance with an Amazon Web Services IAM Identity Center instance, this field returns the Amazon Resource Name (ARN) of the IAM Identity Center instance application; a subresource of the original Identity Center instance. */
+  IdentityCenterApplicationArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: S3ControlAccessGrantsInstanceCreateParams,
+): CreateAccessGrantsInstanceInput => ({
+  AccountId: params.AccountId,
+  IdentityCenterArn: params.IdentityCenterArn,
+  Tags: params.Tagging?.Tags,
+});
+
+const updateRequest = (
+  key: S3ControlAccessGrantsInstanceKey,
+  params: S3ControlAccessGrantsInstanceUpdateParams,
+): AssociateAccessGrantsIdentityCenterInput => ({
+  AccountId: key.AccountId,
+  IdentityCenterArn: params.IdentityCenterArn,
+});
+
+const keyRequest = (key: S3ControlAccessGrantsInstanceKey) => ({
+  AccountId: key.AccountId,
+});
+
+const readParams = (output: GetAccessGrantsInstanceOutput) => ({
+  IdentityCenterArn: output.IdentityCenterArn,
+  CreatedAt: output.CreatedAt,
+  AccessGrantsInstanceId: output.AccessGrantsInstanceId,
+  AccessGrantsInstanceArn: output.AccessGrantsInstanceArn,
+  IdentityCenterApplicationArn: output.IdentityCenterApplicationArn,
+});
+
+/**
+ * The regional container for registered locations, grants and the resource
+ * policy.
+ *
+ * Follows the blueprint `aws/s3-control/access-grants-instance` at version 1.0.0.
+ */
+export const S3ControlAccessGrantsInstance = s3ControlAccessGrantsInstance
+  .defineSchema(s3ControlAccessGrantsInstanceItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AccessGrantsInstanceAlreadyExists already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.createAccessGrantsInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetAccessGrantsInstanceOutput | undefined;
+      const s3Control = s3ControlClient();
+      try {
+        output = await s3Control.getAccessGrantsInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3Control.getAccessGrantsInstance);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "S3ControlAccessGrantsInstance was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make AssociateAccessGrantsIdentityCenter only when Set a legacy IAM
+    //   Identity Center association.
+    // TODO: before AssociateAccessGrantsIdentityCenter, make
+    //   DissociateAccessGrantsIdentityCenter when Remove the association or
+    //   switch to a different legacy IAM Identity Center instance.
+    update: async (key, _patch, params) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.associateAccessGrantsIdentityCenter(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: before DeleteAccessGrantsInstance, make
+    //   DissociateAccessGrantsIdentityCenter when The instance has a legacy IAM
+    //   Identity Center association.
+    delete: async (key) => {
+      const s3Control = s3ControlClient();
+      try {
+        await s3Control.deleteAccessGrantsInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3Control.deleteAccessGrantsInstance);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3ControlAccessGrantsInstanceInstance = InstanceType<
+  typeof S3ControlAccessGrantsInstance
+>;

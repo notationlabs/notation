@@ -52,6 +52,8 @@ function mockClient(answers: Answers = {}) {
 }
 
 const calledMethods = () => calls.map(({ method }) => method);
+const inputOf = (name: Method) =>
+  calls.find(({ method }) => method === name)!.input;
 
 /**
  * Makes the error that the client's method for `call` throws, as the client
@@ -145,6 +147,7 @@ test("update removes targets that are no longer configured", async () => {
   await rule.update!(key, params, params, {} as any);
 
   expect(calls).toEqual([
+    { method: "describeRule", input: key },
     {
       method: "putRule",
       input: {
@@ -179,6 +182,7 @@ test("update does not remove targets when none are stale", async () => {
   await rule.update!(key, params, params, {} as any);
 
   expect(calledMethods()).toEqual([
+    "describeRule",
     "putRule",
     "listTargetsByRule",
     "putTargets",
@@ -498,11 +502,64 @@ test("update sends the rule's state and event pattern to PutRule", async () => {
 
   await rule.update!(busKey, params, params, {} as any);
 
-  expect(calls[0]!.input).toEqual({
+  expect(inputOf("putRule")).toEqual({
     Name: "orders",
     EventBusName: "orders-bus",
     EventPattern: '{"source":["shop"]}',
     State: "DISABLED",
+  });
+});
+
+describe("settings that someone else has made", () => {
+  const live = {
+    Name: "daily",
+    EventPattern: '{"source":["shop"]}',
+    ScheduleExpression: "rate(1 day)",
+    Description: "Made in the console",
+    RoleArn: "arn:role",
+  };
+  const params = {
+    ...key,
+    EventPattern: '{"source":["orders"]}',
+    Targets: [{ Id: "fn", Arn: "arn:fn" }],
+  };
+  const answers: Answers = {
+    describeRule: () => live,
+    listTargetsByRule: listed(["fn"]),
+    putTargets: noFailedEntries,
+  };
+
+  test("an update sends them back", async () => {
+    mockClient(answers);
+    const patch = { EventPattern: params.EventPattern } as any;
+    await rule.update!(key, patch, params, {} as any);
+    expect(inputOf("putRule")).toEqual({
+      ...key,
+      EventPattern: params.EventPattern,
+      ScheduleExpression: "rate(1 day)",
+      Description: "Made in the console",
+      RoleArn: "arn:role",
+    });
+  });
+
+  test("an update removes a schedule that the last deploy had", async () => {
+    mockClient(answers);
+    const patch = { ScheduleExpression: undefined } as any;
+    await rule.update!(key, patch, params, {} as any);
+    expect(inputOf("putRule").ScheduleExpression).toBeUndefined();
+  });
+
+  test("an update fails when the rule is missing", async () => {
+    mockClient({
+      ...answers,
+      describeRule: () => {
+        throw ruleNotFound("DescribeRule");
+      },
+    });
+    await expect(
+      rule.update!(key, params, params, {} as any),
+    ).rejects.toSatisfy(ResourceNotFoundError.is);
+    expect(calledMethods()).toEqual(["describeRule"]);
   });
 });
 

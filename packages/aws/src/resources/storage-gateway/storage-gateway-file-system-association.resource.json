@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/storage-gateway/file-system-association",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that a client token makes a retry of the creation idempotent, and each create sends a new one. It says that the ARN returned by AssociateFileSystem identifies the newly created association, and records no value that must be unique.",
+  "omitRequests": ["ForceDelete"],
+  "fields": {
+    "GatewayARN": {
+      "external": true
+    },
+    "LocationARN": {
+      "external": true
+    },
+    "UserName": {
+      "writeOnly": true
+    },
+    "CacheAttributes": {
+      "rejectClear": "AWS doesn't say how an update removes CacheAttributes. Set it to another value instead."
+    },
+    "AuditDestinationARN": {
+      "rejectClear": "AWS doesn't say how an update removes AuditDestinationARN. Set it to another value instead."
+    }
+  },
+  "waitForDelete": true
+}

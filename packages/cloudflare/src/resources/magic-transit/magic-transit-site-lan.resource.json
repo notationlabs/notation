@@ -1,0 +1,49 @@
+{
+  "blueprint": "cloudflare/magic-transit/site-lan",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A LAN can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "site_id": {
+      "external": true
+    },
+    "bond_id": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "ha_link": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "is_breakout": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "is_prioritized": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "name": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead.",
+      "name": "LanName"
+    },
+    "nat": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "physport": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "remote_subnets": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "routed_subnets": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "static_addressing": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    },
+    "vlan_tag": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead."
+    }
+  },
+  "updateCall": "PUT /accounts/{account_id}/magic/sites/{site_id}/lans/{lan_id}",
+  "newKeyEvidence": "Cloudflare's API reference says that the call \"creates a new Site LAN\", and answers with a list of LANs. It doesn't say whether the list can have the site's earlier LANs. If it does, the create fails and its error has the IDs of the whole list, so the new one is never mistaken for another one."
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/cleanrooms/configured-table-association",
+  "level": "untested",
+  "deletes": "dependent intermediate tables' stored data",
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "configuredTableId": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateConfiguredTableAssociation returns for the created resource. CreateConfiguredTableAssociation takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

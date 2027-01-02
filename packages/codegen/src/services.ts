@@ -8,9 +8,11 @@ export function awsBlueprints(service: string): string {
   return `@notation/blueprints-aws-${service}`;
 }
 
-// Services that had resources before the generator, under other names. Saved
-// state has these types, so new resources of the service use them too.
+// Services whose folder has another name than the service. API Gateway v2 and
+// EventBridge had resources before the generator, and saved state has their
+// types. API Gateway's REST APIs then needed a name of their own.
 const NAMES: Record<string, { folder: string; type: string }> = {
+  "aws/api-gateway": { folder: "api-gateway-rest", type: "apiGatewayRest" },
   "aws/apigatewayv2": { folder: "api-gateway", type: "apiGateway" },
   "aws/eventbridge": { folder: "event-bridge", type: "eventBridge" },
 };
@@ -46,6 +48,16 @@ export function awsClientName(className: string): string {
   return `${camel(className)}Client`;
 }
 
+/** The last argument of `optionalPackage`, for a folder with another name. */
+export function folderArgument(names: {
+  folder: string;
+  service: string;
+}): string {
+  return names.folder === names.service
+    ? ""
+    : `, ${JSON.stringify(names.folder)}`;
+}
+
 /** Returns the code of an optional service's `client.ts`. */
 export function optionalClient(
   service: string,
@@ -56,7 +68,7 @@ export function optionalClient(
   return `import { checked, options } from "src/resources/utils/checked-client";
 import { optionalPackage } from "src/resources/utils/optional-package";
 
-const ${className} = (await optionalPackage(${name}, () => import(${JSON.stringify(awsBlueprints(service))}))).${className};
+const ${className} = (await optionalPackage(${name}, () => import(${JSON.stringify(awsBlueprints(service))})${folderArgument({ folder: serviceNames("aws", service).folder, service })})).${className};
 
 export const ${awsClientName(className)} = checked(${name}, () => new ${className}(options()));
 `;

@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/mailmanager/relay",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records RelayId as the identifier that CreateRelay returns for the resource that it creates. It says that AWS requires a unique relay name. It describes ClientToken as an idempotency token for the request, and the resource never repeats a token. It lists ConflictException as the answer to a conflict.",
+  "fields": {
+    "Authentication": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}

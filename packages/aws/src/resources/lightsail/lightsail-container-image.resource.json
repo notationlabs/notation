@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/lightsail/container-image",
+  "level": "untested",
+  "deletes": "image",
+  "newKeyEvidence": "The blueprint says that the registration generates a versioned image identifier from the service and the label, so each request makes a new version.",
+  "fields": {
+    "serviceName": {
+      "external": true
+    }
+  }
+}

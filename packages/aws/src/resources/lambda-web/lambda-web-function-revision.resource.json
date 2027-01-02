@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/lambda-web/web-function-revision",
+  "level": "untested",
+  "deletes": false,
+  "name": "LambdaWebFunctionRevision",
+  "fields": {
+    "functionName": {
+      "external": true
+    },
+    "kmsKeyArn": {
+      "external": true
+    },
+    "buildConfig": {
+      "external": true
+    },
+    "serviceConfig": {
+      "external": true
+    }
+  },
+  "omitFields": ["serviceConfig.environmentVariables"]
+}

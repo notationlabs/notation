@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/controltower/enabled-control",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that a control that is already enabled on the target prevents duplicate enablement, and that EnableControl then fails with ValidationException, also if it was enabled with its legacy ARN. Otherwise EnableControl assigns a new ARN.",
+  "documents": {
+    "parameters[].value": "The AWS API model gives the value the free-form document type, so the client sends any JSON value unchanged. The definition of the control decides which values it takes."
+  },
+  "fields": {
+    "controlIdentifier": {
+      "external": true
+    },
+    "targetIdentifier": {
+      "external": true
+    }
+  },
+  "waitStates": {
+    "statusSummary.status": ["UNDER_CHANGE"]
+  },
+  "omitRequests": ["controlIdentifier", "targetIdentifier"]
+}

@@ -1,0 +1,221 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutManagedScalingPolicyInput,
+  GetManagedScalingPolicyOutput,
+} from "@notation/blueprints-aws-emr";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { emrClient } from "src/resources/emr/client";
+import type { EMRClusterInstance } from "src/resources/emr/emr-cluster";
+
+const values = (
+  await optionalPackage(
+    "emr",
+    () => import("@notation/blueprints-aws-emr/managed-scaling-policy"),
+  )
+).values;
+
+export type EMRManagedScalingPolicyKey = {
+  ClusterId: string;
+};
+
+export type EMRManagedScalingPolicyCreateParams = {
+  ClusterId: string;
+  ComputeLimits?: v.InferOutput<
+    (typeof emrManagedScalingPolicyItems)["ComputeLimits"]["value"]
+  >;
+  UtilizationPerformanceIndex?: number;
+  ScalingStrategy?: (typeof values)["ScalingStrategy"][number];
+};
+
+export type EMRManagedScalingPolicyUpdateParams = {
+  ComputeLimits?: v.InferOutput<
+    (typeof emrManagedScalingPolicyItems)["ComputeLimits"]["value"]
+  >;
+  UtilizationPerformanceIndex?: number;
+  ScalingStrategy?: (typeof values)["ScalingStrategy"][number];
+};
+
+export type EMRManagedScalingPolicyReadResult = {};
+
+export type EMRManagedScalingPolicySchema = {
+  Key: EMRManagedScalingPolicyKey;
+  CreateParams: EMRManagedScalingPolicyCreateParams;
+  UpdateParams: EMRManagedScalingPolicyUpdateParams;
+  ReadResult: EMRManagedScalingPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EMRManagedScalingPolicyDependencies = {
+  clusterId: EMRClusterInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const emrManagedScalingPolicy = resource<EMRManagedScalingPolicySchema>({
+  type: "aws/emr/EMRManagedScalingPolicy",
+  provider: "@notation/aws/resources/emr",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const emrManagedScalingPolicyItems = {
+  // TODO: check: 0 to 256 characters.
+  /**
+   * Specifies the ID of an Amazon EMR cluster where the managed scaling policy is attached.
+   *
+   * Constraint: 0 to 256 characters
+   */
+  ClusterId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: ComputeLimits.UnitType: Use InstanceFleetUnits with fleets, and
+  //   Instances or VCPU with uniform instance groups.
+  // TODO: ComputeLimits.MaximumOnDemandCapacityUnits: When omitted, this limit
+  //   defaults to MaximumCapacityUnits.
+  // TODO: ComputeLimits.MaximumCoreCapacityUnits: When omitted, this limit
+  //   defaults to MaximumCapacityUnits.
+  /** The Amazon EC2 unit limits for a managed scaling policy. */
+  ComputeLimits: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The unit type used for specifying a managed scaling policy. */
+      UnitType: v.picklist(values["ComputeLimits.UnitType"]),
+      /** The lower boundary of Amazon EC2 units. */
+      MinimumCapacityUnits: v.pipe(v.number(), v.integer()),
+      /** The upper boundary of Amazon EC2 units. */
+      MaximumCapacityUnits: v.pipe(v.number(), v.integer()),
+      /** The upper boundary of On-Demand Amazon EC2 units. */
+      MaximumOnDemandCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+      /** The upper boundary of Amazon EC2 units for core node type in a cluster. */
+      MaximumCoreCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: check: 1 to 100.
+  // TODO: A custom utilization index requires the ADVANCED scaling strategy.
+  /**
+   * An integer value that represents an advanced scaling strategy.
+   *
+   * Constraint: 1 to 100
+   */
+  UtilizationPerformanceIndex: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Determines whether a custom scaling utilization performance index can be set. */
+  ScalingStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ScalingStrategy),
+  },
+} as const;
+
+const createRequest = (
+  params: EMRManagedScalingPolicyCreateParams,
+): PutManagedScalingPolicyInput => ({
+  ClusterId: params.ClusterId,
+  ManagedScalingPolicy: {
+    ComputeLimits: params.ComputeLimits,
+    UtilizationPerformanceIndex: params.UtilizationPerformanceIndex,
+    ScalingStrategy: params.ScalingStrategy,
+  },
+});
+
+const updateRequest = (
+  key: EMRManagedScalingPolicyKey,
+  params: EMRManagedScalingPolicyUpdateParams,
+): PutManagedScalingPolicyInput => ({
+  ClusterId: key.ClusterId,
+  ManagedScalingPolicy: {
+    ComputeLimits: params.ComputeLimits,
+    UtilizationPerformanceIndex: params.UtilizationPerformanceIndex,
+    ScalingStrategy: params.ScalingStrategy,
+  },
+});
+
+const keyRequest = (key: EMRManagedScalingPolicyKey) => ({
+  ClusterId: key.ClusterId,
+});
+
+const readParams = (output: GetManagedScalingPolicyOutput) => ({
+  ComputeLimits: output.ManagedScalingPolicy?.ComputeLimits,
+  UtilizationPerformanceIndex:
+    output.ManagedScalingPolicy?.UtilizationPerformanceIndex,
+  ScalingStrategy: output.ManagedScalingPolicy?.ScalingStrategy,
+});
+
+/**
+ * A cluster policy that adjusts core and task capacity within configured
+ * compute limits.
+ *
+ * Follows the blueprint `aws/emr/managed-scaling-policy` at version 1.0.0.
+ */
+export const EMRManagedScalingPolicy = emrManagedScalingPolicy
+  .defineSchema(emrManagedScalingPolicyItems)
+  .defineOperations({
+    // TODO: Configure managed scaling at launch or attach it later. Managed
+    //   scaling applies to core and task nodes, and supports YARN applications.
+    //   Supported releases and Regions are listed in the management guide.
+    create: async (params) => {
+      const emr = emrClient();
+      try {
+        await emr.putManagedScalingPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetManagedScalingPolicyOutput | undefined;
+      const emr = emrClient();
+      try {
+        output = await emr.getManagedScalingPolicy(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "EMRManagedScalingPolicy was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const emr = emrClient();
+      try {
+        await emr.putManagedScalingPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: RemoveManagedScalingPolicy detaches the managed scaling policy from
+    //   the cluster.
+    delete: async (key) => {
+      const emr = emrClient();
+      try {
+        await emr.removeManagedScalingPolicy(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<EMRManagedScalingPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterId: deps.clusterId.output.Id,
+  }));
+
+export type EMRManagedScalingPolicyInstance = InstanceType<
+  typeof EMRManagedScalingPolicy
+>;
