@@ -123,6 +123,35 @@ In `create`, set `callbackContext` only once the provider call has applied. When
 
 Use `ResourceNotFoundError`, `ResourceAlreadyExistsError`, and `ResourceCreationUnknownError` to signal missing resources, takeover collisions, and uncertain timeouts.
 
+## Creates that ask a person
+
+Some values can only be made by a person on a web page, such as an API token that the provider has no API for. Write `create` as an async generator, and get the value with `ask`:
+
+```ts [src/asking-example.ts]
+import { ask } from "@notation/resource";
+
+async function* createToken({ name }: { name: string }) {
+  for (let problem: string | undefined; ; ) {
+    const value = yield* ask({
+      page: "https://dash.example.com/tokens",
+      instructions: `Create a token named ${name}.`,
+      problem,
+    });
+    const token = await verifyToken(value);
+    if (token) return { tokenId: token.id, value };
+    problem = "The token isn't valid.";
+  }
+}
+```
+
+`deploy` prints the instructions and the page, and hides the value while the person pastes it. The value is one line. Notation does not save it, so return it as a `"credential"` field for the resources that need it.
+
+- **No answer** – The resource fails when the person leaves the value empty, or when there is no terminal, as in CI. `watch` and stateless deploys can't ask either. The next deploy asks again.
+- **TypeScript engine only** – The Blood engine can't ask. With the native CLI, run `deploy --live --engine typescript` to create the resource. Later deploys can use either engine.
+- **Ask before the first change** – While `create` waits, state has no record of an unfinished create. If `create` has already changed the provider and the deploy stops during the question, Notation doesn't know about that change.
+- **A replace can delete first** – A delete-first replace asks after it has deleted the old resource. If nobody answers, the old resource is gone and the new one is missing until the next deploy. Set `replaceCreatesFirst` where the provider allows both to exist.
+- **Another attempt asks again** – Each attempt runs `create` from the start. After an attempt that set `callbackContext`, `ask` fails with `ResourceCreationUnknownError`, so check `context` before you ask.
+
 ## Operations that run at once
 
 Deploy and destroy run the operations of up to 10 resources at once, and `--concurrency` changes that limit. Only a dependency puts two resources in order. **An operation must not rely on being the only one that runs**, also when both resources have the same type and the same parent.
