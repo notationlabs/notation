@@ -179,10 +179,6 @@ describe("EC2FlowLog", () => {
   };
   const flowLog = new EC2FlowLog("vpc", { config });
 
-  it("is untested, so deploy never replaces it", () => {
-    expect(flowLog.untested).toBe(true);
-  });
-
   it("creates one flow log with its tags", async () => {
     answers.createFlowLogs = () => ({ FlowLogIds: ["fl-1"] });
     await expect(

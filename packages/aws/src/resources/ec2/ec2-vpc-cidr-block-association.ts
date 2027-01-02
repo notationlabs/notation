@@ -1,7 +1,11 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
-import { createNew, deleteAndWait } from "src/resources/ec2/changes";
+import {
+  createNew,
+  deleteAndWait,
+  refuseReplace,
+} from "src/resources/ec2/changes";
 import { ipv4Cidr, ipv6Cidr } from "src/resources/ec2/cidr";
 import { ec2Client } from "src/resources/ec2/client";
 import { EC2Vpc } from "src/resources/ec2/ec2-vpc";
@@ -38,7 +42,6 @@ const ec2VpcCidrBlockAssociation = resource<EC2VpcCidrBlockAssociationSchema>({
   // EC2 removes the ranges with their VPC.
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,
-  untested: true,
 });
 
 const fixed = {
@@ -135,6 +138,10 @@ export const EC2VpcCidrBlockAssociation =
           }),
         read: () => describe(key),
       }),
+
+    rejectChange: refuseReplace(
+      "Replacing this association would take its addresses from the VPC. Declare another association with its own ID, move what uses the addresses, then remove this one.",
+    ),
 
     deriveParams: ({ config }) => {
       const has = (names: readonly (keyof typeof config)[]) =>

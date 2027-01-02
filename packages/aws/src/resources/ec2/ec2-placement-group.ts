@@ -66,7 +66,7 @@ const ec2PlacementGroup = resource<EC2PlacementGroupSchema>({
   provider: "@notation/aws/resources/ec2",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const ec2PlacementGroupItems = {
@@ -202,8 +202,7 @@ const readOutput = async (key: EC2PlacementGroupKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Group EC2 instances according to a
- * placement strategy.
+ * Group EC2 instances according to a placement strategy.
  *
  * Follows the blueprint `aws/ec2/placement-group` at version 1.0.0.
  */

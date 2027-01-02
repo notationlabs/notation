@@ -5,6 +5,7 @@ import type {
   CreateRouteInput,
   DeleteRouteInput,
 } from "@notation/blueprints-aws-ec2";
+import { ifFound, readFirst } from "src/resources/ec2/changes";
 import { ec2Client } from "src/resources/ec2/client";
 import { ipv4Cidr, ipv6Cidr } from "src/resources/ec2/cidr";
 import { EC2RouteTable } from "src/resources/ec2/ec2-route-table";
@@ -105,6 +106,12 @@ const ec2RouteSchema = ec2Route.defineSchema({
 export const EC2Route = ec2RouteSchema.defineOperations({
   create: async (params, context) => {
     const request = routeRequest(params);
+    // EC2 accepts a route that is the same as an existing one.
+    if (await readFirst(context, () => ifFound(describe(params)))) {
+      throw new Error(
+        `The route table ${params.RouteTableId} already has a route to ${params.Destination}. Notation doesn't take over an existing route, so delete it first.`,
+      );
+    }
     try {
       await ec2Client().createRoute(request as CreateRouteInput);
     } catch (error) {
@@ -113,21 +120,7 @@ export const EC2Route = ec2RouteSchema.defineOperations({
   },
 
   read: async (key, _context, params) => {
-    const { RouteTableId, ...destination } = destinationRequest(key);
-    const [[name, value]] = Object.entries(destination) as [
-      [keyof typeof destination, string],
-    ];
-    const table = await readOne("The route table", async () => {
-      const { RouteTables } = await ec2Client().describeRouteTables({
-        RouteTableIds: [RouteTableId],
-      });
-      return RouteTables;
-    });
-    // A gateway or the VPC itself can add a route to the same destination.
-    const route = table.Routes?.find(
-      (entry) => entry[name] === value && entry.Origin === "CreateRoute",
-    );
-    if (!route) throw new ResourceNotFoundError("The route was not found");
+    const route = await describe(key);
     // A route to the network interface of an instance has both targets.
     const shown =
       TARGETS.find((name) => route[name] && route[name] === params?.[name]) ??
@@ -154,6 +147,26 @@ export const EC2Route = ec2RouteSchema.defineOperations({
 });
 
 export type EC2RouteInstance = InstanceType<typeof EC2Route>;
+
+/** Finds the route that a create made. */
+async function describe(key: EC2RouteKey) {
+  const { RouteTableId, ...destination } = destinationRequest(key);
+  const [[name, value]] = Object.entries(destination) as [
+    [keyof typeof destination, string],
+  ];
+  const table = await readOne("The route table", async () => {
+    const { RouteTables } = await ec2Client().describeRouteTables({
+      RouteTableIds: [RouteTableId],
+    });
+    return RouteTables;
+  });
+  // A gateway or the VPC itself can add a route to the same destination.
+  const route = table.Routes?.find(
+    (entry) => entry[name] === value && entry.Origin === "CreateRoute",
+  );
+  if (!route) throw new ResourceNotFoundError("The route was not found");
+  return route;
+}
 
 function destinationRequest({ RouteTableId, Destination }: EC2RouteKey) {
   if (Destination.startsWith("pl-")) {

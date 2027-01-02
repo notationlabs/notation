@@ -239,6 +239,14 @@ describe("a route", () => {
     await expect(route.read!(key)).rejects.toThrow("The route was not found");
   });
 
+  it("doesn't take over the same route, which EC2 would accept", async () => {
+    answers.describeRouteTables = table([entry]);
+    await expect(route.create({ ...key, InstanceId: "i-1" })).rejects.toThrow(
+      "already has a route to 10.1.0.0/16",
+    );
+    expect(names()).toEqual(["describeRouteTables"]);
+  });
+
   it.each([{}, { GatewayId: "igw-1", NatGatewayId: "nat-1" }])(
     "needs one target, not %j",
     async (targets) => {

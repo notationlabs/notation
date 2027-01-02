@@ -47,7 +47,7 @@ const ec2EgressOnlyInternetGateway =
     type: "aws/ec2/EC2EgressOnlyInternetGateway",
     provider: "@notation/aws/resources/ec2",
     deletes: false,
-    untested: true,
+    readLagsCreate: true,
     blocksDeleteOf: [
       // AWS refuses to delete a VPC that has an egress-only internet gateway, as
       // the user guide of Amazon VPC says. The blueprint lists
@@ -144,8 +144,7 @@ const readOutput = async (key: EC2EgressOnlyInternetGatewayKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Manages a gateway for outbound IPv6
- * traffic from a VPC.
+ * Manages a gateway for outbound IPv6 traffic from a VPC.
  *
  * Follows the blueprint `aws/ec2/egress-only-internet-gateway` at version 1.1.0.
  */
@@ -222,6 +221,11 @@ export const EC2EgressOnlyInternetGateway = ec2EgressOnlyInternetGateway
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EC2EgressOnlyInternetGateway would cut off the IPv6 traffic that uses it. Declare another one with its own ID, move the routes to it, then remove this one."
+        : undefined,
   });
 
 export type EC2EgressOnlyInternetGatewayInstance = InstanceType<

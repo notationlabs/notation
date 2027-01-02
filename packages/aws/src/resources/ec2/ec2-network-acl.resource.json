@@ -1,7 +1,9 @@
 {
   "blueprint": "aws/ec2/network-acl",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "rejectReplacement": "Replacing this EC2NetworkAcl would cut off the subnets that use it, because a new network ACL denies all traffic. Declare another one with its own ID and entries, move the subnets to it, then remove this one.",
+  "readLagsCreate": true,
   "omitRequests": ["DryRun", "ClientToken", "NetworkAclIds"],
   "fields": {
     "VpcId": {

@@ -101,6 +101,12 @@ it.each([
   ],
   [
     "ec2",
+    "DeleteEgressOnlyInternetGateway",
+    "InvalidGatewayID.NotFound",
+    "The eigw ID 'eigw-01' does not exist",
+  ],
+  [
+    "ec2",
     "DescribeIpams",
     "InvalidIpamId.NotFound",
     "The IPAM (ipam-01) does not exist.",

@@ -47,7 +47,7 @@ const ec2DhcpOptions = resource<EC2DhcpOptionsSchema>({
   type: "aws/ec2/EC2DhcpOptions",
   provider: "@notation/aws/resources/ec2",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const ec2DhcpOptionsItems = {
@@ -131,8 +131,7 @@ const readOutput = async (key: EC2DhcpOptionsKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Manages a set of DHCP options that can be
- * associated with VPCs.
+ * Manages a set of DHCP options that can be associated with VPCs.
  *
  * Follows the blueprint `aws/ec2/dhcp-options` at version 1.1.0.
  */
@@ -203,6 +202,11 @@ export const EC2DhcpOptions = ec2DhcpOptions
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EC2DhcpOptions would leave the VPCs that use it without its DNS servers until the new one exists. Declare another one with its own ID, change the association to it, then remove this one."
+        : undefined,
   });
 
 export type EC2DhcpOptionsInstance = InstanceType<typeof EC2DhcpOptions>;

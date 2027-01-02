@@ -1,7 +1,8 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { matchError } from "@notation/blueprints-core";
 import { resource } from "@notation/resource";
+import { refuseReplace } from "src/resources/ec2/changes";
 import { ec2Client } from "src/resources/ec2/client";
 import {
   createError,
@@ -50,7 +51,6 @@ const ec2FlowLog = resource<EC2FlowLogSchema>({
   // The records stay at their destination.
   deletes: false,
   readLagsCreate: true,
-  untested: true,
 });
 
 const destinationOptions = v.strictObject({
@@ -138,8 +138,8 @@ const ec2FlowLogSchema = ec2FlowLog.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. Records the traffic of a VPC, subnet or
- * network interface. Delete stops the recording and keeps the records.
+ * Records the traffic of a VPC, subnet or network interface. Delete stops the
+ * recording and keeps the records.
  *
  * Follows the blueprint `aws/ec2/flow-log` at version 1.1.0.
  */
@@ -206,6 +206,10 @@ export const EC2FlowLog = ec2FlowLogSchema.defineOperations({
         );
       }
     }),
+
+  rejectChange: refuseReplace(
+    "Replacing this flow log would leave the traffic unrecorded until the new one exists. Declare another flow log with its own ID, then remove this one.",
+  ),
 });
 
 export type EC2FlowLogInstance = InstanceType<typeof EC2FlowLog>;

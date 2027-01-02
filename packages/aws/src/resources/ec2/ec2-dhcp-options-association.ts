@@ -1,10 +1,11 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
   ResourceNotFoundError,
   type ResourceOperationContext,
 } from "@notation/resource";
+import { refuseReplace } from "src/resources/ec2/changes";
 import { ec2Client } from "src/resources/ec2/client";
 import { EC2DhcpOptions } from "src/resources/ec2/ec2-dhcp-options";
 import {
@@ -30,7 +31,6 @@ const ec2DhcpOptionsAssociation = resource<EC2DhcpOptionsAssociationSchema>({
   // EC2 refuses to delete options that a VPC uses.
   blocksDeleteOf: [EC2DhcpOptions.type],
   requireCreateResult: true,
-  untested: true,
 });
 
 const ec2DhcpOptionsAssociationSchema = ec2DhcpOptionsAssociation.defineSchema({
@@ -105,6 +105,10 @@ export const EC2DhcpOptionsAssociation =
         if (!current || current !== state.DhcpOptionsId) return;
         await associate(VpcId, NONE);
       }),
+
+    rejectChange: refuseReplace(
+      "Replacing this association would leave its VPC without DHCP options, such as DNS servers. Declare an association for the other VPC with its own ID, then remove this one.",
+    ),
   });
 
 export type EC2DhcpOptionsAssociationInstance = InstanceType<

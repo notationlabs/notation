@@ -1,8 +1,13 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import { resource } from "@notation/resource";
-import { refuseRemoval, listChanges, some } from "src/resources/ec2/changes";
+import {
+  listChanges,
+  refuseRemoval,
+  refuseReplace,
+  some,
+} from "src/resources/ec2/changes";
 import { canonicalCidr, ipv4Cidr, ipv6Cidr } from "src/resources/ec2/cidr";
 import { ec2Client } from "src/resources/ec2/client";
 import { EC2SecurityGroup } from "src/resources/ec2/ec2-security-group";
@@ -76,7 +81,6 @@ const ec2NetworkInterface = resource<EC2NetworkInterfaceSchema>({
   // EC2 refuses to delete these while the interface uses them.
   blocksDeleteOf: [EC2Subnet.type, EC2SecurityGroup.type],
   readLagsCreate: true,
-  untested: true,
 });
 
 const optional = { propertyType: "param", presence: "optional" } as const;
@@ -167,28 +171,29 @@ export const EC2NetworkInterface = ec2NetworkInterfaceSchema.defineOperations({
   create: async (params, context) => {
     const ec2 = ec2Client();
     const {
-      SecondaryPrivateIpAddresses,
-      Ipv4Prefixes,
-      Ipv6Addresses,
-      Ipv6Prefixes,
+      SecondaryPrivateIpAddresses: _secondary,
+      Ipv4Prefixes: _prefixes4,
+      Ipv6Addresses: _addresses6,
+      Ipv6Prefixes: _prefixes6,
       SourceDestCheck,
       Tags,
       ...settings
     } = params;
+    const [first, later] = splitAddresses(params);
     let NetworkInterfaceId = createdId(context);
     if (!NetworkInterfaceId) {
       const created = await createOnce(context, (ClientToken) =>
         ec2.createNetworkInterface({
           ...settings,
-          Ipv4Prefixes: some(
-            (Ipv4Prefixes ?? []).map((Ipv4Prefix) => ({ Ipv4Prefix })),
-          ),
-          Ipv6Addresses: some(
-            (Ipv6Addresses ?? []).map((Ipv6Address) => ({ Ipv6Address })),
-          ),
-          Ipv6Prefixes: some(
-            (Ipv6Prefixes ?? []).map((Ipv6Prefix) => ({ Ipv6Prefix })),
-          ),
+          Ipv4Prefixes: first.Ipv4Prefixes?.map((Ipv4Prefix) => ({
+            Ipv4Prefix,
+          })),
+          Ipv6Addresses: first.Ipv6Addresses?.map((Ipv6Address) => ({
+            Ipv6Address,
+          })),
+          Ipv6Prefixes: first.Ipv6Prefixes?.map((Ipv6Prefix) => ({
+            Ipv6Prefix,
+          })),
           ClientToken,
           TagSpecifications: tagSpecifications(Tags, "network-interface"),
         }),
@@ -196,11 +201,10 @@ export const EC2NetworkInterface = ec2NetworkInterfaceSchema.defineOperations({
       NetworkInterfaceId = created.NetworkInterface.NetworkInterfaceId;
     }
     const id = NetworkInterfaceId;
-    if (SourceDestCheck === false || SecondaryPrivateIpAddresses?.length) {
+    if (SourceDestCheck === false || Object.keys(later).length > 0) {
       await configureNew(id, context, {
         configure: async () => {
-          const live = await describe(id);
-          await setAddresses(id, live, { SecondaryPrivateIpAddresses });
+          await setAddresses(id, await describe(id), later);
           if (SourceDestCheck === false) await modify(id, { SourceDestCheck });
         },
         delete: () => ec2.deleteNetworkInterface({ NetworkInterfaceId: id }),
@@ -290,18 +294,19 @@ export const EC2NetworkInterface = ec2NetworkInterfaceSchema.defineOperations({
     }
   },
 
-  rejectChange: refuseRemoval<EC2NetworkInterfaceCreateParams>(
-    "Description",
-    "Groups",
-    "EnablePrimaryIpv6",
-    "ConnectionTrackingSpecification",
-  ),
+  rejectChange: (...change) =>
+    rejectReplacement(...change) ?? rejectRemoval(...change),
 
   deriveParams: ({ config }) => {
     for (const [total, list] of COUNTS) {
       if (config[total] !== undefined && config[list] !== undefined) {
         throw new Error(`Set either ${total} or ${list}.`);
       }
+    }
+    if (config.Ipv6AddressCount && config.Ipv6PrefixCount) {
+      throw new Error(
+        "Set either Ipv6AddressCount or Ipv6PrefixCount, because EC2 takes only one of them. List the others in Ipv6Addresses or Ipv6Prefixes.",
+      );
     }
     if ((config.EnablePrimaryIpv6 as unknown) === false) {
       throw new Error(
@@ -315,6 +320,17 @@ export const EC2NetworkInterface = ec2NetworkInterfaceSchema.defineOperations({
 export type EC2NetworkInterfaceInstance = InstanceType<
   typeof EC2NetworkInterface
 >;
+
+const rejectReplacement = refuseReplace<EC2NetworkInterfaceCreateParams>(
+  "Replacing this network interface would lose its addresses and cut off its traffic. Declare another interface with its own ID, move the traffic to it, then remove this one.",
+);
+
+const rejectRemoval = refuseRemoval<EC2NetworkInterfaceCreateParams>(
+  "Description",
+  "Groups",
+  "EnablePrimaryIpv6",
+  "ConnectionTrackingSpecification",
+);
 
 const LISTS = [
   "SecondaryPrivateIpAddresses",
@@ -336,6 +352,35 @@ const ATTRIBUTES = [
   "SourceDestCheck",
   "ConnectionTrackingSpecification",
 ] as const;
+
+/**
+ * Splits the lists of a new interface into those that the create sends, and
+ * those that later calls add. For each address family, a create takes only one
+ * list or count.
+ */
+function splitAddresses(
+  params: EC2NetworkInterfaceCreateParams,
+): [first: Addresses, later: Addresses] {
+  const first: Addresses = {};
+  const later: Addresses = {};
+  const taken = {
+    4: Boolean(params.SecondaryPrivateIpAddressCount ?? params.Ipv4PrefixCount),
+    6: Boolean(params.Ipv6AddressCount ?? params.Ipv6PrefixCount),
+  };
+  for (const name of LISTS) {
+    const list = some(params[name] ?? []);
+    if (!list) continue;
+    const family = name.startsWith("Ipv6") ? 6 : 4;
+    // Next to PrivateIpAddress, the create can't take more addresses.
+    if (taken[family] || name === "SecondaryPrivateIpAddresses") {
+      later[name] = list;
+    } else {
+      first[name] = list;
+      taken[family] = true;
+    }
+  }
+  return [first, later];
+}
 
 type Live = Awaited<ReturnType<typeof describe>>;
 
@@ -404,7 +449,8 @@ const modify = (
 
 /**
  * Makes the addresses equal to the lists that `wanted` has. Adds addresses
- * before it removes any, so that a refusal cuts off no traffic.
+ * before it removes any, so that a refusal cuts off no traffic. EC2 takes only
+ * one list in a request.
  */
 async function setAddresses(
   NetworkInterfaceId: string,
@@ -413,42 +459,31 @@ async function setAddresses(
 ): Promise<void> {
   const ec2 = ec2Client();
   const current = addressesOf(live);
-  const change = (name: (typeof LISTS)[number]) =>
-    listChanges(current[name], wanted[name] ?? current[name]);
-  const [secondary, prefixes4, addresses6, prefixes6] = [
-    change("SecondaryPrivateIpAddresses"),
-    change("Ipv4Prefixes"),
-    change("Ipv6Addresses"),
-    change("Ipv6Prefixes"),
-  ];
-  if (secondary.added.length + prefixes4.added.length > 0) {
-    await ec2.assignPrivateIpAddresses({
-      NetworkInterfaceId,
-      PrivateIpAddresses: some(secondary.added),
-      Ipv4Prefixes: some(prefixes4.added),
-      // EC2 then refuses an address that another interface has.
-      AllowReassignment: false,
-    });
+  const lists = LISTS.map((name) => ({
+    name,
+    ...listChanges(current[name], wanted[name] ?? current[name]),
+  }));
+  for (const { name, added } of lists) {
+    if (added.length === 0) continue;
+    await (name === "SecondaryPrivateIpAddresses" || name === "Ipv4Prefixes"
+      ? ec2.assignPrivateIpAddresses({
+          NetworkInterfaceId,
+          [requestName(name)]: added,
+          // EC2 then refuses an address that another interface has.
+          AllowReassignment: false,
+        })
+      : ec2.assignIpv6Addresses({ NetworkInterfaceId, [name]: added }));
   }
-  if (addresses6.added.length + prefixes6.added.length > 0) {
-    await ec2.assignIpv6Addresses({
-      NetworkInterfaceId,
-      Ipv6Addresses: some(addresses6.added),
-      Ipv6Prefixes: some(prefixes6.added),
-    });
-  }
-  if (secondary.removed.length + prefixes4.removed.length > 0) {
-    await ec2.unassignPrivateIpAddresses({
-      NetworkInterfaceId,
-      PrivateIpAddresses: some(secondary.removed),
-      Ipv4Prefixes: some(prefixes4.removed),
-    });
-  }
-  if (addresses6.removed.length + prefixes6.removed.length > 0) {
-    await ec2.unassignIpv6Addresses({
-      NetworkInterfaceId,
-      Ipv6Addresses: some(addresses6.removed),
-      Ipv6Prefixes: some(prefixes6.removed),
-    });
+  for (const { name, removed } of lists) {
+    if (removed.length === 0) continue;
+    await (name === "SecondaryPrivateIpAddresses" || name === "Ipv4Prefixes"
+      ? ec2.unassignPrivateIpAddresses({
+          NetworkInterfaceId,
+          [requestName(name)]: removed,
+        })
+      : ec2.unassignIpv6Addresses({ NetworkInterfaceId, [name]: removed }));
   }
 }
+
+const requestName = (name: "SecondaryPrivateIpAddresses" | "Ipv4Prefixes") =>
+  name === "Ipv4Prefixes" ? name : "PrivateIpAddresses";

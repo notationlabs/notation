@@ -1,7 +1,8 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type { CreateNetworkAclEntryInput } from "@notation/blueprints-aws-ec2";
+import { ifFound, readFirst, refuseReplace } from "src/resources/ec2/changes";
 import { ipv4Cidr, ipv6Cidr } from "src/resources/ec2/cidr";
 import { ec2Client } from "src/resources/ec2/client";
 import { EC2NetworkAcl } from "src/resources/ec2/ec2-network-acl";
@@ -38,7 +39,6 @@ const ec2NetworkAclEntry = resource<EC2NetworkAclEntrySchema>({
   blocksDeleteOf: [EC2NetworkAcl.type],
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const key = {
@@ -104,6 +104,12 @@ const ec2NetworkAclEntrySchema = ec2NetworkAclEntry.defineSchema({
 export const EC2NetworkAclEntry = ec2NetworkAclEntrySchema.defineOperations({
   create: async (params, context) => {
     const request = entryRequest(params);
+    // EC2 accepts an entry that is the same as an existing one.
+    if (await readFirst(context, () => ifFound(describe(params)))) {
+      throw new Error(
+        `The network ACL ${params.NetworkAclId} already has an ${params.Egress ? "outbound" : "inbound"} entry ${params.RuleNumber}. Notation doesn't take over an existing entry, so delete it first.`,
+      );
+    }
     try {
       await ec2Client().createNetworkAclEntry(request);
     } catch (error) {
@@ -112,19 +118,7 @@ export const EC2NetworkAclEntry = ec2NetworkAclEntrySchema.defineOperations({
   },
 
   read: async (key) => {
-    const acl = await readOne("The network ACL", async () => {
-      const { NetworkAcls } = await ec2Client().describeNetworkAcls({
-        NetworkAclIds: [key.NetworkAclId],
-      });
-      return NetworkAcls;
-    });
-    const entry = acl.Entries?.find(
-      ({ Egress, RuleNumber }) =>
-        Egress === key.Egress && RuleNumber === key.RuleNumber,
-    );
-    if (!entry) {
-      throw new ResourceNotFoundError("The network ACL entry was not found");
-    }
+    const entry = await describe(key);
     const { PortRange: ports, IcmpTypeCode: icmp } = entry;
     return {
       ...key,
@@ -151,6 +145,10 @@ export const EC2NetworkAclEntry = ec2NetworkAclEntrySchema.defineOperations({
       ec2Client().deleteNetworkAclEntry({ NetworkAclId, Egress, RuleNumber }),
     ),
 
+  rejectChange: refuseReplace(
+    "Replacing this entry would leave the subnets of its network ACL without the rule until the new one exists, which can cut off or allow traffic. Declare the new entry with its own ID, then remove this one.",
+  ),
+
   deriveParams: ({ config }) => {
     checkEntry(config);
     return {};
@@ -160,6 +158,23 @@ export const EC2NetworkAclEntry = ec2NetworkAclEntrySchema.defineOperations({
 export type EC2NetworkAclEntryInstance = InstanceType<
   typeof EC2NetworkAclEntry
 >;
+
+async function describe(key: EC2NetworkAclEntryKey) {
+  const acl = await readOne("The network ACL", async () => {
+    const { NetworkAcls } = await ec2Client().describeNetworkAcls({
+      NetworkAclIds: [key.NetworkAclId],
+    });
+    return NetworkAcls;
+  });
+  const entry = acl.Entries?.find(
+    ({ Egress, RuleNumber }) =>
+      Egress === key.Egress && RuleNumber === key.RuleNumber,
+  );
+  if (!entry) {
+    throw new ResourceNotFoundError("The network ACL entry was not found");
+  }
+  return entry;
+}
 
 const PORTS = ["6", "17"];
 const ICMP = ["1", "58"];
