@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -26,7 +26,6 @@ const iamAccessKey = resource<IAMAccessKeySchema>({
   type: "aws/iam/IAMAccessKey",
   provider: "@notation/aws/resources",
   deletes: "access key, which every app that uses it needs",
-  untested: true,
   readLagsCreate: true,
   // IAM refuses to delete a user that has an access key.
   blocksDeleteOf: [IAMUser.type],
@@ -71,8 +70,8 @@ const iamAccessKeySchema = iamAccessKey.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A long-term access key of an IAM user. Its
- * secret is the credential `SecretAccessKey`, which another resource takes with
+ * A long-term access key of an IAM user. Its secret is the credential
+ * `SecretAccessKey`, which another resource takes with
  * `key.credentials.SecretAccessKey`. State never holds the secret.
  *
  * IAM can't return the secret again, or issue another one for the same key. So

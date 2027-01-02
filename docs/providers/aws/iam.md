@@ -4,24 +4,24 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`IAMPolicy`](#policy) | A policy that you can attach to users, groups and roles | |
-| [`IAMPolicyVersion`](#policy-version) | Another version of a policy | **Untested** |
-| [`IAMRole`](#role) | An identity that AWS services, users and workloads can assume | |
-| [`IAMGroup`](#group) | A group of users | |
-| [`IAMGroupPolicy`](#group-policy) | A policy that is part of a group | |
-| [`IAMUser`](#user) | A user, without a password or keys | |
-| [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | |
-| [`IAMAccessKey`](#access-key) | A long-term access key of a user | **Untested** |
-| [`IAMSSHPublicKey`](#ssh-public-key) | An SSH key of a user for CodeCommit | **Untested** |
+| [`IAMPolicy`](#policy) | A policy that you can attach to users, groups and roles | Tested |
+| [`IAMPolicyVersion`](#policy-version) | Another version of a policy | Tested |
+| [`IAMRole`](#role) | An identity that AWS services, users and workloads can assume | Tested |
+| [`IAMGroup`](#group) | A group of users | Tested |
+| [`IAMGroupPolicy`](#group-policy) | A policy that is part of a group | Tested |
+| [`IAMUser`](#user) | A user, without a password or keys | Tested |
+| [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | Tested |
+| [`IAMAccessKey`](#access-key) | A long-term access key of a user | Tested |
+| [`IAMSSHPublicKey`](#ssh-public-key) | An SSH key of a user for CodeCommit | Tested |
 | [`IAMSigningCertificate`](#signing-certificate) | A certificate with which a user signs requests | **Untested** |
-| [`IAMGroupMembership`](#group-membership) | A user in a group | **Untested** |
-| [`IAMUserPolicyAttachment`](#attach-a-policy) | A managed policy of a user | **Untested** |
-| [`IAMGroupPolicyAttachment`](#attach-a-policy) | A managed policy of a group | **Untested** |
-| [`IAMServiceLinkedRole`](#service-linked-role) | A role that an AWS service uses | **Untested** |
-| [`IAMRolePolicy`](#role-policy) | A policy that is part of a role | |
-| [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | |
-| [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | **Untested** |
-| [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | **Untested** |
+| [`IAMGroupMembership`](#group-membership) | A user in a group | Tested |
+| [`IAMUserPolicyAttachment`](#attach-a-policy) | A managed policy of a user | Tested |
+| [`IAMGroupPolicyAttachment`](#attach-a-policy) | A managed policy of a group | Tested |
+| [`IAMServiceLinkedRole`](#service-linked-role) | A role that an AWS service uses | Tested |
+| [`IAMRolePolicy`](#role-policy) | A policy that is part of a role | Tested |
+| [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | Tested |
+| [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | Tested |
+| [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | Tested |
 | [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
 | [`IAMServerCertificate`](#server-certificate) | A TLS certificate that you upload | **Untested** |
 | [`IAMAccountAlias`](#account-alias) | The name in the sign-in address of the AWS account | **Untested** |
@@ -101,7 +101,11 @@ export const readOnly = new iam.IAMPolicyVersion("admin-policy:read-only", {
 
 **Deploy never makes the version the default**, so it has no effect until you make it the default in the AWS console or with the AWS CLI. The output `VersionId` is its number, such as `v2`.
 
-A version can't change, so declare another one with a new resource ID instead. IAM refuses to delete the default version. Choose another default before you remove it from your code.
+**A change of `PolicyArn` or `PolicyDocument` replaces the version.** Deploy deletes the old version, then creates one with a new number. IAM refuses to delete the default version, so nobody loses access. If someone made the version the default, the deploy fails and keeps it. Choose another default before you change the version or remove it from your code.
+
+To keep the old version, declare another one with a new resource ID. A policy can have 5 versions.
+
+Live tests on AWS cover the create, a replacement, a version that someone deleted, and a version that someone made the default. They don't cover a policy that already has 5 versions. Deploy doesn't compare the document with AWS, because a version can't change there.
 
 Don't make a version the default if an `IAMPolicy` in your code manages the policy. The next deploy would put back the document from your code and delete the version.
 
@@ -272,8 +276,6 @@ Deploy fails if the user already has a policy with the name. IAM can't check thi
 
 ## Access key
 
-> **Access keys are Untested**, as the [note above](#aws-iam) explains.
-
 An access key works until you delete it. Use a role instead where you can. Where you can't, store the secret in the same deploy, such as in a [`SecureString` parameter](./ssm.md#store-a-secret):
 
 ```ts [infra/access.ts]
@@ -311,9 +313,11 @@ If a deploy can't tell whether IAM created a key, it fails and says so. The next
 
 To turn a key off without deleting it, set `Status: "Inactive"`. You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
 
-## SSH public key
+**Deploy refuses to replace a key**, such as after a change of `UserName`, because apps that use the old key would lose access.
 
-> **SSH public keys are Untested**, as the [note above](#aws-iam) explains.
+Live tests on AWS sign in with a new key, check that the state doesn't contain the secret, turn a key off and on, and create a key again after someone deleted it. They also test that deploy refuses a replacement. They don't cover an expired key or a create whose answer is lost.
+
+## SSH public key
 
 With an SSH key, a user signs in to CodeCommit from a Git client:
 
@@ -337,9 +341,11 @@ The output `SSHPublicKeyId` is the user name that the Git client needs. `Fingerp
 | `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
 
 - **Use only the public key.** Deploy refuses a private one, because the state holds this value as plain text.
-- **A deleted key never gets its ID back.** To replace a key, declare another one with a new ID, move the Git clients to it, and then remove the old one. A user can have 5 keys.
+- **Deploy refuses to replace a key**, because a deleted key never gets its ID back. To use another key or user, declare another key with a new ID, move the Git clients to it, and then remove the old one. A user can have 5 keys.
 - You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
 - IAM refuses a key that the user already has. If a deploy was interrupted and the next one reports a duplicate, delete the key in IAM and deploy again.
+
+Live tests on AWS cover an `ssh-rsa` key: its upload, a change of its status, a key that someone deleted, a duplicate and a refused replacement. They don't cover a key in PEM format, an expired key, or signing in to CodeCommit.
 
 ## Signing certificate
 
@@ -360,8 +366,6 @@ export const signer = new iam.IAMSigningCertificate("ana:signer", {
 
 ## Group membership
 
-> **Group memberships are Untested**, as the [note above](#aws-iam) explains.
-
 This puts the user `backup` into the group `support`:
 
 ```ts [infra/access.ts]
@@ -380,13 +384,13 @@ The user gets all permissions of the group, and loses them when you remove the r
 | `GroupName` | Required and fixed. The name of the group, in the same letter case as in IAM |
 | `UserName` | Required and fixed. The name of the user |
 
-To move a user to another group, add a membership with a new ID, deploy, and then remove the old one.
+**Deploy refuses to replace a membership**, because the user would lose the permissions of the group. To move a user to another group, add a membership with a new ID, deploy, and then remove the old one.
 
 Deploy fails if the user is already in the group. If someone adds the user between that check and the create, deploy takes the membership for its own, and later removes it. If a deploy is interrupted during the create, the next one refuses the membership that it finds. Remove the user from the group if the membership is yours, then deploy again.
 
-## Attach a policy
+Live tests on AWS cover the create, a user that someone removed from the group, a membership that exists and a refused replacement. They don't check what the user can do in the group.
 
-> **Policy attachments are Untested**, as the [note above](#aws-iam) explains.
+## Attach a policy
 
 `IAMUserPolicyAttachment` gives a managed policy to a user, and `IAMGroupPolicyAttachment` gives one to all users of a group:
 
@@ -413,13 +417,13 @@ export const backupReads = new iam.IAMUserPolicyAttachment("backup:read-only", {
 
 Deploy leaves the other policies of the user or the group attached. A user can have 10 managed policies by default, and so can a group.
 
-To attach another policy instead, add an attachment with a new ID, deploy, and then remove the old one. **Deploy can't rename an `IAMPolicy` while an attachment uses it**, because that would replace the attachment.
+**Deploy refuses to replace an attachment**, because the user or the group would lose the permissions of the policy. To attach another policy instead, add an attachment with a new ID, deploy, and then remove the old one. **Deploy can't rename an `IAMPolicy` while an attachment uses it**, because that would replace the attachment.
 
 Deploy fails if the policy is already attached. If someone attaches it between that check and the create, deploy takes the attachment for its own, and later detaches it. If a deploy is interrupted during the create, the next one refuses the attachment that it finds. Detach the policy if the attachment is yours, then deploy again.
 
-## Service-linked role
+Live tests on AWS attach policies from your own account. They cover the create, a policy that someone detached, an attachment that exists and a refused replacement. They don't cover policies from AWS, or what the user or the group can do with the policy.
 
-> **Service-linked roles are Untested**, as the [note above](#aws-iam) explains.
+## Service-linked role
 
 Some AWS services work in your account through a role of their own. The service defines what the role can do. **Most services create their role when you first use them**, so declare it only if a service tells you to create it:
 
@@ -444,7 +448,10 @@ The outputs are `RoleName` and `Arn`.
 - **The role belongs to the whole account.** Other apps and stages can rely on it, so declare it in one place. Deploy asks you to approve its deletion.
 - Deploy fails if the account has the role, and never takes it over. Leave the role out of your code then. If a deploy was interrupted during the create, it may have made the role. Delete the role in IAM and deploy again.
 - Deploy waits until the service has agreed to the deletion. If something still uses the role, the deletion fails and the error names what the service reports. Delete that first.
+- **Deploy refuses to replace the role**, such as after a change of `CustomSuffix`, because the service would lose it. Declare another role with a new ID instead.
 - Notation doesn't manage the tags of the role.
+
+Live tests on AWS cover a role of EC2 Auto Scaling with a `CustomSuffix`: a change of its description, its deletion, a role that exists and a refused replacement. They don't cover other services, a role without a suffix, or the deletion of a role that is in use.
 
 ## Role policy
 
@@ -528,16 +535,18 @@ export const github = new iam.IAMOpenIdConnectProvider("github", {
 
 **The provider alone gives no access.** The trust policy of a role decides which tokens can assume it. Name the output `Arn` there, and limit the token's subject to your repository.
 
-After you delete the provider, nobody can assume a role through it. IAM leaves the trust policies as they are.
+After you delete the provider, nobody can assume a role through it. IAM leaves the trust policies as they are. **Deploy refuses to replace the provider** for the same reason. For another `Url`, declare a provider with a new ID, name it in the trust policies, and then remove the old one.
 
 | Parameter | Description |
 | :--- | :--- |
 | `Url` | Required. The issuer of the tokens. It starts with `https://` and can't have a query. It can't change |
 | `ClientIDList` | Up to 100 audiences that a token can be for |
-| `ThumbprintList` | Up to 5 certificate thumbprints, each of 40 characters in lower case. Without it, IAM chooses one. If you remove it from your code, IAM keeps the last thumbprints |
+| `ThumbprintList` | Up to 5 certificate thumbprints, each of 40 characters in lower case. Without it, IAM connects to the issuer and chooses one, so the deploy fails if it can't reach the issuer. If you remove it from your code, IAM keeps the last thumbprints |
 | `Tags` | Up to 50 tags as an object |
 
 Notation doesn't manage trusted identity propagation, which is the context provider and the IAM Identity Center instance.
+
+Live tests on AWS cover a provider with `ThumbprintList`: changes of its audiences, thumbprints and tags, a provider that someone deleted, a URL that is taken and a refused replacement. They don't cover a provider without `ThumbprintList`, or a role that a token assumes.
 
 ## SAML provider
 
@@ -555,7 +564,7 @@ export const directory = new iam.IAMSamlProvider("directory", {
 });
 ```
 
-The metadata expires at the time in the output `ValidUntil`. Replace the file before then and deploy. After you delete the provider, nobody can assume a role through it.
+The metadata expires at the time in the output `ValidUntil`. Replace the file before then and deploy. After you delete the provider, nobody can assume a role through it. **Deploy refuses to replace the provider** for the same reason. For another `Name`, declare a provider with a new ID, name it in the trust policies, and then remove the old one.
 
 | Parameter | Description |
 | :--- | :--- |
@@ -564,6 +573,8 @@ The metadata expires at the time in the output `ValidUntil`. Replace the file be
 | `Tags` | Up to 50 tags as an object |
 
 The other output is `Arn`. Notation doesn't manage encrypted assertions, their private keys or trusted identity propagation. Don't use this class for a provider with encrypted assertions, because AWS doesn't say whether an update of the metadata keeps the private keys.
+
+Live tests on AWS cover changes of the metadata and the tags, a provider that someone deleted, a name that is taken and a refused replacement. They don't cover a user who signs in, or metadata that has expired.
 
 ## Workload identity provider
 

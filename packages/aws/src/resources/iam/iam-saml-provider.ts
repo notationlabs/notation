@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { GetSAMLProviderOutput } from "@notation/blueprints-aws-iam";
@@ -31,7 +31,7 @@ const iamSamlProvider = resource<IAMSamlProviderSchema>({
   type: "aws/iam/IAMSamlProvider",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const iamSamlProviderSchema = iamSamlProvider.defineSchema({
@@ -71,9 +71,8 @@ const iamSamlProviderSchema = iamSamlProvider.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A SAML 2.0 provider whose users can assume
- * IAM roles. Create fails when a provider has the name, and deploy doesn't take
- * it over.
+ * A SAML 2.0 provider whose users can assume IAM roles. Create fails when a
+ * provider has the name, and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/iam/saml-provider` at version 1.0.0.
  */
@@ -140,6 +139,11 @@ export const IAMSamlProvider = iamSamlProviderSchema.defineOperations({
       iamClient().deleteSAMLProvider({ SAMLProviderArn: Arn }),
       "Check the provider in IAM, then try again.",
     ),
+
+  rejectChange: (_previous, _desired, { replace }) =>
+    replace
+      ? "Replacing this IAMSamlProvider would delete the provider, and nobody could assume a role through it. Declare another provider with a new ID, name it in the trust policies of the roles, and then remove this one."
+      : undefined,
 });
 
 export type IAMSamlProviderInstance = InstanceType<typeof IAMSamlProvider>;
