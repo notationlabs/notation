@@ -98,6 +98,7 @@ The generator reads these facts from the blueprints of such a provider:
 - A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
 - Codegen asks in `secrets` about each value that the create returns and whose name looks like a secret. Use `true` to pass it on as a credential. For a value that isn't a field of the blueprint, only `false` is possible, and the resource then loses it.
 - `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input.
+- `omitFields` can also leave out a secret that the create returns. The resource then loses it, so say in the docs where else to get it. Codegen asks for this if the create doesn't always return the secret.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 
