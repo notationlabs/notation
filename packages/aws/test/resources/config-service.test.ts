@@ -882,6 +882,24 @@ describe("AWSConfigRemediationConfiguration", () => {
     ]);
   });
 
+  it("sends back the limits that the config doesn't set, and removes its own", async () => {
+    const limits = (SsmControls: object) => ({
+      ...base,
+      ExecutionControls: { SsmControls },
+    });
+    await deploy(limits({ ErrorPercentage: 10 }));
+    remediation!.ExecutionControls.SsmControls.ConcurrentExecutionRatePercentage = 5;
+    await deploy({ ...limits({ ErrorPercentage: 10 }), TargetId: "other" });
+    expect(remediation!.ExecutionControls.SsmControls).toEqual({
+      ErrorPercentage: 10,
+      ConcurrentExecutionRatePercentage: 5,
+    });
+    await deploy(limits({ ConcurrentExecutionRatePercentage: 7 }));
+    expect(remediation!.ExecutionControls.SsmControls).toEqual({
+      ConcurrentExecutionRatePercentage: 7,
+    });
+  });
+
   it("doesn't show a value that it sends back in an error", async () => {
     await deploy(base);
     remediation!.Parameters = {

@@ -3509,6 +3509,23 @@ describe("what an AWS service does without a word", () => {
         expect(choose(b, choices)).not.toContain("unsetSettings");
       });
 
+      it("leaves out a setting when the one that it depends on changes", () => {
+        const config = (Size: object) => ({
+          fields: { ...choices.fields, Size: { ...reject, ...Size } },
+        });
+        expect(
+          sentBack(choose(sized(), config({ sentBackWith: "Color" }))),
+        ).toBe('["Size","Color"],[],{"Size":["Color",null]}');
+        expect(() =>
+          choose(sized(), config({ sentBackWith: "Shape" })),
+        ).toThrow("Shape is none");
+        const b = sized();
+        called(b, "UpdateGroup").onOmittedFields = "kept";
+        expect(() => choose(b, config({ sentBackWith: "Color" }))).toThrow(
+          "Remove sentBackWith from fields.Size",
+        );
+      });
+
       it("leaves a setting with a default to the plan", () => {
         const code = choose(sized(), {
           fields: { ...choices.fields, Size: { default: "S", clear: "S" } },

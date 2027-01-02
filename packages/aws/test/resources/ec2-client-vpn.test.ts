@@ -253,6 +253,38 @@ describe("EC2ClientVpnEndpoint", () => {
     });
   });
 
+  it("keeps the log settings that config doesn't have", async () => {
+    const log = (CloudwatchLogGroup: string) => ({
+      ConnectionLogOptions: { Enabled: true as const, CloudwatchLogGroup },
+    });
+    const IncludeAuthorizationPolicyContext = true;
+    await deploy(log("vpn"));
+    Object.assign(endpoint!.ConnectionLogOptions, {
+      IncludeAuthorizationPolicyContext,
+      CloudwatchLogStream: "theirs",
+    });
+    // The other group can lack the stream.
+    await deploy(log("other"));
+    expect(endpoint!.ConnectionLogOptions).toEqual({
+      Enabled: true,
+      CloudwatchLogGroup: "other",
+      IncludeAuthorizationPolicyContext,
+    });
+    endpoint!.ConnectionLogOptions.CloudwatchLogStream = "theirs";
+    await deploy({
+      ConnectionLogOptions: {
+        ...log("other").ConnectionLogOptions,
+        IncludeAuthorizationPolicyContext: false,
+      },
+    });
+    expect(endpoint!.ConnectionLogOptions).toEqual({
+      Enabled: true,
+      CloudwatchLogGroup: "other",
+      CloudwatchLogStream: "theirs",
+      IncludeAuthorizationPolicyContext: false,
+    });
+  });
+
   it.each([
     [{ ClientCidrBlock: "10.0.0.0/23" }, "from a /12 to a /22"],
     [{ ClientCidrBlock: "10.0.0.0/11" }, "from a /12 to a /22"],

@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/email-security/allow-pol
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { emailSecurity } from "src/api/email-security";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EmailSecurityAllowPolicyKey = {
   AccountId: string;
@@ -221,9 +225,31 @@ const readParams = (output: NonNullable<GetAllowPolicyOutput>) => ({
   VerifySender: output.verify_sender,
 });
 
+const readOutput = async (key: EmailSecurityAllowPolicyKey) => {
+  let output: GetAllowPolicyOutput | undefined;
+  try {
+    output = await emailSecurity.getAllowPolicy(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, emailSecurity.getAllowPolicy) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("EmailSecurityAllowPolicy was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Exempts messages that match a sender or
- * recipient pattern from some or all of Email Security's detections.
+ * recipient pattern from some or all of Email Security's detections. An update
+ * might remove a value that someone sets outside deploy for IsRecipient,
+ * IsSender, IsSpoof, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/email-security/allow-policy` at version 1.0.0.
  */
@@ -249,32 +275,22 @@ export const EmailSecurityAllowPolicy = emailSecurityAllowPolicy
     },
 
     read: async (key) => {
-      let output: GetAllowPolicyOutput | undefined;
-      try {
-        output = await emailSecurity.getAllowPolicy(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, emailSecurity.getAllowPolicy) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "EmailSecurityAllowPolicy was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Comments",
+        "ExpiresAt",
+      ]);
       try {
-        await emailSecurity.replaceAllowPolicy(updateRequest(key, params));
+        await emailSecurity.replaceAllowPolicy(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

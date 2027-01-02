@@ -166,12 +166,22 @@ const operations = (type: string) => ({
   ) => {
     const live = await readWebhook(type, ProjectName);
     checkStatus(ProjectName, live, context);
+    const settings = settingsToSend(
+      SETTINGS,
+      liveSettings(live),
+      patch,
+      params,
+    );
     await change(() =>
       codeBuildClient().updateWebhook({
         projectName: ProjectName,
-        ...requestSettings(
-          settingsToSend(SETTINGS, liveSettings(live), patch, params),
-        ),
+        ...requestSettings({
+          ...settings,
+          PullRequestBuildPolicy: withLiveRoles(
+            live.pullRequestBuildPolicy,
+            settings.PullRequestBuildPolicy,
+          ),
+        }),
         // An empty filter builds all branches.
         ...("BranchFilter" in patch && {
           branchFilter: params.BranchFilter ?? "",
@@ -406,6 +416,21 @@ const requestSettings = (
   buildType: settings.BuildType,
   pullRequestBuildPolicy: settings.PullRequestBuildPolicy,
 });
+
+/**
+ * Adds the live approver roles that config doesn't set, because the read doesn't
+ * show them. They only apply if a build can need an approval. `refuseRemoval`
+ * refuses to remove those that config had.
+ */
+const withLiveRoles = (
+  live: Settings["PullRequestBuildPolicy"],
+  policy: Settings["PullRequestBuildPolicy"],
+): Settings["PullRequestBuildPolicy"] =>
+  policy &&
+  policy.requiresCommentApproval !== "DISABLED" &&
+  live?.approverRoles?.length
+    ? { approverRoles: live.approverRoles, ...policy }
+    : policy;
 
 /** The secret and the payload URL never get into a read. */
 function readSettings(

@@ -40,6 +40,7 @@ import {
   tagTarget,
   type Tags,
 } from "src/resources/utils/tags";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { mqClient } from "./client";
 
@@ -357,7 +358,7 @@ export const MQBroker = refuseCredentials(
       };
     },
 
-    update: async ({ BrokerId }, patch, params, _state, context) =>
+    update: async ({ BrokerId }, patch, params, state, context) =>
       keepContext(context, async () => {
         const mq = mqClient();
         const live = await describe(BrokerId);
@@ -372,15 +373,21 @@ export const MQBroker = refuseCredentials(
           ("InitialUser" in patch || "InitialUserPassword" in patch) &&
           live.EngineType === "ACTIVEMQ"
         ) {
-          await change(() =>
-            mq.updateUser({
-              BrokerId,
-              Username: user.Username,
-              ConsoleAccess: user.ConsoleAccess ?? false,
-              Groups: user.Groups ?? [],
-              Password: params.InitialUserPassword,
-            }),
-          );
+          const unset = await unsetAccess(BrokerId, user, state.InitialUser);
+          try {
+            await change(() =>
+              mq.updateUser({
+                BrokerId,
+                Username: user.Username,
+                ConsoleAccess:
+                  user.ConsoleAccess ?? unset.ConsoleAccess ?? false,
+                Groups: user.Groups ?? unset.Groups ?? [],
+                Password: params.InitialUserPassword,
+              }),
+            );
+          } catch (error) {
+            throw explainUnsetSettings(error, unset);
+          }
         }
         if ("Tags" in patch) {
           const ResourceArn = tagTarget(live.BrokerArn, "ARN");
@@ -511,6 +518,33 @@ function removal(
   return removed
     ? `Amazon MQ doesn't say how to remove ${removed} from a broker. Set it to the value that you want instead of removing it.`
     : undefined;
+}
+
+type InitialUser = NonNullable<Params["InitialUser"]>;
+
+/**
+ * Returns what the user has of the settings that config leaves out, or nothing
+ * of a setting that the last deploy had. A change that someone made waits for a
+ * restart, so this takes the value that waits.
+ */
+async function unsetAccess(
+  BrokerId: string,
+  { Username, ConsoleAccess, Groups }: InitialUser,
+  previous: Partial<InitialUser> | undefined,
+): Promise<Pick<InitialUser, "ConsoleAccess" | "Groups">> {
+  const kept = {
+    ConsoleAccess: (ConsoleAccess ?? previous?.ConsoleAccess) === undefined,
+    Groups: (Groups ?? previous?.Groups) === undefined,
+  };
+  if (!kept.ConsoleAccess && !kept.Groups) return {};
+  const user = await change(() =>
+    mqClient().describeUser({ BrokerId, Username }),
+  );
+  const live = user.Pending ?? user;
+  return {
+    ...(kept.ConsoleAccess && live.ConsoleAccess && { ConsoleAccess: true }),
+    ...(kept.Groups && live.Groups?.length && { Groups: live.Groups }),
+  };
 }
 
 async function describe(BrokerId: string): Promise<Live> {

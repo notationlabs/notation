@@ -204,6 +204,18 @@ describe("TransferFamilyUser", () => {
     expect(user).toMatchObject({ ...theirs, Role: role("new") });
   });
 
+  it("removes its own secondary groups, and keeps those of someone else", async () => {
+    const profile = { Uid: 1, Gid: 1 };
+    await deploy({ PosixProfile: { ...profile, SecondaryGids: [2] } });
+    await deploy({ PosixProfile: profile });
+    expect(user!.PosixProfile).toEqual(profile);
+    user!.PosixProfile.SecondaryGids = [3];
+    await deploy({ PosixProfile: profile, Role: role("new") });
+    expect(user!.PosixProfile).toEqual({ ...profile, SecondaryGids: [3] });
+    await deploy({ PosixProfile: { Uid: 1, Gid: 4 }, Role: role("new") });
+    expect(user!.PosixProfile).toEqual({ Uid: 1, Gid: 4, SecondaryGids: [3] });
+  });
+
   it("switches between the kinds of home directory", async () => {
     await deploy({ HomeDirectory: "/shop/ana" });
     await deploy(mappings("/shop/ana"));

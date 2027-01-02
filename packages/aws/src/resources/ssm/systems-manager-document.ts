@@ -1,5 +1,4 @@
 // Checking level: untested
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import * as v from "valibot";
 import { fromProjectRoot } from "@notation/core/paths";
@@ -11,7 +10,6 @@ import {
   sameValue,
 } from "@notation/resource";
 import { errorMetadata } from "@notation/blueprints-core";
-import { sortedJson } from "@notation/utils";
 import type { DescribeDocumentOutput } from "@notation/blueprints-aws-ssm";
 import { tagsValue } from "src/resources/tags";
 import {
@@ -24,6 +22,7 @@ import { tagList, type Tags } from "src/resources/utils/tags";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findAssociationId } from "./associations";
 import { systemsManagerClient } from "./client";
+import { contentHash } from "./content-hash";
 import { knownError } from "./errors";
 import { readTags, writeTags } from "./tags";
 
@@ -437,23 +436,6 @@ async function readContent(params: Params): Promise<string> {
     );
   }
   return content;
-}
-
-/**
- * Returns the hash of a document. It is the same for a JSON text with other
- * white space or another order of its keys, and for a text with other line
- * ends, because AWS can return the document in such a form.
- */
-function contentHash(content: string, format: string): string {
-  let text = content.replaceAll("\r\n", "\n").trimEnd();
-  if (format === "JSON") {
-    try {
-      text = sortedJson.encode(JSON.parse(content));
-    } catch {
-      // AWS refuses the document, and says what is wrong.
-    }
-  }
-  return createHash("sha256").update(text).digest("hex");
 }
 
 /** Returns undefined if the document doesn't exist, or has no such version. */

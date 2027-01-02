@@ -189,7 +189,7 @@ describe("LambdaFunctionEventInvokeConfig", () => {
     expect(takeWrites()).toEqual([]);
   });
 
-  it("removes what the config leaves out, and what someone added", async () => {
+  it("removes what the config has dropped, and keeps what someone added", async () => {
     await deploy();
     await deploy({
       DestinationConfig: undefined,
@@ -211,7 +211,7 @@ describe("LambdaFunctionEventInvokeConfig", () => {
     });
     expect(invokeConfigs.get("shop:live")).toEqual({
       MaximumEventAgeInSeconds: 60,
-      DestinationConfig: { OnSuccess: {}, OnFailure: {} },
+      DestinationConfig: { OnSuccess: { Destination: queue }, OnFailure: {} },
     });
   });
 

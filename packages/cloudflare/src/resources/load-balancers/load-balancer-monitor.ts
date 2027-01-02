@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/load-balancers/monitor";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { loadBalancers } from "src/api/load-balancers";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type LoadBalancerMonitorKey = {
   AccountId: string;
@@ -184,10 +188,15 @@ const loadBalancerMonitorItems = {
     presence: "optional",
     value: v.pipe(v.number(), v.integer()),
   },
-  /** The protocol to use for the health check. */
+  /**
+   * The protocol to use for the health check.
+   *
+   * Default: `http`.
+   */
   MonitorType: {
     propertyType: "param",
     presence: "optional",
+    default: "http",
     value: v.picklist(values.type),
   },
 } as const;
@@ -235,7 +244,7 @@ const updateRequest = (
   probe_zone: params.ProbeZone,
   retries: params.Retries,
   timeout: params.Timeout,
-  type: params.MonitorType,
+  type: params.MonitorType ?? "http",
 });
 
 const keyRequest = (key: LoadBalancerMonitorKey) => ({
@@ -262,9 +271,31 @@ const readParams = (output: NonNullable<GetMonitorOutput>) => ({
   MonitorType: output.type,
 });
 
+const readOutput = async (key: LoadBalancerMonitorKey) => {
+  let output: GetMonitorOutput | undefined;
+  try {
+    output = await loadBalancers.getMonitor(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, loadBalancers.getMonitor) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("LoadBalancerMonitor was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines health probes that pools can run
- * against their origins.
+ * against their origins. An update that changes MonitorType removes a value
+ * that someone sets outside deploy for AllowInsecure, Method, Port, if the
+ * config leaves it out.
  *
  * Follows the blueprint `cloudflare/load-balancers/monitor` at version 1.0.0.
  */
@@ -288,30 +319,52 @@ export const LoadBalancerMonitor = loadBalancerMonitor
     },
 
     read: async (key) => {
-      let output: GetMonitorOutput | undefined;
-      try {
-        output = await loadBalancers.getMonitor(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, loadBalancers.getMonitor) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("LoadBalancerMonitor was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "AllowInsecure",
+          "ConsecutiveDown",
+          "ConsecutiveUp",
+          "Description",
+          "ExpectedBody",
+          "ExpectedCodes",
+          "FollowRedirects",
+          "Header",
+          "Interval",
+          "Method",
+          "Path",
+          "Port",
+          "ProbeZone",
+          "Retries",
+          "Timeout",
+        ],
+        [],
+        {
+          AllowInsecure: ["MonitorType", null, "http"],
+          ExpectedBody: ["MonitorType", ["http", "https"], "http"],
+          ExpectedCodes: ["MonitorType", ["http", "https"], "http"],
+          FollowRedirects: ["MonitorType", ["http", "https"], "http"],
+          Header: ["MonitorType", ["http", "https"], "http"],
+          Method: ["MonitorType", null, "http"],
+          Path: ["MonitorType", ["http", "https"], "http"],
+          Port: ["MonitorType", null, "http"],
+          ProbeZone: ["MonitorType", ["http", "https"], "http"],
+        },
+      );
       try {
-        await loadBalancers.replaceMonitor(updateRequest(key, params));
+        await loadBalancers.replaceMonitor(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
