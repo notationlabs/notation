@@ -432,4 +432,4 @@ Plain-text, JSON, output, joined, and derived bindings are stored in state and p
 - **Existing scripts** – Creating a Worker fails if an unmanaged script in Cloudflare already uses the generated `ScriptName`.
 - **Dependent deletions** – Managed referencing Workers delete with their target; unmanaged script, Pages project, or tail producer references abort deletion.
 - **Gradual rollouts** – Updates abort if two or more versions split non-zero traffic; finish or cancel the rollout in Cloudflare before deploying.
-- **Secret inheritance** – When updating code or bindings, unchanged secrets inherit from the previously serving version without re-uploading their values.
+- **Secret inheritance** – When updating code or bindings, unchanged secrets inherit from the previously serving version without re-uploading their values. Updates also keep a secret that was never in your code, such as one from the Cloudflare dashboard or `wrangler secret put`. A secret that you remove from your code is deleted.
