@@ -1,0 +1,7 @@
+{
+  "blueprint": "e2b/volumes/volume",
+  "level": "untested",
+  "name": "Volume",
+  "deletes": "files",
+  "notFoundEvidence": "An API key belongs to one E2B project and sees everything in it, and the call has no parent. So a 404 means that the project of the key has no such volume."
+}

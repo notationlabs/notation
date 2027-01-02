@@ -65,6 +65,7 @@ function providerName(provider: string): string {
     .slice(0, provider.startsWith("@") ? 2 : 1)
     .join("/");
   switch (name) {
+    case "@notation/e2b":
     case "@notation/aws":
     case "@notation/cloudflare":
     case "@notation/1password":

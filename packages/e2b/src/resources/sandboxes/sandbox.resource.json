@@ -1,0 +1,54 @@
+{
+  "blueprint": "e2b/sandboxes/sandbox",
+  "level": "untested",
+  "name": "Sandbox",
+  "deletes": "files and memory",
+  "updateCalls": [
+    "POST /sandboxes/{sandboxID}/timeout",
+    "PUT /sandboxes/{sandboxID}/paused-retention"
+  ],
+  "waitStates": {},
+  "fields": {
+    "templateID": {
+      "external": true
+    },
+    "timeout": {
+      "required": true,
+      "writeOnly": true
+    },
+    "allow_internet_access": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "allowOut": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "denyOut": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "dnsServers": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "pausedRetentionSeconds": {
+      "default": null,
+      "clear": null
+    },
+    "volumeMounts": {
+      "external": true
+    },
+    "rules": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    }
+  },
+  "secrets": {
+    "envVars": true,
+    "rules": true
+  },
+  "omitFields": [
+    "mcp",
+    "egressProxy",
+    "iam",
+    "envdAccessToken",
+    "trafficAccessToken"
+  ],
+  "omitRequests": ["Idempotency-Key"]
+}
