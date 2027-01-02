@@ -1,0 +1,20 @@
+{
+  "name": "DeadlineCloudFarm",
+  "blueprint": "aws/deadline/farm",
+  "level": "untested",
+  "deletes": "member access",
+  "tags": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns farmId, and the blueprint lists no lookup by name. It records that the server uses clientToken to recognize retries of the same request, and the resource doesn't send one.",
+  "fields": {
+    "kmsKeyArn": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "Set an empty description instead."
+    },
+    "costScaleFactor": {
+      "clear": 1
+    }
+  }
+}

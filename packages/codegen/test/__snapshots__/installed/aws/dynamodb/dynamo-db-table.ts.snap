@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dynamoDBClient } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type DynamoDBTableKey = {
   TableName: string;
@@ -107,6 +108,11 @@ export type DynamoDBTableSchema = {
   ReadResult: DynamoDBTableReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type DynamoDBTableDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: A table name is unique in one account and Region.
 // TODO: Every call that names a table accepts its ARN as `TableName`.
 // TODO: The name is free again as soon as the table is gone.
@@ -121,7 +127,6 @@ export type DynamoDBTableSchema = {
 //   It is set by UpdateTable.
 // TODO: DisassociationProtectionEnabled is not a param, since CreateTable
 //   doesn't send it. It is set by UpdateTable.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const dynamoDBTable = resource<DynamoDBTableSchema>({
   type: "aws/dynamodb/DynamoDBTable",
   provider: "@notation/aws/resources",
@@ -1071,6 +1076,8 @@ export const DynamoDBTable = dynamoDBTable
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<DynamoDBTableDependencies>()
+  .deriveParams(async () => ({}));
 
 export type DynamoDBTableInstance = InstanceType<typeof DynamoDBTable>;

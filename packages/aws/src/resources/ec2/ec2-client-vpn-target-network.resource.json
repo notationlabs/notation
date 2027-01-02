@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ec2/client-vpn-target-network",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "AssociationIds"],
+  "fields": {
+    "ClientVpnEndpointId": {
+      "external": true
+    },
+    "SubnetId": {
+      "external": true,
+      "required": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists InvalidClientVpnDuplicateAssociationException and ClientVpnEndpointAssociationExists for a target network that is already associated with the endpoint, and InvalidClientVpnSubnetId.DuplicateAz for a second subnet in the same Availability Zone. So a create that meets an existing association fails.",
+  "deletedStates": {
+    "Status.Code": ["disassociated"]
+  },
+  "waitForDelete": true
+}

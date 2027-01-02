@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/qconnect/assistant",
+  "level": "untested",
+  "name": "QConnectAssistant",
+  "deletes": "ID, AI agents, AI prompts and AI guardrails",
+  "newKeyEvidence": "The blueprint describes clientToken as the idempotency token of CreateAssistant, and says that a request that conflicts with a resource of the same name fails with ConflictException. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "clientToken"
+  ],
+  "tags": {
+    "resource": "assistantArn"
+  },
+  "fields": {
+    "serverSideEncryptionConfiguration": {
+      "external": true
+    }
+  }
+}

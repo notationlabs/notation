@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { sqsClient } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type SQSQueueKey = {
   QueueUrl: string;
@@ -70,6 +71,11 @@ export type SQSQueueSchema = {
   ReadResult: SQSQueueReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type SQSQueueDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: A name is unique within one account and Region. The account and Region
 //   come from the credentials and the endpoint, not from the request.
 // TODO: Names are case-sensitive: names that differ only in letter case are two
@@ -86,7 +92,6 @@ export type SQSQueueSchema = {
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns QueueUrl.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const sqsQueue = resource<SQSQueueSchema>({
   type: "aws/sqs/SQSQueue",
   provider: "@notation/aws/resources",
@@ -657,95 +662,101 @@ const readParams = (output: GetQueueAttributesOutput) => ({
  *
  * Follows the blueprint `aws/sqs/queue` at version 1.8.0.
  */
-export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
-  // TODO: when the resource exists, AWS answers a create with the same input
-  //   with "kept" and one with other input with "refused", with QueueNameExists
-  //   already exists.
-  // TODO: CreateQueue compares only the attributes in the request with the
-  //   queue's current values, not with the defaults. A request without
-  //   attributes is accepted whatever the queue's attributes are, and a request
-  //   that sends a default the queue no longer has is refused.
-  // TODO: CreateQueue accepts `tags` that are a subset of the queue's tags,
-  //   in any order, or none. Tags that the queue lacks, or a different value,
-  //   are refused with the message `A queue already exists with the same name
-  //   and a different value for tags ` (with a trailing space). When an
-  //   attribute differs too, the message names the attribute.
-  // TODO: CreateQueue with the name of an existing FIFO queue and without
-  //   `FifoQueue` is refused for the name with `InvalidParameterValue`, not
-  //   `QueueNameExists`.
-  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
-  //   an "already exists" error, and deploy takes the existing resource over.
-  //   Throw another error in the catch to fail instead.
-  create: async (params) => {
-    const sqs = sqsClient();
-    try {
-      const output = await sqs.createQueue(createRequest(params));
-      return { QueueUrl: output.QueueUrl };
-    } catch (error) {
-      throw mapToStandardCreateError(error);
-    }
-  },
+export const SQSQueue = sqsQueue
+  .defineSchema(sqsQueueItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with QueueNameExists
+    //   already exists.
+    // TODO: CreateQueue compares only the attributes in the request with the
+    //   queue's current values, not with the defaults. A request without
+    //   attributes is accepted whatever the queue's attributes are, and a request
+    //   that sends a default the queue no longer has is refused.
+    // TODO: CreateQueue accepts `tags` that are a subset of the queue's tags,
+    //   in any order, or none. Tags that the queue lacks, or a different value,
+    //   are refused with the message `A queue already exists with the same name
+    //   and a different value for tags ` (with a trailing space). When an
+    //   attribute differs too, the message names the attribute.
+    // TODO: CreateQueue with the name of an existing FIFO queue and without
+    //   `FifoQueue` is refused for the name with `InvalidParameterValue`, not
+    //   `QueueNameExists`.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const sqs = sqsClient();
+      try {
+        const output = await sqs.createQueue(createRequest(params));
+        return { QueueUrl: output.QueueUrl };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
 
-  // TODO: before GetQueueAttributes, make GetQueueUrl when the queue's URL
-  //   isn't known.
-  // TODO: after GetQueueAttributes, make ListQueueTags.
-  // TODO: the request of GetQueueAttributes leaves out AttributeNames, which
-  //   no field maps. The attributes to return. `All` returns every attribute.
-  //   Without it, the response has no attributes.
-  read: async (key) => {
-    let output: GetQueueAttributesOutput | undefined;
-    const sqs = sqsClient();
-    try {
-      output = await sqs.getQueueAttributes(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, sqs.getQueueAttributes);
-      if (known?.kind !== "not found") {
+    // TODO: before GetQueueAttributes, make GetQueueUrl when the queue's URL
+    //   isn't known.
+    // TODO: after GetQueueAttributes, make ListQueueTags.
+    // TODO: the request of GetQueueAttributes leaves out AttributeNames, which
+    //   no field maps. The attributes to return. `All` returns every attribute.
+    //   Without it, the response has no attributes.
+    read: async (key) => {
+      let output: GetQueueAttributesOutput | undefined;
+      const sqs = sqsClient();
+      try {
+        output = await sqs.getQueueAttributes(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sqs.getQueueAttributes);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SQSQueue was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make SetQueueAttributes only when an attribute is set, changed or
+    //   removed.
+    // TODO: before SetQueueAttributes, make GetQueueUrl when the queue's URL
+    //   isn't known.
+    // TODO: after SetQueueAttributes, make TagQueue when tags are added or
+    //   their values change.
+    // TODO: after SetQueueAttributes, make UntagQueue when tags are removed.
+    // TODO: Reads can go back to the old value: after GetQueueAttributes has
+    //   returned the new value of a change, a later call can return the old one
+    //   again. A program that waits for a change can't stop at the first read
+    //   that shows it.
+    update: async (key, _patch, params) => {
+      const sqs = sqsClient();
+      try {
+        await sqs.setQueueAttributes(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: before DeleteQueue, make GetQueueUrl when the queue's URL isn't
+    //   known.
+    // TODO: the read can show the old state for 60 seconds after the delete.
+    // TODO: After GetQueueAttributes has answered QueueDoesNotExist for a
+    //   deleted queue, a later call can return the queue's attributes again. One
+    //   QueueDoesNotExist doesn't show that every later read will answer the
+    //   same.
+    delete: async (key) => {
+      const sqs = sqsClient();
+      try {
+        await sqs.deleteQueue(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sqs.deleteQueue);
+        if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
-    }
-    if (!output) {
-      throw new ResourceNotFoundError("SQSQueue was not found");
-    }
-    return { ...key, ...readParams(output) };
-  },
-
-  // TODO: make SetQueueAttributes only when an attribute is set, changed or
-  //   removed.
-  // TODO: before SetQueueAttributes, make GetQueueUrl when the queue's URL
-  //   isn't known.
-  // TODO: after SetQueueAttributes, make TagQueue when tags are added or
-  //   their values change.
-  // TODO: after SetQueueAttributes, make UntagQueue when tags are removed.
-  // TODO: Reads can go back to the old value: after GetQueueAttributes has
-  //   returned the new value of a change, a later call can return the old one
-  //   again. A program that waits for a change can't stop at the first read
-  //   that shows it.
-  update: async (key, _patch, params) => {
-    const sqs = sqsClient();
-    try {
-      await sqs.setQueueAttributes(updateRequest(key, params));
-    } catch (error) {
-      throw mapToStandardError(error);
-    }
-  },
-
-  // TODO: before DeleteQueue, make GetQueueUrl when the queue's URL isn't
-  //   known.
-  // TODO: the read can show the old state for 60 seconds after the delete.
-  // TODO: After GetQueueAttributes has answered QueueDoesNotExist for a
-  //   deleted queue, a later call can return the queue's attributes again. One
-  //   QueueDoesNotExist doesn't show that every later read will answer the
-  //   same.
-  delete: async (key) => {
-    const sqs = sqsClient();
-    try {
-      await sqs.deleteQueue(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, sqs.deleteQueue);
-      if (known?.kind === "not found") return;
-      throw mapToStandardError(error, { known });
-    }
-  },
-});
+    },
+  })
+  .requireDependencies<SQSQueueDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsMasterKeyId: deps.key.output.KeyId,
+  }));
 
 export type SQSQueueInstance = InstanceType<typeof SQSQueue>;
