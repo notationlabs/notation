@@ -15,6 +15,7 @@ import {
   policyFields,
   policyRequest,
   readParams,
+  refuseLostRules,
   storedParams,
   unmanagedMembers,
   type PolicyParams,
@@ -77,6 +78,7 @@ const keyRequest = (key: AccessPolicyKey) => ({
  * while an application uses it.
  *
  * Deploy sets a policy that was changed outside notation back to the config.
+ * It refuses to remove a limit that config never had.
  * It doesn't manage the policy's isolation, its independent MFA and its
  * resolution account, and an update keeps them.
  *
@@ -120,13 +122,15 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
   // A PUT removes what the request leaves out. The fields that notation
   // doesn't manage, such as the MFA that the policy asks for, can protect an
   // application, so the update reads them and sends them again.
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params, state) => {
     let current: GetPolicyOutput;
     try {
       current = await access.getPolicy(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
+    const change = { patch, params, state };
+    refuseLostRules(current, change);
     try {
       await access.updatePolicy({
         ...keyRequest(key),

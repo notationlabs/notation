@@ -17,6 +17,12 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import { refuseReplace } from "src/resources/refuse-replace";
+import {
+  lostSettings,
+  refuseLostSettings,
+  type Limits,
+} from "src/resources/utils/lost-limits";
+import { seconds } from "./duration";
 import { storedIpRange } from "./ip-range";
 
 /** The types of an application that protects hostnames or addresses. */
@@ -291,8 +297,8 @@ const replaceMessage =
   "Deploy doesn't replace an Access application. That would delete its audience tag and its own policies, and everyone could reach the origin in between. To replace it, remove it from code and deploy, then add it back and deploy again.";
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it. Cloudflare leaves out a field
-// that isn't set.
+// sets the field outside notation, and clears it. An update refuses to clear a limit. Cloudflare
+// leaves out a field that isn't set.
 const accessApplicationSchema = accessApplication.defineSchema({
   AccountId: {
     propertyType: "param",
@@ -833,6 +839,51 @@ function readSamlApp(saas: GetApplicationOutput["saas_app"]) {
   };
 }
 
+const limitsOf = (
+  application: GetApplicationOutput,
+): Limits<AccessApplicationUpdateParams> => ({
+  names: [
+    "Destinations",
+    "TargetCriteria",
+    "Policies",
+    "AllowedIdps",
+    "SessionDuration",
+    "EnableBindingCookie",
+    "SameSiteCookieAttribute",
+    "PathCookieAttribute",
+  ],
+  lists: ["Destinations", "TargetCriteria", "Policies"],
+  isLooser: (path, value, params) => {
+    if (path === "SessionDuration") {
+      return seconds(value) >= seconds(params.SessionDuration ?? "24h");
+    }
+    if (path === "SameSiteCookieAttribute") return value === "none";
+    if (path !== "Policies") return false;
+    const policy = application.policies?.find(({ id }) => id === value);
+    return Boolean(policy?.decision && policy.decision !== "deny");
+  },
+});
+
+/**
+ * Throws if an update would remove a limit that the code never had, such as the
+ * login methods that someone else has allowed. Without one of its destinations,
+ * everyone could reach it.
+ */
+function refuseLostLimits(
+  application: GetApplicationOutput,
+  change: {
+    patch: object;
+    params: AccessApplicationUpdateParams;
+    state: object;
+  },
+): void {
+  const live = readParams(application);
+  refuseLostSettings(
+    `The Access application ${live.AppName}`,
+    lostSettings(live, change, limitsOf(application)),
+  );
+}
+
 /**
  * Returns the members of an application that notation doesn't manage, as the
  * request of an update takes them. Without them, a PUT would remove them, and
@@ -940,13 +991,14 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     throw new ResourceNotFoundError("Access application was not found");
   },
 
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params, state) => {
     let current: GetApplicationOutput;
     try {
       current = await access.getApplication(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
+    refuseLostLimits(current, { patch, params, state });
     const request = {
       ...keyRequest(key),
       ...applicationRequest(params),

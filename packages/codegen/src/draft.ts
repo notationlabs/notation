@@ -1424,6 +1424,20 @@ export function generate(
       `Remove notSentBack from fields.${needless}, because no update would send the value back`,
     );
   }
+  const limit = Object.keys(spec.fields).find(
+    (path) => spec.fields[path]!.refuseLoss,
+  );
+  if (limit) {
+    if (!spec.blueprint.startsWith("cloudflare/")) {
+      unsupported(`refuseLoss of fields.${limit} works only for Cloudflare`);
+    }
+    if (!isIn(params, limit)) {
+      unsupported(`refuseLoss of fields.${limit} needs a setting`);
+    }
+    if (updatesOf(operations).length !== 1) {
+      unsupported(`refuseLoss of fields.${limit} needs a single update`);
+    }
+  }
   for (const [path, { sentBackWith }] of Object.entries(spec.fields)) {
     if (!sentBackWith) continue;
     if (!needed.some(({ keeps }) => isIn(keeps, path))) {
@@ -5980,6 +5994,7 @@ ${kept
         code.includes("withoutEmpty("),
       ),
       keepsUnset: body.code.join("\n").includes("unsetSettings("),
+      refusesLoss: body.code.join("\n").includes("refuseLostSettings("),
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
@@ -6094,6 +6109,7 @@ type ImportedNames = {
   /** Whether a call can list failures in its answer. */
   checksFailures: boolean;
   keepsUnset: boolean;
+  refusesLoss: boolean;
   dropsEmpty: boolean;
   /** The functions that find the resource in a list, if the read does. */
   findsEntry: string[];
@@ -6261,6 +6277,14 @@ function resourceImports(
               ? "@notation/resource"
               : "src/resources/utils/unset-settings",
             names: ["explainUnsetSettings", "unsetSettings"],
+          },
+        ]
+      : []),
+    ...(names.refusesLoss
+      ? [
+          {
+            from: "src/resources/utils/lost-limits",
+            names: ["lostSettings", "refuseLostSettings"],
           },
         ]
       : []),
@@ -7783,6 +7807,9 @@ function operationBodies(
       ? `withoutFilledIn(${decoded}, params, ${names(filledIn)})`
       : decoded;
   };
+  const limits = params.filter((param) => spec?.fields[param.path]?.refuseLoss);
+  const limitNames = JSON.stringify(limits.map(({ name }) => name));
+  const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
   const readArguments =
     takesConfig || encoded.length || filledIn.length || unordered.length
       ? `, ${waits?.create ? "context" : "_context"}, params`
@@ -7794,7 +7821,8 @@ function operationBodies(
     tags ||
     operations.beforeDelete ||
     (spec &&
-      (updatesOf(operations).some(({ keeps }) => keeps?.length) ||
+      (limits.length > 0 ||
+        updatesOf(operations).some(({ keeps }) => keeps?.length) ||
         encoded.length > 0 ||
         filledIn.length > 0 ||
         unordered.length > 0 ||
@@ -7839,10 +7867,15 @@ function operationBodies(
   // catch can hide it.
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
     const { sendsBack = [], keeps = [] } = op;
+    const refusal = limits.length
+      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
+      : "";
     if (!sendsBack.length && !keeps.length) {
       const checked = operations.laterUpdates?.length ? "" : sameKind;
       return (
         checked +
+        (refusal &&
+          `      const current = await readOutput(key);\n${refusal}`) +
         tryCall(
           make(op, `${request}(key, params${outputFor(op)})`),
           ["throw mapToStandardError(error);"],
@@ -7898,6 +7931,7 @@ function operationBodies(
     if (keeps.length) error = `explainUnsetSettings(${error}, unset)`;
     return [
       "      const current = await readOutput(key);",
+      ...(refusal ? [refusal.trimEnd()] : []),
       ...(keeps.length
         ? [
             `      const unset = unsetSettings(patch, params, ${values}, ${names}${rules});`,
@@ -8143,10 +8177,10 @@ ${sent}
         throw waiting("the service to update ${context.name}", context, { updated: true });
       }`
       : sent;
-    const last = wait ? ", _state, context" : "";
+    const last = limits.length ? ", state" : wait ? ", _state, context" : "";
     const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused || update!.keeps?.length ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused || update!.keeps?.length || limits.length ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,

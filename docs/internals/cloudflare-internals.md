@@ -492,7 +492,7 @@ Cloudflare can answer a delete with status 500 and code `10001` when it fails to
 
 ### Identity providers
 
-`AccessIdentityProvider` (`packages/cloudflare/src/resources/access/access-identity-provider.ts`) is hand-written, because Cloudflare takes the client secret inside `config`, and the generator can't make a param of its own from it. Its Blood version is hand-written too.
+`AccessIdentityProvider` (`packages/cloudflare/src/resources/access/access-identity-provider.ts`) is hand-written, because Cloudflare takes the client secret inside `config`, and the generator can't make a param of its own from it. Its Blood version is hand-written too. Users can't declare either of them yet. If an update that should send a new client secret fails, the identity provider can keep a secret that was revoked.
 
 - `deriveParams` refuses a `ClientSecret` in plain text. A credential is a getter in the config that it receives, so it checks the property descriptor.
 - The blueprint doesn't say if a `PUT` without the secret keeps it. `update` therefore throws if the engine left the value out, unless the live provider already matches the config. That check can't be in `rejectChange`, because plan doesn't know yet if the credential gets a new version.
@@ -510,7 +510,7 @@ Cloudflare can answer a delete with status 500 and code `10001` when it fails to
 
 The class has no `find`, because a list with the same name can belong to something else.
 
-`GatewayRule` (`packages/cloudflare/src/resources/gateway/gateway-rule.ts`) is hand-written, because its update has to read the rule first. The `PUT` removes what the request leaves out.
+`GatewayRule` (`packages/cloudflare/src/resources/gateway/gateway-rule.ts`) is hand-written, because its update has to read the rule first. The `PUT` removes what the request leaves out. The package doesn't export the class yet, because its update should first keep the settings that someone made in the dashboard.
 
 - `unmanagedSettings` (`packages/cloudflare/src/resources/utils/settings.ts`) finds the members of `rule_settings` that the schema doesn't have, such as `add_headers`. `update` sends them back. They can hold secrets, so `read` never returns them, and `hideSentBack` removes their text from an error of the `PUT`.
 - `update` sends back the live precedence if config has none, because the blueprint doesn't say what Cloudflare does without one. `read` returns it only if config sets it.

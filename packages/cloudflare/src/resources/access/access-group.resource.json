@@ -17,12 +17,14 @@
     "exclude": {
       "external": true,
       "default": [],
-      "clear": []
+      "clear": [],
+      "refuseLoss": true
     },
     "require": {
       "external": true,
       "default": [],
-      "clear": []
+      "clear": [],
+      "refuseLoss": true
     },
     "is_default": {
       "writeOnly": true,
