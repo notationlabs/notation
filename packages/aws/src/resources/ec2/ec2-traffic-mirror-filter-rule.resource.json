@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/ec2/traffic-mirror-filter-rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "ClientToken",
+    "DryRun",
+    "RemoveFields",
+    "TrafficMirrorFilterRuleIds",
+    "TrafficMirrorFilterId"
+  ],
+  "fields": {
+    "TrafficMirrorFilterId": {
+      "external": true
+    },
+    "DestinationPortRange": {
+      "required": true
+    },
+    "SourcePortRange": {
+      "required": true
+    },
+    "Protocol": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

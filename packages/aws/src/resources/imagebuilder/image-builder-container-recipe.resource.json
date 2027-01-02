@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/imagebuilder/container-recipe",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "containerRecipeArn"
+  },
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "components": {
+      "external": true
+    },
+    "instanceConfiguration": {
+      "external": true
+    },
+    "targetRepository": {
+      "external": true
+    }
+  },
+  "name": "ImageBuilderContainerRecipe"
+}

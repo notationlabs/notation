@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/lakeformation/lf-tag-expression",
+  "level": "untested",
+  "deletes": "saved expression and the permissions granted through it",
+  "fields": {
+    "CatalogId": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "Expression": {
+      "external": true
+    }
+  }
+}

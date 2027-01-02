@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/lightsail/relational-database-snapshot",
+  "level": "untested",
+  "deletes": "data",
+  "tags": false,
+  "fields": {
+    "fromRelationalDatabaseName": {
+      "external": true
+    }
+  }
+}

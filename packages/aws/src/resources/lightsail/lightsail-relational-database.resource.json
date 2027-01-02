@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/lightsail/relational-database",
+  "level": "untested",
+  "deletes": "data and automatic backups",
+  "createCall": "CreateRelationalDatabase",
+  "updateCalls": ["UpdateRelationalDatabase"],
+  "tags": false,
+  "applyImmediately": true,
+  "omitRequests": [
+    "caCertificateIdentifier",
+    "skipFinalSnapshot",
+    "rotateMasterUserPassword",
+    "enableBackupRetention",
+    "disableBackupRetention",
+    "finalRelationalDatabaseSnapshotName"
+  ],
+  "fields": {
+    "masterUserPassword": {
+      "required": true
+    },
+    "preferredBackupWindow": {
+      "required": true
+    },
+    "preferredMaintenanceWindow": {
+      "required": true
+    },
+    "publiclyAccessible": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/databrew/ruleset",
+  "level": "untested",
+  "tags": {
+    "resource": "ResourceArn"
+  },
+  "deletes": false,
+  "fields": {
+    "TargetArn": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    }
+  },
+  "outputs": ["ResourceArn"]
+}

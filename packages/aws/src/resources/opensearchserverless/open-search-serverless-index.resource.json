@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/opensearchserverless/index",
+  "level": "untested",
+  "deletes": "documents",
+  "fields": {
+    "id": {
+      "name": "CollectionId",
+      "external": true
+    },
+    "indexSchema": {
+      "required": true
+    }
+  }
+}

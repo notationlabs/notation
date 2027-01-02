@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/database-migration-service/data-migration",
+  "level": "untested",
+  "deletes": "progress and statistics",
+  "deleteCall": "DeleteDataMigration",
+  "omitRequests": ["WithoutSettings", "WithoutStatistics"],
+  "fields": {
+    "MigrationProjectIdentifier": {
+      "external": true
+    },
+    "ServiceAccessRoleArn": {
+      "external": true
+    },
+    "DataMigrationName": {
+      "required": true
+    },
+    "EnableCloudwatchLogs": {
+      "required": true
+    },
+    "SourceDataSettings": {
+      "required": true
+    },
+    "TargetDataSettings": {
+      "required": true
+    },
+    "NumberOfJobs": {
+      "required": true
+    },
+    "SelectionRules": {
+      "required": true
+    }
+  }
+}

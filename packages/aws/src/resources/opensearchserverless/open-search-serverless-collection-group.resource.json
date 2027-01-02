@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/opensearchserverless/collection-group",
+  "level": "untested",
+  "omitRequests": ["clientToken", "names"],
+  "deletes": false,
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "capacityLimits": {
+      "required": true
+    }
+  },
+  "outputs": ["arn"]
+}

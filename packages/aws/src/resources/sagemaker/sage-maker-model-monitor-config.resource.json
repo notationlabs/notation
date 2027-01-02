@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/sagemaker/model-monitor-config",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MonitoringSource": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "EvaluationConfig": {
+      "required": true
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "Status": [
+      "Creating",
+      "Updating"
+    ]
+  },
+  "omitRequests": [
+    "ClientToken",
+    "Enabled"
+  ]
+}
