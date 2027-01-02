@@ -7,7 +7,7 @@ import {
   ResourceNotFoundError,
 } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { networking, projects, services } from "src/resources";
+import { buckets, networking, projects, services } from "src/resources";
 
 type Sent = { call: string; variables: any; token: string | null };
 let sent: Sent[];
@@ -242,5 +242,99 @@ describe("ServiceDomain", () => {
       ...key,
       Domain: "web.example",
     });
+  });
+});
+
+describe("Service", () => {
+  it("changes the image without touching the name", async () => {
+    const config = {
+      ProjectId: "p",
+      ServiceName: "web",
+      Source: { image: "nginx:2" },
+    };
+    const service = new services.Service("service:web", { config });
+    answers = { serviceConnect: { id: "s" } };
+    await service.update!(
+      { ProjectId: "p", ServiceId: "s" } as never,
+      { Source: config.Source } as never,
+      config as never,
+      {} as never,
+      undefined as never,
+    );
+    expect(sent.map(({ call, variables }) => [call, variables])).toEqual([
+      ["serviceConnect", { id: "s", input: { image: "nginx:2" } }],
+    ]);
+  });
+});
+
+describe("Bucket", () => {
+  const config = {
+    ProjectId: "p",
+    EnvironmentId: "e",
+    BucketName: "files",
+    Region: "ams",
+  };
+  const key = { ProjectId: "p", EnvironmentId: "e", BucketId: "b" };
+  const bucket = new buckets.Bucket("bucket:files", { config });
+  const nothingStaged = { patch: {}, status: "STAGED" };
+  const isMissing = () =>
+    bucket.read!(key).then(
+      () => false,
+      (error) => ResourceNotFoundError.is(error),
+    );
+
+  it("puts a new bucket in its environment", async () => {
+    answers = {
+      environmentStagedChanges: nothingStaged,
+      bucketCreate: { id: "b" },
+      environmentPatchCommit: "commit",
+    };
+    await expect(bucket.create(config)).resolves.toEqual({ BucketId: "b" });
+    expect(sent.at(-1)!.variables).toMatchObject({
+      environmentId: "e",
+      patch: { buckets: { b: { region: "ams", isCreated: true } } },
+    });
+  });
+
+  it("names the bucket that isn't in an environment", async () => {
+    answers = {
+      environmentStagedChanges: nothingStaged,
+      bucketCreate: { id: "b" },
+      environmentPatchCommit: denied,
+    };
+    const error = await bucket.create(config).catch((thrown) => thrown);
+    expect(ResourceCreationUnknownError.is(error)).toBe(true);
+    expect(error.message).toContain("with the ID b");
+  });
+
+  it("changes nothing while somebody else's changes wait", async () => {
+    answers = {
+      environment: { config: { buckets: { b: {} } } },
+      environmentStagedChanges: {
+        patch: { services: { s: {} } },
+        status: "STAGED",
+      },
+    };
+    await expect(bucket.create(config)).rejects.toThrow("aren't deployed");
+    await expect(
+      bucket.delete!(key, {} as never, undefined as never),
+    ).rejects.toThrow("aren't deployed");
+    expect(calls()).not.toContain("bucketCreate");
+    expect(calls()).not.toContain("environmentPatchCommit");
+  });
+
+  it("takes a bucket for missing only if the configuration shows it", async () => {
+    answers = { environment: { config: { buckets: { b: {} } } } };
+    await expect(isMissing()).resolves.toBe(false);
+    answers = {
+      environment: { config: { buckets: { b: { isDeleted: true } } } },
+    };
+    await expect(isMissing()).resolves.toBe(true);
+    answers = { environment: { config: {} } };
+    await expect(isMissing()).resolves.toBe(true);
+    answers = { environment: { config: null } };
+    await expect(isMissing()).resolves.toBe(false);
+    answers = { environment: denied };
+    await expect(isMissing()).resolves.toBe(false);
   });
 });
