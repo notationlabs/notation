@@ -1688,6 +1688,127 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("asks whether an input is a secret if its name looks like one", () => {
+    const withName = (name: string, field: object = {}) => {
+      const b = withField(field, false);
+      named(b, "Config").name = name;
+      for (const call of b.calls) {
+        for (const entry of [...call.sends, ...call.returns]) {
+          if ("field" in entry && entry.field === "Config") entry.field = name;
+        }
+      }
+      return b;
+    };
+    const choice = (name: string, isSecret: boolean) => ({
+      secrets: { [name]: isSecret },
+    });
+    for (const name of [
+      "AdminPassword",
+      "clientSecret",
+      "jwt_token",
+      "Token",
+    ]) {
+      const b = withName(name);
+      expect(() => choose(b)).toThrow(`${name} might be a secret`);
+      expect(choose(b, choice(name, true))).toContain("sensitive: true");
+      expect(choose(b, choice(name, false))).not.toContain("sensitive: true");
+    }
+    expect(choose(withName("Password", { sensitive: true }))).toContain(
+      "sensitive: true",
+    );
+    const arn = { description: "The ARN of the secret." };
+    for (const b of [
+      withName("Color"),
+      withName("metadataKey"),
+      withName("Secret", arn),
+    ]) {
+      expect(choose(b)).not.toContain("sensitive: true");
+    }
+    expect(() => choose(withName("Color"), choice("Color", false))).toThrow(
+      "Leave Color out of secrets",
+    );
+    expect(choose(withName("Color"), choice("Color", true))).toContain(
+      "sensitive: true",
+    );
+    // The value is the password for the ARN, and not an ARN.
+    const password = { description: "The password for the given ARN." };
+    expect(() => choose(withName("TdePassword", password))).toThrow(
+      "TdePassword might be a secret",
+    );
+
+    // Deploy can't protect a secret inside an object.
+    const nested = withName("Login", {
+      type: "object",
+      fields: [{ ...named(scheduleGroup, "Name"), name: "Password" }],
+    });
+    expect(() => choose(nested)).toThrow(
+      "Login.Password might be a secret, but the blueprint doesn't mark it as sensitive. In secrets,",
+    );
+    const login = named(nested, "Login");
+    login.fields!.push({ ...login.fields![0]!, name: "User" });
+    for (const member of login.fields!) delete member.requiredBy;
+    expect(() => choose(nested, choice("Login.Password", true))).toThrow(
+      "can't protect Login.Password, a secret inside an object. To leave out what the resource can't manage, add Login.Password to omitFields",
+    );
+    const code = choose(nested, { omitFields: ["Login.Password"] });
+    expect(code).toMatch(/Login: \{[^]+User: v\./);
+    expect(code).not.toMatch(/Password: v\./);
+
+    // The name of User doesn't show a secret, so the author has to say it.
+    const both = {
+      omitFields: ["Login.Password"],
+      ...choice("Login.User", true),
+    };
+    expect(() => choose(nested, both)).toThrow("can't protect Login.User");
+
+    // A member without a known shape can repeat the password.
+    login.fields!.push({ ...login.fields![1]!, name: "Steps", type: "json" });
+    const omitted = { omitFields: ["Login.Password"] };
+    expect(() => choose(nested, omitted)).toThrow(
+      "Login.Steps might be a secret",
+    );
+    expect(
+      choose(nested, { ...omitted, ...choice("Login.Steps", false) }),
+    ).toContain("Steps:");
+
+    // The author knows another secret, which the steps can repeat too.
+    const user = { omitFields: ["Login.User"], ...choice("Login.User", true) };
+    login.fields![0]!.name = "Color";
+    expect(() => choose(nested, user)).toThrow("Login.Steps might be a secret");
+
+    // Deploy writes the outputs and the key to the state too.
+    const b = withName("Color");
+    b.fields.push({
+      name: "Pending",
+      type: "object",
+      role: "output",
+      fields: [{ name: "AdminPassword", type: "string", role: "output" }],
+    } as never);
+    called(b, "GetScheduleGroup").returns.push({
+      path: "Pending",
+      field: "Pending",
+    });
+    const outputs = { outputs: ["Pending"] };
+    expect(choose(b)).not.toContain("Pending");
+    expect(() => choose(b, outputs)).toThrow(
+      "Pending.AdminPassword might be a secret",
+    );
+    const answer = choice("Pending.AdminPassword", true);
+    expect(() => choose(b, { ...outputs, ...answer })).toThrow(
+      "Remove Pending from outputs, because deploy would write Pending.AdminPassword to the state",
+    );
+    const key = JSON.parse(
+      JSON.stringify(withName("Color")).replaceAll('"Arn"', '"ApiKey"'),
+    );
+    key.identity.fields = ["ApiKey"];
+    delete key.identity.lookups;
+    delete named(key, "ApiKey").description;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(key, name).sends = [{ path: "Name", field: "ApiKey" }];
+    }
+    expect(() => choose(key)).toThrow("ApiKey might be a secret");
+  });
+
   it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {
     const b = withField({});
     b.fields.push({

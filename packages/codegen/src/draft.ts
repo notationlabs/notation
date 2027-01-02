@@ -424,7 +424,12 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withKey(withoutFields(source, spec.omitFields), spec.key);
+  const marked = withSecrets(
+    source,
+    spec.key ?? draftContext(source, optional).keys,
+    spec,
+  );
+  const blueprint = withKey(withoutFields(marked, spec.omitFields), spec.key);
   const context = draftContext(blueprint, optional, spec.key);
   const { index, paths, keys } = context;
   const name = spec.name ?? context.name;
@@ -574,7 +579,7 @@ export function generate(
       : [];
   const remove = operation("delete", spec.deleteCall);
   checkOmittedFields(
-    new FieldIndex(source),
+    new FieldIndex(marked),
     spec.omitFields,
     create.call,
     updates.map((op) => op.call),
@@ -1022,6 +1027,17 @@ function generatedParams(
     ) {
       unsupported(`${path} is not a top-level non-key output`);
     }
+    const secret = [
+      path,
+      ...index
+        .paths()
+        .filter((member) => index.ancestors(member).includes(path)),
+    ].find((member) => index.get(member).sensitive);
+    if (secret) {
+      unsupported(
+        `Remove ${path} from outputs, because deploy would write ${secret} to the state`,
+      );
+    }
   }
   for (const path of index.children("")) {
     if (keys.includes(path)) continue;
@@ -1296,6 +1312,9 @@ function refusedMember(
     sensitive,
     updatedBy,
   } = index.get(member);
+  if (sensitive) {
+    return `Deploy can't protect ${member}, a secret inside an object`;
+  }
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
@@ -1316,7 +1335,7 @@ function refusedMember(
     return `No call removes ${member} once it is set`;
   }
   // Deploy compares the whole object, so it would update it every time.
-  if (neverReturned && !sensitive) {
+  if (neverReturned) {
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;
@@ -1431,6 +1450,111 @@ function withKey(blueprint: Blueprint, key: string[] | undefined): Blueprint {
     );
   }
   return { ...blueprint, identity: { ...identity, fields: lookup.fields } };
+}
+
+/**
+ * Returns the values that might be a secret, but that the blueprint doesn't mark
+ * as sensitive. Deploy would write them to the state as text.
+ */
+function possibleSecrets(
+  index: FieldIndex,
+  keys: string[],
+  spec: Decisions,
+): string[] {
+  // Deploy also stores the key and these outputs.
+  const stored = [...keys, ...spec.outputs];
+  const isMarked = (path: string) => Boolean(index.get(path).sensitive);
+  const typeOf = (path: string) => parseType(index.get(path).type).item;
+  const paths = index
+    .paths()
+    .filter(
+      (path) =>
+        (index.get(path).role === "input" ||
+          stored.includes(topField(index, path))) &&
+        ![path, ...index.ancestors(path)].some(isMarked),
+    );
+  const named = paths.filter((path) => {
+    const { description = "", name, references } = index.get(path);
+    return (
+      !references &&
+      /^(string|binary)$/.test(typeOf(path)) &&
+      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
+        name,
+      ) &&
+      // `AdminSecret` can be the ARN of a secret. A password never is.
+      (/(password|passphrase)$/i.test(name) ||
+        !/\b(ARN|Amazon Resource Name)\b/i.test(description))
+    );
+  });
+  // A member without a known shape can repeat the secrets next to it, such as
+  // the steps inside a step of an ARC plan.
+  const tops = new Set(
+    index
+      .paths()
+      .filter(
+        (path) => isMarked(path) || named.includes(path) || spec.secrets[path],
+      )
+      .filter((path) => index.ancestors(path).length)
+      .map((path) => topField(index, path)),
+  );
+  const shapeless = paths.filter(
+    (path) =>
+      typeOf(path) === "json" &&
+      index.ancestors(path).length > 0 &&
+      tops.has(topField(index, path)),
+  );
+  return [...named, ...shapeless];
+}
+
+/** Returns the blueprint with the secrets that the decisions mark. */
+function withSecrets(
+  blueprint: Blueprint,
+  keys: string[],
+  spec: Decisions,
+): Blueprint {
+  const copy = structuredClone(blueprint);
+  const index = new FieldIndex(copy);
+  const refuse = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${reason}.`);
+  };
+  const possible = possibleSecrets(index, keys, spec);
+  const isLeftOut = (path: string) =>
+    [path, ...index.ancestors(path)].some((part) =>
+      spec.omitFields.includes(part),
+    );
+  for (const [path, isSecret] of Object.entries(spec.secrets)) {
+    if (!index.has(path)) refuse(`Unknown field ${path} in secrets`);
+    if (index.get(path).sensitive) {
+      refuse(
+        `Leave ${path} out of secrets, because the blueprint marks it as sensitive`,
+      );
+    }
+    if (!isSecret && !possible.includes(path)) {
+      refuse(
+        `Leave ${path} out of secrets, because codegen doesn't ask for it`,
+      );
+    }
+  }
+  const isAnswered = (path: string) =>
+    spec.secrets[path] !== undefined ||
+    index.ancestors(path).some((part) => spec.secrets[part]);
+  const open = possible.filter((path) => !isAnswered(path) && !isLeftOut(path));
+  if (open.length) {
+    refuse(
+      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value never is or contains a secret`,
+    );
+  }
+  for (const path of index.paths()) {
+    if (
+      spec.secrets[path] ||
+      (possible.includes(path) &&
+        spec.secrets[path] === undefined &&
+        isLeftOut(path))
+    ) {
+      index.get(path).sensitive = true;
+    }
+  }
+  return copy;
 }
 
 /**
