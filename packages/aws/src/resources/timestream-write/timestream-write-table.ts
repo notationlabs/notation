@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { timestreamWriteClient } from "src/resources/timestream-write/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagList,
@@ -280,7 +281,7 @@ export const TimestreamWriteTable = timestreamWriteTable
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "TimestreamWriteTable",
@@ -288,11 +289,19 @@ export const TimestreamWriteTable = timestreamWriteTable
         { changing: ["DELETING", "RESTORING"], failed: [] },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(tagTarget(output.Table?.Arn, "Arn")),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(tagTarget(output.Table?.Arn, "Arn")),
+        },
+        params,
+        {
+          "RetentionProperties.MemoryStoreRetentionPeriodInHours": 6,
+          "RetentionProperties.MagneticStoreRetentionPeriodInDays": 73000,
+          "MagneticStoreWriteProperties.EnableMagneticStoreWrites": false,
+        },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

@@ -18,6 +18,7 @@ import {
 import { eventBridgeV2Client } from "src/resources/eventbridgev2/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 
 export type EventBridgeV2EventBusKey = {
@@ -239,7 +240,7 @@ export const EventBridgeV2EventBus = eventBridgeV2EventBus
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "EventBridgeV2EventBus",
@@ -250,11 +251,15 @@ export const EventBridgeV2EventBus = eventBridgeV2EventBus
         },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(key.EventBusArn),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(key.EventBusArn),
+        },
+        params,
+        { "StorageConfiguration.RetentionPeriodInDays": 1 },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

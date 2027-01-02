@@ -116,7 +116,7 @@ Players start a session at the output `SessionInitializationEndpointPrefix` or `
 - **Headers and bodies** – Notation refuses `Headers` and `Body` in the `HttpRequest` of `AdDecisionServerConfiguration`. They can hold secrets, which the state would store as plain text. Don't put secrets in a URL or in `OpenRtbTemplate` either.
 - **Updates** – An update replaces the whole configuration. It removes settings that aren't in your code, also headers and a body that someone set elsewhere.
 - **Logs** – Notation doesn't manage the logs of a configuration.
-- **Plans that repeat** – AWS can add its own defaults to an object such as `AdsPersonalizationTimeouts`. If each deploy plans the same change, write those values in your code.
+- **Plans that repeat** – AWS can add its own defaults to an object such as `AdsPersonalizationTimeouts`. Deploy ignores the ones that AWS documents. If each deploy still plans the same change, write those values in your code.
 
 ## Function
 

@@ -2,13 +2,13 @@
 
 Cloudflare can check a request before it reaches your application. Notation manages rules that block visitors by their address or their browser, the rules that limit which scripts a page can load, and where Cloudflare finds the passwords in a login request.
 
-> **These resources are Untested.** Notation hasn't run them against Cloudflare. They only follow Cloudflare's documentation, so try them on a stage without production traffic first. Deploy refuses any change that would replace one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+> **All resources except `firewall_user_agent_rule` are Untested.** They mostly follow Cloudflare's documentation, so try them on a stage without production traffic first. Deploy refuses any change that would replace one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
 | Function | Manages | Status |
 | :--- | :--- | :--- |
 | [`firewall_account_access_rule`](#access-rules) | An IP, ASN or country rule for every zone of the account | **Untested** |
 | [`firewall_user_access_rule`](#access-rules) | The same for every zone of your Cloudflare user | **Untested** |
-| [`firewall_user_agent_rule`](#user-agent-rule) | A rule for an exact `User-Agent` header | **Untested** |
+| [`firewall_user_agent_rule`](#user-agent-rule) | A rule for an exact `User-Agent` header | Tested |
 | [`firewall_zone_lockdown`](#zone-lockdown) | URLs that only some addresses can open | **Untested** |
 | [`page_shield_policy`](#page-shield-policy) | Which scripts and other resources a page can load | **Untested** |
 | [`leaked_credential_detection`](#leaked-credentials) | Where a login request has its username and password | **Untested** |
@@ -68,6 +68,10 @@ pub fn challenge_old_bot() needs { notation.cloudflare.Infra } {
 
 Cloudflare compares the whole header, so `*` doesn't work as a wildcard. Always use the target `.Ua`, and don't use the mode `.Whitelist`. Set `paused` to turn the rule off. If someone pauses the rule in the dashboard, the next deploy turns it on again.
 
+Deploy refuses a new `zone_id`, because the requests that the rule blocks could then reach the old zone. Declare a rule for the other zone with another `id`.
+
+A live test creates, changes and deletes the rule from TypeScript, and the Blood version makes the same requests. No live test runs the Blood version, or sends requests to see whether the rule blocks them.
+
 ## Zone Lockdown
 
 Zone Lockdown protects URLs, so that only the addresses in the list can open them:
@@ -90,7 +94,15 @@ Cloudflare refuses every other address, **including yours if it isn't in the lis
 
 Deploy changes `urls` and `configurations` in place, and refuses a new `description`, `paused` or `priority`.
 
-> **Check `paused` and `priority` in the dashboard after you change `urls` or `configurations`.** Cloudflare's update doesn't take these options, and its documentation doesn't say whether the rule keeps them. To be sure of them, declare a second rule, deploy, and then remove the first one.
+Cloudflare resets an option that an update leaves out, and Notation can't send these three. So a change of `urls` or `configurations` has limits:
+
+| Rule | What deploy does |
+| :--- | :--- |
+| `paused` is true in your code, or someone paused the rule in the dashboard | **Refuses the change**, because Cloudflare would turn the rule on and block visitors |
+| `priority` in your code | Refuses the change, because another rule could then apply first |
+| `description` | Changes the rule, but **Cloudflare removes the description** |
+
+If deploy refuses a change, declare a second rule with the new values, deploy, and then remove the first one. Deploy doesn't notice a priority that someone set in the dashboard, and an update removes it.
 
 ## Page Shield policy
 

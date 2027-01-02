@@ -12,6 +12,8 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import { inConfigOrder } from "src/resources/utils/config-order";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 
 export type CloudFrontCachePolicyKey = {
   Id: string;
@@ -355,9 +357,19 @@ export const CloudFrontCachePolicy = cloudFrontCachePolicy
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return withoutDefaults(
+        inConfigOrder({ ...key, ...readParams(output) }, params, [
+          "ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig.Headers.Items",
+          "ParametersInCacheKeyAndForwardedToOrigin.CookiesConfig.Cookies.Items",
+          "ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig.QueryStrings.Items",
+        ]),
+        params,
+        {
+          "ParametersInCacheKeyAndForwardedToOrigin.EnableAcceptEncodingBrotli": false,
+        },
+      );
     },
 
     update: async (key, _patch, params) => {

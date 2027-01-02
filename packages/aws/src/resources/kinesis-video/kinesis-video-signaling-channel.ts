@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/errors";
 import { kinesisVideoClient } from "src/resources/kinesis-video/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 
 const values = (
   await optionalPackage(
@@ -177,7 +178,7 @@ export const KinesisVideoSignalingChannel = kinesisVideoSignalingChannel
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "KinesisVideoSignalingChannel",
@@ -185,7 +186,9 @@ export const KinesisVideoSignalingChannel = kinesisVideoSignalingChannel
         { changing: ["CREATING", "UPDATING", "DELETING"], failed: [] },
         context,
       );
-      return { ...key, ...readParams(output) };
+      return withoutDefaults({ ...key, ...readParams(output) }, params, {
+        "SingleMasterConfiguration.MessageTtlSeconds": 60,
+      });
     },
 
     update: async (key, _patch, params, _state, context) =>

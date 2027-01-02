@@ -159,7 +159,7 @@ ECS uses the role in `ExecutionRoleArn` to read the secret and to write the logs
 
 ### How values are hidden
 
-Everyone who can describe the task definition in AWS can read the values in `environment` and `options`. Notation doesn't show them or save them. Its [state](../../core/state.md#secret-values) contains a hash in place of each value, and a plan only says which one changed:
+Everyone who can describe the task definition in AWS can read the values in `environment` and `options`. Notation's [state](../../core/state.md#secret-values) contains a hash in place of each of these values, and a plan only says which one changed:
 
 ```text [notation plan]
 ContainerDefinitions.0.environment.0.value: secret changed
@@ -170,7 +170,7 @@ A changed value has another hash, so deploy registers a new revision. The names 
 - **Someone who reads the state can guess a short value** and check the guess against its hash. This is another reason to keep passwords in `secrets`.
 - **A [credential](../../core/secrets.md) isn't accepted as a value**, because each new version of it would replace the task definition.
 
-Notation hides only `environment` and the log `options`. **Don't put a secret in another field**, such as `command`, `dockerLabels` or the `options` of `firelensConfiguration`, because the state contains them as text. The `driverOpts` of a Docker volume are refused, since they can contain a password. Use another kind of volume, such as `efsVolumeConfiguration`.
+Notation hides only `environment` and the log `options`. **Don't put a secret in another field**, such as `command`, `dockerLabels` or the `options` of `firelensConfiguration`, because the state and plans contain them as text. This includes a secret that comes from another resource. If a command needs a secret, set it with `secrets` and let the program read the environment variable when it starts. The `driverOpts` of a Docker volume are refused, since they can contain a password. Use another kind of volume, such as `efsVolumeConfiguration`.
 
 ### Revisions changed outside Notation
 

@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { elementalMediaPackageV2Client } from "src/resources/mediapackagev2/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagMap,
@@ -1128,9 +1129,19 @@ export const MediaPackageV2OriginEndpoint = mediaPackageV2OriginEndpoint
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) },
+        params,
+        {
+          "Segment.Encryption.SpekeKeyProvider.SpekeVersion": "V2_0",
+          "HlsManifests[].UriPathType": "LEAF",
+          "LowLatencyHlsManifests[].UriPathType": "LEAF",
+          "DashManifests[].BandwidthReportingMode": "AVERAGE",
+          "DashManifests[].UriPathType": "LEAF",
+        },
+      );
     },
 
     update: async (key, patch, params) => {

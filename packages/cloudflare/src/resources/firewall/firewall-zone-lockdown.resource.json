@@ -9,6 +9,12 @@
     },
     "description": {
       "pattern": "^[^<>]{0,1024}$"
+    },
+    "paused": {
+      "resetByUpdate": "A live PUT without it removed the priority. On a zone that can have only paused rules, a PUT without paused was refused with max_rules, as one with false was, and a PUT with true was accepted."
+    },
+    "priority": {
+      "resetByUpdate": "A live PUT without it removed the priority. On a zone that can have only paused rules, a PUT without paused was refused with max_rules, as one with false was, and a PUT with true was accepted."
     }
   }
 }

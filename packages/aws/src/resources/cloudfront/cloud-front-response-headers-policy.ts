@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { withoutEmpty } from "src/resources/utils/without-empty";
 import {
   explainUnsetSettings,
@@ -84,7 +85,6 @@ const cloudFrontResponseHeadersPolicy =
     type: "aws/cloudfront/CloudFrontResponseHeadersPolicy",
     provider: "@notation/aws/resources/cloudfront",
     deletes: false,
-    untested: true,
   });
 
 const cloudFrontResponseHeadersPolicyItems = {
@@ -463,9 +463,8 @@ const readOutput = async (key: CloudFrontResponseHeadersPolicyKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A set of HTTP headers that CloudFront adds
- * to, or removes from, its responses for the cache behaviors that use the
- * policy.
+ * A set of HTTP headers that CloudFront adds to, or removes from, its responses
+ * for the cache behaviors that use the policy.
  *
  * Follows the blueprint `aws/cloudfront/response-headers-policy` at version 1.2.5.
  */
@@ -495,9 +494,13 @@ export const CloudFrontResponseHeadersPolicy = cloudFrontResponseHeadersPolicy
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return withoutDefaults({ ...key, ...readParams(output) }, params, {
+        "CorsConfig.AccessControlExposeHeaders": { Quantity: 0 },
+        "CustomHeadersConfig.Items": [],
+        "RemoveHeadersConfig.Items": [],
+      });
     },
 
     update: async (key, patch, params) => {

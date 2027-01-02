@@ -6,8 +6,7 @@ const none = {
   QueryStringsConfig: { QueryStringBehavior: "none" as const },
 };
 
-// Each list has one name, because CloudFront can return several in another
-// order.
+// CloudFront can return the names in a list in another order.
 export const example = (prefix: string) => ({
   config: {
     Name: `${prefix}-cache`,
@@ -16,15 +15,21 @@ export const example = (prefix: string) => ({
     DefaultTTL: 60,
     MaxTTL: 3_600,
     ParametersInCacheKeyAndForwardedToOrigin: {
+      // Leaves out EnableAcceptEncodingBrotli, which CloudFront fills in.
       EnableAcceptEncodingGzip: true,
-      EnableAcceptEncodingBrotli: true,
       HeadersConfig: {
         HeaderBehavior: "whitelist" as const,
-        Headers: { Quantity: 1, Items: ["x-language"] },
+        Headers: {
+          Quantity: 4,
+          Items: ["x-language", "x-tenant", "Accept", "x-currency"],
+        },
       },
       CookiesConfig: {
         CookieBehavior: "allExcept" as const,
-        Cookies: { Quantity: 1, Items: ["session"] },
+        Cookies: {
+          Quantity: 4,
+          Items: ["session", "theme", "basket", "locale"],
+        },
       },
       QueryStringsConfig: { QueryStringBehavior: "all" as const },
     },
@@ -45,9 +50,11 @@ export const example = (prefix: string) => ({
     MaxTTL: 7_200,
     ParametersInCacheKeyAndForwardedToOrigin: {
       ...none,
+      EnableAcceptEncodingGzip: true,
+      EnableAcceptEncodingBrotli: true,
       QueryStringsConfig: {
         QueryStringBehavior: "whitelist" as const,
-        QueryStrings: { Quantity: 1, Items: ["page"] },
+        QueryStrings: { Quantity: 3, Items: ["page", "sort", "filter"] },
       },
     },
   },

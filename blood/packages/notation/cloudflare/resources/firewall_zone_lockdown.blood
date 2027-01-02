@@ -81,6 +81,22 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints
 }
 
 pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails { notation.Fault } {
+    let reply = blueprints.cloudflare.firewall.get_zone_lockdown(.{
+        lock_downs_id: i.text("ZoneLockdownId"),
+        zone_id: i.text("ZoneId"),
+    }) catch {
+        error => {
+            if error.matched.is_none() && error.status == .Some(404) { fail .NotFound("FirewallZoneLockdown was not found") }
+            fail notation.cloudflare.fault(error)
+        },
+    }
+    let found = notation.cloudflare.found(reply, "FirewallZoneLockdown")?
+    if notation.cloudflare.param(i, "Paused").as_bool() == .Some(true) || found.paused == .Some(true) {
+        fail .Refused("Cloudflare would reset Paused of this FirewallZoneLockdown with this update, and Notation can't send it. Declare another FirewallZoneLockdown with the new values, deploy, and then remove this one.")
+    }
+    if notation.cloudflare.param(i, "Priority").as_f64().is_some() {
+        fail .Refused("Cloudflare would reset Priority of this FirewallZoneLockdown with this update, and Notation can't send it. Declare another FirewallZoneLockdown with the new values, deploy, and then remove this one.")
+    }
     let sent_configurations: Vec<blueprints.cloudflare.firewall.UpdateZoneLockdownInputConfigurations> = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Configurations"), "configurations") { item => update_configurations(item)? }?
     let sent_urls: Vec<str> = notation.cloudflare.nested.list_in(notation.cloudflare.param(i, "Urls"), "urls") { item => notation.cloudflare.nested.text_in(item, "urls")? }?
     let _ = blueprints.cloudflare.firewall.update_zone_lockdown(.{

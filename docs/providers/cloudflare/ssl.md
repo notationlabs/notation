@@ -166,6 +166,8 @@ export const origin = new ssl.SSLOriginCaCertificate("origin:shop", {
 
 **A delete revokes the certificate for good.** Install another certificate on the origin first. Otherwise Cloudflare can refuse to connect to it. If someone revokes the certificate outside Notation, the next deploy requests a new one.
 
+`SSLOriginCaCertificate` is **Untested**, because the account of the live tests doesn't give them access to Cloudflare's Origin CA.
+
 ## Origin pull certificates
 
 With Authenticated Origin Pulls, Cloudflare shows your origin a client certificate, so that the origin can refuse everyone else. Set the environment variable `ORIGIN_PULL_KEY` to the private key where you run deploy:

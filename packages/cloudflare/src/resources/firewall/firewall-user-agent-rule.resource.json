@@ -1,15 +1,20 @@
 {
   "blueprint": "cloudflare/firewall/user-agent-rule",
-  "level": "untested",
+  "level": "standard",
   "blood": true,
   "deletes": false,
   "fields": {
     "zone_id": {
-      "external": true
+      "external": true,
+      "rejectReplace": "A user agent rule can't move to another zone, because the requests that it blocks could then reach the old one. Restore ZoneId, or declare a rule for the other zone as another resource."
     },
     "description": {
       "required": true,
-      "pattern": "^[^<>]{0,1024}$"
+      "pattern": "^[^<>]{0,1024}$",
+      "storedAs": {
+        "form": "html",
+        "evidence": "The live API returns &amp;, &#34; and &#39; for &, \" and ' in the text, and stores text that already has them unchanged."
+      }
     },
     "paused": {
       "default": false,

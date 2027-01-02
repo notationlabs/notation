@@ -17,6 +17,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ivsRealTimeClient } from "src/resources/ivs-realtime/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 import {
   explainUnsetSettings,
@@ -312,13 +313,22 @@ export const IVSRealTimeStage = ivsRealTimeStage
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: tagsOfMap(output.stage?.tags),
-      };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.stage?.tags) },
+        params,
+        {
+          "AutoParticipantRecordingConfiguration.storageConfigurationArn": "",
+          "AutoParticipantRecordingConfiguration.thumbnailConfiguration.targetIntervalSeconds": 60,
+          "AutoParticipantRecordingConfiguration.thumbnailConfiguration.storage":
+            ["SEQUENTIAL"],
+          "AutoParticipantRecordingConfiguration.thumbnailConfiguration.recordingMode":
+            "DISABLED",
+          "AutoParticipantRecordingConfiguration.recordingReconnectWindowSeconds": 0,
+          "AutoParticipantRecordingConfiguration.hlsConfiguration.targetSegmentDurationSeconds": 6,
+        },
+      );
     },
 
     update: async (key, patch, params) => {

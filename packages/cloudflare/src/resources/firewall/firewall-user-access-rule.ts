@@ -10,6 +10,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/firewall/user-access-rule";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { firewall } from "src/api/firewall";
+import { withOwnForm } from "src/resources/utils/own-form";
 
 export type FirewallUserAccessRuleKey = {
   UserAccessRuleId: string;
@@ -104,6 +105,26 @@ const readParams = (output: NonNullable<GetUserAccessRuleOutput>) => ({
   Notes: output.notes,
 });
 
+const readOutput = async (key: FirewallUserAccessRuleKey) => {
+  let output: GetUserAccessRuleOutput | undefined;
+  try {
+    output = await firewall.getUserAccessRule(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, firewall.getUserAccessRule) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("FirewallUserAccessRule was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Allows, blocks or challenges requests to
  * every zone owned by the current user by IP address, IP range, ASN or country.
@@ -131,24 +152,11 @@ export const FirewallUserAccessRule = firewallUserAccessRule
       }
     },
 
-    read: async (key) => {
-      let output: GetUserAccessRuleOutput | undefined;
-      try {
-        output = await firewall.getUserAccessRule(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, firewall.getUserAccessRule) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("FirewallUserAccessRule was not found");
-      }
-      return { ...key, ...readParams(output) };
+    read: async (key, _context, params) => {
+      const output = await readOutput(key);
+      return withOwnForm({ ...key, ...readParams(output) }, params, {
+        Notes: "html",
+      });
     },
 
     update: async (key, _patch, params) => {

@@ -109,7 +109,7 @@ notation plan --stage dev --live
 
 ## Secret values
 
-State, plans, events and errors don't contain the value of a secret. What they have in its place depends on how you pass the secret:
+State, plans, events and errors have something else in place of most secrets. What that is depends on how you pass the secret:
 
 | Secret | In state |
 | :--- | :--- |
@@ -128,6 +128,7 @@ Here is the record of a function whose code sets `STAGE` to `"prod"`:
 
 Deploy compares the hashes, so it still finds a changed value. It sends the value from your code to the provider. Both engines write the same hash.
 
+- **Some sensitive values can still be stored as plain text.** This can happen when a secret of one resource is used inside a larger setting of another. Plans and errors can show such a value too. So keep protecting your state, plans and logs as you would protect a secret, and pass passwords and tokens as [credentials](./secrets.md), which this doesn't affect.
 - **Someone who reads the state can guess a short value** and check the guess against its hash. Use a credential for a password.
 - **Parameters that aren't sensitive are stored as text.** Don't put a secret in a description or a tag.
 
@@ -135,7 +136,7 @@ Sometimes deploy needs a value that is neither in your code nor returned by the 
 
 ## Upgrading from v0.45.0
 
-Before v0.46.0, state held sensitive values as text. The first deploy with a newer CLI replaces them with hashes, without changing a cloud resource.
+Before v0.46.0, state held sensitive values as text. The first deploy with a newer CLI replaces [most of them](#secret-values) with hashes, without changing a cloud resource.
 
 **Everyone who deploys an app has to upgrade together, CI included.** An older CLI takes each hash for a changed value. It would update or replace the resource, and write the value into the state again.
 
@@ -179,7 +180,7 @@ Both local and remote stores keep one record per deployed resource or credential
 | Category          | Stored data                                                           |
 | :---------------- | :-------------------------------------------------------------------- |
 | Identity          | Logical ID, resource type, provider package, and group membership     |
-| Configuration     | Desired inputs, last applied parameters, and provider outputs, with a hash in place of each [secret value](#secret-values) |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs, with a hash in place of most [secret values](#secret-values) |
 | Dependencies      | Sorted dependency IDs for orphan sweeps and teardown order            |
 | Lifecycle status  | Current operation state, pending update metadata, and timestamp       |
 | Retired instances | Older instances retained after create-first replacement until deleted |

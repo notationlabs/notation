@@ -20,6 +20,7 @@ import { appRunnerClient } from "src/resources/apprunner/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
 import {
   explainUnsetSettings,
@@ -566,7 +567,7 @@ export const AppRunnerService = appRunnerService
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "AppRunnerService",
@@ -574,11 +575,22 @@ export const AppRunnerService = appRunnerService
         { changing: ["OPERATION_IN_PROGRESS"], failed: ["CREATE_FAILED"] },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(key.ServiceArn),
-      };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: await readTags(key.ServiceArn) },
+        params,
+        {
+          "SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.Port":
+            "8080",
+          "SourceConfiguration.ImageRepository.ImageConfiguration.Port": "8080",
+          "HealthCheckConfiguration.Protocol": "TCP",
+          "HealthCheckConfiguration.Path": "/",
+          "HealthCheckConfiguration.Interval": 5,
+          "HealthCheckConfiguration.Timeout": 2,
+          "HealthCheckConfiguration.HealthyThreshold": 1,
+          "HealthCheckConfiguration.UnhealthyThreshold": 5,
+          "NetworkConfiguration.IpAddressType": "IPV4",
+        },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

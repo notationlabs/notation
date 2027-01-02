@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/errors";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagMap,
@@ -237,9 +238,16 @@ export const APIGatewayV2DomainName = apiGatewayV2DomainName
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) },
+        params,
+        {
+          "DomainNameConfigurations[].IpAddressType": "ipv4",
+          "DomainNameConfigurations[].SecurityPolicy": "TLS_1_2",
+        },
+      );
     },
 
     update: async (key, patch, params) => {

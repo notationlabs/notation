@@ -321,7 +321,7 @@ export const mapping = new apiGateway.APIGatewayV2ApiMapping("orders:mapping", {
 });
 ```
 
-The certificate must be in ACM in the same region and already issued. HTTP and WebSocket APIs need `"REGIONAL"` and `"TLS_1_2"`. **Always set `EndpointType`, `IpAddressType` and `SecurityPolicy`.** AWS returns its own values for the ones you leave out, so every deploy would show a change.
+The certificate must be in ACM in the same region and already issued. HTTP and WebSocket APIs need `"REGIONAL"` and `"TLS_1_2"`. **Always set `EndpointType`.** AWS returns its own value if you leave it out, so every deploy would show a change.
 
 After the first deploy, point the DNS record of the domain at the API Gateway domain name that the AWS console shows. API Gateway allows a change of a domain every 30 seconds in an account.
 

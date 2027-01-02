@@ -1,7 +1,10 @@
 {
   "blueprint": "aws/lambda/alias",
-  "level": "untested",
   "deletes": "permission statements and function URL",
+  "rejectReplacement": "Replacing this LambdaAlias would cut off its callers, and delete its permission statements and function URL. Declare another LambdaAlias with its own ID and Name, move the callers to it, then remove this one.",
+  "blocksDeleteOf": {
+    "aws/lambda/LambdaFunction": "DeleteFunction deletes the aliases of the function, as the blueprint aws/lambda/alias tested, and a new function with the same name has none."
+  },
   "fields": {
     "FunctionName": {
       "external": true

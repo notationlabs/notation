@@ -163,6 +163,23 @@ it("refuses a change of the import, which would lose the pairs", async () => {
   expect(calls()).toEqual([]);
 });
 
+it("refuses to replace the store, which would lose the pairs", async () => {
+  await deploy();
+  calls();
+  await expect(deploy({ Name: "renamed" })).rejects.toThrow(
+    "lose the pairs of this one",
+  );
+  // `--replace` asks for it without a change.
+  const reject = CloudFrontKeyValueStore.rejectChange as any;
+  const config = { Name: "routes" };
+  expect(reject(config, config, { replace: true, requested: true })).toContain(
+    "would delete its key-value pairs",
+  );
+  expect(reject(config, config, { replace: false })).toBeUndefined();
+  expect(calls()).toEqual([]);
+  expect(store).toMatchObject({ Id: "id-1" });
+});
+
 it("never deletes a store that someone else made with the name", async () => {
   await deploy();
   calls();

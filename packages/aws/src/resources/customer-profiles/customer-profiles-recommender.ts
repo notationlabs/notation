@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/errors";
 import { customerProfilesClient } from "src/resources/customer-profiles/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 
 const values = (
   await optionalPackage(
@@ -312,7 +313,7 @@ export const CustomerProfilesRecommender = customerProfilesRecommender
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "CustomerProfilesRecommender",
@@ -329,7 +330,9 @@ export const CustomerProfilesRecommender = customerProfilesRecommender
         },
         context,
       );
-      return { ...key, ...readParams(output) };
+      return withoutDefaults({ ...key, ...readParams(output) }, params, {
+        "RecommenderConfig.InferenceConfig.MinProvisionedTPS": 1,
+      });
     },
 
     update: async (key, _patch, params, _state, context) =>

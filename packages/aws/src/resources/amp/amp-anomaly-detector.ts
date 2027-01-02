@@ -17,6 +17,7 @@ import {
 } from "src/resources/utils/errors";
 import { ampClient } from "src/resources/amp/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagMap,
@@ -317,7 +318,7 @@ export const AMPAnomalyDetector = ampAnomalyDetector
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "AMPAnomalyDetector",
@@ -328,11 +329,18 @@ export const AMPAnomalyDetector = ampAnomalyDetector
         },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: tagsOfMap(output.anomalyDetector?.tags),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: tagsOfMap(output.anomalyDetector?.tags),
+        },
+        params,
+        {
+          "Configuration.randomCutForest.shingleSize": 8,
+          "Configuration.randomCutForest.sampleSize": 256,
+        },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

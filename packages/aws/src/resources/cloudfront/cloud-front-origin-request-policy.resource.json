@@ -3,5 +3,14 @@
   "level": "standard",
   "deletes": false,
   "readCall": "GetOriginRequestPolicy",
-  "fields": { "Comment": { "default": "" } }
+  "unordered": {
+    "HeadersConfig.Headers.Items": "The policy takes a set of names. The blueprint's tests show that the reads return them in an order that is neither the request's nor sorted.",
+    "CookiesConfig.Cookies.Items": "The policy takes a set of names. The blueprint's tests show that the reads return them in an order that is neither the request's nor sorted.",
+    "QueryStringsConfig.QueryStrings.Items": "The policy takes a set of names. The blueprint's tests show that the reads return them in an order that is neither the request's nor sorted."
+  },
+  "fields": {
+    "Comment": {
+      "default": ""
+    }
+  }
 }

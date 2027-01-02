@@ -2,7 +2,7 @@
 
 A Cloudflare Page Rule redirects the requests to a URL, or changes Cloudflare's settings for them. Cloudflare's newer [Rules](https://developers.cloudflare.com/rules/) win if both set the same thing.
 
-> **This resource is Untested.** It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a rule, even with `--override-loss-protection`. You can still change a rule in place or destroy it.
+> **This resource is Untested.** The live tests use a token of an account, which Cloudflare refuses for Page Rules, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a rule, even with `--override-loss-protection`. You can still change a rule in place or destroy it.
 
 Deploying a rule requires a `CLOUDFLARE_API_TOKEN` with the **Page Rules Write** permission on the zone (see [Cloudflare Overview](./overview.md)). **Use a token that belongs to a user**, because Cloudflare doesn't support tokens of an account for Page Rules.
 

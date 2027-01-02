@@ -38,7 +38,6 @@ const pagesDomain = resource<PagesDomainSchema>({
   provider: "@notation/cloudflare/resources",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const pagesDomainItems = {
@@ -102,8 +101,8 @@ const keyRequest = (key: PagesDomainKey) => ({
 const readParams = (output: NonNullable<GetDomainOutput>) => ({});
 
 /**
- * Untested. Replacement is disabled. A custom hostname attached to a Pages
- * project and validated for serving traffic.
+ * A custom hostname attached to a Pages project and validated for serving
+ * traffic.
  *
  * Follows the blueprint `cloudflare/pages/domain` at version 1.0.0.
  */
@@ -168,6 +167,11 @@ export const PagesDomain = pagesDomain
     },
 
     deriveParams: () => ({ AccountId: accountId() }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this PagesDomain would detach the domain. The website isn't available at it until Cloudflare has checked the new one and issued a certificate."
+        : undefined,
   });
 
 export type PagesDomainInstance = InstanceType<typeof PagesDomain>;

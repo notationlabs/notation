@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import { inConfigOrder } from "src/resources/utils/config-order";
 
 export type CloudFrontOriginRequestPolicyKey = {
   Id: string;
@@ -370,9 +371,13 @@ export const CloudFrontOriginRequestPolicy = cloudFrontOriginRequestPolicy
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return inConfigOrder({ ...key, ...readParams(output) }, params, [
+        "HeadersConfig.Headers.Items",
+        "CookiesConfig.Cookies.Items",
+        "QueryStringsConfig.QueryStrings.Items",
+      ]);
     },
 
     update: async (key, _patch, params) => {

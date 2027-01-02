@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-State, plans, events and errors now have a salted hash in place of each sensitive value, such as an environment variable of a Lambda function. The first deploy replaces the values that the state already has, without changing a cloud resource. Everyone who deploys an app has to upgrade together, CI included. See [State](docs/core/state.md#secret-values).
+State, plans, events and errors now have a salted hash in place of most sensitive values, such as an environment variable of a Lambda function. The first deploy replaces these values where the state already has them, without changing a cloud resource. Everyone who deploys an app has to upgrade together, CI included. See [State](docs/core/state.md#secret-values).
+
+**Some sensitive values can still be stored as plain text.** This can happen when a secret of one resource is used inside a larger setting of another. Keep protecting your state, plans and logs as you would protect a secret, and pass passwords and tokens as credentials.
 
 Declare an AI Gateway's dynamic routes with `ai_gateway_dynamic_route`, and its provider keys with `ai_gateway_provider_key`, of `notation.cloudflare`. `ai_gateway_provider_key` is **Untested**, so deploy refuses to replace it. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
 
@@ -13,6 +15,10 @@ Declare more Cloudflare resources with functions of `notation.cloudflare`. They 
 - `api_shield_schema` uploads an OpenAPI document that Cloudflare compares requests with. See [API Shield](docs/providers/cloudflare/api-shield.md#schema).
 - `dns_nameserver_set` gives the domains of an account name servers with names of your own. See [DNS](docs/providers/cloudflare/dns.md#nameserver-set).
 - `load_balancer_monitor_group` lets several monitors decide whether a server is down. See [Load Balancers](docs/providers/cloudflare/load-balancers.md#monitor-group).
+
+`firewall_user_agent_rule` is no longer Untested. Deploy refuses to move a rule to another zone, and no longer changes a rule again on each deploy if its description has a quote or an `&`. The same fix applies to the notes of `firewall_account_access_rule` and `firewall_user_access_rule`. See [Firewall](docs/providers/cloudflare/firewall.md).
+
+Deploy now refuses to change a `firewall_zone_lockdown` that is paused or has a `priority`. Before, Cloudflare's update turned a paused rule on, which blocks visitors, and removed the priority. Declare a second rule with the new values instead.
 
 ## v0.45.0
 

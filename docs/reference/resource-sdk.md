@@ -256,7 +256,7 @@ Environment: {
 },
 ```
 
-State, workflow logs and events have a [salted hash](../core/state.md#secret-values) in place of the value. Plans and errors hide it. `create` and `update` receive the value from the code in `params`. A value that is only in state is lost, so the operations receive this instead:
+State, workflow logs and events have a [salted hash](../core/state.md#secret-values) in place of the value. Plans and errors hide it. [Some values can still be stored as plain text](../core/state.md#secret-values). `create` and `update` receive the value from the code in `params`. A value that is only in state is lost, so the operations receive this instead:
 
 | Argument | A sensitive value that isn't in the code |
 | :--- | :--- |

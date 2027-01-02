@@ -36,7 +36,7 @@ export const room = new IVSRealTimeStage("live:room", {
 
 `StageName`, `AutoParticipantRecordingConfiguration` and `Tags` can change. Deploy refuses to remove the name once it is set.
 
-To record each participant, set `AutoParticipantRecordingConfiguration` with the ARN of a [storage configuration](#recordings). Set the other recording settings too, because IVS fills in those that you leave out, and deploy can then plan the same change each time. Without `AutoParticipantRecordingConfiguration`, an update of the stage turns recording off. IVS refuses a change during a recording.
+To record each participant, set `AutoParticipantRecordingConfiguration` with the ARN of a [storage configuration](#recordings). IVS fills in the other recording settings. If deploy plans the same change each time, set the ones that the plan shows. Without `AutoParticipantRecordingConfiguration`, an update of the stage turns recording off. IVS refuses a change during a recording.
 
 **Don't use `ParticipantTokenConfigurations`.** IVS returns these tokens only once, and deploy doesn't keep them. Create tokens in your app instead.
 

@@ -14,6 +14,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { imagebuilderClient } from "src/resources/imagebuilder/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 import {
   explainUnsetSettings,
@@ -528,13 +529,20 @@ export const ImageBuilderImagePipeline = imageBuilderImagePipeline
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: tagsOfMap(output.imagePipeline?.tags),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: tagsOfMap(output.imagePipeline?.tags),
+        },
+        params,
+        {
+          "Schedule.pipelineExecutionStartCondition":
+            "EXPRESSION_MATCH_AND_DEPENDENCY_UPDATES_AVAILABLE",
+        },
+      );
     },
 
     update: async (key, patch, params) => {

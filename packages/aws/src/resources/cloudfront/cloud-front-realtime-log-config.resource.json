@@ -3,5 +3,12 @@
   "level": "untested",
   "deletes": false,
   "omitRequests": ["ARN"],
-  "fields": { "EndPoints": { "external": true } }
+  "unordered": {
+    "Fields": "CloudFront doesn't keep the order of the request. The blueprint's tests show that every answer has the fields in an order of its own."
+  },
+  "fields": {
+    "EndPoints": {
+      "external": true
+    }
+  }
 }
