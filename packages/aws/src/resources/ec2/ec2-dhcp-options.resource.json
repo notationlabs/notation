@@ -1,6 +1,8 @@
 {
   "blueprint": "aws/ec2/dhcp-options",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "rejectReplacement": "Replacing this EC2DhcpOptions would leave the VPCs that use it without its DNS servers until the new one exists. Declare another one with its own ID, change the association to it, then remove this one.",
+  "readLagsCreate": true,
   "omitRequests": ["DryRun", "DhcpOptionsIds"]
 }

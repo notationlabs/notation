@@ -1,0 +1,313 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVpcPeeringConnectionInput,
+  DescribeVpcPeeringConnectionsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/vpc-peering-connection"),
+  )
+).values;
+
+export type EC2VpcPeeringConnectionKey = {
+  VpcPeeringConnectionId: string;
+};
+
+export type EC2VpcPeeringConnectionCreateParams = {
+  PeerRegion?: string;
+  RequesterPeeringConnectionOptions?: v.InferOutput<
+    (typeof ec2VpcPeeringConnectionItems)["RequesterPeeringConnectionOptions"]["value"]
+  >;
+  VpcId: string;
+  PeerVpcId?: string;
+  PeerOwnerId?: string;
+};
+
+export type EC2VpcPeeringConnectionUpdateParams = {};
+
+export type EC2VpcPeeringConnectionReadResult = {
+  ExpirationTime?: Date;
+  Status?: v.InferOutput<
+    (typeof ec2VpcPeeringConnectionItems)["Status"]["value"]
+  >;
+  MultipathResilienceStatus?: (typeof values)["MultipathResilienceStatus"][number];
+};
+
+export type EC2VpcPeeringConnectionSchema = {
+  Key: EC2VpcPeeringConnectionKey;
+  CreateParams: EC2VpcPeeringConnectionCreateParams;
+  UpdateParams: EC2VpcPeeringConnectionUpdateParams;
+  ReadResult: EC2VpcPeeringConnectionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2VpcPeeringConnectionDependencies = {
+  vPC: EC2VpcInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   AcceptVpcPeeringConnection, ModifyVpcPeeringConnectionOptions.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VpcPeeringConnectionId.
+// TODO: AccepterPeeringConnectionOptions is not a param, since
+//   CreateVpcPeeringConnection doesn't send it. It is set by
+//   ModifyVpcPeeringConnectionOptions.
+// TODO: Tags is not a param, since CreateVpcPeeringConnection doesn't send it.
+//   It is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2VpcPeeringConnection = resource<EC2VpcPeeringConnectionSchema>({
+  type: "aws/ec2/EC2VpcPeeringConnection",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2VpcPeeringConnectionItems = {
+  /** The ID of the VPC peering connection. */
+  VpcPeeringConnectionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The Region code for the accepter VPC, if the accepter VPC is located in a Region other than the Region in which you make the request. */
+  PeerRegion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyVpcPeeringConnectionOptions,
+  //   which the update doesn't make.
+  /** The VPC peering connection options to apply to the requester VPC. */
+  RequesterPeeringConnectionOptions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies whether you allow multipath resilience for the requester VPC. */
+      AllowMultipathResilience: v.optional(v.boolean()),
+      /** The multipath resilience mode. */
+      MultipathResilienceMode: v.optional(
+        v.picklist(
+          values["RequesterPeeringConnectionOptions.MultipathResilienceMode"],
+        ),
+      ),
+      /** If true, enables a local VPC to resolve public DNS hostnames to private IP addresses when queried from instances in the peer VPC. */
+      AllowDnsResolutionFromRemoteVpc: v.optional(v.boolean()),
+      /** Deprecated. */
+      AllowEgressFromLocalClassicLinkToRemoteVpc: v.optional(v.boolean()),
+      /** Deprecated. */
+      AllowEgressFromLocalVpcToRemoteClassicLink: v.optional(v.boolean()),
+    }),
+  },
+  /** The ID of the requester VPC. */
+  VpcId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the VPC with which you are creating the VPC peering connection. */
+  PeerVpcId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The Amazon Web Services account ID of the owner of the accepter VPC. */
+  PeerOwnerId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The time that an unaccepted VPC peering connection will expire. */
+  ExpirationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The status of the VPC peering connection. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The status of the VPC peering connection. */
+      Code: v.optional(v.picklist(values["Status.Code"])),
+      /** A message that provides more information about the status, if applicable. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The multipath resilience status of the VPC peering connection. */
+  MultipathResilienceStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.MultipathResilienceStatus),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2VpcPeeringConnectionCreateParams,
+): CreateVpcPeeringConnectionInput => ({
+  PeerRegion: params.PeerRegion,
+  RequesterPeeringConnectionOptions: params.RequesterPeeringConnectionOptions,
+  VpcId: params.VpcId,
+  PeerVpcId: params.PeerVpcId,
+  PeerOwnerId: params.PeerOwnerId,
+});
+
+const readRequest = (key: EC2VpcPeeringConnectionKey) => ({});
+
+const deleteRequest = (key: EC2VpcPeeringConnectionKey) => ({
+  VpcPeeringConnectionId: key.VpcPeeringConnectionId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeVpcPeeringConnectionsOutput["VpcPeeringConnections"]
+  >[number],
+) => ({
+  PeerRegion: output.AccepterVpcInfo?.Region,
+  RequesterPeeringConnectionOptions: output.RequesterVpcInfo?.PeeringOptions,
+  VpcId: output.RequesterVpcInfo?.VpcId,
+  PeerVpcId: output.AccepterVpcInfo?.VpcId,
+  PeerOwnerId: output.AccepterVpcInfo?.OwnerId,
+  ExpirationTime: output.ExpirationTime,
+  Status: output.Status,
+  MultipathResilienceStatus: output.MultipathResilienceStatus,
+});
+
+/**
+ * Connects two VPCs privately and manages peering options.
+ *
+ * Follows the blueprint `aws/ec2/vpc-peering-connection` at version 1.1.0.
+ */
+export const EC2VpcPeeringConnection = ec2VpcPeeringConnection
+  .defineSchema(ec2VpcPeeringConnectionItems)
+  .defineOperations({
+    // TODO: The request needs acceptance by the accepter VPC owner. For
+    //   inter-Region peering, request it in the requester’s Region and accept it
+    //   in the accepter’s Region. Requests expire after seven days.
+    // TODO: Peering fails when the VPCs have overlapping IPv4 CIDRs. Peering is
+    //   non-transitive and needs routes on both sides.
+    // TODO: the request of CreateVpcPeeringConnection leaves out
+    //   TagSpecifications, which no field maps. The tags to assign to the peering
+    //   connection.
+    // TODO: the request of CreateVpcPeeringConnection leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateVpcPeeringConnection leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateVpcPeeringConnection leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateVpcPeeringConnection leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateVpcPeeringConnection leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createVpcPeeringConnection(
+          createRequest(params),
+        );
+        return {
+          VpcPeeringConnectionId:
+            output.VpcPeeringConnection.VpcPeeringConnectionId,
+        };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeVpcPeeringConnections leaves out NextToken,
+    //   which no field maps. The token returned from a previous paginated
+    //   request.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out MaxResults,
+    //   which no field maps. The maximum number of items to return for this
+    //   request.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out
+    //   VpcPeeringConnectionIds, which no field maps. The IDs of the VPC peering
+    //   connections.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out Filters,
+    //   which no field maps. The filters.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeVpcPeeringConnections leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: DescribeVpcPeeringConnections sends no field of the key, so the
+    //   request doesn't name the resource.
+    // TODO: DescribeVpcPeeringConnections returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeVpcPeeringConnectionsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeVpcPeeringConnections(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeVpcPeeringConnections);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.VpcPeeringConnections?.find(
+        (entry) => entry.VpcPeeringConnectionId === key.VpcPeeringConnectionId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "EC2VpcPeeringConnection was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: RejectVpcPeeringConnection can make the step instead of
+    //   DeleteVpcPeeringConnection.
+    // TODO: Either side can delete an active connection. The requester can
+    //   delete a pending request and the accepter can reject it. Failed and
+    //   rejected connections expire from the console without a delete call.
+    // TODO: the request of DeleteVpcPeeringConnection leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteVpcPeeringConnection(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteVpcPeeringConnection);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2VpcPeeringConnectionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VpcId: deps.vPC.output.VpcId,
+    PeerVpcId: deps.vPC.output.VpcId,
+  }));
+
+export type EC2VpcPeeringConnectionInstance = InstanceType<
+  typeof EC2VpcPeeringConnection
+>;

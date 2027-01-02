@@ -45,7 +45,7 @@ const ec2NetworkAcl = resource<EC2NetworkAclSchema>({
   type: "aws/ec2/EC2NetworkAcl",
   provider: "@notation/aws/resources/ec2",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const ec2NetworkAclItems = {
@@ -122,8 +122,7 @@ const readOutput = async (key: EC2NetworkAclKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Manages a stateless traffic filter for
- * subnets in a VPC.
+ * Manages a stateless traffic filter for subnets in a VPC.
  *
  * Follows the blueprint `aws/ec2/network-acl` at version 1.1.0.
  */
@@ -194,6 +193,11 @@ export const EC2NetworkAcl = ec2NetworkAcl
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EC2NetworkAcl would cut off the subnets that use it, because a new network ACL denies all traffic. Declare another one with its own ID and entries, move the subnets to it, then remove this one."
+        : undefined,
   });
 
 export type EC2NetworkAclInstance = InstanceType<typeof EC2NetworkAcl>;

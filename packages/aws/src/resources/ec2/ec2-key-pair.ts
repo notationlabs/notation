@@ -46,7 +46,7 @@ const ec2KeyPair = resource<EC2KeyPairSchema>({
   type: "aws/ec2/EC2KeyPair",
   provider: "@notation/aws/resources/ec2",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const ec2KeyPairItems = {
@@ -134,8 +134,7 @@ const readOutput = async (key: EC2KeyPairKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Generate or import a public key for EC2
- * instance launches.
+ * Generate or import a public key for EC2 instance launches.
  *
  * Follows the blueprint `aws/ec2/key-pair` at version 1.0.0.
  */
@@ -206,6 +205,11 @@ export const EC2KeyPair = ec2KeyPair
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EC2KeyPair would delete the key before the new one exists. Meanwhile EC2 can't launch instances that name it, and holders of the old key can't connect to new instances. Declare another one with its own ID and KeyName, use it for new instances, then remove this one."
+        : undefined,
   });
 
 export type EC2KeyPairInstance = InstanceType<typeof EC2KeyPair>;

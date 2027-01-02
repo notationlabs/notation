@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import {
@@ -6,6 +6,7 @@ import {
   deleteAndWait,
   listChanges,
   makeChanges,
+  refuseReplace,
   some,
   type Step,
 } from "src/resources/ec2/changes";
@@ -50,7 +51,6 @@ const ec2ManagedPrefixList = resource<EC2ManagedPrefixListSchema>({
   deletes: ({ Entries }) =>
     Entries ? false : "the entries of the prefix list, which aren't in code",
   readLagsCreate: true,
-  untested: true,
 });
 
 const entry = v.strictObject({
@@ -193,6 +193,10 @@ export const EC2ManagedPrefixList = ec2ManagedPrefixListSchema.defineOperations(
         read: async (at) =>
           checkProgress(key.PrefixListId, await describe(key.PrefixListId), at),
       }),
+
+    rejectChange: refuseReplace(
+      "Replacing this prefix list would give it another ID, and cut off the traffic that the rules and routes with the old one allow. Declare another list with its own ID, use it in the rules and routes, then remove this one.",
+    ),
 
     deriveParams: ({ config }) => {
       const { Entries, AddressFamily, MaxEntries } = config;

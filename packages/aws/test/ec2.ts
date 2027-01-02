@@ -13,16 +13,30 @@ import { createError, readOne, remove } from "src/resources/ec2/shared";
 const SLOTS = 3;
 const dir = path.join(tmpdir(), "notation-e2e-vpcs");
 
-/** Lets only a few test files of this machine have a VPC at the same time. */
-export function useVpcSlot(): void {
-  let slot: string | undefined;
+/**
+ * Lets only a few VPCs of this machine's tests exist at the same time. A test
+ * file says how many it makes. An example calls this at its top level if its
+ * test is generated, which then applies to the whole test file.
+ */
+export function useVpcSlot(vpcs = 1): void {
+  const slots: string[] = [];
+  const release = () => {
+    for (const slot of slots.splice(0)) rmSync(slot, { force: true });
+  };
   beforeAll(async () => {
     mkdirSync(dir, { recursive: true });
-    while (!(slot = takeSlot())) await sleep(1_000);
+    while (slots.length < vpcs) {
+      const slot = takeSlot();
+      if (slot) {
+        slots.push(slot);
+      } else {
+        // Another file can wait for the slots that this one has.
+        release();
+        await sleep(1_000 + Math.random() * 1_000);
+      }
+    }
   }, 1_200_000);
-  afterAll(() => {
-    if (slot) rmSync(slot, { force: true });
-  });
+  afterAll(release);
 }
 
 function takeSlot(): string | undefined {

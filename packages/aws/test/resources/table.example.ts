@@ -13,7 +13,8 @@ const strings = (...names: string[]) =>
     AttributeType: "S" as const,
   }));
 
-// DynamoDB allows one change of the expiry an hour, so it stays the same.
+// DynamoDB allows one change of the expiry an hour, so it stays the same. An
+// outside change resets what `drift` leaves out, so `drift` has it too.
 const TimeToLiveSpecification = {
   Enabled: true as const,
   AttributeName: "expiresAt",
@@ -95,6 +96,9 @@ export const example = (prefix: string) => {
       LocalSecondaryIndexes,
       GlobalSecondaryIndexes: changed.GlobalSecondaryIndexes,
       StreamSpecification: { StreamEnabled: false as const },
+      // DynamoDB allows two changes of the class in 30 days.
+      TableClass: changed.TableClass,
+      TimeToLiveSpecification,
       Tags: { run: prefix, added: "outside" },
     },
     writeOnly: ["AttributeDefinitions" as const],

@@ -1,7 +1,9 @@
 {
   "blueprint": "aws/ec2/key-pair",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "rejectReplacement": "Replacing this EC2KeyPair would delete the key before the new one exists. Meanwhile EC2 can't launch instances that name it, and holders of the old key can't connect to new instances. Declare another one with its own ID and KeyName, use it for new instances, then remove this one.",
+  "readLagsCreate": true,
   "createCall": "ImportKeyPair",
   "omitRequests": ["DryRun", "KeyNames", "IncludePublicKey", "KeyName"],
   "fields": {

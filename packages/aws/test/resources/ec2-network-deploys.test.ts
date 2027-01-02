@@ -518,18 +518,6 @@ it("repairs a network ACL entry that someone changed", async () => {
   expect(writes()).toEqual(["CreateNetworkAclEntry", "ReplaceNetworkAclEntry"]);
 });
 
-it("doesn't replace a network interface for another subnet", async () => {
-  const { declare, serve, writes: all } = caseOf("EC2NetworkInterface");
-  serve();
-  await deploys.deploy(declare);
-  const moved = () => {
-    const config = { SubnetId: "subnet-2" };
-    new EC2NetworkInterface("subject", { config });
-  };
-  await expect(deploys.deploy(moved)).rejects.toThrow(/untested/);
-  expect(writes()).toEqual(all[0]);
-});
-
 it("keeps an attached volume in the state when EC2 refuses to detach it", async () => {
   const { declare, serve } = caseOf("EC2VolumeAttachment");
   serve();

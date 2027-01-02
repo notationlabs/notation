@@ -42,6 +42,10 @@ const MISSING: Record<
     DescribeConsumableResource: ["ClientException", /^arn:\S+ does not exist/],
   },
   ec2: {
+    DeleteEgressOnlyInternetGateway: [
+      "InvalidGatewayID.NotFound",
+      /does not exist/,
+    ],
     DescribeIpamPools: ["InvalidIpamPoolId.NotFound", /does not exist/],
     DescribeIpams: ["InvalidIpamId.NotFound", /does not exist/],
     DescribeVpcEndpointConnectionNotifications: [

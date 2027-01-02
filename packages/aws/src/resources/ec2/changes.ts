@@ -193,6 +193,12 @@ export const refuseRemoval =
     );
   };
 
+/** Refuses every change that would replace the resource. */
+export const refuseReplace =
+  <P extends object>(message: string): RejectChange<P> =>
+  (_previous, _desired, { replace }) =>
+    replace ? message : undefined;
+
 /** What to add to and to remove from a live list to get the wanted one. */
 export function listChanges<T>(
   live: readonly T[],

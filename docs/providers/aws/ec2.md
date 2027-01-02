@@ -26,7 +26,7 @@ These classes manage instances. To keep several instances running, use an [Auto 
 | [`EC2ElasticIp`](#elastic-ip) | A public IPv4 address that stays the same | **Untested** |
 | [`EC2ElasticIpAssociation`](#elastic-ip-association) | Which instance or network interface uses an Elastic IP | **Untested** |
 
-These classes manage less common parts of EC2. All of them but the NAT gateway are [Untested](#untested-resources):
+These classes manage less common parts of EC2. Most of them are [Untested](#untested-resources):
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
@@ -46,22 +46,22 @@ These classes manage less common parts of EC2. All of them but the NAT gateway a
 | [`EC2LocalGatewayVirtualInterfaceGroup`](#local-gateway) | A group of virtual interfaces | **Untested** |
 | [`EC2LocalGatewayVirtualInterface`](#local-gateway) | A connection from an Outpost to a network on premises | **Untested** |
 | [`EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`](#local-gateway) | Which interface group a local gateway route table uses | **Untested** |
-| [`EC2DhcpOptions`](#dhcp-options-and-network-acl) | The DNS servers and domain name that instances get | **Untested** |
-| [`EC2DhcpOptionsAssociation`](#dhcp-options-and-network-acl) | Which DHCP options a VPC uses | **Untested** |
-| [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | **Untested** |
-| [`EC2NetworkAclEntry`](#network-acl-entry) | A numbered rule of a network ACL | **Untested** |
-| [`EC2VpcCidrBlockAssociation`](#vpc-cidr-block-association) | One more range of addresses for a VPC | **Untested** |
-| [`EC2NetworkInterface`](#network-interface) | A network interface that keeps its addresses when it moves between instances | **Untested** |
+| [`EC2DhcpOptions`](#dhcp-options-and-network-acl) | The DNS servers and domain name that instances get | Tested |
+| [`EC2DhcpOptionsAssociation`](#dhcp-options-and-network-acl) | Which DHCP options a VPC uses | Tested |
+| [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | Tested |
+| [`EC2NetworkAclEntry`](#network-acl-entry) | A numbered rule of a network ACL | Tested |
+| [`EC2VpcCidrBlockAssociation`](#vpc-cidr-block-association) | One more range of addresses for a VPC | Tested |
+| [`EC2NetworkInterface`](#network-interface) | A network interface that keeps its addresses when it moves between instances | Tested |
 | [`EC2VolumeAttachment`](#volume-attachment) | Which instance uses a volume | **Untested** |
-| [`EC2ManagedPrefixList`](#managed-prefix-list) | A set of address ranges for security groups and route tables | **Untested** |
+| [`EC2ManagedPrefixList`](#managed-prefix-list) | A set of address ranges for security groups and route tables | Tested |
 | [`EC2VpcEndpointService`](#vpc-endpoint-service) | A service of yours that others reach through a VPC endpoint | **Untested** |
 | [`EC2InstanceConnectEndpoint`](#instance-connect-endpoint) | Access to instances without a public address | **Untested** |
 | [`EC2VpcBlockPublicAccessExclusion`](#public-access-exclusion) | A subnet that can use the internet although the region blocks it | **Untested** |
-| [`EC2FlowLog`](#flow-log) | A record of the traffic of a VPC, subnet or network interface | **Untested** |
+| [`EC2FlowLog`](#flow-log) | A record of the traffic of a VPC, subnet or network interface | Tested |
 | [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification) | Messages to an SNS topic about the connections of an endpoint | **Untested** |
-| [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | **Untested** |
+| [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | Tested |
 | [`EC2CarrierGateway`](#gateways) | The gateway of a VPC in a Wavelength Zone | **Untested** |
-| [`EC2EgressOnlyInternetGateway`](#gateways) | IPv6 connections from a VPC to the internet, but not back | **Untested** |
+| [`EC2EgressOnlyInternetGateway`](#gateways) | IPv6 connections from a VPC to the internet, but not back | Tested |
 | [`EC2VpnGateway`](#gateways) | The AWS side of a VPN connection | **Untested** |
 | [`EC2VpnConcentrator`](#gateways) | A transit gateway attachment for the VPNs of many sites | **Untested** |
 | [`EC2CustomerGateway`](#vpn-connection) | Your side of a VPN connection | **Untested** |
@@ -90,7 +90,7 @@ These classes manage less common parts of EC2. All of them but the NAT gateway a
 | [`EC2ClientVpnTargetNetwork`](#client-vpn) | The subnet that a Client VPN endpoint reaches | **Untested** |
 | [`EC2ClientVpnRoute`](#client-vpn) | Where a Client VPN endpoint sends the traffic for a range of addresses | **Untested** |
 | [`EC2ClientVpnAuthorizationRule`](#client-vpn) | Who can reach a network through a Client VPN endpoint | **Untested** |
-| [`EC2PlacementGroup`](#placement-group) | Where instances run relative to each other | **Untested** |
+| [`EC2PlacementGroup`](#placement-group) | Where instances run relative to each other | Tested |
 | [`EC2InstanceEventWindow`](#instance-event-window) | The hours for scheduled maintenance of instances | **Untested** |
 | [`EC2CapacityManagerDataExport`](#capacity-manager-data-export) | An export of capacity data to S3 | **Untested** |
 | [`EC2Ipam`](#ipam) | An IP Address Manager, which plans and tracks IP addresses | **Untested** |
@@ -101,7 +101,7 @@ These classes manage less common parts of EC2. All of them but the NAT gateway a
 | [`EC2VerifiedAccessTrustProvider`](#verified-access-trust-provider) | The identities that Verified Access trusts | **Untested** |
 | [`EC2VerifiedAccessInstance`](#verified-access-instance-and-group) | The trust providers and groups of Verified Access, and its logs | **Untested** |
 | [`EC2VerifiedAccessGroup`](#verified-access-instance-and-group) | Applications that share an access policy | **Untested** |
-| [`EC2KeyPair`](#key-pair) | A public key for access to new instances | **Untested** |
+| [`EC2KeyPair`](#key-pair) | A public key for access to new instances | Tested |
 | [`EC2Snapshot`](#snapshot) | A backup of an EBS volume | **Untested** |
 | [`EC2Image`](#machine-image) | A machine image (AMI), made from an instance | **Untested** |
 | [`EC2ImageUsageReport`](#image-usage-report) | A report of how a machine image is used | **Untested** |
@@ -553,11 +553,15 @@ An instance profile also needs `iam:PassRole` for its role. An image from Parame
 
 ## Untested resources
 
-> **These resources are Untested, except for the [NAT gateway](#nat-gateway).** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update the parameters that aren't fixed.
+> **The resources in this section are Untested, unless the [table](#amazon-ec2) says that they are tested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update the parameters that aren't fixed.
+
+For each tested resource, a test creates it on AWS, deploys it again without a change, updates it, repairs a change from outside Notation, creates it again after someone deleted it, and destroys it. The section of the resource says what else the test covers, and what it leaves out.
+
+**Plan and deploy also refuse to replace the tested resources**, because that would cut off traffic or access, or lose addresses or records. Declare another resource with its own ID, move what uses the old one, and then remove the old one. Only `EC2PlacementGroup` can be replaced.
 
 A **fixed** parameter can't change after the resource is created. Deploy can't see a change that someone made to it outside your code.
 
-AWS assigns the ID of most of these resources. If a deploy is interrupted during a create, the next deploy can't find the resource and may create another, so look for the first one in EC2. For `EC2CustomerGateway`, `EC2VpnConnection`, `EC2VpcCidrBlockAssociation` and `EC2TransitGatewayVpcAttachment`, the next deploy fails instead when it finds the first one. These classes are exceptions, because your code sets what identifies them:
+AWS assigns the ID of most of these resources. If a deploy is interrupted during a create, the next deploy can't find the resource and may create another, so look for the first one in EC2. For `EC2CustomerGateway`, `EC2VpnConnection`, `EC2VpcCidrBlockAssociation`, `EC2VpcPeeringConnection` and `EC2TransitGatewayVpcAttachment`, the next deploy fails instead when it finds the first one. These classes are exceptions, because your code sets what identifies them:
 
 - `EC2TransitGatewayPrefixListReference`, `EC2TransitGatewayPolicyTableEntry` and `EC2PlacementGroup`
 - `EC2DhcpOptionsAssociation`, `EC2TransitGatewayRouteTableAssociation`, `EC2ClientVpnRoute` and `EC2ClientVpnAuthorizationRule`
@@ -566,7 +570,7 @@ AWS assigns the ID of most of these resources. If a deploy is interrupted during
 - `EC2TransitGatewayRouteTablePropagation` and `EC2TransitGatewayMulticastGroupMember`
 - `EC2SnapshotLock`, `EC2WindowsFastLaunch` and `EC2AwsNetworkPerformanceMetricSubscription`
 
-For the classes in the last three groups, deploy first checks that the resource doesn't exist, and fails if it does. **If someone else creates the same resource between this check and the create, deploy takes it over.** A later destroy then deletes it.
+For `EC2NetworkAclEntry` and the classes in the last three groups, deploy first checks that the resource doesn't exist, and fails if it does. **If someone else creates the same resource between this check and the create, deploy takes it over.** A later destroy then deletes it.
 
 For the second group, deploy fails if the VPC, the attachment or the endpoint already has such an entry, and never takes it over. So if a deploy is interrupted while it creates one, the next deploy fails too. Check that the entry is yours, delete it in AWS, and deploy again. For `EC2DhcpOptionsAssociation` and `EC2TransitGatewayRouteTableAssociation`, deploy reads the current state first. If someone else makes a change between this check and the create, deploy can overwrite it.
 
@@ -607,7 +611,9 @@ A VPC uses one set of DHCP options at a time. `VpcId` is fixed, and `DhcpOptions
 
 **Deploy only replaces the options that AWS gives to a new VPC.** It fails if the VPC uses other options, because someone chose them. AWS doesn't mark its own set, so deploy recognizes it by its content: no tags, the DNS servers `AmazonProvidedDNS`, and the domain name of the region, such as `eu-west-2.compute.internal`.
 
-**Destroying the association sets the options of the VPC to `default`, and doesn't bring back the set from before.** AWS's documentation disagrees on whether `default` means AWS's default set or no options. Without options, instances might not get a DNS server, so check the VPC afterwards. Destroy leaves the VPC alone if it uses other options by then.
+**Destroying the association leaves the VPC without DHCP options, and doesn't bring back the set from before.** EC2 then shows `default` in place of a set. Instances might not get a DNS server without options, so associate a set of your own or AWS's afterwards. Destroy leaves the VPC alone if it uses other options by then.
+
+The tests associate two sets with a VPC, one after the other, but don't check what instances get. The test of the network ACL has no subnet.
 
 Notation can't yet use the network ACL for a subnet. Associate it outside Notation, and undo this before you destroy it.
 
@@ -646,7 +652,9 @@ export const httpsIn = new EC2NetworkAclEntry("shop-acl-https-in", {
 
 **A network ACL doesn't remember connections.** So you also need an outgoing entry for the answers, which go to ports from `1024` to `65535`.
 
-Deploy fails if the ACL already has an entry with the number in that direction. **A changed or removed entry takes effect at once**, and can cut off the traffic of the whole subnet.
+Deploy fails if the ACL already has an entry with the number in that direction. It also fails if that entry is the same as yours. **A changed or removed entry takes effect at once**, and can cut off the traffic of the whole subnet.
+
+The tests cover TCP, ICMPv6 and all protocols, with IPv4 and IPv6 ranges, but don't send traffic.
 
 ### VPC CIDR block association
 
@@ -672,6 +680,8 @@ An association adds one range, which is either IPv4 or IPv6. All parameters are 
 | `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | An IPv6 range from an IPAM pool |
 
 The outputs are `AssociationId` and `AssociatedCidrBlock`, which is the range that the VPC got. Deploy fails if the VPC already has the range. AWS can give a range that it chose to someone else after you destroy the association, and destroy warns about this. Delete the subnets in the range first.
+
+The tests cover an IPv4 range of your choice and an IPv6 range from Amazon. Ranges from an IPAM pool and IPv6 ranges of your own are untested.
 
 For a subnet in the new range, use a dependency in your code, such as `CidrBlock: more.outputRef("AssociatedCidrBlock")`, so that deploy adds the range first.
 
@@ -734,6 +744,8 @@ Every parameter except `Tags` is fixed. For other settings, declare another flow
 
 **Deploy succeeds even if EC2 can't write the records.** Check the output `DeliverLogsStatus` of a later deploy, which is `"FAILED"` in this case, and `DeliverLogsErrorMessage`.
 
+The test records a VPC to a log group, but has no traffic. Other resources, buckets, Firehose streams and records from another account are untested.
+
 Destroying the flow log stops the recording, and keeps the records and their destination. Deploy fails if the resource already has a flow log with the same settings.
 
 ### VPC endpoint service
@@ -790,14 +802,18 @@ export const peering = new EC2VpcPeeringConnection("shop-to-billing", {
 
 **Deploy only sends the request.** The owner of the other VPC has to accept it within 7 days, also if both VPCs are in your account. Deploy doesn't wait for this, and doesn't report why a request failed, was rejected or has expired. Check the status in AWS, and then add routes on both sides.
 
+**Deploy fails if your VPC already has a connection to the other one**, whether it is active or still waits for an answer, and never takes it over. EC2 doesn't make a second connection in the same direction.
+
 A connection that AWS lists as `deleted` counts as missing, and so does a request that failed, was rejected or has expired. **The next deploy then sends a new request**, also if the other owner has rejected the last one. Destroy waits until the connection is gone.
+
+The tests connect two VPCs in one account and region. They cover a request without an answer, an accepted one and a rejected one. Connections to another account or region are untested.
 
 Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. Notation doesn't manage the options of either side, such as DNS resolution between the VPCs or multipath resilience, because AWS accepts them only once the connection is active.
 
 ### Gateways
 
 - `EC2CarrierGateway` takes the `VpcId` of a VPC with a subnet in a Wavelength Zone.
-- `EC2EgressOnlyInternetGateway` lets instances open IPv6 connections to the internet, which can't open any to them. It takes `VpcId`, which is fixed. Declare an [`EC2Route`](#route) with its ID and the range `::/0` for each route table that should use it.
+- `EC2EgressOnlyInternetGateway` lets instances open IPv6 connections to the internet, which can't open any to them. It takes `VpcId`, which is fixed. Declare an [`EC2Route`](#route) with its ID and the range `::/0` for each route table that should use it. A VPC can have one, and deploy fails if it already does. The test has no route to the gateway, and sends no traffic.
 - `EC2VpnGateway` takes `Type: "ipsec.1"`, and optionally `AmazonSideAsn` and `AvailabilityZone`. Attach it to a VPC outside Notation, and detach it before you destroy it.
 - `EC2VpnConcentrator` takes `Type: "ipsec.1"` and `TransitGatewayId`.
 
@@ -1011,7 +1027,9 @@ export const laptop = new EC2KeyPair("laptop", {
 });
 ```
 
-**Set only the public key.** Notation can't ask EC2 to generate a key pair, because the private key would then be in the state. A delete doesn't remove the key from instances that already have it.
+**Set only the public key.** Notation can't ask EC2 to generate a key pair, because the private key would then be in the state. A delete doesn't remove the key from instances that already have it. Deploy fails if `KeyName` is taken.
+
+The test imports an ED25519 key, and doesn't start an instance with it. RSA keys are untested.
 
 ### Snapshot
 
@@ -1167,6 +1185,8 @@ Deploy leaves the entries alone if you leave out `Entries`, such as for a list t
 
 The outputs are `PrefixListId` and `PrefixListArn`. EC2 refuses to delete a list that is in use.
 
+The test covers an IPv4 list that no security group or route table uses. It changes the name, the size, the ranges and a description. IPv6 lists are untested.
+
 ### IPAM prefix list target
 
 `EC2IpamPrefixListResolverTarget` tells an IPAM prefix list resolver which managed prefix list to keep up to date. Notation has classes for the [resolver](#ipam) and the [prefix list](#managed-prefix-list). Leave `Entries` out of the prefix list, because deploy refuses to change entries that IPAM manages.
@@ -1283,11 +1303,13 @@ export const appliance = new EC2NetworkInterface("shop-appliance", {
 | `ConnectionTrackingSpecification` | After how many seconds idle connections end |
 | `InterfaceType` | Fixed. `"efa"`, `"efa-only"` or `"trunk"` |
 
-You can change `Description`, `Groups`, `EnablePrimaryIpv6` and `ConnectionTrackingSpecification`, but not remove them. Deploy adds new addresses before it removes old ones. It never takes an address from another interface, so EC2 refuses an address that is in use.
+You can change `Description`, `Groups`, `EnablePrimaryIpv6` and `ConnectionTrackingSpecification`, but not remove them. Set at most one of `Ipv6AddressCount` and `Ipv6PrefixCount`. Deploy adds new addresses before it removes old ones. It never takes an address from another interface, so EC2 refuses an address that is in use.
 
 The outputs are `NetworkInterfaceId`, `PrivateIpAddress`, `MacAddress`, `PrivateDnsName`, `VpcId` and `AvailabilityZone`. Notation doesn't attach the interface to an instance, give it a public address, or manage its public DNS name.
 
 **If you destroy the interface, its addresses are free for others.** Deploy refuses this while the interface is attached, so detach it first.
+
+The tests cover every parameter in the table, except `InterfaceType` and the counts. An interface that is attached to an instance is untested.
 
 ### Network interface permission
 
@@ -1585,7 +1607,11 @@ export const group = new EC2PlacementGroup("orders-group", {
 
 `Strategy` is `"cluster"`, `"spread"`, `"partition"` or `"precision-time"`. `SpreadLevel` and `ParentGroupId` are optional. Don't set `LinkedGroupId` and `Operator`, which AWS reserves. Only the tags can change.
 
-`GroupName` identifies the group, and deploy refuses a name that is taken. Stop using the group before you destroy it: terminate its instances, and delete the groups that have it as a parent.
+`GroupName` identifies the group, and deploy refuses a name that is taken. A change of another parameter deletes the group and creates it again under the same name. EC2 refuses this while the group has instances, and deploy then keeps the group. Without instances nothing is lost, but launches into the group fail for a moment.
+
+The tests cover `"partition"`, and a change from `"spread"` to `"cluster"`. Groups with instances or a parent are untested.
+
+Stop using the group before you destroy it: terminate its instances, and delete the groups that have it as a parent.
 
 ### Instance event window
 

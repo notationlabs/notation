@@ -1,7 +1,8 @@
 {
   "blueprint": "aws/ec2/placement-group",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "readLagsCreate": true,
   "key": ["GroupName"],
   "omitRequests": ["DryRun", "GroupNames"],
   "fields": {

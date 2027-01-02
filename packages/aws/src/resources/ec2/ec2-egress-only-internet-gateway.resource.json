@@ -1,7 +1,9 @@
 {
   "blueprint": "aws/ec2/egress-only-internet-gateway",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "rejectReplacement": "Replacing this EC2EgressOnlyInternetGateway would cut off the IPv6 traffic that uses it. Declare another one with its own ID, move the routes to it, then remove this one.",
+  "readLagsCreate": true,
   "omitRequests": ["DryRun", "EgressOnlyInternetGatewayIds"],
   "replayToken": "ClientToken",
   "newKeyEvidence": "AWS assigns EgressOnlyInternetGatewayId. The blueprint records that a repeated client token with the same parameters creates no second gateway, and a limit of one gateway for each VPC, which can't be raised. It records no create that returns or changes a gateway for a new token.",

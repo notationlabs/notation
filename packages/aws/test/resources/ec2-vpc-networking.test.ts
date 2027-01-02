@@ -13,6 +13,7 @@ import {
   EC2VolumeAttachment,
   EC2VpcCidrBlockAssociation,
   EC2VpcEndpointService,
+  EC2VpcPeeringConnection,
 } from "src/resources/ec2";
 import { awsFailure, fails, mockClient } from "../mock-client";
 
@@ -233,6 +234,30 @@ describe("EC2NetworkInterface", () => {
     ]);
   });
 
+  it("creates with one list or count for each family, and adds the rest", async () => {
+    await subject.create({
+      ...config,
+      SecondaryPrivateIpAddressCount: 2,
+      Ipv4Prefixes: ["10.0.0.32/28"],
+      Ipv6Addresses: ["2001:db8::1"],
+      Ipv6Prefixes: ["2001:db8:0:0:1::/80"],
+    });
+    const [created] = inputs("createNetworkInterface");
+    expect(created).toMatchObject({
+      SecondaryPrivateIpAddressCount: 2,
+      Ipv6Addresses: [{ Ipv6Address: "2001:db8::1" }],
+    });
+    expect(created.Ipv4Prefixes).toBeUndefined();
+    expect(created.Ipv6Prefixes).toBeUndefined();
+    expect(inputs("assignPrivateIpAddresses")).toEqual([
+      { ...key, Ipv4Prefixes: ["10.0.0.32/28"], AllowReassignment: false },
+    ]);
+    expect(inputs("assignIpv6Addresses")).toEqual([
+      { ...key, Ipv6Prefixes: ["2001:db8:0:0:1::/80"] },
+    ]);
+    expect(names()).not.toContain("unassignPrivateIpAddresses");
+  });
+
   it("goes on with the same interface after a lost second reply", async () => {
     let attempts = 0;
     answers.modifyNetworkInterfaceAttribute = () => {
@@ -315,6 +340,38 @@ describe("EC2NetworkInterface", () => {
     ]);
   });
 
+  it("sends addresses and prefixes in separate calls", async () => {
+    live.Ipv4Prefixes = [{ Ipv4Prefix: "10.0.0.32/28" }];
+    live.Ipv6Addresses = [{ Ipv6Address: "2001:db8::1" }];
+    live.Ipv6Prefixes = [{ Ipv6Prefix: "2001:db8:0:0:1::/80" }];
+    await update({
+      SecondaryPrivateIpAddresses: ["10.0.0.6"],
+      Ipv4Prefixes: ["10.0.0.48/28"],
+      Ipv6Addresses: ["2001:db8::2"],
+      Ipv6Prefixes: ["2001:db8:0:0:2::/80"],
+    });
+    const lists = (name: string) =>
+      inputs(name).map(
+        ({ NetworkInterfaceId, AllowReassignment, ...rest }) => rest,
+      );
+    expect(lists("assignPrivateIpAddresses")).toEqual([
+      { PrivateIpAddresses: ["10.0.0.6"] },
+      { Ipv4Prefixes: ["10.0.0.48/28"] },
+    ]);
+    expect(lists("assignIpv6Addresses")).toEqual([
+      { Ipv6Addresses: ["2001:db8::2"] },
+      { Ipv6Prefixes: ["2001:db8:0:0:2::/80"] },
+    ]);
+    expect(lists("unassignPrivateIpAddresses")).toEqual([
+      { PrivateIpAddresses: ["10.0.0.5"] },
+      { Ipv4Prefixes: ["10.0.0.32/28"] },
+    ]);
+    expect(lists("unassignIpv6Addresses")).toEqual([
+      { Ipv6Addresses: ["2001:db8::1"] },
+      { Ipv6Prefixes: ["2001:db8:0:0:1::/80"] },
+    ]);
+  });
+
   it("removes no address when EC2 refuses a new one", async () => {
     answers.assignPrivateIpAddresses = fails(awsFailure("in use"));
     await expect(
@@ -361,6 +418,9 @@ describe("EC2NetworkInterface", () => {
     await expect(
       derive(subject, { Ipv6AddressCount: 1, Ipv6Addresses: [] }),
     ).rejects.toThrow(/either Ipv6AddressCount or Ipv6Addresses/);
+    await expect(
+      derive(subject, { Ipv6AddressCount: 1, Ipv6PrefixCount: 1 }),
+    ).rejects.toThrow(/either Ipv6AddressCount or Ipv6PrefixCount/);
   });
 });
 
@@ -603,7 +663,16 @@ describe("EC2NetworkAclEntry", () => {
     });
     answers.createNetworkAclEntry = fails(conflict);
     await expect(subject.create(config)).rejects.toBe(conflict);
-    expect(names()).toEqual(["createNetworkAclEntry"]);
+  });
+
+  it("doesn't take over the same entry, which EC2 would accept", async () => {
+    answers.describeNetworkAcls = () => ({
+      NetworkAcls: [{ Entries: [config] }],
+    });
+    await expect(subject.create(config)).rejects.toThrow(
+      /already has an inbound entry 100/,
+    );
+    expect(names()).toEqual(["describeNetworkAcls"]);
   });
 
   it("finds the entry of its direction", async () => {
@@ -977,5 +1046,69 @@ describe("EC2VpcCidrBlockAssociation", () => {
     [{ Ipv4NetmaskLength: 24 }, /Ipv4NetmaskLength needs a range or a pool/],
   ])("refuses %j", async (params, message) => {
     await expect(derive(subject, params)).rejects.toThrow(message);
+  });
+});
+
+describe("EC2VpcPeeringConnection", () => {
+  const config = { VpcId: "vpc-1", PeerVpcId: "vpc-2" };
+  const subject: BaseResource = new EC2VpcPeeringConnection("peering", {
+    config,
+  });
+  const key = { VpcPeeringConnectionId: "pcx-1" };
+  let live: any[];
+
+  beforeEach(() => {
+    live = [];
+    answers.describeVpcPeeringConnections = () => ({
+      VpcPeeringConnections: live,
+    });
+    answers.createVpcPeeringConnection = () => {
+      // EC2 returns the connection that the VPCs already have.
+      if (live.length === 0) live = [{ ...key, Status: { Code: "active" } }];
+      return { VpcPeeringConnection: live[0] };
+    };
+  });
+
+  it("sends a request", async () => {
+    expect(await subject.create({ ...config, Tags: { a: "b" } })).toEqual(key);
+    expect(inputs("createVpcPeeringConnection")[0]).toMatchObject(config);
+  });
+
+  it("doesn't take over the connection that the VPCs have", async () => {
+    live = [{ ...key, Status: { Code: "active" } }];
+    await expect(subject.create(config)).rejects.toThrow(
+      /already has a peering connection .* pcx-1, .* doesn't take it over/,
+    );
+  });
+
+  it("looks at every page for a connection", async () => {
+    live = [{ ...key, Status: { Code: "active" } }];
+    answers.describeVpcPeeringConnections = ({ NextToken }) =>
+      NextToken
+        ? { VpcPeeringConnections: live }
+        : { VpcPeeringConnections: [], NextToken: "2" };
+    await expect(subject.create(config)).rejects.toThrow(/take it over/);
+  });
+
+  it.each(["deleted", "rejected", "failed", "expired"])(
+    "counts a %s connection as missing, and can destroy it",
+    async (Code) => {
+      live = [{ ...key, Status: { Code, Message: "why" } }];
+      await expect(subject.read!(key)).rejects.toThrow(ResourceNotFoundError);
+      answers.deleteVpcPeeringConnection = fails(
+        awsFailure("Invalid state transition", {
+          code: "InvalidStateTransition",
+        }),
+      );
+      await subject.delete(key, noState);
+    },
+  );
+
+  it("waits until a deleted connection is gone", async () => {
+    live = [{ ...key, Status: { Code: "deleting" } }];
+    const first = await pending(subject.delete(key, noState));
+    live = [{ ...key, Status: { Code: "deleted" } }];
+    await subject.delete(key, noState, first.callbackContext);
+    expect(inputs("deleteVpcPeeringConnection")).toEqual([key]);
   });
 });
