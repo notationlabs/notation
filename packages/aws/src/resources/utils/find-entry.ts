@@ -13,8 +13,9 @@ type Page<T> = {
  * undefined if it isn't on any page.
  *
  * Throws if the entries can't show whether the resource exists: several have the
- * key, one has it in another case, or a resource of another kind has it. Some services store a name in lower case.
- * Deploy would create a resource again if it took that one for missing.
+ * key, one has it in another case, or a resource of another kind has it. Some
+ * services store a name in lower case. Deploy would create a resource again if
+ * it took that one for missing.
  */
 export async function findEntry<T>(
   page: (token: string | undefined) => Promise<Page<T>>,
