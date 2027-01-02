@@ -492,7 +492,7 @@ Cloudflare can answer a delete with status 500 and code `10001` when it fails to
 
 ### Identity providers
 
-`AccessIdentityProvider` (`packages/cloudflare/src/resources/access/access-identity-provider.ts`) is hand-written, because Cloudflare takes the client secret inside `config`, and the generator can't make a param of its own from it. Its Blood version is hand-written too.
+`AccessIdentityProvider` (`packages/cloudflare/src/resources/access/access-identity-provider.ts`) is hand-written, because Cloudflare takes the client secret inside `config`, and the generator can't make a param of its own from it. Its Blood version is hand-written too. Users can't declare either of them yet. If an update that should send a new client secret fails, the identity provider can keep a secret that was revoked.
 
 - `deriveParams` refuses a `ClientSecret` in plain text. A credential is a getter in the config that it receives, so it checks the property descriptor.
 - The blueprint doesn't say if a `PUT` without the secret keeps it. `update` therefore throws if the engine left the value out, unless the live provider already matches the config. That check can't be in `rejectChange`, because plan doesn't know yet if the credential gets a new version.

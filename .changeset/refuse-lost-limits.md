@@ -7,7 +7,6 @@ Deploy now refuses an update that would remove a setting that your code never ha
 - `AccessPolicy` and `AccessApplicationPolicy`: `Exclude` and `Require` rules, approvals, the session duration and the connection rules. Deploy still removes an `Exclude` or `Require` rule from a policy that denies.
 - `AccessGroup`: `Exclude` and `Require` rules.
 - `AccessApplication`: the allowed login methods, a shorter session duration, destinations, target criteria, linked policies that deny and the cookie settings. Deploy still removes a linked policy that gives access.
-- `AccessIdentityProvider`: SCIM, the SAML certificate set and the settings in `Config`. Before, an update could turn off SCIM, so that users who were removed from your identity provider kept their access.
 - `AccessMcpPortal` and `AccessMcpServer`: `SecureWebGateway`.
 - `AccountToken`: the IP ranges, the expiry, the not-before time and policies that deny.
 

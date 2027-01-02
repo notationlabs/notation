@@ -13,7 +13,6 @@ Deploying these resources requires a `CLOUDFLARE_API_TOKEN` with a permission fo
 | [`AccessTag`](#tags), **Untested** | A label for applications | **Access: Tags Write** |
 | [`AccessCertificate`](#certificates), **Untested** | A CA that verifies client certificates | **Access: Mutual TLS Certificates Write** |
 | [`AccessApplicationCa`](#application-cas), **Untested** | The key pair that signs SSH certificates for an application | **Access: Apps Write** |
-| [`AccessIdentityProvider`](#identity-providers), **Untested** | A login method, such as SAML or a one-time PIN | **Access: Identity Providers Write** |
 | [`AccessCustomPage`](#custom-pages), **Untested** | A page that Access shows to visitors, such as the login page | **Access: Custom Pages Write** |
 | [`AccessMcpServer`](#mcp-servers), **Untested** | An MCP server that portals offer | **MCP Portals Write** |
 | [`AccessMcpPortal`](#mcp-portals), **Untested** | One endpoint for several MCP servers | **MCP Portals Write** |
@@ -345,57 +344,7 @@ An application has at most one CA. Deploy refuses to take over one that already 
 
 ## Identity providers
 
-An identity provider is a login method that Access offers to visitors. `access.AccessIdentityProvider` is **Untested**, and it decides who can log in, so test the login before a policy depends on it. This one uses SAML:
-
-```ts [infra/access.ts]
-export const companyLogin = new access.AccessIdentityProvider("login:company", {
-  config: {
-    IdentityProviderName: "Company login",
-    Type: "saml",
-    Config: {
-      issuer_url: "https://login.example.com",
-      sso_target_url: "https://login.example.com/sso/saml",
-      idp_public_certs: [signingCertificatePem],
-      attributes: ["groups"],
-    },
-  },
-});
-```
-
-`Config` depends on `Type`, and Notation doesn't check that they fit. A one-time PIN has the type `"onetimepin"` and the config `{}`. Use the output `IdentityProviderId` in the `AllowedIdps` of an [application](#protect-an-application) or in a `login_method` rule.
-
-A provider such as Google, GitHub or Okta gives you a client ID and a client secret. Set the environment variable `GOOGLE_CLIENT_SECRET` to the secret where you run deploy, and pass it as `ClientSecret`, next to `Config`:
-
-```ts [infra/login.ts]
-import { sources } from "@notation/std/resources";
-
-const googleSecret = new sources.Env("google-client-secret", {
-  config: { key: "GOOGLE_CLIENT_SECRET", version: "1" }, // ← see below
-});
-
-export const googleLogin = new access.AccessIdentityProvider("login:google", {
-  config: {
-    IdentityProviderName: "Google",
-    Type: "google",
-    Config: { client_id: "1234.apps.googleusercontent.com" },
-    ClientSecret: googleSecret.credentials.value,
-  },
-});
-```
-
-`ClientSecret` must be a [credential](../../core/secrets.md). Plan refuses plain text, because Notation would save it in the state.
-
-**Change `version` each time you change the identity provider.** It isn't documented if Cloudflare keeps the secret when an update leaves it out, so each update has to send it. Deploy only has the value when the credential changes, and refuses the update otherwise. The secret itself can stay the same. Without `version` and `track`, deploy updates the identity provider each time.
-
-Cloudflare doesn't return the secret, so deploy can't notice that someone changed it. Deploy also refuses to remove `ClientSecret`. Declare another identity provider instead.
-
-`ScimConfig` lets the identity provider update and remove users. **Cloudflare shows the SCIM secret only once, and Notation doesn't save or output it.** After the first deploy with SCIM, open the identity provider in the dashboard, select **Regenerate Secret**, and copy the endpoint and the new secret from there.
-
-**Deploy refuses an update that would remove a setting that your code never had**, such as the SCIM settings, or `restrict_to_account_members` in `Config`. Without SCIM, users that you remove from the identity provider can keep their access. The error names the setting. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
-
-If `Config` has a setting that your code doesn't have, plan shows it, and deploy also fails when your code hasn't changed. Cloudflare can also add such a setting itself. Add it to your code as Cloudflare returns it.
-
-**When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
+An identity provider is a login method that Access offers to visitors. Notation has no resource for it, so create it in the Cloudflare dashboard. Use its ID in the `AllowedIdps` of an [application](#protect-an-application) or in a `login_method` rule.
 
 ## Custom pages
 
@@ -476,7 +425,7 @@ The accounts of a Cloudflare Organization can share an identity provider. `acces
 
 ```ts [infra/access.ts]
 export const sharedLogin = new access.AccessIdpFederationGrant("grant:login", {
-  config: { IdpId: companyLogin.outputRef("IdentityProviderId") },
+  config: { IdpId: "f174e90a-fafe-4643-bbbc-4a0ed4fc8415" }, // ← the ID of the identity provider
 });
 ```
 
@@ -602,7 +551,6 @@ Each of these classes of `access` derives `AccountId` from `CLOUDFLARE_ACCOUNT_I
 | `AccessTag` | `TagName` is required and immutable | |
 | `AccessCertificate` | `CertificateName`, `AssociatedHostnames` and `Certificate` are required. `Certificate` is immutable | `CertificateId` |
 | `AccessApplicationCa` | `AppId` is required and immutable | |
-| `AccessIdentityProvider` | `IdentityProviderName`, `Type` and `Config` are required. `ClientSecret` is a credential. `SamlCertificateSetId` is the ID of a certificate set for encrypted SAML. `ScimConfig` takes `enabled`, `identity_update_behavior`, `seat_deprovision` and `user_deprovision` | `IdentityProviderId` |
 | `AccessCustomPage` | `CustomPageName`, `ContractVersion`, `CustomHtml` and `Type` are required. `Type` is immutable: `"login"`, `"forbidden"`, `"identity_denied"` or `"interstitial"` | `Uid` |
 | `AccessMcpServer` | `McpServerName` is required. `McpServerId`, `Hostname` and `AuthType` are required and immutable. `AuthCredentials` and `ClientSecret` are secrets. `SecureWebGateway` and `IsSharedOauthCallbackEnabled` default to `false`, and `UpdatedTools` and `UpdatedPrompts` to `[]`. `XaaMode` is `"automatic"`, `"allow_unadvertised"` or `"off"`. Prefer it to the older `AutomaticXaaEnabled`, and don't set both. `Description` is optional | |
 | `AccessMcpPortal` | `McpPortalName` and `Hostname` are required. `McpPortalId` is required and immutable. `Servers` defaults to `[]`, and `SecureWebGateway` to `false`. `CodeMode` is `"off"`, `"opt_in"`, `"default_on"` or `"enforced"`. Prefer it to the older `AllowCodeMode`, and don't set both. `Description` is optional | |

@@ -5,10 +5,10 @@ import { collectResourceGraph } from "@notation/resource";
 import {
   AccessApplication,
   AccessGroup,
-  AccessIdentityProvider,
   AccessMcpPortal,
   AccessPolicy,
 } from "src/resources/access";
+import { AccessIdentityProvider } from "src/resources/access/access-identity-provider";
 import { GatewayRule } from "src/resources/gateway/gateway-rule";
 import { AccountToken } from "src/resources/tokens";
 import { fail, mockFetch, ok } from "../mock-api";
