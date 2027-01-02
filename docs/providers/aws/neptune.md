@@ -10,6 +10,7 @@ Amazon Neptune is a graph database. The data is in a cluster, and instances in t
 | [`NeptuneDBClusterEndpoint`](#cluster-endpoint) | An address for some of the instances in a cluster | **Untested** |
 | [`NeptuneDBClusterSnapshot`](#cluster-snapshot) | A backup of a cluster | **Untested** |
 | [`NeptuneGlobalCluster`](#global-cluster) | A database with clusters in several regions | **Untested** |
+| [`NeptuneEventSubscription`](#event-subscription) | Messages to an SNS topic | **Untested** |
 | [`NeptuneAnalyticsPrivateGraphEndpoint`](#private-graph-endpoint) | Access from a VPC to a Neptune Analytics graph | **Untested** |
 
 Neptune is an [optional service](./overview.md#optional-services), so install its package first. Neptune Analytics has a package of its own:
@@ -119,6 +120,29 @@ This global cluster starts empty. Add regional clusters to it outside Notation. 
 
 Before you delete a global cluster, deploy it with `DeletionProtection: false`, and remove its regional clusters in AWS. The regional clusters keep the data.
 
+## Event subscription
+
+An event subscription sends Neptune's events to an SNS topic, such as a failover of a cluster:
+
+```ts [infra/graph.ts]
+import { NeptuneEventSubscription } from "@notation/aws/resources/neptune";
+
+export const events = new NeptuneEventSubscription("neptune:events", {
+  config: {
+    CustSubscriptionId: `${app}-${stage}-neptune`,
+    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
+    SourceType: "db-cluster",
+    SourceIdsList: ["social"],
+    EventCategoriesList: ["failover", "failure"],
+    Enabled: true,
+  },
+});
+```
+
+Without `EventCategoriesList`, AWS sends every category. Without `SourceIdsList`, it sends the events of every source of the type.
+
+**The name and `SourceIdsList` can't change.** Declare another subscription for other sources. Deploy doesn't notice if someone changes the sources in AWS. The other settings can change, but deploy refuses to remove `SourceType`, `EventCategoriesList` or `Enabled`, because AWS doesn't say how. A deploy fails if Neptune can't publish to the topic, or if the topic is gone.
+
 ## Private graph endpoint
 
 A private graph endpoint lets a VPC reach a Neptune Analytics graph without the internet:
@@ -151,6 +175,7 @@ Neptune uses the permissions of `rds`, and Neptune Analytics those of `neptune-g
 | Cluster endpoint | `rds:CreateDBClusterEndpoint`, `rds:DescribeDBClusterEndpoints`, `rds:ModifyDBClusterEndpoint`, `rds:DeleteDBClusterEndpoint` |
 | Cluster snapshot | `rds:CreateDBClusterSnapshot`, `rds:DescribeDBClusterSnapshots`, `rds:DeleteDBClusterSnapshot` |
 | Global cluster | `rds:CreateGlobalCluster`, `rds:DescribeGlobalClusters`, `rds:ModifyGlobalCluster`, `rds:DeleteGlobalCluster` |
+| Event subscription | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription` |
 | Tags of these resources | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource` |
 | Private graph endpoint | `neptune-graph:CreatePrivateGraphEndpoint`, `neptune-graph:GetPrivateGraphEndpoint`, `neptune-graph:DeletePrivateGraphEndpoint` |
 

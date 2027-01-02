@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/dsql/stream",
+  "level": "untested",
+  "deletes": false,
+  "replayToken": "clientToken",
+  "newKeyEvidence": "The blueprint says that only a repeated clientToken returns the original result. Otherwise CreateStream assigns a new stream identifier.",
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "clusterIdentifier": {
+      "external": true
+    },
+    "targetDefinition": {
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

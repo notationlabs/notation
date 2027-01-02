@@ -7,6 +7,9 @@
   "updateCalls": ["UpdateTemplate"],
   "omitRequests": ["VersionNumber", "AliasName"],
   "omitFields": ["Definition"],
+  "omitEvidence": {
+    "Definition": "Each update makes a new version from SourceEntity. The versions before it keep their definitions."
+  },
   "fields": {
     "Name": {
       "required": true

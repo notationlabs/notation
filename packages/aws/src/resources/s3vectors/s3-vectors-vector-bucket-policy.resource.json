@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/s3vectors/vector-bucket-policy",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "PutVectorBucketPolicy replaces only the policy of the bucket with the ARN, and a bucket has one policy.",
+    "readEvidence": "GetVectorBucketPolicy takes the same ARN as PutVectorBucketPolicy and returned the stored policy straight after the put."
+  },
+  "omitRequests": [
+    "vectorBucketName"
+  ],
+  "deletes": false,
+  "fields": {
+    "vectorBucketArn": {
+      "external": true
+    }
+  }
+}

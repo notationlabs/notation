@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/opensearchserverless/vpc-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "missingReasons": {},
+  "fields": {
+    "vpcId": {
+      "external": true
+    },
+    "subnetIds": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the subnets of an endpoint. Use a new endpoint name for other subnets."
+    },
+    "securityGroupIds": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the security groups of an endpoint. Use a new endpoint name for other security groups."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}
