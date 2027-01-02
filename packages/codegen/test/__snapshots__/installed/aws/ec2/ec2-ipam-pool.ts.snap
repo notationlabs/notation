@@ -1,0 +1,478 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateIpamPoolInput,
+  ModifyIpamPoolInput,
+  DescribeIpamPoolsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2IpamScopeInstance } from "src/resources/ec2/ec2-ipam-scope";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/ipam-pool"),
+  )
+).values;
+
+export type EC2IpamPoolKey = {
+  IpamPoolId: string;
+};
+
+export type EC2IpamPoolCreateParams = {
+  IpamScopeId: string;
+  Locale?: string;
+  SourceIpamPoolId?: string;
+  Description?: string;
+  AddressFamily: (typeof values)["AddressFamily"][number];
+  AutoImport?: boolean;
+  PubliclyAdvertisable?: boolean;
+  AllocationMinNetmaskLength?: number;
+  AllocationMaxNetmaskLength?: number;
+  AllocationDefaultNetmaskLength?: number;
+  AllocationResourceTags?: v.InferOutput<
+    (typeof ec2IpamPoolItems)["AllocationResourceTags"]["value"]
+  >;
+  AwsService?: (typeof values)["AwsService"][number];
+  PublicIpSource?: (typeof values)["PublicIpSource"][number];
+  SourceResource?: v.InferOutput<
+    (typeof ec2IpamPoolItems)["SourceResource"]["value"]
+  >;
+};
+
+export type EC2IpamPoolUpdateParams = {
+  Description?: string;
+  AutoImport?: boolean;
+  AllocationMinNetmaskLength?: number;
+  AllocationMaxNetmaskLength?: number;
+  AllocationDefaultNetmaskLength?: number;
+  AllocationResourceTags?: v.InferOutput<
+    (typeof ec2IpamPoolItems)["AllocationResourceTags"]["value"]
+  >;
+};
+
+export type EC2IpamPoolReadResult = {
+  OwnerId?: string;
+  IpamPoolArn?: string;
+  IpamArn?: string;
+  IpamRegion?: string;
+  PoolDepth?: number;
+  State?: (typeof values)["State"][number];
+  StateMessage?: string;
+  IpamScopeArn?: string;
+  IpamScopeType?: (typeof values)["IpamScopeType"][number];
+};
+
+export type EC2IpamPoolSchema = {
+  Key: EC2IpamPoolKey;
+  CreateParams: EC2IpamPoolCreateParams;
+  UpdateParams: EC2IpamPoolUpdateParams;
+  ReadResult: EC2IpamPoolReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2IpamPoolDependencies = {
+  iPAMScope: EC2IpamScopeInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns IpamPoolId.
+// TODO: Tags is not a param, since CreateIpamPool doesn't send it. It is set by
+//   CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: depend on aws/ec2/spot-datafeed-subscription, which has no resource in
+//   the package yet.
+const ec2IpamPool = resource<EC2IpamPoolSchema>({
+  type: "aws/ec2/EC2IpamPool",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2IpamPoolItems = {
+  /** The ID of the IPAM pool. */
+  IpamPoolId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: DescribeIpamPools doesn't return it.
+  /** The ID of the scope in which you would like to create the IPAM pool. */
+  IpamScopeId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The locale for the pool should be one of the following: */
+  Locale: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the source IPAM pool. */
+  SourceIpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** A description for the IPAM pool. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The IP protocol assigned to this IPAM pool. */
+  AddressFamily: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.AddressFamily),
+  },
+  /** If selected, IPAM will continuously look for resources within the CIDR range of this pool and automatically import them as allocations into your IPAM. */
+  AutoImport: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Determines if the pool is publicly advertisable. */
+  PubliclyAdvertisable: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: check: 0 to 128.
+  /**
+   * The minimum netmask length required for CIDR allocations in this IPAM pool to be compliant.
+   *
+   * Constraint: 0 to 128
+   */
+  AllocationMinNetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 128.
+  /**
+   * The maximum netmask length possible for CIDR allocations in this IPAM pool to be compliant.
+   *
+   * Constraint: 0 to 128
+   */
+  AllocationMaxNetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 128.
+  /**
+   * The default netmask length for allocations added to this pool.
+   *
+   * Constraint: 0 to 128
+   */
+  AllocationDefaultNetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Tags that are required for resources that use CIDRs from this IPAM pool. */
+  AllocationResourceTags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The key of a tag assigned to the resource. */
+        Key: v.optional(v.string()),
+        /** The value for the tag. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Limits which service in Amazon Web Services that the pool can be used in. "ec2", for example, allows users to use space for Elastic IP addresses and VPCs. */
+  AwsService: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.AwsService),
+  },
+  /** The IP address source for pools in the public scope. */
+  PublicIpSource: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.PublicIpSource),
+  },
+  /** The resource used to provision CIDRs to a resource planning pool. */
+  SourceResource: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The source resource ID. */
+      ResourceId: v.optional(v.string()),
+      /** The source resource type. */
+      ResourceType: v.optional(
+        v.picklist(values["SourceResource.ResourceType"]),
+      ),
+      /** The source resource Region. */
+      ResourceRegion: v.optional(v.string()),
+      /** The source resource owner. */
+      ResourceOwner: v.optional(v.string()),
+    }),
+  },
+  /** The Amazon Web Services account ID of the owner of the IPAM pool. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the IPAM pool. */
+  IpamPoolArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the IPAM. */
+  IpamArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Web Services Region of the IPAM pool. */
+  IpamRegion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The depth of pools in your IPAM pool. */
+  PoolDepth: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The state of the IPAM pool. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The state message. */
+  StateMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the scope of the IPAM pool. */
+  IpamScopeArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** In IPAM, a scope is the highest-level container within IPAM. An IPAM contains two default scopes. Each scope represents the IP space for a single network. The private scope is intended for all private IP address space. The public scope is intended for all public IP address space. Scopes enable you to reuse IP addresses across multiple unconnected networks without causing IP address overlap or conflict. */
+  IpamScopeType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.IpamScopeType),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2IpamPoolCreateParams,
+): CreateIpamPoolInput => ({
+  IpamScopeId: params.IpamScopeId,
+  Locale: params.Locale,
+  SourceIpamPoolId: params.SourceIpamPoolId,
+  Description: params.Description,
+  AddressFamily: params.AddressFamily,
+  AutoImport: params.AutoImport,
+  PubliclyAdvertisable: params.PubliclyAdvertisable,
+  AllocationMinNetmaskLength: params.AllocationMinNetmaskLength,
+  AllocationMaxNetmaskLength: params.AllocationMaxNetmaskLength,
+  AllocationDefaultNetmaskLength: params.AllocationDefaultNetmaskLength,
+  AllocationResourceTags: params.AllocationResourceTags,
+  AwsService: params.AwsService,
+  PublicIpSource: params.PublicIpSource,
+  SourceResource: params.SourceResource,
+});
+
+const updateRequest = (
+  key: EC2IpamPoolKey,
+  params: EC2IpamPoolUpdateParams,
+): ModifyIpamPoolInput => ({
+  IpamPoolId: key.IpamPoolId,
+  Description: params.Description,
+  AutoImport: params.AutoImport,
+  AllocationMinNetmaskLength: params.AllocationMinNetmaskLength,
+  AllocationMaxNetmaskLength: params.AllocationMaxNetmaskLength,
+  AllocationDefaultNetmaskLength: params.AllocationDefaultNetmaskLength,
+  AddAllocationResourceTags: params.AllocationResourceTags,
+  RemoveAllocationResourceTags: params.AllocationResourceTags,
+});
+
+const readRequest = (key: EC2IpamPoolKey) => ({});
+
+const deleteRequest = (key: EC2IpamPoolKey) => ({ IpamPoolId: key.IpamPoolId });
+
+const readParams = (
+  output: NonNullable<DescribeIpamPoolsOutput["IpamPools"]>[number],
+) => ({
+  Locale: output.Locale,
+  SourceIpamPoolId: output.SourceIpamPoolId,
+  Description: output.Description,
+  AddressFamily: output.AddressFamily,
+  AutoImport: output.AutoImport,
+  PubliclyAdvertisable: output.PubliclyAdvertisable,
+  AllocationMinNetmaskLength: output.AllocationMinNetmaskLength,
+  AllocationMaxNetmaskLength: output.AllocationMaxNetmaskLength,
+  AllocationDefaultNetmaskLength: output.AllocationDefaultNetmaskLength,
+  AllocationResourceTags: output.AllocationResourceTags,
+  AwsService: output.AwsService,
+  PublicIpSource: output.PublicIpSource,
+  SourceResource: output.SourceResource,
+  OwnerId: output.OwnerId,
+  IpamPoolArn: output.IpamPoolArn,
+  IpamArn: output.IpamArn,
+  IpamRegion: output.IpamRegion,
+  PoolDepth: output.PoolDepth,
+  State: output.State,
+  StateMessage: output.StateMessage,
+  IpamScopeArn: output.IpamScopeArn,
+  IpamScopeType: output.IpamScopeType,
+});
+
+/**
+ * Manages IPAM pool in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/ipam-pool` at version 1.1.0.
+ */
+export const EC2IpamPool = ec2IpamPool
+  .defineSchema(ec2IpamPoolItems)
+  .defineOperations({
+    // TODO: A child pool receives address space from its source pool. Locale
+    //   controls the Region where resources can receive allocations from the
+    //   pool.
+    // TODO: the request of CreateIpamPool leaves out ClientToken, which no
+    //   field maps. A unique, case-sensitive identifier that you provide to
+    //   ensure the idempotency of the request.
+    // TODO: the request of CreateIpamPool leaves out DryRun, which no field
+    //   maps. A check for whether you have the required permissions for the
+    //   action without actually making the request and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: the request of CreateIpamPool leaves out TagSpecifications, which
+    //   no field maps. The key/value combination of a tag assigned to the
+    //   resource. Use the tag key in the filter name and the tag value as the
+    //   filter value. For example, to find all resources that have a tag with the
+    //   key Owner and the value TeamA , specify tag:Owner for the filter name and
+    //   TeamA for the filter value.
+    // TODO: the request of CreateIpamPool leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateIpamPool leaves out TagSpecifications[].Tags,
+    //   which no field maps. The tags to apply to the resource.
+    // TODO: the request of CreateIpamPool leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateIpamPool leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createIpamPool(createRequest(params));
+        return { IpamPoolId: output.IpamPool.IpamPoolId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match IpamPoolId in the results. Follow pagination when the request
+    //   can return more than one page.
+    // TODO: the request of DescribeIpamPools leaves out DryRun, which no field
+    //   maps. A check for whether you have the required permissions for the
+    //   action without actually making the request and provides an error
+    //   response.
+    // TODO: the request of DescribeIpamPools leaves out Filters, which no field
+    //   maps. One or more filters for the request.
+    // TODO: the request of DescribeIpamPools leaves out Filters[].Name, which
+    //   no field maps. The name of the filter.
+    // TODO: the request of DescribeIpamPools leaves out Filters[].Values, which
+    //   no field maps. The filter values.
+    // TODO: the request of DescribeIpamPools leaves out MaxResults, which no
+    //   field maps. The maximum number of items to return for this request.
+    // TODO: the request of DescribeIpamPools leaves out NextToken, which no
+    //   field maps. The token for the next page of results.
+    // TODO: the request of DescribeIpamPools leaves out IpamPoolIds, which no
+    //   field maps. The IDs of the IPAM pools you would like information on.
+    // TODO: DescribeIpamPools sends no field of the key, so the request doesn't
+    //   name the resource.
+    // TODO: DescribeIpamPools returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeIpamPoolsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeIpamPools(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.IpamPools?.find(
+        (entry) => entry.IpamPoolId === key.IpamPoolId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2IpamPool was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of ModifyIpamPool leaves out DryRun, which no field
+    //   maps. A check for whether you have the required permissions for the
+    //   action without actually making the request and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: the request of ModifyIpamPool leaves out
+    //   ClearAllocationDefaultNetmaskLength, which no field maps. Clear the
+    //   default netmask length allocation rule for this pool.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyIpamPool(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteIpamPool leaves out Cascade, which no field
+    //   maps. Enables you to quickly delete an IPAM pool and all resources within
+    //   that pool, including provisioned CIDRs, allocations, and other pools.
+    // TODO: the request of DeleteIpamPool leaves out DryRun, which no field
+    //   maps. A check for whether you have the required permissions for the
+    //   action without actually making the request and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteIpamPool(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<EC2IpamPoolDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    IpamScopeId: deps.iPAMScope.output.IpamScopeId,
+  }));
+
+export type EC2IpamPoolInstance = InstanceType<typeof EC2IpamPool>;
