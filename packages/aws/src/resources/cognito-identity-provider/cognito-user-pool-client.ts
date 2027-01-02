@@ -5,10 +5,15 @@ import type {
   DescribeUserPoolClientOutput,
   UpdateUserPoolClientInput,
 } from "@notation/blueprints-aws-cognito-identity-provider";
+import {
+  callError,
+  createError,
+  isNotFound,
+  readError,
+} from "src/resources/utils/cognito-errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { cognitoIdentityProviderClient } from "./client";
 import { CognitoUserPool } from "./cognito-user-pool";
-import { callError, createError, isNotFound, readError } from "./errors";
 import { observedSettings, settingsToSend } from "src/resources/utils/settings";
 
 const values = (

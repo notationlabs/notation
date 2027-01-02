@@ -1,0 +1,252 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTopicInput,
+  UpdateTopicInput,
+  DescribeTopicOutput,
+} from "@notation/blueprints-aws-kafka";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kafkaClient } from "src/resources/kafka/client";
+import type { KafkaClusterInstance } from "src/resources/kafka/kafka-cluster";
+
+const values = (
+  await optionalPackage(
+    "kafka",
+    () => import("@notation/blueprints-aws-kafka/topic"),
+  )
+).values;
+
+export type KafkaTopicKey = {
+  ClusterArn: string;
+  TopicName: string;
+};
+
+export type KafkaTopicCreateParams = {
+  ClusterArn: string;
+  TopicName: string;
+  PartitionCount: number;
+  ReplicationFactor: number;
+  Configs?: string;
+};
+
+export type KafkaTopicUpdateParams = {
+  PartitionCount: number;
+  Configs?: string;
+};
+
+export type KafkaTopicReadResult = {
+  TopicArn?: string;
+  Status?: (typeof values)["Status"][number];
+  ReplicaIds?: Array<number>;
+  OutOfSyncReplicaCount?: number;
+};
+
+export type KafkaTopicSchema = {
+  Key: KafkaTopicKey;
+  CreateParams: KafkaTopicCreateParams;
+  UpdateParams: KafkaTopicUpdateParams;
+  ReadResult: KafkaTopicReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KafkaTopicDependencies = {
+  mSKCluster: KafkaClusterInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const kafkaTopic = resource<KafkaTopicSchema>({
+  type: "aws/kafka/KafkaTopic",
+  provider: "@notation/aws/resources/kafka",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kafkaTopicItems = {
+  /** The Amazon Resource Name (ARN) that uniquely identifies the cluster. */
+  ClusterArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the topic to create. */
+  TopicName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 1.
+  /**
+   * The number of partitions for the topic.
+   *
+   * Constraint: at least 1
+   */
+  PartitionCount: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: at least 1.
+  // TODO: Set the initial replication factor with CreateTopic. UpdateTopic
+  //   changes partitions or configuration. AWS documents replica reassignment as
+  //   a separate Kafka operation that can change the replication factor.
+  /**
+   * The replication factor for the topic.
+   *
+   * Constraint: at least 1
+   */
+  ReplicationFactor: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Send the Kafka topic configuration as a Base64-encoded value on
+  //   create or update.
+  /** Topic configurations encoded as a Base64 string. */
+  Configs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the topic. */
+  TopicArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The status of the topic creation. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The broker IDs hosting replicas of this topic's partitions. */
+  ReplicaIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.pipe(v.number(), v.integer())),
+  },
+  // TODO: DescribeTopic doesn't return it.
+  /** Number of out-of-sync replicas for a topic. */
+  OutOfSyncReplicaCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (params: KafkaTopicCreateParams): CreateTopicInput => ({
+  ClusterArn: params.ClusterArn,
+  TopicName: params.TopicName,
+  PartitionCount: params.PartitionCount,
+  ReplicationFactor: params.ReplicationFactor,
+  Configs: params.Configs,
+});
+
+const updateRequest = (
+  key: KafkaTopicKey,
+  params: KafkaTopicUpdateParams,
+): UpdateTopicInput => ({
+  ClusterArn: key.ClusterArn,
+  TopicName: key.TopicName,
+  Configs: params.Configs,
+  PartitionCount: params.PartitionCount,
+});
+
+const keyRequest = (key: KafkaTopicKey) => ({
+  ClusterArn: key.ClusterArn,
+  TopicName: key.TopicName,
+});
+
+const readParams = (output: DescribeTopicOutput) => ({
+  PartitionCount: output.PartitionCount,
+  ReplicationFactor: output.ReplicationFactor,
+  Configs: output.Configs,
+  TopicArn: output.TopicArn,
+  Status: output.Status,
+  ReplicaIds: output.ReplicaIds,
+});
+
+/**
+ * A Kafka topic and its configuration in an MSK Provisioned cluster.
+ *
+ * Follows the blueprint `aws/kafka/topic` at version 1.0.0.
+ */
+export const KafkaTopic = kafkaTopic
+  .defineSchema(kafkaTopicItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   TopicExistsException already exists.
+    // TODO: The MSK topic APIs require an ACTIVE MSK Provisioned cluster
+    //   running Kafka 3.6.0 or later.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.createTopic(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeTopicOutput | undefined;
+      const kafka = kafkaClient();
+      try {
+        output = await kafka.describeTopic(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.describeTopic);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KafkaTopic was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Send either PartitionCount or Configs in each UpdateTopic request.
+    //   Make separate requests to change both.
+    update: async (key, _patch, params) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.updateTopic(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteTopic reports DELETING while the topic is being removed.
+    //   Deletion permanently removes the topic data, metadata and partitions.
+    delete: async (key) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.deleteTopic(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.deleteTopic);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KafkaTopicDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterArn: deps.mSKCluster.output.ClusterArn,
+  }));
+
+export type KafkaTopicInstance = InstanceType<typeof KafkaTopic>;

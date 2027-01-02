@@ -32,6 +32,12 @@ type Example<T extends Options> = (prefix: string) => T & {
    * must then refuse `changed`, and keep the resource.
    */
   refusesReplace?: string;
+  /**
+   * How many seconds after a create a read can still miss the resource, even
+   * after another read found it. The test waits for that time before it
+   * deploys again, as deploy would take the resource for a deleted one.
+   */
+  createLag?: number;
   /** Set to false when deletion and recreation are unsafe. */
   recreate?: boolean;
   /** Inputs that the provider never returns. */
@@ -244,6 +250,7 @@ export async function runLifecycle<T extends Options>(
 
   async function exercise() {
     const created = await deploy(initial, "create");
+    await sleep((initial.spec.createLag ?? 0) * 1000);
     const same = await deploy(await declare("config"), "noop");
     expect(same.key).toEqual(created.key);
     const { subject, spec } = changed;

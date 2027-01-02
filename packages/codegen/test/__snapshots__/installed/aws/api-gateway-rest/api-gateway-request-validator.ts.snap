@@ -1,0 +1,212 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRequestValidatorInput,
+  UpdateRequestValidatorInput,
+  GetRequestValidatorOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+export type APIGatewayRequestValidatorKey = {
+  RestApiId: string;
+  RequestValidatorId: string;
+};
+
+export type APIGatewayRequestValidatorCreateParams = {
+  RestApiId: string;
+  RequestValidatorName?: string;
+  ValidateRequestBody?: boolean;
+  ValidateRequestParameters?: boolean;
+};
+
+export type APIGatewayRequestValidatorUpdateParams = {
+  RequestValidatorName?: string;
+  ValidateRequestBody?: boolean;
+  ValidateRequestParameters?: boolean;
+};
+
+export type APIGatewayRequestValidatorReadResult = {};
+
+export type APIGatewayRequestValidatorSchema = {
+  Key: APIGatewayRequestValidatorKey;
+  CreateParams: APIGatewayRequestValidatorCreateParams;
+  UpdateParams: APIGatewayRequestValidatorUpdateParams;
+  ReadResult: APIGatewayRequestValidatorReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayRequestValidatorDependencies = {
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns RequestValidatorId.
+const apiGatewayRequestValidator = resource<APIGatewayRequestValidatorSchema>({
+  type: "aws/apiGatewayRest/APIGatewayRequestValidator",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayRequestValidatorItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier of this RequestValidator. */
+  RequestValidatorId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the to-be-created RequestValidator. */
+  RequestValidatorName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Body validation uses the request model for the incoming content type.
+  //   For validation independent of content type, associate a model with the
+  //   method using $default.
+  /** A Boolean flag to indicate whether to validate request body according to the configured model schema for the method (true) or not (false). */
+  ValidateRequestBody: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Request parameter validation checks that required URI, query string
+  //   and header values are present and nonblank. It does not validate their type
+  //   or format.
+  /** A Boolean flag to indicate whether to validate request parameters, true, or not false. */
+  ValidateRequestParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayRequestValidatorCreateParams,
+): CreateRequestValidatorInput => ({
+  restApiId: params.RestApiId,
+  name: params.RequestValidatorName,
+  validateRequestBody: params.ValidateRequestBody,
+  validateRequestParameters: params.ValidateRequestParameters,
+});
+
+const updateRequest = (
+  key: APIGatewayRequestValidatorKey,
+  params: APIGatewayRequestValidatorUpdateParams,
+): UpdateRequestValidatorInput => ({
+  restApiId: key.RestApiId,
+  requestValidatorId: key.RequestValidatorId,
+});
+
+const keyRequest = (key: APIGatewayRequestValidatorKey) => ({
+  restApiId: key.RestApiId,
+  requestValidatorId: key.RequestValidatorId,
+});
+
+const readParams = (output: GetRequestValidatorOutput) => ({
+  RequestValidatorName: output.name,
+  ValidateRequestBody: output.validateRequestBody,
+  ValidateRequestParameters: output.validateRequestParameters,
+});
+
+/**
+ * Reusable request body and parameter validation settings for REST API methods.
+ *
+ * Follows the blueprint `aws/api-gateway/request-validator` at version 1.0.0.
+ */
+export const APIGatewayRequestValidator = apiGatewayRequestValidator
+  .defineSchema(apiGatewayRequestValidatorItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createRequestValidator(
+          createRequest(params),
+        );
+        return { RequestValidatorId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRequestValidatorOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getRequestValidator(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getRequestValidator);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayRequestValidator was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateRequestValidator leaves out patchOperations,
+    //   which no field maps. For more information about supported patch
+    //   operations, see Patch Operations.
+    // TODO: the request of UpdateRequestValidator leaves out
+    //   patchOperations[].op, which no field maps. An update operation to be
+    //   performed with this PATCH request.
+    // TODO: the request of UpdateRequestValidator leaves out
+    //   patchOperations[].path, which no field maps. The op operation's target,
+    //   as identified by a JSON Pointer value that references a location within
+    //   the targeted resource.
+    // TODO: the request of UpdateRequestValidator leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateRequestValidator leaves out
+    //   patchOperations[].from, which no field maps. The copy update operation's
+    //   source as identified by a JSON-Pointer value referencing the location
+    //   within the targeted resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateRequestValidator(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteRequestValidator(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteRequestValidator);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayRequestValidatorDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.restApi.output.RestApiId,
+  }));
+
+export type APIGatewayRequestValidatorInstance = InstanceType<
+  typeof APIGatewayRequestValidator
+>;

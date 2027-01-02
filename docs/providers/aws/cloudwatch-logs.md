@@ -2,7 +2,7 @@
 
 A metric filter watches the events that arrive in a log group, and publishes a CloudWatch metric for those that match a pattern. You can then put an alarm on the metric, for example to hear about errors that a function only writes to its log.
 
-`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery) and [scheduled queries](#scheduled-query). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
+`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery), [scheduled queries](#scheduled-query), [saved queries](#saved-query), [resource policies](#resource-policy) and [log anomaly detectors](#log-anomaly-detector). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
 
 ## Count the errors of a function
 
@@ -233,8 +233,111 @@ export const daily = new cloudwatchLogs.CloudWatchLogsScheduledQuery("logs:daily
 - Don't write secrets into `QueryString`, because it is in the state as plain text.
 - Deleting the query keeps the results that it already wrote.
 
+## Saved query
+
+A query definition saves a query of CloudWatch Logs Insights, so that everyone in the account can run it from the console.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsQueryDefinition` | A saved query and its log groups | **Untested** |
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const errors = new cloudwatchLogs.CloudWatchLogsQueryDefinition("logs:errors", {
+  config: {
+    Name: "shop/errors", // <- the query "errors" in the folder "shop"
+    QueryString: "fields @timestamp, @message | filter @message like /ERROR/",
+    LogGroupNames: ["/shop/jobs"],
+  },
+});
+```
+
+- `QueryLanguage` is `"CWLI"`, `"SQL"` or `"PPL"`. An SQL query names its log groups in the text, so leave out `LogGroupNames`.
+- `Parameters` lists up to 20 parameters with a `name`, and optionally a `defaultValue` and a `description`. The query uses one as `{{name}}`.
+- Deploy changes a query in place, also its name. It refuses to remove `QueryLanguage` or `Parameters`, but you can set `Parameters` to `[]`.
+- **Deploy refuses a name that another saved query has**, although CloudWatch Logs allows it. If a deploy stopped while it saved the query, delete that query and deploy again.
+- Don't write secrets into the query or its parameters, because they are in the state as plain text.
+
+The output is `QueryDefinitionId`.
+
+## Resource policy
+
+Some AWS services, such as Route 53 and OpenSearch, can write to a log group only if a policy of the account lets them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsResourcePolicy` | A policy for the log groups of the account | **Untested** |
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const dnsLogs = new cloudwatchLogs.CloudWatchLogsResourcePolicy("logs:dns", {
+  config: {
+    PolicyName: "shop-dns-logs",
+    PolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Service: "route53.amazonaws.com" },
+          Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+          Resource: "arn:aws:logs:us-east-1:123456789012:log-group:/shop/dns:*",
+        },
+      ],
+    },
+  },
+});
+```
+
+- **AWS allows 10 of these policies in each region of an account.** One policy can have several statements, and up to 51,200 bytes.
+- `PolicyName` is fixed. Deploy refuses a name that the account already has. If someone else writes a policy with the name between Notation's check and its create, deploy overwrites it.
+- If a deploy stops while it writes a new policy, the next one refuses the name too. Delete the policy only if that deploy wrote it.
+- **Deleting the policy stops the services that it lets in from writing logs.** The logs that they already wrote stay.
+- Notation doesn't manage the policy of a single log group.
+
+## Log anomaly detector
+
+A log anomaly detector learns the patterns in the events of a log group, and reports events that don't fit them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsLogAnomalyDetector` | The detector of a log group | **Untested** |
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const oddJobs = new cloudwatchLogs.CloudWatchLogsLogAnomalyDetector("logs:odd-jobs", {
+  config: {
+    DetectorName: "shop-jobs",
+    LogGroupArnList: ["arn:aws:logs:eu-west-1:123456789012:log-group:/shop/jobs"], // <- exactly one, without :*
+    EvaluationFrequency: "FIFTEEN_MIN",
+    AnomalyVisibilityTime: 30, // <- days
+  },
+});
+```
+
+**The detector trains before it reports anything.** Deploy doesn't wait for that.
+
+- **Deleting a detector loses its trained model and the anomalies that it found.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. The log events stay.
+- To pause a detector, set `Enabled: false`. A new detector always starts, so create it first and pause it with a second deploy.
+- `FilterPattern` limits the detector to some events. You can change it, `EvaluationFrequency` and `AnomalyVisibilityTime`, but deploy refuses to remove them.
+- `LogGroupArnList`, `DetectorName` and `KmsKeyId` are fixed.
+- Deploy refuses a name that a detector of the log group has. If a deploy stops while it creates a detector, the next one refuses the name too. Delete the detector only if that deploy made it.
+- Notation doesn't manage the tags of a detector, because AWS's documentation disagrees on how to change them.
+
+The output is `AnomalyDetectorArn`.
+
 ## Permissions
 
 For a metric filter, deploy needs `logs:PutMetricFilter`, `logs:DescribeMetricFilters` and `logs:DeleteMetricFilter` on the log group. For a subscription filter, it needs `logs:PutSubscriptionFilter`, `logs:DescribeSubscriptionFilters` and `logs:DeleteSubscriptionFilter`, and `iam:PassRole` on the role in `RoleArn`. For a log stream, it needs `logs:CreateLogStream`, `logs:DescribeLogStreams` and `logs:DeleteLogStream`.
 
 For log delivery, deploy needs `logs:PutDeliverySource`, `logs:GetDeliverySource` and `logs:DeleteDeliverySource`, and the same three actions for `DeliveryDestination`. For a scheduled query, it needs `logs:CreateScheduledQuery`, `logs:GetScheduledQuery`, `logs:UpdateScheduledQuery`, `logs:DeleteScheduledQuery` and `logs:ListTagsForResource`, and `iam:PassRole` for its roles. All of them need `logs:TagResource` and `logs:UntagResource` for tags. A destination with `RoleArn` needs `iam:PassRole` for the role.
+
+For a saved query, deploy needs `logs:PutQueryDefinition`, `logs:DescribeQueryDefinitions` and `logs:DeleteQueryDefinition`. For a resource policy, it needs `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` and `logs:DeleteResourcePolicy`. For a log anomaly detector, it needs `logs:CreateLogAnomalyDetector`, `logs:GetLogAnomalyDetector`, `logs:ListLogAnomalyDetectors`, `logs:UpdateLogAnomalyDetector` and `logs:DeleteLogAnomalyDetector`.

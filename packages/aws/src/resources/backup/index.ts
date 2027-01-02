@@ -6,3 +6,7 @@ export * from "./backup-restore-testing-plan";
 export * from "./backup-restore-testing-selection";
 export * from "./backup-selection";
 export * from "./backup-tiering-configuration";
+export * from "./backup-vault";
+export * from "./backup-vault-access-policy";
+export * from "./backup-vault-lock-configuration";
+export * from "./backup-vault-notifications";

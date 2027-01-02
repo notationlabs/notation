@@ -12,19 +12,16 @@ import {
 import { matchError } from "@notation/blueprints-core";
 import type { DescribeStreamSummaryOutput } from "@notation/blueprints-aws-kinesis";
 import { kinesisClient } from "src/resources/kinesis/client";
+import { readTags, writeTags } from "src/resources/kinesis/tags";
 import { inConfigOrder } from "src/resources/utils/config-order";
 import {
   mapToCreatedError,
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
+import { isSet } from "src/resources/utils/is-set";
 import { optionalPackage } from "src/resources/utils/optional-package";
-import {
-  replaceTags,
-  tagMap,
-  tagsOfList,
-  type Tags,
-} from "src/resources/utils/tags";
+import { tagMap, type Tags } from "src/resources/utils/tags";
 import { AwsSchema } from "src/resources/utils/types";
 import { keepContext, waiting } from "src/resources/utils/wait";
 
@@ -377,16 +374,6 @@ async function getStream(StreamName: string): Promise<Stream> {
   throw new ResourceNotFoundError("KinesisStream was not found");
 }
 
-async function readTags(ResourceARN: string): Promise<Tags> {
-  const kinesis = kinesisClient();
-  try {
-    const { Tags } = await kinesis.listTagsForResource({ ResourceARN });
-    return tagsOfList(Tags, "Key", "Value");
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
-}
-
 async function createStream(params: KinesisStreamCreateParams): Promise<void> {
   const { StreamName } = params;
   const kinesis = kinesisClient();
@@ -476,19 +463,6 @@ async function settle(
       { sent: [...sent, step.id] },
     );
   });
-}
-
-async function writeTags(ResourceARN: string, wanted: Tags): Promise<void> {
-  const kinesis = kinesisClient();
-  const current = await readTags(ResourceARN);
-  try {
-    await replaceTags(current, wanted, {
-      untag: (TagKeys) => kinesis.untagResource({ ResourceARN, TagKeys }),
-      tag: (Tags) => kinesis.tagResource({ ResourceARN, Tags }),
-    });
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
 }
 
 /** The mode comes first, because the shards and the distribution depend on it. */
@@ -720,15 +694,6 @@ const rejectRecordSizeRemoval = (
   desired.MaxRecordSizeInKiB === undefined
     ? "MaxRecordSizeInKiB can't be removed once it is set. Set it to the value that you want."
     : undefined;
-
-/**
- * Whether the config sets the param. Doesn't read it, because its value can
- * come from an output that plan doesn't know yet.
- */
-function isSet(config: Config, name: keyof Config): boolean {
-  const property = Object.getOwnPropertyDescriptor(config, name);
-  return Boolean(property?.get) || property?.value !== undefined;
-}
 
 /** Refuses at plan what Kinesis would refuse partway through an update. */
 function checkConfig(config: Config): void {

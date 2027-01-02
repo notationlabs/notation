@@ -1,0 +1,482 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNamespaceInput,
+  UpdateNamespaceInput,
+  GetNamespaceOutput,
+} from "@notation/blueprints-aws-redshift-serverless";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { redshiftServerlessClient } from "src/resources/redshift-serverless/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "redshift-serverless",
+    () => import("@notation/blueprints-aws-redshift-serverless/namespace"),
+  )
+).values;
+
+export type RedshiftServerlessNamespaceKey = {
+  NamespaceName: string;
+};
+
+export type RedshiftServerlessNamespaceCreateParams = {
+  NamespaceName: string;
+  AdminUsername?: string;
+  AdminUserPassword?: string;
+  DbName?: string;
+  KmsKeyId?: string;
+  DefaultIamRoleArn?: string;
+  IamRoles?: Array<string>;
+  LogExports?: Array<(typeof values)["logExports"][number]>;
+  Tags?: v.InferOutput<
+    (typeof redshiftServerlessNamespaceItems)["Tags"]["value"]
+  >;
+  ManageAdminPassword?: boolean;
+  AdminPasswordSecretKmsKeyId?: string;
+  RedshiftIdcApplicationArn?: string;
+  IdentityConfiguration?: v.InferOutput<
+    (typeof redshiftServerlessNamespaceItems)["IdentityConfiguration"]["value"]
+  >;
+};
+
+export type RedshiftServerlessNamespaceUpdateParams = {
+  AdminUsername?: string;
+  AdminUserPassword?: string;
+  KmsKeyId?: string;
+  DefaultIamRoleArn?: string;
+  IamRoles?: Array<string>;
+  LogExports?: Array<(typeof values)["logExports"][number]>;
+  ManageAdminPassword?: boolean;
+  AdminPasswordSecretKmsKeyId?: string;
+  IdentityConfiguration?: v.InferOutput<
+    (typeof redshiftServerlessNamespaceItems)["IdentityConfiguration"]["value"]
+  >;
+};
+
+export type RedshiftServerlessNamespaceReadResult = {
+  NamespaceArn?: string;
+  NamespaceId?: string;
+  Status?: (typeof values)["status"][number];
+  CreationDate?: Date;
+  AdminPasswordSecretArn?: string;
+  LakehouseRegistrationStatus?: string;
+  CatalogArn?: string;
+  S3TablePublishStatus?: v.InferOutput<
+    (typeof redshiftServerlessNamespaceItems)["S3TablePublishStatus"]["value"]
+  >;
+};
+
+export type RedshiftServerlessNamespaceSchema = {
+  Key: RedshiftServerlessNamespaceKey;
+  CreateParams: RedshiftServerlessNamespaceCreateParams;
+  UpdateParams: RedshiftServerlessNamespaceUpdateParams;
+  ReadResult: RedshiftServerlessNamespaceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RedshiftServerlessNamespaceDependencies = {
+  kMSKey: KMSKeyInstance;
+  iAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: lakehouseIdcApplicationArn is not a param, since CreateNamespace
+//   doesn't send it. It is set by UpdateLakehouseConfiguration.
+// TODO: depend on aws/secretsmanager/secret, which has no resource in the
+//   package yet.
+// TODO: depend on aws/redshift/redshift-idc-application, which has no resource
+//   in the package yet.
+// TODO: depend on aws/glue/catalog, which has no resource in the package yet.
+const redshiftServerlessNamespace = resource<RedshiftServerlessNamespaceSchema>(
+  {
+    type: "aws/redshift-serverless/RedshiftServerlessNamespace",
+    provider: "@notation/aws/resources/redshift-serverless",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const redshiftServerlessNamespaceItems = {
+  // TODO: check: 3 to 64 characters, matching ^[a-z0-9-]+$.
+  /**
+   * The name of the namespace.
+   *
+   * Constraint: 3 to 64 characters, matching ^[a-z0-9-]+$
+   */
+  NamespaceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The username of the administrator for the first database created in the namespace. */
+  AdminUsername: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 8–64 characters. Use at least one ASCII uppercase letter,
+  //   lowercase letter and digit. Allowed characters are ASCII 33–126 except
+  //   single quote, double quote, backslash, slash and @.
+  // TODO: accepted only when manageAdminPassword is unset.
+  /**
+   * The password of the administrator for the first database created in the namespace.
+   *
+   * Constraint: 8–64 characters. Use at least one ASCII uppercase letter, lowercase letter and digit. Allowed characters are ASCII 33–126 except single quote, double quote, backslash, slash and @.
+   */
+  AdminUserPassword: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  /** The name of the first database created in the namespace. */
+  DbName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the Amazon Web Services Key Management Service key used to encrypt your data. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the IAM role to set as a default in the namespace. */
+  DefaultIamRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of IAM roles to associate with the namespace. */
+  IamRoles: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 16 entries.
+  /**
+   * The types of logs the namespace can export.
+   *
+   * Constraint: 0 to 16 entries
+   */
+  LogExports: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.logExports)),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/redshift-serverless/tags, UntagResource of
+  //   aws/redshift-serverless/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: tags[].key: check: 1 to 128 characters.
+  // TODO: tags[].value: check: 0 to 256 characters.
+  // TODO: GetNamespace doesn't return it.
+  /**
+   * A list of tag instances.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key to use in the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: GetNamespace doesn't return it.
+  /** If true, Amazon Redshift uses Secrets Manager to manage the namespace's admin credentials. */
+  ManageAdminPassword: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: accepted only when manageAdminPassword is true.
+  /** The ID of the Key Management Service (KMS) key used to encrypt and store the namespace's admin credentials secret. */
+  AdminPasswordSecretKmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters.
+  // TODO: GetNamespace doesn't return it.
+  /**
+   * The ARN for the Redshift application that integrates with IAM Identity Center.
+   *
+   * Constraint: 1 to 1024 characters
+   */
+  RedshiftIdcApplicationArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: identityConfiguration.systemRolesFederation.roles: check: 0 to 20
+  //   entries, each entry 1 to 64 characters.
+  /** The identity configuration for the namespace. */
+  IdentityConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The identity federation setting for the namespace, which controls how a TIP for IAM federated user's login is handled. */
+      identityFederation: v.optional(
+        v.object({
+          /** The identity federation mode for the namespace, which determines how a TIP for IAM federated user's login is handled. */
+          mode: v.optional(
+            v.picklist(values["identityConfiguration.identityFederation.mode"]),
+          ),
+          /** Whether the identity federation mode is inherited from the account. */
+          inherited: v.optional(v.boolean()),
+        }),
+      ),
+      /** The system roles federation setting for the namespace, which controls the Amazon Redshift system-defined roles that an identity provider (IdP) group can grant. */
+      systemRolesFederation: v.optional(
+        v.object({
+          /**
+           * The Amazon Redshift system-defined roles that an IdP group can grant to a TIP for IAM federated user with groups.
+           *
+           * Constraint: 0 to 20 entries, each entry 1 to 64 characters
+           */
+          roles: v.optional(v.array(v.string())),
+          /** Whether the system roles federation setting is inherited from the account. */
+          inherited: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) associated with a namespace. */
+  NamespaceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The unique identifier of a namespace. */
+  NamespaceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the namespace. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The date of when the namespace was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) for the namespace's admin user credentials secret. */
+  AdminPasswordSecretArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the lakehouse registration for the namespace. */
+  LakehouseRegistrationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the Glue Data Catalog associated with the namespace enabled with Amazon Redshift federated permissions. */
+  CatalogArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current Amazon S3 Tables log-publishing status for the namespace. */
+  S3TablePublishStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The system tables currently being published. */
+      s3Tables: v.optional(v.array(v.string())),
+      /** The identifier of the namespace in the S3 table bucket that holds the published tables. */
+      s3TableNamespace: v.optional(v.string()),
+      /** The scope currently in effect. */
+      s3TableGranularity: v.optional(
+        v.picklist(values["s3TablePublishStatus.s3TableGranularity"]),
+      ),
+      /** true when the namespace is enrolled in every current and future system table rather than an explicit list of tables. */
+      enabledAll: v.optional(v.boolean()),
+      /** A map of system table name to the time that table last received data, as an ISO-8601 timestamp. */
+      lastIngestionTimes: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: RedshiftServerlessNamespaceCreateParams,
+): CreateNamespaceInput => ({
+  namespaceName: params.NamespaceName,
+  adminUsername: params.AdminUsername,
+  adminUserPassword: params.AdminUserPassword,
+  dbName: params.DbName,
+  kmsKeyId: params.KmsKeyId,
+  defaultIamRoleArn: params.DefaultIamRoleArn,
+  iamRoles: params.IamRoles,
+  logExports: params.LogExports,
+  tags: params.Tags,
+  manageAdminPassword: params.ManageAdminPassword,
+  adminPasswordSecretKmsKeyId: params.AdminPasswordSecretKmsKeyId,
+  redshiftIdcApplicationArn: params.RedshiftIdcApplicationArn,
+  identityConfiguration: params.IdentityConfiguration,
+});
+
+const updateRequest = (
+  key: RedshiftServerlessNamespaceKey,
+  params: RedshiftServerlessNamespaceUpdateParams,
+): UpdateNamespaceInput => ({
+  namespaceName: key.NamespaceName,
+  adminUserPassword: params.AdminUserPassword,
+  adminUsername: params.AdminUsername,
+  kmsKeyId: params.KmsKeyId,
+  defaultIamRoleArn: params.DefaultIamRoleArn,
+  iamRoles: params.IamRoles,
+  logExports: params.LogExports,
+  manageAdminPassword: params.ManageAdminPassword,
+  adminPasswordSecretKmsKeyId: params.AdminPasswordSecretKmsKeyId,
+  identityConfiguration: params.IdentityConfiguration,
+});
+
+const keyRequest = (key: RedshiftServerlessNamespaceKey) => ({
+  namespaceName: key.NamespaceName,
+});
+
+const readParams = (output: GetNamespaceOutput) => ({
+  AdminUsername: output.namespace?.adminUsername,
+  DbName: output.namespace?.dbName,
+  KmsKeyId: output.namespace?.kmsKeyId,
+  DefaultIamRoleArn: output.namespace?.defaultIamRoleArn,
+  IamRoles: output.namespace?.iamRoles,
+  LogExports: output.namespace?.logExports,
+  AdminPasswordSecretKmsKeyId: output.namespace?.adminPasswordSecretKmsKeyId,
+  IdentityConfiguration: output.namespace?.identityConfiguration,
+  NamespaceArn: output.namespace?.namespaceArn,
+  NamespaceId: output.namespace?.namespaceId,
+  Status: output.namespace?.status,
+  CreationDate: output.namespace?.creationDate,
+  AdminPasswordSecretArn: output.namespace?.adminPasswordSecretArn,
+  LakehouseRegistrationStatus: output.namespace?.lakehouseRegistrationStatus,
+  CatalogArn: output.namespace?.catalogArn,
+  S3TablePublishStatus: output.namespace?.s3TablePublishStatus,
+});
+
+/**
+ * A namespace holds databases, users, encryption and other storage settings for
+ * Redshift Serverless.
+ *
+ * Follows the blueprint `aws/redshift-serverless/namespace` at version 1.0.1.
+ */
+export const RedshiftServerlessNamespace = redshiftServerlessNamespace
+  .defineSchema(redshiftServerlessNamespaceItems)
+  .defineOperations({
+    // TODO: AWS encrypts the namespace with its default KMS key if the caller
+    //   does not specify another key.
+    create: async (params) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.createNamespace(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetNamespaceOutput | undefined;
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        output = await redshiftServerless.getNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshiftServerless.getNamespace);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "RedshiftServerlessNamespace was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateNamespace only when Namespace settings change.
+    // TODO: after UpdateNamespace, make UpdateLakehouseConfiguration when
+    //   Lakehouse registration or trusted identity propagation changes.
+    // TODO: the request of UpdateNamespace leaves out logDestinationType, which
+    //   no field maps. The destination for the log data.
+    // TODO: the request of UpdateNamespace leaves out s3TableAction, which no
+    //   field maps. Whether to enable or disable Amazon S3 Tables publishing.
+    // TODO: the request of UpdateNamespace leaves out s3TableNames, which no
+    //   field maps. The system tables to publish (on enable) or to stop
+    //   publishing (on disable).
+    // TODO: the request of UpdateNamespace leaves out s3TableKmsKeyId, which no
+    //   field maps. The identifier of the Key Management Service key used to
+    //   encrypt the published Amazon S3 Tables data.
+    // TODO: the request of UpdateNamespace leaves out s3TableGranularity, which
+    //   no field maps. The scope of the Amazon S3 Tables destination.
+    update: async (key, _patch, params) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.updateNamespace(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete the associated workgroup before deleting its namespace.
+    // TODO: the request of DeleteNamespace leaves out finalSnapshotName, which
+    //   no field maps. The name of the snapshot to be created before the
+    //   namespace is deleted.
+    // TODO: the request of DeleteNamespace leaves out
+    //   finalSnapshotRetentionPeriod, which no field maps. How long to retain the
+    //   final snapshot.
+    delete: async (key) => {
+      const redshiftServerless = redshiftServerlessClient();
+      try {
+        await redshiftServerless.deleteNamespace(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshiftServerless.deleteNamespace);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RedshiftServerlessNamespaceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyId: deps.kMSKey.output.KeyId,
+    AdminPasswordSecretKmsKeyId: deps.kMSKey.output.KeyId,
+    DefaultIamRoleArn: deps.iAMRole.output.Arn,
+    IamRoles: deps.iAMRole.output.Arn,
+  }));
+
+export type RedshiftServerlessNamespaceInstance = InstanceType<
+  typeof RedshiftServerlessNamespace
+>;

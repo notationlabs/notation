@@ -1,0 +1,194 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateParameterGroupInput,
+  DescribeParameterGroupsOutput,
+} from "@notation/blueprints-aws-memorydb";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { memoryDBClient } from "src/resources/memorydb/client";
+
+export type MemoryDBParameterGroupKey = {
+  ParameterGroupName: string;
+};
+
+export type MemoryDBParameterGroupCreateParams = {
+  ParameterGroupName: string;
+  Family: string;
+  Description?: string;
+  Tags?: v.InferOutput<(typeof memoryDBParameterGroupItems)["Tags"]["value"]>;
+};
+
+export type MemoryDBParameterGroupUpdateParams = {};
+
+export type MemoryDBParameterGroupReadResult = {
+  ARN?: string;
+};
+
+export type MemoryDBParameterGroupSchema = {
+  Key: MemoryDBParameterGroupKey;
+  CreateParams: MemoryDBParameterGroupCreateParams;
+  UpdateParams: MemoryDBParameterGroupUpdateParams;
+  ReadResult: MemoryDBParameterGroupReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   UpdateParameterGroup, ResetParameterGroup.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Parameters is not a param, since CreateParameterGroup doesn't send it.
+//   It is set by UpdateParameterGroup, ResetParameterGroup.
+const memoryDBParameterGroup = resource<MemoryDBParameterGroupSchema>({
+  type: "aws/memorydb/MemoryDBParameterGroup",
+  provider: "@notation/aws/resources/memorydb",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const memoryDBParameterGroupItems = {
+  /** The name of the parameter group. */
+  ParameterGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The group family must match the engine running on the cluster.
+  /** The name of the parameter group family that the parameter group can be used with. */
+  Family: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** An optional description of the parameter group. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/memorydb/tags,
+  //   UntagResource of aws/memorydb/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: DescribeParameterGroups doesn't return it.
+  /**
+   * A list of tags to be added to this resource.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The key for the tag. */
+        Key: v.optional(v.string()),
+        /** The tag's value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the parameter group */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: MemoryDBParameterGroupCreateParams,
+): CreateParameterGroupInput => ({
+  ParameterGroupName: params.ParameterGroupName,
+  Family: params.Family,
+  Description: params.Description,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: MemoryDBParameterGroupKey) => ({
+  ParameterGroupName: key.ParameterGroupName,
+});
+
+const readParams = (
+  output: NonNullable<DescribeParameterGroupsOutput["ParameterGroups"]>[number],
+) => ({
+  Family: output.Family,
+  Description: output.Description,
+  ARN: output.ARN,
+});
+
+/**
+ * A named set of engine parameters for compatible MemoryDB clusters.
+ *
+ * Follows the blueprint `aws/memorydb/parameter-group` at version 1.0.0.
+ */
+export const MemoryDBParameterGroup = memoryDBParameterGroup
+  .defineSchema(memoryDBParameterGroupItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ParameterGroupAlreadyExistsFault already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const memoryDB = memoryDBClient();
+      try {
+        await memoryDB.createParameterGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeParameterGroups, make DescribeParameters.
+    // TODO: the request of DescribeParameterGroups leaves out MaxResults, which
+    //   no field maps. The maximum number of records to include in the response.
+    // TODO: the request of DescribeParameterGroups leaves out NextToken, which
+    //   no field maps. An optional argument to pass in case the total number of
+    //   records exceeds the value of MaxResults.
+    // TODO: DescribeParameterGroups returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeParameterGroupsOutput | undefined;
+      const memoryDB = memoryDBClient();
+      try {
+        output = await memoryDB.describeParameterGroups(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, memoryDB.describeParameterGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.ParameterGroups?.find(
+        (entry) => entry.Name === key.ParameterGroupName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("MemoryDBParameterGroup was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Disassociate this group from all clusters before deleting it.
+    //   Default parameter groups cannot be deleted.
+    delete: async (key) => {
+      const memoryDB = memoryDBClient();
+      try {
+        await memoryDB.deleteParameterGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, memoryDB.deleteParameterGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type MemoryDBParameterGroupInstance = InstanceType<
+  typeof MemoryDBParameterGroup
+>;

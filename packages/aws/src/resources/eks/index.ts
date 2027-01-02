@@ -4,4 +4,6 @@ export * from "./eks-addon";
 export * from "./eks-certificate-authority";
 export * from "./eks-cluster";
 export * from "./eks-fargate-profile";
+export * from "./eks-identity-provider-config";
+export * from "./eks-nodegroup";
 export * from "./eks-pod-identity-association";

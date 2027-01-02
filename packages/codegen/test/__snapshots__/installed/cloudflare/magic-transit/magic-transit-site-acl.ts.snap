@@ -9,6 +9,7 @@ import { values } from "@notation/blueprints-cloudflare/magic-transit/site-acl";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { magicTransit } from "src/api/magic-transit";
 import type { MagicTransitSiteInstance } from "src/resources/magic-transit/magic-transit-site";
+import type { MagicTransitSiteLanInstance } from "src/resources/magic-transit/magic-transit-site-lan";
 
 export type MagicTransitSiteAclKey = {
   AccountId: string;
@@ -51,6 +52,7 @@ export type MagicTransitSiteAclSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type MagicTransitSiteAclDependencies = {
   site: MagicTransitSiteInstance;
+  siteLan: MagicTransitSiteLanInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
@@ -58,8 +60,6 @@ export type MagicTransitSiteAclDependencies = {
 //   model.
 // TODO: depend on cloudflare/accounts/account, which has no resource in the
 //   package yet.
-// TODO: depend on cloudflare/magic-transit/site-lan, which has no resource in
-//   the package yet.
 const magicTransitSiteAcl = resource<MagicTransitSiteAclSchema>({
   type: "cloudflare/magic-transit/MagicTransitSiteAcl",
   provider: "@notation/cloudflare/resources",

@@ -1,6 +1,6 @@
 # Amazon Athena
 
-Amazon Athena runs SQL queries on data in Amazon S3. These resources save a query under a name, and turn on the system tables about your usage.
+Amazon Athena runs SQL queries on data in Amazon S3. These resources set what each group of users can do, save queries under a name, reserve capacity, and turn on the system tables about your usage.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -9,6 +9,8 @@ Amazon Athena runs SQL queries on data in Amazon S3. These resources save a quer
 | [`AthenaPreparedStatement`](#prepared-statement)                | A query with parameters                | **Untested** |
 | [`AthenaSystemTableConfiguration`](#system-table-configuration) | Whether Athena publishes system tables | **Untested** |
 | [`AthenaNamedQuery`](#named-query) | A query that people can open and run | **Untested** |
+| [`AthenaWorkGroup`](#workgroup) | The settings of a group of users | **Untested** |
+| [`AthenaCapacityReservation`](#capacity-reservation) | Query capacity that only your queries use | **Untested** |
 
 Athena is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -16,7 +18,7 @@ Athena is an [optional service](./overview.md#optional-services), so install its
 @pm.add("@notation/blueprints-aws-athena")
 ```
 
-Notation doesn't manage workgroups or notebooks. Create them outside Notation. Import the classes from the path of the service, `@notation/aws/resources/athena`.
+Notation doesn't manage notebooks. Create them outside Notation. Import the classes from the path of the service, `@notation/aws/resources/athena`.
 
 ## Prepared statement
 
@@ -69,6 +71,85 @@ export const ordersPerDay = new AthenaNamedQuery("orders-per-day", {
 **If someone deletes the query in Athena, the next deploy fails.** AWS doesn't document which error it then returns, so Notation can't tell a missing query from another problem.
 
 Deploy needs the permissions `CreateNamedQuery`, `GetNamedQuery`, `UpdateNamedQuery` and `DeleteNamedQuery` of `athena`.
+
+## Workgroup
+
+Each query runs in a workgroup, which says where the results go and how much a query can scan. This one is for the analysts of a shop:
+
+```ts [infra/analytics.ts]
+import { AthenaWorkGroup } from "@notation/aws/resources/athena";
+
+export const analysts = new AthenaWorkGroup("analysts", {
+  config: {
+    Name: "analysts",
+    Description: "Queries about the shop's orders",
+    BytesScannedCutoffPerQuery: 100_000_000_000, // <- Athena stops a larger query
+    ResultConfiguration: {
+      OutputLocation: "s3://shop-query-results/analysts/",
+      EncryptionConfiguration: { EncryptionOption: "SSE_S3" },
+    },
+  },
+});
+```
+
+Deploy fails if the account and region already have a workgroup with this name. `Name` and `IdentityCenterConfiguration` can't change.
+
+**Athena refuses to delete a workgroup that has saved queries, a query history or notebooks.** To delete them too, set `RecursiveDeleteOption` to `true` and deploy. Then remove the workgroup from your code. Deploy asks you to approve the loss. The results in S3 stay.
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. 1 to 128 letters, digits and `._-` |
+| `Description` | Up to 1,024 characters |
+| `State` | `"ENABLED"`, or `"DISABLED"` to stop new queries. If you remove it, deploy enables the workgroup |
+| `ResultConfiguration` | `OutputLocation`, `EncryptionConfiguration`, `ExpectedBucketOwner` and `AclConfiguration` for the results in S3 |
+| `ManagedQueryResultsConfiguration` | `Enabled: true` keeps the results in Athena instead of your bucket |
+| `EnforceWorkGroupConfiguration` | Whether these settings override those of a client. Athena's default is `true` |
+| `EnableMinimumEncryptionConfiguration` | Whether results are always encrypted at least with `SSE_S3` |
+| `PublishCloudWatchMetricsEnabled` | Whether Athena sends metrics to CloudWatch |
+| `BytesScannedCutoffPerQuery` | At least 10,000,000 |
+| `RequesterPaysEnabled` | Whether queries can read buckets for which the requester pays |
+| `EngineVersion` | `SelectedEngineVersion`, which is `"AUTO"` or a version such as `"Athena engine version 3"` |
+| `EngineConfiguration` | `MaxConcurrentDpus` and other sizes for Spark. For SQL, `Classifications` can limit the data processing units (DPUs) of a query |
+| `ExecutionRole`, `MonitoringConfiguration`, `CustomerContentEncryptionConfiguration` | The role, the logs and the encryption key of Spark |
+| `QueryResultsS3AccessGrantsConfiguration`, `IdentityCenterConfiguration` | Sign-ins with IAM Identity Center |
+| `RecursiveDeleteOption` | Whether a delete also deletes the queries and notebooks |
+| `Tags` | Tags as an object |
+
+Deploy leaves a setting alone if your code never set it. If you remove a setting, deploy removes it in Athena too, with these exceptions. Deploy refuses to remove all or a part of `ExecutionRole`, `MonitoringConfiguration` and `QueryResultsS3AccessGrantsConfiguration`, or the sizes in `EngineConfiguration`. AWS's documentation doesn't say that Athena then clears them. Set another value instead, such as `Enabled: false`.
+
+Deploy can't see a change to `IdentityCenterConfiguration` that was made outside Notation.
+
+**Notation leaves out free-form engine settings**, because a Spark property can hold a secret, and state would store it as plain text. You can't set `AdditionalConfigs`, `SparkProperties` or `AdditionalConfiguration`. `Classifications` accepts only `athena-query-engine-properties`, with `min-dpu-count` and `max-dpu-count`. If someone sets another one in Athena, deploy keeps it.
+
+Deploy needs the permissions `CreateWorkGroup`, `GetWorkGroup`, `UpdateWorkGroup`, `DeleteWorkGroup`, `ListTagsForResource`, `TagResource` and `UntagResource` of `athena`, and `iam:PassRole` for an execution role.
+
+## Capacity reservation
+
+A capacity reservation holds data processing units (DPUs), which run only the queries of the workgroups that you assign to it. **AWS charges for the DPUs while the reservation exists**, also when no query runs:
+
+```ts [infra/analytics.ts]
+import { AthenaCapacityReservation } from "@notation/aws/resources/athena";
+
+export const capacity = new AthenaCapacityReservation("capacity", {
+  config: { Name: "shop-analytics", TargetDpus: 24 },
+});
+```
+
+Notation doesn't assign workgroups to a reservation. Assign them in the Athena console.
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. Can't change |
+| `TargetDpus` | Required. A multiple of 4. AWS decides the smallest number for your region |
+| `Tags` | Tags as an object |
+
+Deploy waits until the capacity is there, and fails if Athena can't allocate it. After a failed resize, choose another `TargetDpus` or deploy again later. If Athena couldn't allocate a new reservation, each later deploy fails, also with another `TargetDpus`. Destroy the reservation, and deploy again.
+
+Deploy fails if the account and region already have a reservation with this name. Destroying the reservation cancels it, waits and then deletes it, so that the name is free again. Its workgroups then share capacity with other customers again. Deploy asks for approval first.
+
+**Athena can't bring back a cancelled reservation.** If someone cancels it outside Notation, deploy stops with an error. Delete it in Athena, and deploy again to create a new one.
+
+Deploy needs the permissions `CreateCapacityReservation`, `GetCapacityReservation`, `UpdateCapacityReservation`, `CancelCapacityReservation`, `DeleteCapacityReservation`, `ListTagsForResource`, `TagResource` and `UntagResource` of `athena`.
 
 ## System table configuration
 

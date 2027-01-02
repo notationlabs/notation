@@ -1,0 +1,265 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVpcEndpointInput,
+  UpdateVpcEndpointInput,
+  DescribeVpcEndpointsOutput,
+} from "@notation/blueprints-aws-opensearch";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { amazonOpenSearchServiceClient } from "src/resources/opensearch/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "opensearch",
+    () => import("@notation/blueprints-aws-opensearch/vpc-endpoint"),
+  )
+).values;
+
+export type AmazonOpenSearchServiceVpcEndpointKey = {
+  VpcEndpointId: string;
+};
+
+export type AmazonOpenSearchServiceVpcEndpointCreateParams = {
+  DomainArn: string;
+  VpcOptions: v.InferOutput<
+    (typeof amazonOpenSearchServiceVpcEndpointItems)["VpcOptions"]["value"]
+  >;
+  ClientToken?: string;
+};
+
+export type AmazonOpenSearchServiceVpcEndpointUpdateParams = {
+  VpcOptions: v.InferOutput<
+    (typeof amazonOpenSearchServiceVpcEndpointItems)["VpcOptions"]["value"]
+  >;
+};
+
+export type AmazonOpenSearchServiceVpcEndpointReadResult = {
+  VpcEndpointOwner?: string;
+  Status?: (typeof values)["Status"][number];
+  Endpoint?: string;
+};
+
+export type AmazonOpenSearchServiceVpcEndpointSchema = {
+  Key: AmazonOpenSearchServiceVpcEndpointKey;
+  CreateParams: AmazonOpenSearchServiceVpcEndpointCreateParams;
+  UpdateParams: AmazonOpenSearchServiceVpcEndpointUpdateParams;
+  ReadResult: AmazonOpenSearchServiceVpcEndpointReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AmazonOpenSearchServiceVpcEndpointDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  vPC: EC2VpcInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VpcEndpointId.
+// TODO: depend on aws/opensearch/domain, which has no resource in the package
+//   yet.
+const amazonOpenSearchServiceVpcEndpoint =
+  resource<AmazonOpenSearchServiceVpcEndpointSchema>({
+    type: "aws/opensearch/AmazonOpenSearchServiceVpcEndpoint",
+    provider: "@notation/aws/resources/opensearch",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const amazonOpenSearchServiceVpcEndpointItems = {
+  /** The unique identifier of the endpoint. */
+  VpcEndpointId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 512 characters, matching
+  //   ^arn:aws[a-z\-]*:[a-z]+:[a-z0-9\-]+:[0-9]+:domain\/[a-z0-9\-]+$.
+  /**
+   * The Amazon Resource Name (ARN) of the domain to create the endpoint for.
+   *
+   * Constraint: 1 to 512 characters, matching ^arn:aws[a-z\-]*:[a-z]+:[a-z0-9\-]+:[0-9]+:domain\/[a-z0-9\-]+$
+   */
+  DomainArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: VpcOptions.VPCId: an output inside an input value, left out.
+  // TODO: VpcOptions.AvailabilityZones: an output inside an input value, left
+  //   out.
+  /** Options to specify the subnets and security groups for the endpoint. */
+  VpcOptions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** A list of subnet IDs associated with the VPC endpoints for the domain. */
+      SubnetIds: v.optional(v.array(v.string())),
+      /** The list of security group IDs associated with the VPC endpoints for the domain. */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+      /** Controls whether egress traffic from the domain is routed through the customer VPC. */
+      EgressEnabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: check: 1 to 64 characters.
+  // TODO: DescribeVpcEndpoints doesn't return it.
+  /**
+   * Unique, case-sensitive identifier to ensure idempotency of the request.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  ClientToken: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The creator of the endpoint. */
+  VpcEndpointOwner: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current status of the endpoint. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The connection endpoint ID for connecting to the domain. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AmazonOpenSearchServiceVpcEndpointCreateParams,
+): CreateVpcEndpointInput => ({
+  DomainArn: params.DomainArn,
+  VpcOptions: params.VpcOptions,
+  ClientToken: params.ClientToken,
+});
+
+const updateRequest = (
+  key: AmazonOpenSearchServiceVpcEndpointKey,
+  params: AmazonOpenSearchServiceVpcEndpointUpdateParams,
+): UpdateVpcEndpointInput => ({
+  VpcEndpointId: key.VpcEndpointId,
+  VpcOptions: params.VpcOptions,
+});
+
+const readRequest = (key: AmazonOpenSearchServiceVpcEndpointKey) => ({});
+
+const deleteRequest = (key: AmazonOpenSearchServiceVpcEndpointKey) => ({
+  VpcEndpointId: key.VpcEndpointId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeVpcEndpointsOutput["VpcEndpoints"]>[number],
+) => ({
+  DomainArn: output.DomainArn,
+  VpcOptions: output.VpcOptions,
+  VpcEndpointOwner: output.VpcEndpointOwner,
+  Status: output.Status,
+  Endpoint: output.Endpoint,
+});
+
+/**
+ * A PrivateLink endpoint for accessing an OpenSearch Service VPC domain.
+ *
+ * Follows the blueprint `aws/opensearch/vpc-endpoint` at version 1.0.0.
+ */
+export const AmazonOpenSearchServiceVpcEndpoint =
+  amazonOpenSearchServiceVpcEndpoint
+    .defineSchema(amazonOpenSearchServiceVpcEndpointItems)
+    .defineOperations({
+      // TODO: The target must be a VPC domain in the same Region. Access uses
+      //   HTTPS. A consumer in another AWS account needs the domain owner to grant
+      //   access first.
+      // TODO: Creating, updating and deleting the endpoint also require the EC2
+      //   VPC endpoint permissions described in the guide. The service-linked role
+      //   must be in the endpoint owner account.
+      // TODO: Supply a client token to make retries of the same create request
+      //   idempotent.
+      create: async (params) => {
+        const amazonOpenSearchService = amazonOpenSearchServiceClient();
+        try {
+          const output = await amazonOpenSearchService.createVpcEndpoint(
+            createRequest(params),
+          );
+          return { VpcEndpointId: output.VpcEndpoint.VpcEndpointId };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: the request of DescribeVpcEndpoints leaves out VpcEndpointIds,
+      //   which no field maps, though DescribeVpcEndpoints requires it. The unique
+      //   identifiers of the endpoints to get information about.
+      // TODO: DescribeVpcEndpoints sends no field of the key, so the request
+      //   doesn't name the resource.
+      read: async (key) => {
+        let output: DescribeVpcEndpointsOutput | undefined;
+        const amazonOpenSearchService = amazonOpenSearchServiceClient();
+        try {
+          output = await amazonOpenSearchService.describeVpcEndpoints(
+            readRequest(key),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+        const entry = output?.VpcEndpoints?.find(
+          (entry) => entry.VpcEndpointId === key.VpcEndpointId,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "AmazonOpenSearchServiceVpcEndpoint was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      update: async (key, _patch, params) => {
+        const amazonOpenSearchService = amazonOpenSearchServiceClient();
+        try {
+          await amazonOpenSearchService.updateVpcEndpoint(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const amazonOpenSearchService = amazonOpenSearchServiceClient();
+        try {
+          await amazonOpenSearchService.deleteVpcEndpoint(deleteRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            amazonOpenSearchService.deleteVpcEndpoint,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<AmazonOpenSearchServiceVpcEndpointDependencies>()
+    .deriveParams(async () => ({}));
+
+export type AmazonOpenSearchServiceVpcEndpointInstance = InstanceType<
+  typeof AmazonOpenSearchServiceVpcEndpoint
+>;

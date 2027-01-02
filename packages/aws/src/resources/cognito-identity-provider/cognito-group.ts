@@ -2,15 +2,15 @@
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { GetGroupOutput } from "@notation/blueprints-aws-cognito-identity-provider";
-import { cognitoIdentityProviderClient } from "./client";
-import { CognitoUserPool } from "./cognito-user-pool";
 import {
   callError,
   createError,
   isNotFound,
   knownError,
   readError,
-} from "./errors";
+} from "src/resources/utils/cognito-errors";
+import { cognitoIdentityProviderClient } from "./client";
+import { CognitoUserPool } from "./cognito-user-pool";
 import { observedSettings, settingsToSend } from "src/resources/utils/settings";
 
 export type CognitoGroupKey = { UserPoolId: string; GroupName: string };

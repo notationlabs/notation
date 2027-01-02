@@ -1,0 +1,485 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEventDataStoreInput,
+  UpdateEventDataStoreInput,
+  GetEventDataStoreOutput,
+} from "@notation/blueprints-aws-cloudtrail";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudTrailClient } from "src/resources/cloudtrail/client";
+import { KMSKey, type KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "cloudtrail",
+    () => import("@notation/blueprints-aws-cloudtrail/event-data-store"),
+  )
+).values;
+
+export type CloudTrailEventDataStoreKey = {
+  EventDataStoreArn: string;
+};
+
+export type CloudTrailEventDataStoreCreateParams = {
+  Name: string;
+  AdvancedEventSelectors?: v.InferOutput<
+    (typeof cloudTrailEventDataStoreItems)["AdvancedEventSelectors"]["value"]
+  >;
+  MultiRegionEnabled?: boolean;
+  OrganizationEnabled?: boolean;
+  RetentionPeriod?: number;
+  TerminationProtectionEnabled?: boolean;
+  TagsList?: v.InferOutput<
+    (typeof cloudTrailEventDataStoreItems)["TagsList"]["value"]
+  >;
+  KmsKeyId?: string;
+  StartIngestion?: boolean;
+  BillingMode?: (typeof values)["BillingMode"][number];
+};
+
+export type CloudTrailEventDataStoreUpdateParams = {
+  Name: string;
+  AdvancedEventSelectors?: v.InferOutput<
+    (typeof cloudTrailEventDataStoreItems)["AdvancedEventSelectors"]["value"]
+  >;
+  MultiRegionEnabled?: boolean;
+  OrganizationEnabled?: boolean;
+  RetentionPeriod?: number;
+  TerminationProtectionEnabled?: boolean;
+  KmsKeyId?: string;
+  BillingMode?: (typeof values)["BillingMode"][number];
+};
+
+export type CloudTrailEventDataStoreReadResult = {
+  Status?: (typeof values)["Status"][number];
+  CreatedTimestamp?: Date;
+  UpdatedTimestamp?: Date;
+  FederationStatus?: (typeof values)["FederationStatus"][number];
+  PartitionKeys?: v.InferOutput<
+    (typeof cloudTrailEventDataStoreItems)["PartitionKeys"]["value"]
+  >;
+};
+
+export type CloudTrailEventDataStoreSchema = {
+  Key: CloudTrailEventDataStoreKey;
+  CreateParams: CloudTrailEventDataStoreCreateParams;
+  UpdateParams: CloudTrailEventDataStoreUpdateParams;
+  ReadResult: CloudTrailEventDataStoreReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudTrailEventDataStoreDependencies = {
+  key: KMSKeyInstance;
+  role: IAMRoleInstance;
+};
+
+// TODO: The lifecycle and field behaviour are documented from AWS sources.
+// TODO: Since May 31, 2026, only existing CloudTrail Lake customers can use
+//   CloudTrail Lake.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns EventDataStoreArn.
+// TODO: FederationRoleArn is not a param, since CreateEventDataStore doesn't
+//   send it. It is set by EnableFederation.
+const cloudTrailEventDataStore = resource<CloudTrailEventDataStoreSchema>({
+  type: "aws/cloudtrail/CloudTrailEventDataStore",
+  provider: "@notation/aws/resources/cloudtrail",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  // Deleting or disabling the associated KMS key prevents new event logging and
+  // queries of data encrypted using that key. Removing CloudTrail access to the
+  // key has the same effect.
+  blocksDeleteOf: [KMSKey.type],
+});
+
+const cloudTrailEventDataStoreItems = {
+  /** The ARN of the event data store. */
+  EventDataStoreArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 128 characters, matching ^[a-zA-Z0-9._\-]+$.
+  /**
+   * The name of the event data store.
+   *
+   * Constraint: 3 to 128 characters, matching ^[a-zA-Z0-9._\-]+$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: AdvancedEventSelectors[].Name: check: 0 to 1000 characters, matching
+  //   .*.
+  // TODO: AdvancedEventSelectors[].FieldSelectors: check: at least 1 entries.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].Field: check: 1 to 1000
+  //   characters, matching ^[\w|\d|\.|_]+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].Equals: check: at least 1
+  //   entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].StartsWith: check: at least
+  //   1 entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].EndsWith: check: at least 1
+  //   entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].NotEquals: check: at least
+  //   1 entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].NotStartsWith: check: at
+  //   least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  // TODO: AdvancedEventSelectors[].FieldSelectors[].NotEndsWith: check: at
+  //   least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$.
+  /** The advanced event selectors to use to select the events for the data store. */
+  AdvancedEventSelectors: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * An optional, descriptive name for an advanced event selector, such as "Log data events for only two S3 buckets".
+         *
+         * Constraint: 0 to 1000 characters, matching .*
+         */
+        Name: v.optional(v.string()),
+        /**
+         * Contains all selector statements in an advanced event selector.
+         *
+         * Constraint: at least 1 entries
+         */
+        FieldSelectors: v.array(
+          v.object({
+            /**
+             * A field in a CloudTrail event record on which to filter events to be logged.
+             *
+             * Constraint: 1 to 1000 characters, matching ^[\w|\d|\.|_]+$
+             */
+            Field: v.string(),
+            /**
+             * An operator that includes events that match the exact value of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            Equals: v.optional(v.array(v.string())),
+            /**
+             * An operator that includes events that match the first few characters of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            StartsWith: v.optional(v.array(v.string())),
+            /**
+             * An operator that includes events that match the last few characters of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            EndsWith: v.optional(v.array(v.string())),
+            /**
+             * An operator that excludes events that match the exact value of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            NotEquals: v.optional(v.array(v.string())),
+            /**
+             * An operator that excludes events that match the first few characters of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            NotStartsWith: v.optional(v.array(v.string())),
+            /**
+             * An operator that excludes events that match the last few characters of the event record field specified as the value of Field.
+             *
+             * Constraint: at least 1 entries, each entry 1 to 2048 characters, each entry matching ^.+$
+             */
+            NotEndsWith: v.optional(v.array(v.string())),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Specifies whether the event data store includes events from all Regions, or only from the Region in which the event data store is created. */
+  MultiRegionEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Specifies whether an event data store collects events logged for an organization in Organizations. */
+  OrganizationEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 7 to 3653.
+  /**
+   * The retention period of the event data store, in days.
+   *
+   * Constraint: 7 to 3653
+   */
+  RetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /**
+   * Specifies whether termination protection is enabled for the event data store.
+   *
+   * Default: `true`.
+   */
+  TerminationProtectionEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/cloudtrail/tags,
+  //   RemoveTags of aws/cloudtrail/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: TagsList[].Key: check: 1 to 128 characters.
+  // TODO: TagsList[].Value: check: 1 to 256 characters.
+  // TODO: GetEventDataStore doesn't return it.
+  /** Constraint: 0 to 200 entries */
+  TagsList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key in a key-value pair.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * The value in a key-value pair of a tag.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 350 characters, matching ^[a-zA-Z0-9._/\-:]+$.
+  /**
+   * Specifies the KMS key ID to use to encrypt the events delivered by CloudTrail.
+   *
+   * Constraint: 1 to 350 characters, matching ^[a-zA-Z0-9._/\-:]+$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: CreateEventDataStore defaults StartIngestion to true. This is a
+  //   create request option. After creation, use StartEventDataStoreIngestion or
+  //   StopEventDataStoreIngestion to change live ingestion. GetEventDataStore
+  //   returns Status for the current state.
+  // TODO: GetEventDataStore doesn't return it.
+  /** Specifies whether the event data store should start ingesting live events. */
+  StartIngestion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /**
+   * The billing mode for the event data store determines the cost for ingesting events and the default and maximum retention period for the event data store.
+   *
+   * Default: `EXTENDABLE_RETENTION_PRICING`.
+   */
+  BillingMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.BillingMode),
+  },
+  // TODO: while PENDING_DELETION, blocks UpdateEventDataStore,
+  //   StartEventDataStoreIngestion, StopEventDataStoreIngestion,
+  //   EnableFederation, DisableFederation.
+  /** The status of event data store creation. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The timestamp that shows when the event data store was created. */
+  CreatedTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp that shows when an event data store was updated, if applicable. */
+  UpdatedTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: while ENABLED, blocks DeleteEventDataStore.
+  /** Indicates the Lake query federation status. */
+  FederationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.FederationStatus),
+  },
+  /** The partition keys for the event data store. */
+  PartitionKeys: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the partition key. */
+        Name: v.optional(v.string()),
+        /** The data type of the partition key. */
+        Type: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudTrailEventDataStoreCreateParams,
+): CreateEventDataStoreInput => ({
+  Name: params.Name,
+  AdvancedEventSelectors: params.AdvancedEventSelectors,
+  MultiRegionEnabled: params.MultiRegionEnabled,
+  OrganizationEnabled: params.OrganizationEnabled,
+  RetentionPeriod: params.RetentionPeriod,
+  TerminationProtectionEnabled: params.TerminationProtectionEnabled,
+  TagsList: params.TagsList,
+  KmsKeyId: params.KmsKeyId,
+  StartIngestion: params.StartIngestion,
+  BillingMode: params.BillingMode,
+});
+
+const updateRequest = (
+  key: CloudTrailEventDataStoreKey,
+  params: CloudTrailEventDataStoreUpdateParams,
+): UpdateEventDataStoreInput => ({
+  EventDataStore: key.EventDataStoreArn,
+  Name: params.Name,
+  AdvancedEventSelectors: params.AdvancedEventSelectors,
+  MultiRegionEnabled: params.MultiRegionEnabled,
+  OrganizationEnabled: params.OrganizationEnabled,
+  RetentionPeriod: params.RetentionPeriod,
+  TerminationProtectionEnabled: params.TerminationProtectionEnabled,
+  KmsKeyId: params.KmsKeyId,
+  BillingMode: params.BillingMode,
+});
+
+const keyRequest = (key: CloudTrailEventDataStoreKey) => ({
+  EventDataStore: key.EventDataStoreArn,
+});
+
+const readParams = (output: GetEventDataStoreOutput) => ({
+  Name: output.Name,
+  AdvancedEventSelectors: output.AdvancedEventSelectors,
+  MultiRegionEnabled: output.MultiRegionEnabled,
+  OrganizationEnabled: output.OrganizationEnabled,
+  RetentionPeriod: output.RetentionPeriod,
+  TerminationProtectionEnabled: output.TerminationProtectionEnabled,
+  KmsKeyId: output.KmsKeyId,
+  BillingMode: output.BillingMode,
+  Status: output.Status,
+  CreatedTimestamp: output.CreatedTimestamp,
+  UpdatedTimestamp: output.UpdatedTimestamp,
+  FederationStatus: output.FederationStatus,
+  PartitionKeys: output.PartitionKeys,
+});
+
+/**
+ * Stores selected events in CloudTrail Lake with a configurable retention
+ * period.
+ *
+ * Follows the blueprint `aws/cloudtrail/event-data-store` at version 1.0.0.
+ */
+export const CloudTrailEventDataStore = cloudTrailEventDataStore
+  .defineSchema(cloudTrailEventDataStoreItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   EventDataStoreAlreadyExistsException already exists.
+    // TODO: CloudTrail can briefly return CREATED. For stores that ingest live
+    //   events, poll GetEventDataStore for ENABLED. A store configured with live
+    //   ingestion stopped can show STOPPED_INGESTION.
+    // TODO: A store collects CloudTrail events, Insights events, AWS Config
+    //   configuration items, or external activity events. The chosen event schema
+    //   limits the event categories it can ingest.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        const output = await cloudTrail.createEventDataStore(
+          createRequest(params),
+        );
+        return { EventDataStoreArn: output.EventDataStoreArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetEventDataStoreOutput | undefined;
+      const cloudTrail = cloudTrailClient();
+      try {
+        output = await cloudTrail.getEventDataStore(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudTrail.getEventDataStore);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CloudTrailEventDataStore was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateEventDataStore only when when store settings change.
+    // TODO: after UpdateEventDataStore, make StartEventDataStoreIngestion when
+    //   when starting live ingestion on a store with STOPPED_INGESTION.
+    // TODO: after UpdateEventDataStore, make StopEventDataStoreIngestion when
+    //   when stopping live ingestion on an ENABLED store.
+    // TODO: after UpdateEventDataStore, make EnableFederation when when
+    //   enabling Lake query federation.
+    // TODO: after UpdateEventDataStore, make DisableFederation when when
+    //   disabling Lake query federation.
+    // TODO: after UpdateEventDataStore, make RestoreEventDataStore when when
+    //   restoring a store in PENDING_DELETION within the seven-day wait period.
+    update: async (key, _patch, params) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        await cloudTrail.updateEventDataStore(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disable termination protection and federation before requesting
+    //   deletion. Remove channel destinations that still use the store and wait
+    //   for any in-progress import.
+    // TODO: CloudTrail permanently deletes the store after seven days. While
+    //   pending deletion it cannot run queries, incurs no store charges and
+    //   counts against the regional store quota.
+    delete: async (key) => {
+      const cloudTrail = cloudTrailClient();
+      try {
+        await cloudTrail.deleteEventDataStore(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudTrail.deleteEventDataStore);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudTrailEventDataStoreDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyId: deps.key.output.Arn,
+  }));
+
+export type CloudTrailEventDataStoreInstance = InstanceType<
+  typeof CloudTrailEventDataStore
+>;

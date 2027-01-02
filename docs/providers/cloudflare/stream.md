@@ -1,12 +1,13 @@
 # Stream
 
-Cloudflare Stream stores, encodes and plays video. It is a paid product. Notation manages the live inputs that receive a broadcast, and the watermarks that Stream draws on videos.
+Cloudflare Stream stores, encodes and plays video. It is a paid product. Notation manages the live inputs that receive a broadcast, the outputs that forward it, and the watermarks that Stream draws on videos.
 
 > **These resources are Untested.** Notation's test account doesn't have Stream, so the resources only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`StreamLiveInput`](#live-inputs) | An address that receives a live broadcast | **Untested** |
+| [`StreamLiveOutput`](#live-outputs) | A platform that a live input forwards its broadcast to | **Untested** |
 | [`StreamWatermark`](#watermarks) | An image that Stream draws on videos | **Untested** |
 
 Deploying them requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Stream Write** permission on the account (see [Cloudflare Overview](./overview.md)).
@@ -45,6 +46,33 @@ Deploy changes a live input in place. `Enabled: false` ends an active broadcast 
 
 Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss of the input ID and its broadcast credentials before they delete a live input. Cloudflare keeps the recordings.
 
+## Live outputs
+
+A live output forwards the broadcast of a live input to another platform, such as YouTube or Twitch. Declare one with `stream.StreamLiveOutput`:
+
+```ts [infra/video.ts]
+import { sources } from "@notation/std/resources";
+
+const youtubeKey = new sources.Env("youtube-key", {
+  config: { key: "YOUTUBE_STREAM_KEY" },
+});
+
+export const youtube = new stream.StreamLiveOutput("output:youtube", {
+  config: {
+    LiveInputId: launches.outputRef("LiveInputId"),
+    Url: "rtmp://a.rtmp.youtube.com/live2",
+    StreamKey: youtubeKey.credentials.value, // ← anyone with this key can broadcast
+    Enabled: true,
+  },
+});
+```
+
+`Enabled: false` stops the forwarding and keeps the output. Deploy changes it in place.
+
+**The other parameters can't change.** For a new stream key, remove the output and deploy, then declare it again. Deploy also can't notice if the live `Url` or `StreamKey` differs from your code. If the address itself contains a secret, pass `Url` as a credential too.
+
+Removing an output from your code disconnects that platform within 30 seconds, also during a broadcast. Deploy doesn't ask you to approve this.
+
 ## Watermarks
 
 Declare a watermark with `stream.StreamWatermark`. Cloudflare copies the image from `Url`, which must be a PNG of at most 2 MiB:
@@ -68,11 +96,11 @@ Deploy asks you to approve the loss of the watermark before it deletes one. Vide
 
 ## Interrupted deploys
 
-If a deploy stops while it creates a live input or a watermark, the next deploy creates another one and prints a warning. Delete the one whose ID isn't in your deployment.
+If a deploy stops while it creates a live input, a live output or a watermark, the next deploy creates another one and prints a warning. Two outputs for the same platform would both send the broadcast to it. Delete the one whose ID isn't in your deployment.
 
 ## Reference
 
-Both classes derive `AccountId` from `CLOUDFLARE_ACCOUNT_ID`.
+Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`.
 
 `stream.StreamLiveInput` (`cloudflare/stream/StreamLiveInput`) outputs `LiveInputId`:
 
@@ -84,6 +112,15 @@ Both classes derive `AccountId` from `CLOUDFLARE_ACCOUNT_ID`.
 | `Recording` | Required. `mode` (`"off"` or `"automatic"`), `requireSignedURLs`, `allowedOrigins`, `hideLiveViewerCount` and `timeoutSeconds` |
 | `Enabled` | Whether the input accepts a broadcast. Defaults to `true` |
 | `PreferLowLatency` | Whether to play with Low-Latency HLS, which also needs the mode `"automatic"`. Defaults to `false` |
+
+`stream.StreamLiveOutput` (`cloudflare/stream/StreamLiveOutput`) outputs `LiveOutputId`. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `LiveInputId` | Immutable ID of the live input |
+| `Url` | Immutable RTMP or SRT address of the platform |
+| `StreamKey` | Immutable key from the platform |
+| `Enabled` | Whether the output forwards the broadcast |
 
 `stream.StreamWatermark` (`cloudflare/stream/StreamWatermark`) outputs `WatermarkId`. All parameters are immutable:
 

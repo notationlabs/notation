@@ -1,0 +1,36 @@
+{
+  "blueprint": "cloudflare/access/mcp-server",
+  "level": "untested",
+  "deletes": "registration and credentials, which portals use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An MCP server can't move to another account. Replacing it would remove it from its portals. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "auth_credentials": {
+      "rejectClear": "Cloudflare keeps the credentials of a server when an update leaves them out. Set new ones, or declare another server."
+    },
+    "client_secret": {
+      "rejectClear": "Cloudflare keeps the client secret of a server when an update leaves it out. Set a new one, or declare another server."
+    },
+    "automatic_xaa_enabled": {
+      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set it to the value that fits XaaMode."
+    },
+    "description": {
+      "rejectClear": "The description of a server can't be removed, because Cloudflare's API can't send null for it. Set another one."
+    },
+    "is_shared_oauth_callback_enabled": {
+      "default": false,
+      "clear": false
+    },
+    "secure_web_gateway": {
+      "default": false,
+      "clear": false
+    },
+    "xaa_mode": {
+      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead."
+    }
+  },
+  "updateCalls": [
+    "PUT /accounts/{account_id}/access/ai-controls/mcp/servers/{id}"
+  ]
+}

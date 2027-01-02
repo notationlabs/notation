@@ -4,15 +4,16 @@ Amazon DocumentDB is a database that works with MongoDB drivers. The data is in 
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`DocDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
-| [`DocDBCluster`](#cluster) | The data of a database, and its settings | **Untested** |
-| [`DocDBInstance`](#instance) | A server in a cluster | **Untested** |
-| [`DocDBClusterSnapshot`](#cluster-snapshot) | A backup of a cluster | **Untested** |
-| [`DocDBEventSubscription`](#event-subscription) | Messages to an SNS topic | **Untested** |
-| [`DocDBElasticClusterSnapshot`](#elastic-cluster-snapshot) | A backup of an elastic cluster | **Untested** |
-| [`DocDBElasticCluster`](#elastic-cluster) | A database with shards | **Untested** |
+| Class                                                      | Manages                                  | Status       |
+| :--------------------------------------------------------- | :--------------------------------------- | :----------- |
+| [`DocDBSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use       | **Untested** |
+| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | **Untested** |
+| [`DocDBInstance`](#instance)                               | A server in a cluster                    | **Untested** |
+| [`DocDBClusterParameterGroup`](#parameter-group)           | The engine's settings for clusters       | **Untested** |
+| [`DocDBClusterSnapshot`](#cluster-snapshot)                | A backup of a cluster                    | **Untested** |
+| [`DocDBEventSubscription`](#event-subscription)            | Messages to an SNS topic                 | **Untested** |
+| [`DocDBElasticClusterSnapshot`](#elastic-cluster-snapshot) | A backup of an elastic cluster           | **Untested** |
+| [`DocDBElasticCluster`](#elastic-cluster)                  | A database with shards                   | **Untested** |
 
 DocumentDB is an [optional service](./overview.md#optional-services), so install its package first. Elastic clusters have a package of their own:
 
@@ -21,7 +22,7 @@ DocumentDB is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-docdb-elastic")
 ```
 
-Notation doesn't manage global clusters or parameter groups. Create them outside Notation and use their names or ARNs in your code.
+Notation doesn't manage global clusters. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -122,6 +123,33 @@ export const writer = new DocDBInstance("docdb:writer", {
 
 A delete removes the server. The data stays in the cluster, but without an instance nothing can read it. Start a stopped cluster before you delete an instance.
 
+## Parameter group
+
+A parameter group has settings of the engine, such as whether clients must use TLS:
+
+```ts [infra/database.ts]
+import { DocDBClusterParameterGroup } from "@notation/aws/resources/docdb";
+
+export const settings = new DocDBClusterParameterGroup("docdb:settings", {
+  config: {
+    DBClusterParameterGroupName: "shop-5-0",
+    DBParameterGroupFamily: "docdb5.0",
+    Description: "Settings of the shop",
+    Parameters: [
+      { ParameterName: "tls", ParameterValue: "enabled" },
+      { ParameterName: "audit_logs", ParameterValue: "enabled" },
+    ],
+  },
+});
+```
+
+Pass the name to the cluster, as `DBClusterParameterGroupName: settings.outputRef("DBClusterParameterGroupName")`.
+
+- **Deploy manages every parameter of the group.** It resets a parameter that isn't in your code, also one that someone else set.
+- **A change reaches every cluster that uses the group.** A dynamic parameter changes at once. A static one, such as `tls`, waits until you reboot the instances, because deploy never does. Set `ApplyMethod` of a parameter to `"pending-reboot"` to also keep a dynamic one for the next reboot.
+- **The values are visible in the state and in plans**, so don't put a secret in them.
+- The name, `DBParameterGroupFamily` and `Description` can't change. Declare another group, move the cluster to it, and remove the old group in a later deploy. DocumentDB refuses to delete a group that is in use.
+
 ## Cluster snapshot
 
 This makes a backup of a cluster when you deploy it for the first time:
@@ -220,13 +248,14 @@ AWS assigns the output `SnapshotArn`. The source cluster must be active.
 
 DocumentDB uses the permissions of `rds`, except for elastic clusters:
 
-| Resource | Permissions |
-| :--- | :--- |
-| Subnet group | `rds:CreateDBSubnetGroup`, `rds:DescribeDBSubnetGroups`, `rds:ModifyDBSubnetGroup`, `rds:DeleteDBSubnetGroup` |
-| Cluster | `rds:CreateDBCluster`, `rds:DescribeDBClusters`, `rds:ModifyDBCluster`, `rds:DeleteDBCluster` |
-| Instance | `rds:CreateDBInstance`, `rds:DescribeDBInstances`, `rds:ModifyDBInstance`, `rds:DeleteDBInstance` |
-| Cluster snapshot | `rds:CreateDBClusterSnapshot`, `rds:DescribeDBClusterSnapshots`, `rds:DeleteDBClusterSnapshot` |
-| Event subscription | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription` |
-| Tags of these resources | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource` |
-| Elastic cluster snapshot | `docdb-elastic:CreateClusterSnapshot`, `docdb-elastic:GetClusterSnapshot`, `docdb-elastic:DeleteClusterSnapshot`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource` |
-| Elastic cluster | `docdb-elastic:CreateCluster`, `docdb-elastic:GetCluster`, `docdb-elastic:UpdateCluster`, `docdb-elastic:DeleteCluster`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource`. For your own KMS key, also `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKey` |
+| Resource                 | Permissions                                                                                                                                                                                                                                                                                                                        |
+| :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Subnet group             | `rds:CreateDBSubnetGroup`, `rds:DescribeDBSubnetGroups`, `rds:ModifyDBSubnetGroup`, `rds:DeleteDBSubnetGroup`                                                                                                                                                                                                                      |
+| Cluster                  | `rds:CreateDBCluster`, `rds:DescribeDBClusters`, `rds:ModifyDBCluster`, `rds:DeleteDBCluster`                                                                                                                                                                                                                                      |
+| Instance                 | `rds:CreateDBInstance`, `rds:DescribeDBInstances`, `rds:ModifyDBInstance`, `rds:DeleteDBInstance`                                                                                                                                                                                                                                  |
+| Parameter group          | `rds:CreateDBClusterParameterGroup`, `rds:DescribeDBClusterParameterGroups`, `rds:DescribeDBClusterParameters`, `rds:ModifyDBClusterParameterGroup`, `rds:ResetDBClusterParameterGroup`, `rds:DeleteDBClusterParameterGroup`                                                                                                       |
+| Cluster snapshot         | `rds:CreateDBClusterSnapshot`, `rds:DescribeDBClusterSnapshots`, `rds:DeleteDBClusterSnapshot`                                                                                                                                                                                                                                     |
+| Event subscription       | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription`                                                                                                                                                                                                      |
+| Tags of these resources  | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource`                                                                                                                                                                                                                                                   |
+| Elastic cluster snapshot | `docdb-elastic:CreateClusterSnapshot`, `docdb-elastic:GetClusterSnapshot`, `docdb-elastic:DeleteClusterSnapshot`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource`                                                                                                                  |
+| Elastic cluster          | `docdb-elastic:CreateCluster`, `docdb-elastic:GetCluster`, `docdb-elastic:UpdateCluster`, `docdb-elastic:DeleteCluster`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource`. For your own KMS key, also `kms:CreateGrant`, `kms:DescribeKey`, `kms:Decrypt` and `kms:GenerateDataKey` |

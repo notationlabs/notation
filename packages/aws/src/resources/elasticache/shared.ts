@@ -301,6 +301,8 @@ const BUSY_ERRORS = [
   "InvalidCacheClusterStateFault",
   // "The parameter timeout is being modified."
   "InvalidCacheParameterGroupStateFault",
+  "InvalidUserStateFault",
+  "InvalidUserGroupStateFault",
 ];
 
 /** How often deploy sends a change again that ElastiCache refuses as busy. */
@@ -399,6 +401,66 @@ export async function deleteCache(
       }
     });
     throw waiting(`ElastiCache to delete ${cache}`, context, {
+      deletedAt: waits,
+    });
+  });
+}
+
+/** The states of a user or a user group that end by themselves. */
+const ACCESS_CHANGING = ["creating", "modifying", "deleting"];
+
+/** Waits until ElastiCache accepts another change of a user or a user group. */
+export const checkAccessSettled = (
+  subject: string,
+  status: string | undefined,
+  context: ResourceOperationContext | undefined,
+): void =>
+  checkState(
+    subject,
+    status,
+    { changing: ACCESS_CHANGING, failed: [] },
+    context,
+  );
+
+/**
+ * Deletes a user or a user group, and waits until it is gone. Never sends an
+ * accepted delete twice. `remove` throws a `ResourceDeletionRefusedError` if
+ * ElastiCache can't delete it.
+ */
+export async function deleteAccess(
+  subject: string,
+  context: ResourceOperationContext | undefined,
+  calls: {
+    /** Returns undefined if it doesn't exist. */
+    readStatus: () => Promise<string | undefined>;
+    remove: () => Promise<unknown>;
+    /** The code of the error that says that it doesn't exist. */
+    missing: string;
+  },
+): Promise<void> {
+  await keepContext(context, async () => {
+    const status = await calls.readStatus();
+    if (status === undefined) return;
+    const waits = Number(context?.waits ?? 0);
+    if (status === "deleting" || context?.deletedAt !== undefined) {
+      const deletedAt = Number(context?.deletedAt ?? waits);
+      if (status === "active" && waits - deletedAt > STALE_READS) {
+        throw new Error(
+          `ElastiCache accepted the delete of ${subject}, but it is active again. Check it in the ElastiCache console before you try again.`,
+        );
+      }
+      throw waiting(`ElastiCache to delete ${subject}`, context, { deletedAt });
+    }
+    checkAccessSettled(subject, status, context);
+    await sendChange(subject, context, async () => {
+      try {
+        await calls.remove();
+      } catch (error) {
+        // A missing service-linked role is also of the kind "not found".
+        if (matchError(error)?.code !== calls.missing) throw error;
+      }
+    });
+    throw waiting(`ElastiCache to delete ${subject}`, context, {
       deletedAt: waits,
     });
   });

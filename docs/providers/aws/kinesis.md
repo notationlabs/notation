@@ -1,8 +1,14 @@
 # Amazon Kinesis Data Streams
 
-A Kinesis data stream keeps records in order for a day or longer, so that several programs can read them at their own pace. `KinesisStream` is **Untested**. It manages a stream with its capacity, retention, encryption, shard metrics and tags.
+A Kinesis data stream keeps records in order for a day or longer, so that several programs can read them at their own pace.
 
-> **This resource is Untested.** It only follows AWS's documentation, because a stream costs money while it is idle. Try it on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`KinesisStream`](#declare-a-stream) | A stream with its capacity, retention, encryption, shard metrics and tags | **Untested** |
+| [`KinesisStreamConsumer`](#stream-consumer) | A reader with its own share of a stream's throughput | **Untested** |
+| [`KinesisResourcePolicy`](#resource-policy) | Which other accounts can use a stream or a consumer | **Untested** |
+
+> **These resources are Untested.** They only follow AWS's documentation, because a stream costs money while it is idle. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
 Kinesis is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -53,15 +59,76 @@ Kinesis refuses to delete a stream that still has registered consumers, queues o
 
 Deploy refuses a name that a stream already has, so it never takes over or deletes a stream that it didn't create. If a deploy stops before the new stream is ready, the next deploy refuses the name too. Check the stream in Kinesis, and delete it only if that deploy made it and you don't need its records.
 
+## Stream consumer
+
+Programs that read a stream normally share the throughput of each shard. A registered consumer gets its own, which AWS calls enhanced fan-out:
+
+```ts [infra/clicks.ts]
+import { KinesisStreamConsumer } from "@notation/aws/resources/kinesis";
+
+export const reports = new KinesisStreamConsumer("reports", {
+  config: {
+    StreamARN: clicks.outputRef("StreamARN"),
+    ConsumerName: "shop-reports",
+    Tags: { team: "shop" },
+  },
+});
+```
+
+The output is `ConsumerARN`, which the program needs to read. **AWS charges for a consumer until you delete it.**
+
+- Deploy can only change `Tags`. It refuses a change of `StreamARN` or `ConsumerName`, because AWS can't change them. Declare another consumer with its own ID instead.
+- **Deleting a consumer stops the program that reads with it.** The records stay in the stream. Deploy waits until the consumer is gone.
+- Deploy refuses a name that the stream already has. If a deploy stops while it registers a consumer, the next one refuses the name too. Deregister the consumer only if that deploy made it.
+
+## Resource policy
+
+A resource policy lets other AWS accounts use a stream or a consumer. This one lets another account read the stream:
+
+```ts [infra/clicks.ts]
+import { KinesisResourcePolicy } from "@notation/aws/resources/kinesis";
+
+export const shareClicks = new KinesisResourcePolicy("share-clicks", {
+  config: {
+    ResourceARN: clicks.outputRef("StreamARN"),
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "111122223333" },
+          Action: [
+            "kinesis:DescribeStreamSummary",
+            "kinesis:GetRecords",
+            "kinesis:GetShardIterator",
+            "kinesis:ListShards",
+          ],
+          Resource: clicks.outputRef("StreamARN"),
+        },
+      ],
+    },
+  },
+});
+```
+
+**Kinesis keeps one policy for each stream or consumer, so `Policy` is the whole policy.** It can have up to 20 KB. Deploy sets back what someone else changed in it.
+
+- Deploy refuses a stream that already has a policy, and never takes the policy over. If someone else writes a policy between Notation's check and its create, deploy overwrites it.
+- If a deploy stops while it writes a new policy, the next one refuses the stream too. Delete the policy only if that deploy wrote it.
+- Deleting the policy ends the access of the other accounts at once.
+- `ResourceARN` can't change.
+
 ## Permissions
 
-Deploy needs these actions of `kinesis` on the stream:
+For a consumer, deploy needs `RegisterStreamConsumer`, `DescribeStreamConsumer` and `DeregisterStreamConsumer` of `kinesis`, and the three actions for tags below. For a policy, it needs `PutResourcePolicy`, `GetResourcePolicy` and `DeleteResourcePolicy`.
+
+For a stream, deploy needs these actions of `kinesis`:
 
 - `CreateStream`, `AddTagsToStream`, `DescribeStreamSummary` and `DeleteStream`
 - `ListTagsForResource`, `TagResource` and `UntagResource`
 - For the parameters that you use, `IncreaseStreamRetentionPeriod`, `DecreaseStreamRetentionPeriod`, `StartStreamEncryption`, `StopStreamEncryption`, `EnableEnhancedMonitoring`, `DisableEnhancedMonitoring`, `UpdateStreamMode`, `UpdateShardCount`, `UpdateMaxRecordSize` and `UpdateStreamRecordDistributionStrategy`
 
-## Reference
+## Stream reference
 
 | Parameter | Description |
 | :--- | :--- |
@@ -76,4 +143,4 @@ Deploy needs these actions of `kinesis` on the stream:
 | `RecordDistributionStrategy` | For `ON_DEMAND`. With `"AUTO"`, Kinesis ignores the partition keys of producers. Defaults to `"USER_PARTITION_KEY"` |
 | `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
 
-Notation doesn't manage the warm throughput, consumers, queues or channels of a stream.
+Notation doesn't manage the warm throughput, queues or channels of a stream.

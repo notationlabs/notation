@@ -7,6 +7,8 @@ Amazon CloudWatch collects metrics, and its alarms tell you when one crosses a l
 | [`CloudWatchMetricAlarm`](#metric-alarm) | An alarm on a metric, an expression or a PromQL query | Tested |
 | [`CloudWatchResourceMetricsConfiguration`](#resource-metrics-configuration) | Which detailed metrics CloudWatch collects for a resource | **Untested** |
 | [`CloudWatchAlarmMuteRule`](#alarm-mute-rule) | When alarms don't run their actions | **Untested** |
+| [`CloudWatchAnomalyDetector`](#anomaly-detector) | A model of the normal values of a metric | **Untested** |
+| [`CloudWatchMetricStream`](#metric-stream) | The metrics that CloudWatch sends to Firehose | **Untested** |
 
 CloudWatch is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -123,3 +125,79 @@ export const maintenance = new CloudWatchAlarmMuteRule("maintenance", {
 - Deploy refuses a rule that already exists. If someone creates a rule with the same name between Notation's check and its create, deploy overwrites it.
 
 Deploy needs the permissions `PutAlarmMuteRule`, `GetAlarmMuteRule`, `DeleteAlarmMuteRule`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`.
+
+## Anomaly detector
+
+An anomaly detector learns which values are normal for a metric at each time of the day and week. An alarm can then watch for values outside that band.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production alarms first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+This detector learns how long a Lambda function takes, and ignores the values from an outage:
+
+```ts [infra/alarms.ts]
+import { CloudWatchAnomalyDetector } from "@notation/aws/resources/cloudwatch";
+
+export const latency = new CloudWatchAnomalyDetector("latency", {
+  config: {
+    SingleMetricAnomalyDetector: {
+      Namespace: "AWS/Lambda",
+      MetricName: "Duration",
+      Dimensions: [
+        { Name: "FunctionName", Value: orders.fn.outputRef("FunctionName") },
+      ],
+      Stat: "Average",
+    },
+    Configuration: {
+      MetricTimezone: "Europe/London",
+      ExcludedTimeRanges: [
+        { StartTime: "2027-01-01T00:00:00Z", EndTime: "2027-01-01T06:00:00Z" },
+      ],
+    },
+  },
+});
+```
+
+To learn the result of an expression, use `MetricMathAnomalyDetector` in place of `SingleMetricAnomalyDetector`.
+
+- **Deleting a detector loses its trained model.** A new detector has to learn the metric again. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. Alarms that use the detector stay, but have no band.
+- Deploy refuses a metric or expression that might already have a detector, because CloudWatch would change that one. CloudWatch makes a detector itself when you create an alarm with an anomaly detection band, so deploy the detector before the alarm.
+- If someone creates a detector for the metric between Notation's check and its create, deploy overwrites its settings and manages it from then on.
+- You can change `Configuration` and `MetricCharacteristics`, but not remove a setting from them. To exclude no times, set `ExcludedTimeRanges` to `[]`. A change of the metric is refused.
+- Write a time in UTC, without fractions of a second.
+- If a deploy stops while it creates a detector, the next one refuses the metric. Delete the detector in CloudWatch only if that deploy made it.
+
+The output is `AnomalyDetectorId`. Deploy needs the permissions `PutAnomalyDetector`, `DescribeAnomalyDetectors` and `DeleteAnomalyDetector` of `cloudwatch`.
+
+## Metric stream
+
+A metric stream sends the values of your metrics to Amazon Data Firehose soon after CloudWatch gets them, for example to keep them in S3.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production metrics first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+This stream sends the metrics of Lambda. The delivery stream and the role must exist:
+
+```ts [infra/metrics.ts]
+import { CloudWatchMetricStream } from "@notation/aws/resources/cloudwatch";
+
+export const archive = new CloudWatchMetricStream("archive", {
+  config: {
+    Name: "shop-metrics",
+    FirehoseArn: "arn:aws:firehose:eu-west-1:123456789012:deliverystream/shop-metrics",
+    RoleArn: "arn:aws:iam::123456789012:role/shop-metrics", // <- can write to Firehose
+    OutputFormat: "json",
+    IncludeFilters: [{ Namespace: "AWS/Lambda" }], // <- otherwise it sends every metric
+  },
+});
+```
+
+**AWS charges for each metric that the stream sends.** `StatisticsConfigurations` adds statistics such as `p99`, and they cost more.
+
+- `OutputFormat` is `"json"`, `"opentelemetry0.7"` or `"opentelemetry1.0"`.
+- Use either `IncludeFilters` or `ExcludeFilters`. You can change them, `StatisticsConfigurations` and `IncludeLinkedAccountsMetrics`, but deploy refuses to remove them.
+- **Set filters and statistics only in your code.** AWS doesn't say what an update does to a setting that the request leaves out, so a deploy might remove one that someone else added.
+- `Name` is fixed. Deploy refuses a name that a stream already has. If someone creates a stream with the name between Notation's check and its create, deploy overwrites it.
+- If a deploy stops while it creates a stream, check the stream in CloudWatch. Delete it if that deploy made it, then deploy again.
+- Notation doesn't start or stop a stream. The output `State` says whether it runs.
+- Deleting the stream stops the sending. The metrics that it already sent stay where Firehose put them.
+
+The outputs are `Arn` and `State`. Deploy needs the permissions `PutMetricStream`, `GetMetricStream`, `DeleteMetricStream`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`, and `iam:PassRole` for the role.

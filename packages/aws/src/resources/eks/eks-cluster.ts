@@ -13,7 +13,6 @@ import type {
   DescribeClusterOutput,
   UpdateClusterConfigInput,
 } from "@notation/blueprints-aws-eks";
-import type { Cluster } from "@notation/blueprints-aws-eks/cluster";
 import {
   mapToStandardCreateError,
   mapToStandardError,
@@ -21,15 +20,24 @@ import {
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { removedMember } from "src/resources/utils/removed-member";
 import { observedSettings } from "src/resources/utils/settings";
-import {
-  replaceTags,
-  tagMap,
-  tagsOfMap,
-  tagTarget,
-  type Tags,
-} from "src/resources/utils/tags";
+import { tagMap, tagsOfMap, type Tags } from "src/resources/utils/tags";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { eksClient } from "./client";
+import {
+  checkUpdate,
+  compareVersions,
+  healthOf,
+  kubernetesVersion,
+  merged,
+  messageOf,
+  observedVersion,
+  sendUpdate,
+  STALE_READS,
+  whole,
+  writeTags,
+  type Context,
+  type Send,
+} from "./shared";
 
 const values = (
   await optionalPackage(
@@ -38,13 +46,7 @@ const values = (
   )
 ).values;
 
-const kubernetesVersion = v.pipe(
-  v.string(),
-  v.regex(/^\d+\.\d+$/, 'Expected a version such as "1.33"'),
-);
 const enabled = v.strictObject({ enabled: v.boolean() });
-const whole = (min: number, max: number) =>
-  v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));
 const cidrs = v.pipe(
   v.array(v.strictObject({ cidrs: v.array(v.string()) })),
   v.maxLength(1),
@@ -427,7 +429,7 @@ export const EKSCluster = eksClusterSchema.defineOperations({
       // A cluster is active again after a failed update, so only the update
       // itself says whether it worked.
       if (typeof context?.updateId === "string") {
-        await checkUpdate(Name, context.updateId, context);
+        await checkUpdate({ name: Name }, context.updateId, context);
       }
       const live = await readCluster(Name);
       checkActive(live, context);
@@ -440,22 +442,14 @@ export const EKSCluster = eksClusterSchema.defineOperations({
       // EKS makes one update at a time.
       for (const [name, send] of updates(live, patch, params)) {
         if (made.includes(name)) continue;
-        const update = await sendUpdate(Name, send, context);
+        const update = await sendUpdate({ name: Name }, send, context);
         throw waiting(`EKS to update ${name} of the cluster ${Name}`, context, {
           made: [...made, name],
           updateId: update?.id,
         });
       }
-      if (!("Tags" in patch)) return;
-      const resourceArn = tagTarget(live.arn, "arn");
-      const eks = eksClient();
-      try {
-        await replaceTags(tagsOfMap(live.tags), params.Tags ?? {}, {
-          untag: (tagKeys) => eks.untagResource({ resourceArn, tagKeys }),
-          tag: (tags) => eks.tagResource({ resourceArn, tags }),
-        });
-      } catch (error) {
-        throw mapToStandardError(error);
+      if ("Tags" in patch) {
+        await writeTags(live.arn, live.tags, params.Tags);
       }
     }),
 
@@ -531,9 +525,6 @@ export type EKSClusterInstance = InstanceType<typeof EKSCluster>;
 
 type Params = EKSClusterCreateParams;
 type LiveCluster = DescribeClusterOutput["cluster"];
-type Context = Parameters<typeof waiting>[1];
-type Update = Cluster["update"];
-type Send = () => Promise<{ update: object }>;
 
 /** The members that only a create can send, of params that can change. */
 const FIXED_MEMBERS = [
@@ -544,9 +535,6 @@ const FIXED_MEMBERS = [
 
 const CHANGING = ["CREATING", "UPDATING", "PENDING"];
 
-/** How often a cluster can look unchanged after the call that deletes it. */
-const STALE_READS = 3;
-
 /** From the first mode that a cluster can have to the last. */
 const AUTHENTICATION_MODES = ["CONFIG_MAP", "API_AND_CONFIG_MAP", "API"];
 
@@ -555,14 +543,6 @@ const memberOf = (value: unknown, name: string) =>
 
 const keyOf = (config: LiveCluster["encryptionConfig"]) =>
   config?.[0]?.provider?.keyArn;
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
-const healthOf = (live: LiveCluster) =>
-  (live.health?.issues ?? [])
-    .map(({ code, message }) => `${code}: ${message} `)
-    .join("");
 
 async function findCluster(name: string): Promise<LiveCluster | undefined> {
   const eks = eksClient();
@@ -630,25 +610,6 @@ const settingsOf = (live: LiveCluster, params: Params | undefined) =>
     KubeSchedulerConfig: live.kubeSchedulerConfig,
     KubeControllerManagerConfig: live.kubeControllerManagerConfig,
   }) as Partial<Params> as Params;
-
-const minorOf = (version: string) => Number(version.split(".")[1]);
-
-/** Compares two versions such as `1.9` and `1.33` by their numbers. */
-function compareVersions(a: string, b: string): number {
-  const [major, otherMajor] = [a, b].map((text) => Number(text.split(".")[0]));
-  return major - otherMajor || minorOf(a) - minorOf(b);
-}
-
-/** Returns the version of config if the live one is the same or newer. */
-const observedVersion = (
-  wanted: string | undefined,
-  live: string | undefined,
-) =>
-  wanted !== undefined &&
-  live !== undefined &&
-  compareVersions(live, wanted) >= 0
-    ? wanted
-    : live;
 
 const loggingRequest = (types: Setting<"EnabledLogTypes">) => {
   const off = values["logging.clusterLogging[].types"].filter(
@@ -858,58 +819,6 @@ function updates(
     ]);
   }
   return list;
-}
-
-const merged = <T extends object>(live?: T, wanted?: T): T | undefined =>
-  live || wanted ? ({ ...live, ...wanted } as T) : undefined;
-
-async function sendUpdate(
-  name: string,
-  send: Send,
-  context: Context,
-): Promise<Update> {
-  try {
-    return (await send()).update as Update;
-  } catch (error) {
-    const known = matchError(error);
-    // Another update runs, such as one that someone started in the console.
-    if (known?.code === "ResourceInUseException") {
-      throw waiting(
-        `another update of the cluster ${name}: ${messageOf(error)}`,
-        context,
-        { updateId: undefined },
-      );
-    }
-    throw mapToStandardError(error, { known });
-  }
-}
-
-/** Waits for an update, and throws the errors of EKS if it failed. */
-async function checkUpdate(
-  name: string,
-  updateId: string,
-  context: Context,
-): Promise<void> {
-  const eks = eksClient();
-  let update: Update;
-  try {
-    update = (await eks.describeUpdate({ name, updateId })).update as Update;
-  } catch (error) {
-    throw mapToStandardError(error, {
-      known: matchError(error, eks.describeUpdate),
-    });
-  }
-  if (update?.status === "Successful") return;
-  if (update?.status === "Failed" || update?.status === "Cancelled") {
-    const reasons = (update.errors ?? []).map(
-      ({ errorCode, errorMessage }) => `${errorCode}: ${errorMessage}`,
-    );
-    if (update.cancellation?.reason) reasons.push(update.cancellation.reason);
-    throw new Error(
-      `EKS reports ${update.status} for the update ${update.type ?? updateId} of the cluster ${name}. ${reasons.join(" ")} Fix the cause, then deploy again.`,
-    );
-  }
-  throw waiting(`EKS to update the cluster ${name}`, context);
 }
 
 /**
