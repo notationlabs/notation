@@ -2,25 +2,16 @@
   "blueprint": "railway/projects/environment",
   "level": "untested",
   "name": "Environment",
-  "deletes": false,
-  "updateCalls": [
-    "Mutation.environmentRename"
-  ],
-  "omitFields": [
-    "clearanceDefault",
-    "config"
-  ],
+  "deletes": "deployments, variables and the data of its volumes",
+  "updateCalls": ["Mutation.environmentRename"],
+  "omitFields": ["clearanceDefault", "config"],
   "fields": {
     "projectId": {
       "external": true
     }
   },
   "readCall": "Query.environments",
-  "keyFields": [
-    "projectId"
-  ],
+  "keyFields": ["projectId"],
   "newKeyEvidence": "Railway's API schema describes environmentCreate as \"Creates a new environment.\"",
-  "omitRequests": [
-    "isEphemeral"
-  ]
+  "omitRequests": ["isEphemeral"]
 }

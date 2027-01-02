@@ -1,14 +1,95 @@
-# Railway
+# Railway Overview
 
-Install `@notation/railway` to manage Railway resources.
+`@notation/railway` manages [Railway](https://railway.com) projects and the environments, variables, domains, TCP proxies, volumes and tokens that belong to them.
 
-```sh
-npm install @notation/railway
-```
+> **Every resource is Untested.** They only follow the documentation of Railway, so try them in a workspace that holds nothing important. Notation refuses a change that would replace one of them, except for a project token.
 
 ## Credentials
 
-Set one of these environment variables:
+Deploy reads `RAILWAY_API_TOKEN`. Create a token for the workspace on [Railway's tokens page](https://railway.com/account/tokens).
 
-- `RAILWAY_API_TOKEN`
-- `RAILWAY_TOKEN`
+```sh [Terminal]
+read -rs RAILWAY_API_TOKEN && export RAILWAY_API_TOKEN
+```
+
+**Always deploy a stage with a token that sees the whole workspace.** Railway has no error that says that something doesn't exist. So Notation looks for a resource in the list of its workspace, project or service, and takes it for deleted if the list doesn't have it. If Railway refuses the list, the deploy fails.
+
+## Add a variable and an address to a service
+
+Create the service in Railway for now, because Notation can't manage services yet. Its ID is in the address of its page.
+
+```ts [infra/web.ts]
+import { networking, services } from "@notation/railway/resources";
+import { sources } from "@notation/std/resources";
+
+const service = {
+  ProjectId: "<project ID>",
+  EnvironmentId: "<environment ID>",
+  ServiceId: "<service ID>",
+};
+
+const apiKey = new sources.Env("env:api-key", {
+  config: { key: "API_KEY" },
+});
+
+export const variable = new services.Variable("variable:api-key", {
+  config: {
+    ...service,
+    VariableName: "API_KEY",
+    Value: apiKey.credentials.value,
+  },
+});
+
+export const domain = new networking.ServiceDomain("domain:web", {
+  config: { ...service, TargetPort: 8080 },
+});
+```
+
+- **Value** – State doesn't hold it. Deploy also doesn't notice if someone changes it in Railway.
+- **Sealed variables** – Don't seal a variable that Notation manages. Railway's API doesn't return sealed variables, so deploy would write it again every time. Notation also can't see a sealed variable with the same name, and overwrites it.
+- **`SkipDeploys`** – Railway deploys a service again when a variable changes. Set `SkipDeploys` to `true` to wait for the next deployment.
+
+## Create a project
+
+```ts [infra/project.ts]
+import { projects } from "@notation/railway/resources";
+
+export const project = new projects.Project("project:shop", {
+  config: { WorkspaceId: "<workspace ID>", ProjectName: "shop" },
+});
+
+export const staging = new projects.Environment("environment:staging", {
+  config: {
+    ProjectId: project.outputRef("ProjectId"),
+    EnvironmentName: "staging",
+  },
+});
+
+export const token = new projects.ProjectToken("token:ci", {
+  config: {
+    ProjectId: project.outputRef("ProjectId"),
+    EnvironmentId: staging.outputRef("EnvironmentId"),
+    ProjectTokenName: "ci",
+  },
+});
+```
+
+Railway also creates a first environment with the project. Its ID is the project's `PrimaryEnvironmentId`.
+
+Another resource takes the token's value with `token.credentials.Value`. Every change makes a new token, and deletes the old one after the resources that use it have the new value.
+
+Notation deletes a project at once, without the 48 hours in which Railway could restore it.
+
+If a deploy stops before Railway has answered, for example because of a lost connection, look for a project, an environment, a volume or a token that nobody uses before you deploy again. Otherwise the next deploy creates a second one.
+
+## Resources
+
+| Resource                   | Description                                                                                                     |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it |
+| `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change                       |
+| `projects.ProjectToken`    | A token for one environment of a project                                                                        |
+| `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment        |
+| `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name. Its port can't change           |
+| `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service                                                    |
+| `storage.Volume`           | A disk for a service. Railway chooses its name                                                                  |

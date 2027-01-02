@@ -47,7 +47,7 @@ export type EnvironmentSchema = {
 const environment = resource<EnvironmentSchema>({
   type: "railway/projects/Environment",
   provider: "@notation/railway/resources",
-  deletes: false,
+  deletes: "deployments, variables and the data of its volumes",
   untested: true,
 });
 
@@ -245,6 +245,11 @@ export const Environment = environment
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this Environment would delete its deployments, variables and the data of its volumes."
+        : undefined,
   });
 
 export type EnvironmentInstance = InstanceType<typeof Environment>;

@@ -1,6 +1,0 @@
-{
-  "blueprint": "railway/services/variable",
-  "level": "untested",
-  "name": "Variable",
-  "deletes": false
-}

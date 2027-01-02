@@ -44,7 +44,9 @@ export type ProjectUpdateParams = {
   PrDeploys?: boolean;
 };
 
-export type ProjectReadResult = {};
+export type ProjectReadResult = {
+  PrimaryEnvironmentId?: string;
+};
 
 export type ProjectSchema = {
   Key: ProjectKey;
@@ -56,7 +58,7 @@ export type ProjectSchema = {
 const project = resource<ProjectSchema>({
   type: "railway/projects/Project",
   provider: "@notation/railway/resources",
-  deletes: false,
+  deletes: "environments, services and volumes, with their data",
   untested: true,
 });
 
@@ -126,6 +128,12 @@ const projectItems = {
       kind: v.optional(v.picklist(values["repo.kind"])),
     }),
   },
+  /** The id of the oldest non-ephemeral environment for this project (typically production). Used by the dashboard to render project cards without fetching the full environments connection. */
+  PrimaryEnvironmentId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
 } as const;
 
 const createRequest = (params: ProjectCreateParams): ProjectCreateInput => ({
@@ -164,6 +172,7 @@ const readParams = (output: NonNullable<ProjectsOutput["edges"]>[number]) => ({
   Description: output.node?.description,
   IsPublic: output.node?.isPublic,
   PrDeploys: output.node?.prDeploys,
+  PrimaryEnvironmentId: output.node?.primaryEnvironmentId,
 });
 
 const readOutput = async (key: ProjectKey) => {
@@ -279,7 +288,8 @@ export const Project = project.defineSchema(projectItems).defineOperations({
   },
 
   rejectChange: (previous, desired, { replace }) => {
-    if (replace) return undefined;
+    if (replace)
+      return "Replacing this Project would delete its environments, services and volumes, with their data.";
     if (!desired || isUnknownAfterApply(desired)) return undefined;
     if (previous.Description !== undefined && desired.Description === undefined)
       return "Railway doesn't document what an update does without description. Set a value instead of removing it";

@@ -42,7 +42,7 @@ export type VolumeSchema = {
 const volume = resource<VolumeSchema>({
   type: "railway/storage/Volume",
   provider: "@notation/railway/resources",
-  deletes: false,
+  deletes: "data",
   untested: true,
 });
 
@@ -189,6 +189,9 @@ export const Volume = volume.defineSchema(volumeItems).defineOperations({
       throw mapToStandardError(error, { known });
     }
   },
+
+  rejectChange: (_previous, _desired, { replace }) =>
+    replace ? "Replacing this Volume would delete its data." : undefined,
 });
 
 export type VolumeInstance = InstanceType<typeof Volume>;

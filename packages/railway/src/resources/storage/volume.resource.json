@@ -2,10 +2,8 @@
   "blueprint": "railway/storage/volume",
   "level": "untested",
   "name": "Volume",
-  "deletes": false,
-  "omitRequests": [
-    "input.name"
-  ],
+  "deletes": "data",
+  "omitRequests": ["input.name"],
   "fields": {
     "projectId": {
       "external": true
