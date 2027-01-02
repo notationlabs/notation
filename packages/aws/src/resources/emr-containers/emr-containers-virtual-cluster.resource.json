@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/emr-containers/virtual-cluster",
+  "level": "untested",
+  "name": "EMRContainersVirtualCluster",
+  "outputs": [
+    "arn"
+  ],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the virtual cluster ID on creation, and that a duplicate name makes the create fail. Its only link to an earlier request is clientToken, which is new for each create.",
+  "fields": {
+    "containerProvider": {
+      "external": true
+    },
+    "securityConfigurationId": {
+      "external": true
+    }
+  }
+}

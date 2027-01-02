@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   resource,
   ResourceNotFoundError,
@@ -129,4 +129,73 @@ it("repeats a pending update and delete with their context and the generated nam
     "create 2",
     "delete",
   ]);
+});
+
+describe("a resource that refuses to be replaced", () => {
+  let stored: string | undefined;
+  const writes: string[] = [];
+  const declare = (refuses: boolean) =>
+    resource<{
+      Key: { Name: string };
+      CreateParams: { Name: string };
+      UpdateParams: {};
+      ReadResult: {};
+    }>({
+      type: "test/example/Kept",
+      provider: "test",
+      deletes: "data",
+      requireCreateResult: true,
+    })
+      .defineSchema({
+        Name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          immutable: true,
+          value: v.string(),
+        },
+      })
+      .defineOperations({
+        create: async ({ Name }) => {
+          writes.push(`create ${Name}`);
+          stored = Name;
+        },
+        read: async ({ Name }) => {
+          if (stored !== Name) throw new ResourceNotFoundError("Missing");
+          return { Name };
+        },
+        delete: async ({ Name }) => {
+          writes.push(`delete ${Name}`);
+          stored = undefined;
+        },
+        rejectChange: (_previous, _desired, { replace }) =>
+          refuses && replace ? "Declare another one" : undefined,
+      });
+  const run = (refuses: boolean) =>
+    runLifecycle(
+      declare(refuses),
+      "ne2e-kept",
+      (prefix) => ({
+        config: { Name: prefix },
+        changed: { Name: prefix + "-changed" },
+        refusesReplace: "Declare another one",
+      }),
+      100,
+    );
+  beforeEach(() => void writes.splice(0));
+
+  it("keeps it, and recreates it with the first config", async () => {
+    await run(true);
+    expect(writes).toEqual([
+      "create ne2e-kept",
+      "delete ne2e-kept",
+      "create ne2e-kept",
+      "delete ne2e-kept",
+    ]);
+  });
+
+  it("fails if deploy replaces it", async () => {
+    await expect(run(false)).rejects.toThrow();
+    expect(stored).toBeUndefined();
+  });
 });

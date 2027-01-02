@@ -13,6 +13,7 @@ Route 53 answers DNS queries for your domains. A hosted zone holds the DNS recor
 | [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | **Untested** |
 | [`AmazonRoute53TrafficPolicyInstance`](#traffic-policy-instance) | The records that a traffic policy makes for a name | **Untested** |
 | [`AmazonRoute53VPCAssociationAuthorization`](#vpc-association-authorization) | Lets a VPC of another account use a private zone | **Untested** |
+| [`AmazonRoute53ReusableDelegationSet`](#reusable-delegation-set) | Name servers that several zones share | **Untested** |
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -44,7 +45,7 @@ The output `NameServers` lists the zone's name servers. Set them at the registra
 | :--- | :--- |
 | `Name` | Required. Lowercase letters, digits, `-` and `_`, without a dot at the end |
 | `VPC` | Makes the zone private. `VPCId` and `VPCRegion` are the VPC that can resolve its names |
-| `DelegationSetId` | The ID of a reusable delegation set, which gives a public zone its name servers |
+| `DelegationSetId` | The ID of a [reusable delegation set](#reusable-delegation-set), which gives a public zone its name servers |
 | `Comment` | Up to 256 characters |
 | `Tags` | Up to 10 tags as an object. Deploy removes a tag that isn't in your code |
 
@@ -278,6 +279,30 @@ All three parameters are required, and deploy refuses to change them. To authori
 
 Deploy refuses an authorization that already exists. If someone else creates the same one at the same moment, deploy could take it over.
 
+## Reusable delegation set
+
+Route 53 gives each new zone its own four name servers. A reusable delegation set lets several zones have the same ones, so you can use one list at the registrar for all of your domains:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53ReusableDelegationSet } from "@notation/aws/resources/route53";
+
+export const nameServers = new AmazonRoute53ReusableDelegationSet(
+  "name-servers",
+  { config: { CallerReference: "shop-name-servers-1" } },
+);
+
+export const shopZone = new AmazonRoute53HostedZone("shop-zone", {
+  config: {
+    Name: "shop.example",
+    DelegationSetId: nameServers.outputRef("Id"),
+  },
+});
+```
+
+`CallerReference` is required, and is a text of up to 128 characters that no earlier set has used. To make a set from the name servers of an existing zone, also give its ID as `HostedZoneId`. The output `NameServers` lists the name servers.
+
+Deploy refuses a change of both parameters. Route 53 refuses to delete a set that a zone uses. If you delete the set, a new one gets other name servers.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -291,3 +316,4 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Traffic policy version | `CreateTrafficPolicyVersion`, `GetTrafficPolicy`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |
 | Traffic policy instance | `CreateTrafficPolicyInstance`, `GetTrafficPolicyInstance`, `UpdateTrafficPolicyInstance`, `DeleteTrafficPolicyInstance` |
 | VPC association authorization | `CreateVPCAssociationAuthorization`, `ListVPCAssociationAuthorizations`, `DeleteVPCAssociationAuthorization` |
+| Reusable delegation set | `CreateReusableDelegationSet`, `GetReusableDelegationSet`, `DeleteReusableDelegationSet` |

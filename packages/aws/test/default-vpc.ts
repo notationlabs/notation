@@ -14,3 +14,16 @@ export async function defaultVpc() {
   }
   return { VpcId, subnetIds: Subnets.map((subnet) => subnet.SubnetId!).sort() };
 }
+
+/** The default security group of the default VPC. */
+export async function defaultSecurityGroup(VpcId: string) {
+  const { SecurityGroups } = await ec2Client().describeSecurityGroups({
+    Filters: [
+      { Name: "vpc-id", Values: [VpcId] },
+      { Name: "group-name", Values: ["default"] },
+    ],
+  });
+  const GroupId = SecurityGroups?.[0]?.GroupId;
+  if (!GroupId) throw new Error("The VPC has no default security group.");
+  return GroupId;
+}

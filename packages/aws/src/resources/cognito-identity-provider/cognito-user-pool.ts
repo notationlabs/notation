@@ -26,7 +26,7 @@ import {
   knownError,
   readError,
 } from "./errors";
-import { observedSettings, settingsToSend } from "./settings";
+import { observedSettings, settingsToSend } from "src/resources/utils/settings";
 
 const values = (
   await optionalPackage(
