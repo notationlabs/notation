@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SageMakerAppImageConfigKey = {
   AppImageConfigName: string;
@@ -337,7 +341,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a configuration for running a
- * SageMaker AI image as a KernelGateway app.
+ * SageMaker AI image as a KernelGateway app. An update might remove a value
+ * that someone sets outside deploy for JupyterLabAppImageConfig,
+ * CodeEditorAppImageConfig, if the config leaves it out.
  *
  * Follows the blueprint `aws/sagemaker/app-image-config` at version 1.0.0.
  */
@@ -399,10 +405,16 @@ export const SageMakerAppImageConfig = sageMakerAppImageConfig
         );
       const sageMaker = sageMakerClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "KernelGatewayImageConfig",
+        ]);
         try {
-          await sageMaker.updateAppImageConfig(updateRequest(key, params));
+          await sageMaker.updateAppImageConfig(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;
