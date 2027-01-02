@@ -1,6 +1,7 @@
 import {
   assertImmutableOutputs,
   assertRequiredOutputs,
+  markLateState,
   onlyReplaceChanges,
   type BaseResource,
 } from "@notation/resource";
@@ -65,7 +66,9 @@ export async function* updateResourceOperation(
               params.resource.key,
               reveal(params.patch),
               reveal(params.resourceParams),
-              getOperationState(params.resource),
+              params.hasLateOutput
+                ? markLateState(getOperationState(params.resource))
+                : getOperationState(params.resource),
               context,
             ),
           );

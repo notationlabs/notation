@@ -16,6 +16,7 @@ const field = z.strictObject({
   rejectClear: text.optional(),
   notSentBack: text.optional(),
   sentBackWith: text.optional(),
+  refuseLoss: z.literal(true).optional(),
   rejectReplace: text.optional(),
   keyOnlyEvidence: text.optional(),
   replace: z.literal(true).optional(),

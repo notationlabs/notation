@@ -19,7 +19,8 @@
     },
     "secure_web_gateway": {
       "default": false,
-      "clear": false
+      "clear": false,
+      "refuseLoss": true
     },
     "servers": {
       "external": true,

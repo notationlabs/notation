@@ -127,17 +127,17 @@ it("doesn't take over a policy with the same name", async () => {
   expect([...policies.values()]).toEqual([theirs]);
 });
 
-it("clears a session duration and connection rules that were set outside notation", async () => {
+it("doesn't remove a session duration and connection rules that were set outside notation", async () => {
   await run("deploy");
   Object.assign(policies.get("policy-1")!, {
-    session_duration: "720h",
+    session_duration: "12h",
     connection_rules: { ssh: { usernames: ["root"] } },
   });
 
-  await run("deploy");
-
-  expect(policies.get("policy-1")).not.toHaveProperty("session_duration");
-  expect(policies.get("policy-1")).not.toHaveProperty("connection_rules");
+  await expect(run("deploy")).rejects.toThrow(
+    "your code doesn't have: SessionDuration, ConnectionRules.ssh.usernames",
+  );
+  expect(writes()).toEqual(["POST"]);
 });
 
 it("creates the policy again after a lost answer, and warns", async () => {
