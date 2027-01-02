@@ -16,6 +16,7 @@ import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
 import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 import type { EKSCertificateAuthorityInstance } from "src/resources/eks/eks-certificate-authority";
 
 const values = (
@@ -154,12 +155,12 @@ export type EKSClusterDependencies = {
   subnet: EC2SubnetInstance;
   securityGroup: EC2SecurityGroupInstance;
   vPC: EC2VpcInstance;
+  kMSKey: KMSKeyInstance;
   eKSClusterCertificateAuthority: EKSCertificateAuthorityInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/outposts/outpost, which has no resource in the package
 //   yet.
 const eksCluster = resource<EKSClusterSchema>({

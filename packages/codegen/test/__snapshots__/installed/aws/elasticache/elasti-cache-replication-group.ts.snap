@@ -14,6 +14,7 @@ import {
 import { elastiCacheClient } from "src/resources/elasticache/client";
 import type { ElastiCacheCacheClusterInstance } from "src/resources/elasticache/elasti-cache-cache-cluster";
 import type { ElastiCacheServerlessCacheSnapshotInstance } from "src/resources/elasticache/elasti-cache-serverless-cache-snapshot";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 import type { ElastiCacheCacheParameterGroupInstance } from "src/resources/elasticache/elasti-cache-cache-parameter-group";
 import type { ElastiCacheCacheSubnetGroupInstance } from "src/resources/elasticache/elasti-cache-cache-subnet-group";
 import type { ElastiCacheCacheSecurityGroupInstance } from "src/resources/elasticache/elasti-cache-cache-security-group";
@@ -123,6 +124,7 @@ export type ElastiCacheReplicationGroupSchema = {
 export type ElastiCacheReplicationGroupDependencies = {
   cacheCluster: ElastiCacheCacheClusterInstance;
   serverlessCacheSnapshot: ElastiCacheServerlessCacheSnapshotInstance;
+  kMSKey: KMSKeyInstance;
   cacheParameterGroup: ElastiCacheCacheParameterGroupInstance;
   cacheSubnetGroup: ElastiCacheCacheSubnetGroupInstance;
   cacheSecurityGroup: ElastiCacheCacheSecurityGroupInstance;
@@ -140,7 +142,6 @@ export type ElastiCacheReplicationGroupDependencies = {
 //   resource in the package yet.
 // TODO: depend on aws/elasticache/user-group, which has no resource in the
 //   package yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/sns/topic, which has no resource in the package yet.
 const elastiCacheReplicationGroup = resource<ElastiCacheReplicationGroupSchema>(
   {
@@ -1107,6 +1108,7 @@ export const ElastiCacheReplicationGroup = elastiCacheReplicationGroup
     PrimaryClusterId: deps.cacheCluster.output.CacheClusterId,
     ServerlessCacheSnapshotName:
       deps.serverlessCacheSnapshot.output.ServerlessCacheSnapshotName,
+    KmsKeyId: deps.kMSKey.output.Arn,
     CacheParameterGroupName:
       deps.cacheParameterGroup.output.CacheParameterGroupName,
     CacheSubnetGroupName: deps.cacheSubnetGroup.output.CacheSubnetGroupName,
