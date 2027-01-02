@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import { resource, ResourceNotFoundError, sameValue } from "@notation/resource";
 import * as v from "valibot";
@@ -33,14 +33,13 @@ const cloudWatchDashboard = resource<CloudWatchDashboardSchema>({
   deletes: false,
   // PutDashboard replaces a dashboard that exists, whoever made it.
   requireCreateResult: true,
-  untested: true,
+  replaceCreatesFirst: true,
 });
 
 /**
- * Untested. Replacement is disabled. A CloudWatch dashboard. Its name is unique
- * in the account, in all Regions. Create fails if the name is taken. If someone
- * else creates a dashboard with the name between the read and the create,
- * deploy overwrites it.
+ * A CloudWatch dashboard. Its name is unique in the account, in all Regions.
+ * Create fails if the name is taken. If someone else creates a dashboard with
+ * the name between the read and the create, deploy overwrites it.
  *
  * Follows the blueprints `aws/cloudwatch/dashboard` and `aws/cloudwatch/tags`
  * at version 1.0.0.

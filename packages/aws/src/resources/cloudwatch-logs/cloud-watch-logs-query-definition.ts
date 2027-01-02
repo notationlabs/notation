@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
@@ -54,7 +54,6 @@ const cloudWatchLogsQueryDefinition =
     type: "aws/cloudwatch-logs/CloudWatchLogsQueryDefinition",
     provider: "@notation/aws/resources",
     deletes: false,
-    untested: true,
     // The blueprint doesn't say how soon a list has a new definition.
     readLagsCreate: true,
   });
@@ -115,9 +114,9 @@ const SETTINGS = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. A saved query of CloudWatch Logs Insights.
- * Create fails when a query has the name, although CloudWatch Logs allows it,
- * because an interrupted deploy can have saved it.
+ * A saved query of CloudWatch Logs Insights. Create fails when a query has the
+ * name, although CloudWatch Logs allows it, because an interrupted deploy can
+ * have saved it.
  *
  * Follows the blueprint `aws/cloudwatch-logs/query-definition` at version 1.0.0.
  */

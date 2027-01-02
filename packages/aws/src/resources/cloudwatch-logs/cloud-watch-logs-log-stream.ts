@@ -39,7 +39,6 @@ const cloudWatchLogsLogStream = resource<CloudWatchLogsLogStreamSchema>({
   provider: "@notation/aws/resources",
   deletes: "log events",
   requireCreateResult: true,
-  untested: true,
 });
 
 const cloudWatchLogsLogStreamItems = {
@@ -118,8 +117,7 @@ const readOutput = async (key: CloudWatchLogsLogStreamKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Contains log events from a source within a
- * log group.
+ * Contains log events from a source within a log group.
  *
  * Follows the blueprint `aws/cloudwatch-logs/log-stream` at version 1.0.0.
  */

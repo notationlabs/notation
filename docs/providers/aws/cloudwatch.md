@@ -9,7 +9,7 @@ Amazon CloudWatch collects metrics, and its alarms tell you when one crosses a l
 | [`CloudWatchAlarmMuteRule`](#alarm-mute-rule)                               | When alarms don't run their actions                       | **Untested** |
 | [`CloudWatchAnomalyDetector`](#anomaly-detector)                            | A model of the normal values of a metric                  | **Untested** |
 | [`CloudWatchMetricStream`](#metric-stream)                                  | The metrics that CloudWatch sends to Firehose             | **Untested** |
-| [`CloudWatchDashboard`](#dashboard)                                         | A dashboard with widgets                                  | **Untested** |
+| [`CloudWatchDashboard`](#dashboard)                                         | A dashboard with widgets                                  | Tested       |
 | [`CloudWatchInsightRule`](#contributor-insights-rule)                       | Which contributors CloudWatch counts in your logs         | **Untested** |
 
 CloudWatch is an [optional service](./overview.md#optional-services), so install its package first:
@@ -209,8 +209,6 @@ The outputs are `Arn` and `State`. Deploy needs the permissions `PutMetricStream
 
 A dashboard shows metrics, alarms and text on one page of the CloudWatch console.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production dashboards first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
-
 ```ts [infra/dashboard.ts]
 import { CloudWatchDashboard } from "@notation/aws/resources/cloudwatch";
 
@@ -247,11 +245,14 @@ export const overview = new CloudWatchDashboard("overview", {
 `DashboardBody` is an object in the form of AWS's [dashboard body](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/CloudWatch-Dashboard-Body-Structure.html). To start from a dashboard that you made in the console, copy its source from there.
 
 - **Deploy undoes changes that someone makes in the console.** It replaces the whole body, so copy a change that you want to keep into your code first.
-- `DashboardName` can't change. It is unique in the account, and not only in a region, so put the stage into the name.
+- If you change `DashboardName`, deploy creates the new dashboard and then deletes the old one. You lose nothing, because the widgets are in your code, but links to the old dashboard stop working.
+- The name is unique in the account, and not only in a region, so put the stage into it.
 - Deploy refuses a name that is taken. If someone creates a dashboard with the name between Notation's check and its create, deploy overwrites it.
 - If a deploy stops while it creates a dashboard, check the dashboard in CloudWatch. Delete it if that deploy made it, then deploy again.
 - CloudWatch can save a dashboard although it has warnings about it. Deploy doesn't show them, so look at the dashboard after the first deploy.
 - **Don't put a secret in the body.** Notation saves it in its state as plain text, and everyone who can read the dashboard sees it. Deploy refuses a credential of another resource there, but it can't recognise a secret that you type.
+
+The live test uses text widgets. It doesn't test widgets with metrics, alarms or logs, or dashboard variables.
 
 The output is `DashboardArn`. Deploy needs the permissions `PutDashboard`, `GetDashboard`, `DeleteDashboards`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`.
 

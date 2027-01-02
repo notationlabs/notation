@@ -46,7 +46,6 @@ const scheduleGroup = resource<ScheduleGroupSchema>({
   provider: "@notation/aws/resources",
   deletes: "schedules",
   requireCreateResult: true,
-  untested: true,
 });
 
 const scheduleGroupItems = {
@@ -121,8 +120,8 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A named group of schedules, which carries
- * their tags and can delete them together.
+ * A named group of schedules, which carries their tags and can delete them
+ * together.
  *
  * Follows the blueprint `aws/scheduler/schedule-group` at version 1.0.0.
  */

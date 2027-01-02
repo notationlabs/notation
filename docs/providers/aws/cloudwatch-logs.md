@@ -2,7 +2,7 @@
 
 A metric filter watches the events that arrive in a log group, and publishes a CloudWatch metric for those that match a pattern. You can then put an alarm on the metric, for example to hear about errors that a function only writes to its log.
 
-`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery), [destinations for other accounts](#destination-for-other-accounts), [scheduled queries](#scheduled-query), [saved queries](#saved-query), [resource policies](#resource-policy) and [log anomaly detectors](#log-anomaly-detector). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
+`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream). Other classes manage [log delivery](#log-delivery), [destinations for other accounts](#destination-for-other-accounts), [saved queries](#saved-query) and [resource policies](#resource-policy). The classes for [scheduled queries](#scheduled-query) and [log anomaly detectors](#log-anomaly-detector) are **Untested**. To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
 
 ## Count the errors of a function
 
@@ -137,8 +137,6 @@ The live test uses a Lambda function. Kinesis and Firehose destinations aren't t
 
 A log stream holds the log events of one source, inside a log group. Most AWS services make their own streams. Declare one for a program that writes to a fixed stream.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
-
 Import `cloudwatchLogs` from `@notation/aws/resources`. The log group must exist:
 
 ```ts [infra/logs.ts]
@@ -149,9 +147,12 @@ export const importer = new cloudwatchLogs.CloudWatchLogsLogStream("logs:importe
 });
 ```
 
-- **Deleting the stream deletes its log events.**
-- Both names are fixed. Deploy refuses a stream that already exists.
+- **Deleting the stream deletes its log events**, so deploy asks you to approve that first.
+- Both names are fixed. Deploy refuses to change them, because [replacing](../../core/reconciliation.md#replacement) the stream would delete its events. Declare a second stream with another ID instead.
+- Deploy refuses a stream that already exists.
 - **Use it in log groups with few streams.** To find the stream, deploy lists the streams of the group page by page, which is slow in a group with thousands of them.
+
+The live test creates a stream, deletes it outside Notation, deploys it again and destroys it. It doesn't write log events.
 
 ## Log delivery
 
@@ -159,12 +160,10 @@ Some AWS services deliver their logs through CloudWatch Logs. A delivery source 
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| `CloudWatchLogsDeliverySource` | The resource that sends logs | **Untested** |
-| `CloudWatchLogsDeliveryDestination` | The bucket, log group or stream that gets logs | **Untested** |
-| `CloudWatchLogsDelivery` | The connection of a source to a destination | **Untested** |
+| `CloudWatchLogsDeliverySource` | The resource that sends logs | Tested |
+| `CloudWatchLogsDeliveryDestination` | The bucket, log group or stream that gets logs | Tested |
+| `CloudWatchLogsDelivery` | The connection of a source to a destination | Tested |
 | `CloudWatchLogsDeliveryDestinationPolicy` | Which other accounts can deliver to a destination | **Untested** |
-
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
 ```ts [infra/logs.ts]
 import { cloudwatchLogs } from "@notation/aws/resources";
@@ -174,7 +173,6 @@ export const source = new cloudwatchLogs.CloudWatchLogsDeliverySource("logs:cdn"
     DeliverySourceName: "shop-cdn",
     ResourceArn: "arn:aws:cloudfront::123456789012:distribution/E1ABCDEF2GHIJK",
     LogType: "ACCESS_LOGS",
-    Tags: {},
   },
 });
 
@@ -186,14 +184,13 @@ export const archive = new cloudwatchLogs.CloudWatchLogsDeliveryDestination("log
       destinationResourceArn: "arn:aws:s3:::shop-logs",
     },
     OutputFormat: "json",
-    Tags: {},
   },
 });
 
 export const delivery = new cloudwatchLogs.CloudWatchLogsDelivery("logs:cdn-to-archive", {
   config: {
     DeliverySourceName: source.outputRef("DeliverySourceName"),
-    DeliveryDestinationArn: archive.outputRef("Arn").map((arn) => arn!),
+    DeliveryDestinationArn: archive.outputRef("Arn"),
     S3DeliveryConfiguration: { suffixPath: "{DistributionId}/{yyyy}/{MM}/{dd}" },
   },
 });
@@ -201,10 +198,22 @@ export const delivery = new cloudwatchLogs.CloudWatchLogsDelivery("logs:cdn-to-a
 
 **Logs flow only while a delivery connects the two.** If you destroy the delivery, the logs of that time aren't delivered later. Logs that were delivered stay in the destination.
 
-- The names are fixed. `Tags` is required, but can be `{}`. AWS's documentation disagrees on whether the tags can change later, so a change of them might fail.
-- Deploy can't see whether someone changed the `ResourceArn` outside your code.
+You can change these parameters in place:
+
+| Class | Can change | Fixed |
+| :--- | :--- | :--- |
+| `CloudWatchLogsDeliverySource` | `DeliverySourceConfiguration`, `Tags` | `DeliverySourceName`, `ResourceArn`, `LogType` |
+| `CloudWatchLogsDeliveryDestination` | `DeliveryDestinationConfiguration`, `RoleArn`, `Tags` | `DeliveryDestinationName`, `DeliveryDestinationType`, `OutputFormat` |
+| `CloudWatchLogsDelivery` | `RecordFields`, `FieldDelimiter`, `S3DeliveryConfiguration`, `Tags` | `DeliverySourceName`, `DeliveryDestinationArn` |
+
+- **Deploy refuses a change of a fixed parameter**, because [replacing](../../core/reconciliation.md#replacement) one of these resources would stop the logs. To deliver somewhere else, declare a second destination and a second delivery with their own IDs, deploy, and then remove the old ones.
+- AWS accepts one source for each `ResourceArn` and `LogType`, so you can't declare a second source for the same logs. To rename a source, remove it and its deliveries, deploy, and then declare them again.
+- If someone deletes a source or destination and makes it again with another `LogType`, `OutputFormat` or type, deploy refuses to continue. Deploy can't see a different `ResourceArn`.
+- `DeliveryDestinationConfiguration` can change only to a destination of the same type, such as another bucket.
 - For traces to X-Ray, set `DeliveryDestinationType: "XRAY"` and a `RoleArn`, and leave out `DeliveryDestinationConfiguration`.
-- Deploy refuses a source or destination that already exists. If someone creates one with the same name between Notation's check and its create, deploy overwrites it.
+- Deploy refuses a source or destination that already exists. If someone creates one with the same name between Notation's check and its create, deploy can overwrite it.
+- **When you connect a bucket, AWS adds statements to the bucket's policy and writes empty objects under `AWSLogs/`.** Notation doesn't remove them when you destroy the delivery. Empty the bucket before you delete it.
+- `Tags` holds all tags. Deploy removes a tag that someone else added.
 
 These settings of a delivery are optional:
 
@@ -213,17 +222,21 @@ These settings of a delivery are optional:
 | `RecordFields` | The fields of each record, in order, with all fields that the source requires |
 | `FieldDelimiter` | Up to 5 characters between the fields, for the formats `plain`, `w3c` and `raw` |
 | `S3DeliveryConfiguration` | `suffixPath` and `enableHiveCompatiblePath`. AWS accepts it only if the destination is a bucket |
-| `Tags` | The tags of the delivery. Deploy removes the tags that someone else added. AWS's documentation disagrees on whether they can change later, so a change might fail |
+| `Tags` | The tags of the delivery. Deploy removes the tags that someone else added |
 
 - **Deploy refuses to remove a setting**, also one inside `S3DeliveryConfiguration`, because AWS doesn't document how. Set it to the value that you want, or remove the delivery, deploy, and then declare it again.
-- Deploy doesn't report a change of a setting that your code doesn't set. AWS doesn't document what an update does to a setting that the request leaves out. Deploy sends back the live `RecordFields`, `FieldDelimiter` and `enableHiveCompatiblePath`, but not a path. If someone set the path outside your code, an update might reset it.
+- Deploy doesn't report a change of a setting that your code doesn't set, and an update keeps it.
 - AWS can put a prefix such as `AWSLogs/123456789012/CloudFront/` before `suffixPath`. Deploy doesn't take that for a change, and so it doesn't notice if someone changes only the prefix.
 - The source and the destination of a delivery are fixed. Declare a second delivery to send the logs somewhere else.
 - Deploy refuses a source and destination that are already connected. If a deploy stops while it creates a delivery, check the deliveries of the source, and delete the new one only if that deploy made it.
 
+The live tests send the logs of an EventBridge event bus to S3 buckets. They create, update, repair and destroy all three resources. They don't wait for logs to arrive, and don't test other services, log groups, Firehose streams, X-Ray or another account.
+
 ### Deliver from another account
 
-The account of the destination needs a policy that lets the other account create the delivery:
+The account of the destination needs a policy that lets the other account create the delivery.
+
+> **`CloudWatchLogsDeliveryDestinationPolicy` is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
 
 ```ts [infra/logs.ts]
 export const fromShop = new cloudwatchLogs.CloudWatchLogsDeliveryDestinationPolicy("logs:from-shop", {
@@ -256,13 +269,11 @@ export const fromShop = new cloudwatchLogs.CloudWatchLogsDeliveryDestinationPoli
 
 ## Destination for other accounts
 
-A destination lets other accounts send the events of their log groups to a Kinesis stream in this account. They put its ARN into `DestinationArn` of a [subscription filter](#subscription-filter).
+A destination lets other accounts send the events of their log groups to a Kinesis or Firehose stream in this account. They put its ARN into `DestinationArn` of a [subscription filter](#subscription-filter).
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| `CloudWatchLogsDestination` | A destination, its access policy and its tags | **Untested** |
-
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+| `CloudWatchLogsDestination` | A destination, its access policy and its tags | Tested |
 
 ```ts [infra/logs.ts]
 import { cloudwatchLogs } from "@notation/aws/resources";
@@ -288,11 +299,15 @@ export const central = new cloudwatchLogs.CloudWatchLogsDestination("logs:centra
 ```
 
 - **Deleting the destination disables the subscription filters that use it, also in the other accounts.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first.
-- `DestinationName` is fixed. You can change `TargetArn`, `RoleArn`, `AccessPolicy` and `Tags` in place. The policy takes up to 5,120 bytes.
+- `DestinationName` is fixed. Deploy refuses to [replace](../../core/reconciliation.md#replacement) the destination, because that would also disable those filters. To move to another name, declare a second destination, move the filters to it, and then remove the old one.
+- You can change `TargetArn`, `RoleArn`, `AccessPolicy` and `Tags` in place. The policy takes up to 5,120 bytes.
+- AWS sends a test message to the stream before it accepts the destination. A new role can take some seconds to work, so deploy tries again while AWS refuses the test.
 - To change the policy from single accounts to an organization, update the subscription filters of the senders first. Then deploy the new policy with `ForceUpdate: true`.
 - Deploy refuses a name that is taken. If someone else creates the destination between Notation's check and its create, deploy overwrites it.
 - If AWS refuses the policy of a new destination, deploy fails but keeps the destination, which nobody can use yet. Fix the policy and deploy again.
 - `Tags` holds all tags of the destination. Deploy removes a tag that someone else added.
+
+The live test uses a Firehose stream and its own account. It doesn't test a Kinesis stream, a sender in another account, or `ForceUpdate`.
 
 The output is `Arn`.
 
@@ -339,9 +354,7 @@ A query definition saves a query of CloudWatch Logs Insights, so that everyone i
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| `CloudWatchLogsQueryDefinition` | A saved query and its log groups | **Untested** |
-
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+| `CloudWatchLogsQueryDefinition` | A saved query and its log groups | Tested |
 
 ```ts [infra/logs.ts]
 import { cloudwatchLogs } from "@notation/aws/resources";
@@ -361,6 +374,8 @@ export const errors = new cloudwatchLogs.CloudWatchLogsQueryDefinition("logs:err
 - **Deploy refuses a name that another saved query has**, although CloudWatch Logs allows it. If a deploy stopped while it saved the query, delete that query and deploy again.
 - Don't write secrets into the query or its parameters, because they are in the state as plain text.
 
+The live test saves a query in `CWLI`. It doesn't run the query, or test `SQL` and `PPL`.
+
 The output is `QueryDefinitionId`.
 
 ## Resource policy
@@ -369,9 +384,7 @@ Some AWS services, such as Route 53 and OpenSearch, can write to a log group onl
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| `CloudWatchLogsResourcePolicy` | A policy for the log groups of the account | **Untested** |
-
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+| `CloudWatchLogsResourcePolicy` | A policy for the log groups of the account | Tested |
 
 ```ts [infra/logs.ts]
 import { cloudwatchLogs } from "@notation/aws/resources";
@@ -395,10 +408,13 @@ export const dnsLogs = new cloudwatchLogs.CloudWatchLogsResourcePolicy("logs:dns
 ```
 
 - **AWS allows 10 of these policies in each region of an account.** One policy can have several statements, and up to 51,200 bytes.
-- `PolicyName` is fixed. Deploy refuses a name that the account already has. If someone else writes a policy with the name between Notation's check and its create, deploy overwrites it.
+- `PolicyName` is fixed. Deploy refuses to change it, because [replacing](../../core/reconciliation.md#replacement) the policy would take the access away for a time. Declare a second policy with the new name, deploy, and then remove the old one.
+- Deploy refuses a name that the account already has. If someone else writes a policy with the name between Notation's check and its create, deploy overwrites it.
 - If a deploy stops while it writes a new policy, the next one refuses the name too. Delete the policy only if that deploy wrote it.
 - **Deleting the policy stops the services that it lets in from writing logs.** The logs that they already wrote stay.
 - Notation doesn't manage the policy of a single log group.
+
+The live test creates, changes, repairs and destroys a policy. It doesn't test that a service can write logs with it.
 
 ## Log anomaly detector
 

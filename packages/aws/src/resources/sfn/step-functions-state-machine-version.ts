@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -26,7 +26,6 @@ const stepFunctionsStateMachineVersion =
     type: "aws/sfn/StepFunctionsStateMachineVersion",
     provider: "@notation/aws/resources/sfn",
     deletes: "the published copy of the workflow",
-    untested: true,
     // AWS deletes the versions with the state machine.
     blocksDeleteOf: [StepFunctionsStateMachine.type],
   });
@@ -65,10 +64,10 @@ const stepFunctionsStateMachineVersionSchema =
 const published = new Set<string>();
 
 /**
- * Untested. Replacement is disabled. A published copy of a state machine that
- * never changes. Create publishes the revision that the state machine has at
- * that moment, and fails if that revision has a version already. Delete
- * succeeds when the version is already gone.
+ * A published copy of a state machine that never changes. Create publishes the
+ * revision that the state machine has at that moment, and fails if that
+ * revision has a version already. Delete succeeds when the version is already
+ * gone.
  *
  * Follows the blueprint `aws/sfn/state-machine-version` at version 1.1.0.
  */
@@ -142,6 +141,11 @@ export const StepFunctionsStateMachineVersion =
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this StepFunctionsStateMachineVersion would delete the published copy, and publish the workflow that the state machine has now. Declare another StepFunctionsStateMachineVersion with a new ID instead."
+        : undefined,
   });
 
 export type StepFunctionsStateMachineVersionInstance = InstanceType<

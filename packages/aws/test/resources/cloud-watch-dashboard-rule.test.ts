@@ -117,10 +117,14 @@ describe("CloudWatchDashboard", () => {
   const body = (title: string) => ({
     widgets: [{ type: "text", x: 0, properties: { markdown: title } }],
   });
-  const deploy = (title = "Shop", Tags?: Record<string, string>) =>
+  const deploy = (
+    title = "Shop",
+    Tags?: Record<string, string>,
+    DashboardName = "shop",
+  ) =>
     fake.deploy(() => {
       new CloudWatchDashboard("dashboard", {
-        config: { DashboardName: "shop", DashboardBody: body(title), Tags },
+        config: { DashboardName, DashboardBody: body(title), Tags },
       });
     });
 
@@ -177,6 +181,19 @@ describe("CloudWatchDashboard", () => {
     await fake.destroy().catch(() => {});
     expect(calls()).toEqual([]);
     expect(dashboards.size).toBe(1);
+  });
+
+  it("makes a dashboard with a new name before it deletes the old one", async () => {
+    await deploy();
+    calls();
+    dashboards.set("taken", "{}");
+    await expect(deploy("Shop", undefined, "taken")).rejects.toThrow(
+      "already has a dashboard",
+    );
+    expect(dashboards.has("shop")).toBe(true);
+    await deploy("Shop", undefined, "orders");
+    expect(calls()).toEqual(["PutDashboard", "DeleteDashboards"]);
+    expect([...dashboards.keys()].sort()).toEqual(["orders", "taken"]);
   });
 
   it("destroys a dashboard that is already gone", async () => {

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -14,10 +14,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { removedMember } from "src/resources/utils/removed-member";
-import { tagMap, tagsOfMap, type Tags } from "src/resources/utils/tags";
+import { tagMap, type Tags } from "src/resources/utils/tags";
 import { CloudWatchLogsDeliveryDestination } from "./cloud-watch-logs-delivery-destination";
 import { CloudWatchLogsDeliverySource } from "./cloud-watch-logs-delivery-source";
-import { writeTags } from "./shared";
+import { readTags, writeTags } from "./shared";
 
 export type CloudWatchLogsDeliveryS3Configuration = {
   suffixPath?: string;
@@ -44,11 +44,12 @@ export type CloudWatchLogsDeliverySchema = {
   ReadResult: { Arn: string };
 };
 
+const NAME = "CloudWatchLogsDelivery";
+
 const cloudWatchLogsDelivery = resource<CloudWatchLogsDeliverySchema>({
   type: "aws/cloudwatch-logs/CloudWatchLogsDelivery",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
   // The blueprint doesn't say how soon a read finds a new delivery.
   readLagsCreate: true,
   // AWS deletes neither of them while a delivery uses it.
@@ -136,9 +137,9 @@ const SETTINGS = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. Connects a delivery source to a delivery
- * destination, after which the logs flow. Create fails when the two are already
- * connected, and deploy doesn't take that delivery over.
+ * Connects a delivery source to a delivery destination, after which the logs
+ * flow. Create fails when the two are already connected, and deploy doesn't take
+ * that delivery over.
  *
  * Follows the blueprints `aws/cloudwatch-logs/delivery` at version 1.0.0 and
  * `aws/cloudwatch-logs/log-group` at version 1.3.0.
@@ -194,7 +195,7 @@ export const CloudWatchLogsDelivery =
             params?.S3DeliveryConfiguration,
           ),
         }),
-        Tags: tagsOfMap(live.tags),
+        Tags: await readTags(NAME, live.arn),
       };
     },
 
@@ -223,15 +224,18 @@ export const CloudWatchLogsDelivery =
         );
       }
       // The update might have removed the tags.
-      const live = await getDelivery(DeliveryId);
-      await writeTags(live.arn, tagsOfMap(live.tags), params.Tags);
+      const { arn } = await getDelivery(DeliveryId);
+      await writeTags(arn, await readTags(NAME, arn), params.Tags);
     },
 
     delete: ({ DeliveryId }) =>
       remove(() => cloudWatchLogsClient().deleteDelivery({ id: DeliveryId })),
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace || !desired) return undefined;
+      if (replace) {
+        return "Replacing this CloudWatchLogsDelivery would stop the logs until the new one exists, and AWS doesn't deliver the logs of that time later.";
+      }
+      if (!desired) return undefined;
       for (const name of SETTINGS) {
         const removed = removedMember(previous[name], desired[name], name);
         if (removed !== undefined) {
@@ -285,11 +289,8 @@ function observedS3(
 
 /** Throws the error for a missing resource without the delivery. */
 const getDelivery = async (id: string): Promise<Delivery> =>
-  (
-    await readOrMissing("CloudWatchLogsDelivery", () =>
-      cloudWatchLogsClient().getDelivery({ id }),
-    )
-  ).delivery;
+  (await readOrMissing(NAME, () => cloudWatchLogsClient().getDelivery({ id })))
+    .delivery;
 
 /** Looks through the deliveries of the source for one to the destination. */
 async function findDelivery(

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import {
@@ -31,7 +31,6 @@ const topicPermission = resource<TopicPermissionSchema>({
   type: "aws/sns/TopicPermission",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
   // AddPermission succeeds if the topic already has the same statement.
   requireCreateResult: true,
   // The statement is part of the topic's policy, and is lost with it.
@@ -39,11 +38,11 @@ const topicPermission = resource<TopicPermissionSchema>({
 });
 
 /**
- * Untested. Replacement is disabled. Lets other AWS accounts use an SNS topic,
- * with one statement of the topic's access policy. Create fails if the policy
- * already has a statement with the label, and deploy doesn't take it over. If
- * someone else adds the same statement between the read and the create, deploy
- * takes it over. Other statements stay as they are.
+ * Lets other AWS accounts use an SNS topic, with one statement of the topic's
+ * access policy. Create fails if the policy already has a statement with the
+ * label, and deploy doesn't take it over. If someone else adds the same
+ * statement between the read and the create, deploy takes it over. Other
+ * statements stay as they are.
  *
  * Follows the blueprint `aws/sns/topic-permission` at version 1.1.1.
  */
@@ -171,6 +170,11 @@ export const TopicPermission = topicPermission
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this TopicPermission would take the access of its accounts away. To change the topic or the label, declare a second TopicPermission with its own ID, deploy, and then remove this one. To replace the topic itself, remove its TopicPermissions first."
+        : undefined,
   });
 
 export type TopicPermissionInstance = InstanceType<typeof TopicPermission>;

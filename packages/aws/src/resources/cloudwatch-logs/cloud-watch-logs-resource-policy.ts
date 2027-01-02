@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -36,7 +36,6 @@ const cloudWatchLogsResourcePolicy =
     type: "aws/cloudwatch-logs/CloudWatchLogsResourcePolicy",
     provider: "@notation/aws/resources",
     deletes: false,
-    untested: true,
     // PutResourcePolicy replaces a policy with the name, whoever wrote it.
     requireCreateResult: true,
     // The blueprint doesn't say how soon a list has a new policy.
@@ -62,9 +61,9 @@ const cloudWatchLogsResourcePolicySchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. A policy of the whole account that lets
- * AWS services write to its log groups. Create fails when the account has a
- * policy with the name. Policies of a single log group aren't managed.
+ * A policy of the whole account that lets AWS services write to its log groups.
+ * Create fails when the account has a policy with the name. Policies of a
+ * single log group aren't managed.
  *
  * Follows the blueprints `aws/cloudwatch-logs/resource-policy` at version 1.1.0
  * and `aws/cloudwatch-logs/log-group` at version 1.3.0.
@@ -118,6 +117,11 @@ export const CloudWatchLogsResourcePolicy =
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CloudWatchLogsResourcePolicy would stop the services that it lets in from writing logs. To change the name, declare a second policy with its own ID and the new name, deploy, and then remove this one."
+        : undefined,
   });
 
 export type CloudWatchLogsResourcePolicyInstance = InstanceType<

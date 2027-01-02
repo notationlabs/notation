@@ -6,10 +6,8 @@ Step Functions runs workflows, such as the steps of an order. It keeps track of 
 | :--- | :--- | :--- |
 | [`StepFunctionsStateMachine`](#state-machine) | A workflow | |
 | [`StepFunctionsActivity`](#activity) | A queue of tasks for your own workers | |
-| [`StepFunctionsStateMachineVersion`](#version) | A published copy of a workflow that never changes | **Untested** |
-| [`StepFunctionsStateMachineAlias`](#alias) | A name that points to one or two versions | **Untested** |
-
-> **Untested resources only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update an alias.
+| [`StepFunctionsStateMachineVersion`](#version) | A published copy of a workflow that never changes | |
+| [`StepFunctionsStateMachineAlias`](#alias) | A name that points to one or two versions | |
 
 Step Functions is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -93,7 +91,7 @@ Deploy changes a state machine in place. Running executions keep the workflow th
 
 | Change | What happens |
 | :--- | :--- |
-| `Name` | Deploy creates the new state machine, then deletes the old one. It asks you to approve the loss first |
+| `Name` | Deploy creates the new state machine, then deletes the old one. It asks you to approve the loss first. It refuses the change while your code has a [version](#version) or an [alias](#alias) of the state machine |
 | `Type` | Deploy refuses it, because AWS can't change the type. Declare a state machine with another ID and name |
 
 **You lose the executions and their history, and all versions and aliases, when you delete a state machine.** Running executions end at their next step. AWS only removes the state machine after they have ended, and deploy waits for that.
@@ -171,9 +169,11 @@ export const reviewsV1 = new StepFunctionsStateMachineVersion("reviews-v1", {
 
 A version holds the workflow as it is when deploy creates the version. **Deploy doesn't publish again when the workflow changes.** To publish a change, add a version with a new ID in the same deploy, and keep the old one as long as an alias uses it.
 
-Deploy fails if the current workflow already has a version, because AWS would return that version instead of a new one. It also refuses a change of `StateMachineArn` or `Description`.
+Deploy fails if the current workflow already has a version, because AWS would return that version instead of a new one. It also refuses a change of `StateMachineArn` or `Description`, because [replacing](../../core/reconciliation.md#replacement) the version would delete the published copy.
 
 AWS doesn't delete a version that an alias routes to, also with the weight 0. Running executions of a deleted version continue.
+
+The live test publishes a version, publishes it again after someone deleted it, and destroys it. It doesn't start executions.
 
 | Parameter | Description |
 | :--- | :--- |
@@ -209,7 +209,9 @@ export const live = new StepFunctionsStateMachineAlias("reviews-live", {
 
 Start executions with the ARN in `live.outputRef("StateMachineAliasArn")`. Just after a change, new executions can still use the old routes.
 
-Deploy fails if the state machine already has an alias with the name. It refuses a change of `Name`.
+Deploy fails if the state machine already has an alias with the name. It refuses a change of `Name`, because callers use the alias by its ARN. Declare a second alias with another ID, move the callers to it, and then remove the old one.
+
+The live test changes the description and the weights of two versions. It doesn't start executions.
 
 | Parameter | Description |
 | :--- | :--- |
