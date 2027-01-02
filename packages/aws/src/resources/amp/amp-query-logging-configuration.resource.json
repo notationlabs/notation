@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/amp/query-logging-configuration",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "destinations": {
+      "external": true
+    }
+  }
+}
