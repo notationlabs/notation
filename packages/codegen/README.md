@@ -36,6 +36,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
+| `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
 | `sendValues`                                         | For providers other than Cloudflare, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                    |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
@@ -166,6 +167,7 @@ Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries
 The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
 
 - `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. Set it to `[]` if none of the calls changes a field of the resource. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
+- A field can have one call that sets it and another that removes it, such as `PutRolePermissionsBoundary` and `DeleteRolePermissionsBoundary`. List both in `updateCalls` if the config can leave out the field. Its `default` is then `null`, and deploy also removes a value that someone else set. Codegen accepts the second call only if it takes just the key and changes no other field, and if the blueprint says that a read leaves out the field when it isn't set.
 - An update can need another call first, such as `UpdateCrawler`, which fails while the crawler runs, and `StopCrawler`. Codegen can't make a call that changes no field of the resource, so it refuses `updateCalls` if a call in it needs such a call. If the other call is conditional, you can name it in `leftOutCalls`, with the evidence that the update usually works without it and otherwise fails with an error. For example, `{ "StopCrawler": "…" }`. Write the resource by hand if the call is usually needed, such as `DetachVolume` before `AttachVolume`.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `laterReadCalls` lists read calls for fields that `readCall` doesn't return, such as `GetKeyPolicy` for the policy of a KMS key. Each of them must take the full key and return a single resource. If such a call doesn't find the resource, the deploy fails, because `readCall` has found it. If the blueprint has a condition for such a call, set `laterReadEvidence` to the evidence, for each such call, that it succeeds for every resource that the config can describe, such as `{ "DescribeFleetPortSettings": "…" }`. For example, `GetGroupConfiguration` of Resource Groups fails for a group with a query, so a resource that can describe such a group can't use it. Deploy waits only for a state that `readCall` returns. If a later call can still return old values after an update, `readLagSeconds` must cover that delay too. If it can't find a new resource at first, the deploy fails after the create, and the next deploy continues.
@@ -235,6 +237,22 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
+## JSON that a read returns URL-encoded
+
+IAM returns a policy URL-encoded, and `GetRole` also removes the white space between its tokens. Without a decision, each deploy would take that for a change. Codegen asks for `urlEncoded` if the blueprint says in a note that the read returns the field in this form. It can't recognise every such note, so you can also set it yourself:
+
+```json
+"fields": {
+  "AssumeRolePolicyDocument": {
+    "urlEncoded": "The blueprint's test T26 shows that GetRole returns the trust policy URL-encoded, without the white space between its tokens."
+  }
+}
+```
+
+The config takes the document as a string, which deploy sends unchanged. The read decodes the document. If it differs from the config only in the white space between tokens, deploy finds no change. It finds every other difference, such as another order of the members or white space inside a string.
+
+Use `false` if the note is about something else. Codegen accepts `urlEncoded` only for a top-level AWS string that an update can change.
+
 ## Objects with a member that the resource can't manage
 
 The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
@@ -248,6 +266,20 @@ An update sends the object without these members, so it might reset a value that
 A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take.
 
 An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
+
+## Lists without an order
+
+Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:
+
+```json
+"unordered": {
+  "Subnets": "A subnet group is a set of subnets. RDS returned them in the reverse order of their IDs, whatever order the request had."
+}
+```
+
+Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
+
+Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
 
 ## Waits
 
