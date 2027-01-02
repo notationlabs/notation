@@ -319,7 +319,7 @@ export const s3 = new EC2VpcEndpoint("shop-s3", {
 });
 ```
 
-**A `"Gateway"` endpoint is free, and the other types cost money for each hour.** Notation is only tested with a gateway endpoint without route tables.
+**A `"Gateway"` endpoint is free, and the other types cost money for each hour.** Notation is tested with a gateway endpoint without route tables and with an interface endpoint. The other types are untested.
 
 The outputs are `VpcEndpointId`, `State`, `DnsEntries` and `NetworkInterfaceIds`.
 
