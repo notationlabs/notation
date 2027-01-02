@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/lambda/alias",
+  "level": "untested",
+  "deletes": "permission statements and function URL",
+  "fields": {
+    "FunctionName": {
+      "external": true
+    },
+    "FunctionVersion": {
+      "external": true
+    }
+  },
+  "omitRequests": ["RevisionId"]
+}
