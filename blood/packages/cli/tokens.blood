@@ -380,6 +380,9 @@ priv fn renew_values(
             }
         }
     }
+    if notation.contains_sensitive(Cloud.reveal(notation.value(params))) {
+        fail EngineError { message: "A sensitive param changed in the code, and state has only a hash of the value that the resource has." }
+    }
     FrontEnd.check(declared, params, false)?
     // Check the renewal alone. Other unfinished fields still need a retry.
     let prior = record.clone()

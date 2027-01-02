@@ -1,6 +1,8 @@
 /**
  * Continues deploys that the last release started and that stopped partway,
  * with the source of this checkout. `journals/` holds what the release left.
+ * `journals/v0.40.0` holds those of the last release with the old resource
+ * IDs, which `durable/old-run.ts` continues.
  * This is the part of `upgrade.test.ts` that runs in every pull request. That
  * test writes the journals, and covers more kill points and older releases.
  *
@@ -86,9 +88,10 @@ const changes = ({ cloud }: Snapshot) =>
     .map((call) => call.slice("new ".length))
     .filter((call) => MUTATIONS.test(call));
 
-describe("a deploy that the last release started", () => {
-  const journals = readJournals();
-
+describe.each([
+  ["the last release", readJournals()],
+  ["v0.40.0", readJournals("v0.40.0")],
+])("a deploy that %s started", (_release, journals) => {
   const unfinished = journals.filter(({ name }) => name !== FAILED);
   it.each(unfinished.map((journal) => [journal.name, journal] as const))(
     "continues after %s",
@@ -108,7 +111,9 @@ describe("a deploy that the last release started", () => {
     )!;
     const result = await continueJournal(journal, { failLoad: true });
     expect(result.outcome).toBe("failed");
-    expect(result.error).toContain("Cannot recreate r. Could not load v.value");
+    expect(result.error).toMatch(
+      /Cannot recreate \S*\br\. Could not load \S*\bv\.value/,
+    );
     expect(changes(await inspect())).toEqual([]);
   });
 
@@ -121,12 +126,24 @@ describe("a deploy that the last release started", () => {
     });
     expect(result.outcome).toBe("failed");
     const { records } = await inspect();
-    expect(records.find(({ id }) => id === "r")).toMatchObject({
+    expect(records.find(({ id }) => /\br$/.test(id))).toMatchObject({
       pendingDelete: true,
     });
   });
 
-  it("stops before a delete that would lose data, as v0.40 did not ask", async () => {
+  it("reports the failure of a graph that the release had finished", async () => {
+    const journal = journals.find(({ name }) => name === FAILED)!;
+    const result = await continueJournal(journal);
+    expect(result.outcome).toBe("failed");
+    expect(result.error).toContain("r: delete r refused");
+    expect(changes(await inspect())).toEqual([]);
+  });
+});
+
+describe("a deploy that v0.40.0 started", () => {
+  const journals = readJournals("v0.40.0");
+
+  it("stops before a delete that would lose data, as it did not ask", async () => {
     const journal = journals.find(
       ({ name }) => name === "delete-first-source/before-decide",
     )!;
@@ -207,14 +224,6 @@ describe("a deploy that the last release started", () => {
     );
     expect(result.outcome).toBe("failed");
     expect(result.error).toContain("no longer holds");
-    expect(changes(await inspect())).toEqual([]);
-  });
-
-  it("reports the failure of a graph that the release had finished", async () => {
-    const journal = journals.find(({ name }) => name === FAILED)!;
-    const result = await continueJournal(journal);
-    expect(result.outcome).toBe("failed");
-    expect(result.error).toContain("r: delete r refused");
     expect(changes(await inspect())).toEqual([]);
   });
 });

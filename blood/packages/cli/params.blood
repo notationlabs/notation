@@ -28,6 +28,16 @@ priv fn contains_marker(value: std.json.Value, name: str) -> bool {
     }
 }
 
+/// A hash instead of a value would reach the code of the app.
+priv fn present(value: std.json.Value, id: str, name: str) -> std.json.Value fails { EngineError } {
+    if notation.contains_sensitive(value) {
+        fail EngineError {
+            message: "State has only a hash of $name of $id", missing: .Some(notation.OutputOf { resource: id.clone(), name: name.clone() }),
+        }
+    }
+    value.clone()
+}
+
 priv struct Field {
     priv name: str
     priv stage: Option<str>
@@ -56,8 +66,8 @@ priv fn resolve(
             }
             if known.get_cloned(id) is .Some(instance) {
                 let result = Cloud.output(instance, name)
-                if result.is_some() {
-                    return result
+                if result is .Some(output) {
+                    return .Some(present(output, id, name)?)
                 }
                 if notation.at(of, "optional").as_bool() == .Some(true) {
                     // An absent output occupies its position in all(). A

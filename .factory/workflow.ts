@@ -66,10 +66,12 @@ export default workflow<{ repo: string; issue: Issue }, string>(async function* 
     const merged = `It merged #${landed.pull.number}.`;
     if (!landed.notes?.trim()) return merged;
     try {
-      const { url } = yield* step.call("notes", github.createIssue({ repo: BLUEPRINTS, title: `Missing facts: ${issue.title}`, body: landed.notes, pull: landed.pull }));
-      return `${merged} The builder's notes are in ${url}.`;
+      // The comment is public, and the repository with the issue isn't.
+      yield* step.call("notes", github.createIssue({ repo: BLUEPRINTS, title: `Missing facts: ${issue.title}`, body: landed.notes, pull: landed.pull }));
+      return `${merged} The builder's notes were reported.`;
     } catch (error) {
-      return `${merged} Factory could not create an issue from the builder's notes. ${messageOf(error)}`;
+      console.error("Factory could not create an issue from the builder's notes.", messageOf(error));
+      return `${merged} The builder's notes could not be reported. The hub's log says why.`;
     }
   }
   throw new Error(`The change was not ready after ${MAX_REPAIRS} repairs.\n${findings}`);

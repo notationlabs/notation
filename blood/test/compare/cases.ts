@@ -27,6 +27,8 @@ export type Step = {
   retryApp?: Item[];
   parallel?: boolean;
   parallelReads?: boolean;
+  /** Gives the records their sensitive values first, as v0.45.0 left them. */
+  legacy?: boolean;
 };
 
 function choices(seed: number) {
@@ -45,7 +47,22 @@ function choices(seed: number) {
 
 type Choices = ReturnType<typeof choices>;
 
+/** Moves the value of half of the resources to the sensitive param. */
+const hideSome = (app: Item[]) =>
+  app.map((item) => ({ ...item, hidden: item.id.charCodeAt(0) % 2 === 0 }));
+
 export function generate(seed: number): Step[] {
+  // A hash is slow on purpose, so only some of the seeds have hidden values.
+  if (seed % 3) return history(seed);
+  return history(seed).map((step, index) => ({
+    ...step,
+    app: hideSome(step.app),
+    retryApp: step.retryApp && hideSome(step.retryApp),
+    legacy: index % 3 === 1,
+  }));
+}
+
+function history(seed: number): Step[] {
   const draw = choices(seed);
   const { int, pick, name, edge } = draw;
   const app: Item[] = [];
@@ -389,7 +406,7 @@ export function declaration(
       : { name: item.id }),
     rid: item.id,
     path: item.path,
-    value: item.value,
+    [item.hidden ? "password" : "value"]: item.value,
   };
   for (const key of [true, false]) {
     const edges = item.deps.filter((dep) => dep.key === key);
@@ -399,7 +416,6 @@ export function declaration(
       .map((d) => output(d, d.output!));
     if (outputs.length) fields[key ? "outputKeys" : "outputLinks"] = outputs;
   }
-  fields.secrets = [];
   return fields;
 }
 
