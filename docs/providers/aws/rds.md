@@ -30,7 +30,7 @@ Deploy fails if the name already exists, and never takes over a resource that it
 
 All of these resources except the blue/green deployment take `Tags`, an object with a value for each key. You can change the tags in place.
 
-**AWS can return a list in another order than your code**, such as the subnets of a subnet group or the security groups of a proxy. Every deploy then shows a change. If this happens, write the list in the order that AWS returned.
+**AWS can return a list in another order than your code**, such as the security groups of a proxy. Every deploy then shows a change. If this happens, write the list in the order that AWS returned.
 
 ## Subnet group
 
@@ -57,7 +57,7 @@ export const subnets = new RDSDBSubnetGroup("subnets", {
 | `DBSubnetGroupDescription` | Required. It can't be empty                                                                                                            |
 | `Subnets`                  | Required. Up to 20 subnets of one VPC, in at least two Availability Zones. Each is an object with a `SubnetIdentifier`                 |
 
-Deploy can change the description, the subnets and the tags in place. RDS returns the subnets in an order of its own, whatever the order in your code. So if each deploy shows a change of `Subnets`, copy the order that the plan shows for AWS.
+Deploy can change the description, the subnets and the tags in place. The order of the subnets doesn't matter.
 
 **A new name replaces the group.** Deploy deletes the old group before it creates the new one. AWS refuses to delete a group while a database uses it, so move the database to another group first. A subnet group is free and holds no data.
 
