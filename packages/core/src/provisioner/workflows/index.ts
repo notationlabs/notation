@@ -20,6 +20,7 @@ export {
   type RunResult,
   type ResourceResult,
   type ReconcilerEventEmitter,
+  type ResourceAnswerer,
   type CredentialTarget,
   type Overrides,
   type ReplaceTarget,
