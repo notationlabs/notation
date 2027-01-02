@@ -109,6 +109,10 @@ Many AWS calls return before the service has finished. If the blueprint gives th
 - An update makes its call, and then waits until the state settles. It fails in a state such as `UPDATE_FAILED`, and the next deploy makes the update again.
 - A delete waits until the resource can no longer be read.
 
+The state can be inside an object, such as `State.Code` of a load balancer. Name it that way in `waitStates` and `deletedStates`.
+
+If the blueprint waits after a delete for a state such as `INACTIVE` or `unused`, codegen asks for `deletedStates`, because a resource that still exists can have that state too. Name a value that only a deleted resource has. For example, a target that isn't registered has the `TargetHealth.Reason` `Target.NotRegistered`, but a registered one can also be `unused`.
+
 Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
 
 If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does. If the create has no such fact either, and the read can return a state such as `UPDATING`, codegen asks for `waitStates` too.
