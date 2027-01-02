@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/connect/analytics-dashboard",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateAnalyticsDashboard to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint lists ResourceConflictException, with the kind refused, for CreateAnalyticsDashboard.",
+  "tags": false,
+  "updateCalls": [
+    "UpdateAnalyticsDashboardContent",
+    "UpdateAnalyticsDashboardMetadata"
+  ],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    },
+    "OwnerId": {
+      "external": true,
+      "rejectClear": "Connect might keep the old owner. Set another one instead."
+    },
+    "DataSegments": {
+      "rejectClear": "Connect might keep the old data segments. Set other ones instead."
+    },
+    "Filters": {
+      "rejectClear": "Connect might keep the old filters. Set other ones instead."
+    },
+    "FilterOptions": {
+      "rejectClear": "Connect might keep the old filter options. Set other ones instead."
+    },
+    "TemplateType": {
+      "rejectClear": "Connect might keep the old template. Set another one instead."
+    },
+    "TemplateVersion": {
+      "rejectClear": "Connect might keep the old template version. Set another one instead."
+    },
+    "Widgets": {
+      "rejectClear": "Connect might keep the old widgets. Set other ones instead."
+    }
+  }
+}

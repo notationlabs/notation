@@ -4,8 +4,17 @@
   "deletes": false,
   "omitRequests": ["ClientToken"],
   "fields": {
-    "RuleId": { "external": true },
-    "IncludeAccountIds": { "external": true, "clearByOmission": true },
-    "ExcludeAccountIds": { "external": true, "clearByOmission": true }
-  }
+    "RuleId": {
+      "external": true
+    },
+    "IncludeAccountIds": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "ExcludeAccountIds": {
+      "external": true,
+      "clearByOmission": true
+    }
+  },
+  "exclusive": [["IncludeAccountIds", "ExcludeAccountIds"]]
 }

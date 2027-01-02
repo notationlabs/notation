@@ -1,0 +1,257 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateModelPackageGroupInput,
+  DescribeModelPackageGroupOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { SageMakerUserProfileInstance } from "src/resources/sagemaker/sage-maker-user-profile";
+import type { SageMakerDomainInstance } from "src/resources/sagemaker/sage-maker-domain";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/model-package-group"),
+  )
+).values;
+
+export type SageMakerModelPackageGroupKey = {
+  ModelPackageGroupName: string;
+};
+
+export type SageMakerModelPackageGroupCreateParams = {
+  ModelPackageGroupName: string;
+  ModelPackageGroupDescription?: string;
+  Tags?: v.InferOutput<
+    (typeof sageMakerModelPackageGroupItems)["Tags"]["value"]
+  >;
+  ManagedConfiguration?: v.InferOutput<
+    (typeof sageMakerModelPackageGroupItems)["ManagedConfiguration"]["value"]
+  >;
+};
+
+export type SageMakerModelPackageGroupUpdateParams = {};
+
+export type SageMakerModelPackageGroupReadResult = {
+  ModelPackageGroupArn?: string;
+  CreationTime?: Date;
+  CreatedBy?: v.InferOutput<
+    (typeof sageMakerModelPackageGroupItems)["CreatedBy"]["value"]
+  >;
+  ModelPackageGroupStatus?: (typeof values)["ModelPackageGroupStatus"][number];
+};
+
+export type SageMakerModelPackageGroupSchema = {
+  Key: SageMakerModelPackageGroupKey;
+  CreateParams: SageMakerModelPackageGroupCreateParams;
+  UpdateParams: SageMakerModelPackageGroupUpdateParams;
+  ReadResult: SageMakerModelPackageGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerModelPackageGroupDependencies = {
+  userProfile: SageMakerUserProfileInstance;
+  domain: SageMakerDomainInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const sageMakerModelPackageGroup = resource<SageMakerModelPackageGroupSchema>({
+  type: "aws/sagemaker/SageMakerModelPackageGroup",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerModelPackageGroupItems = {
+  // TODO: check: 1 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the model group.
+   *
+   * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  ModelPackageGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{Z}\p{S}\p{N}\p{P}]*$.
+  /**
+   * A description for the model group.
+   *
+   * Constraint: 0 to 1024 characters, matching ^[\p{L}\p{M}\p{Z}\p{S}\p{N}\p{P}]*$
+   */
+  ModelPackageGroupDescription: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeModelPackageGroup doesn't return it.
+  /**
+   * A list of key value pairs associated with the model group.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The managed configuration of the model package group. */
+  ManagedConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The storage type of the model package. */
+      ManagedStorageType: v.optional(
+        v.picklist(values["ManagedConfiguration.ManagedStorageType"]),
+      ),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the model group. */
+  ModelPackageGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time that the model group was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  CreatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Amazon Resource Name (ARN) of the user's profile. */
+      UserProfileArn: v.optional(v.string()),
+      /** The name of the user's profile. */
+      UserProfileName: v.optional(v.string()),
+      /** The domain associated with the user. */
+      DomainId: v.optional(v.string()),
+      /** The IAM Identity details associated with the user. */
+      IamIdentity: v.optional(
+        v.object({
+          /** The Amazon Resource Name (ARN) of the IAM identity. */
+          Arn: v.optional(v.string()),
+          /** The ID of the principal that assumes the IAM identity. */
+          PrincipalId: v.optional(v.string()),
+          /** The person or application which assumes the IAM identity. */
+          SourceIdentity: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The status of the model group. */
+  ModelPackageGroupStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ModelPackageGroupStatus),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerModelPackageGroupCreateParams,
+): CreateModelPackageGroupInput => ({
+  ModelPackageGroupName: params.ModelPackageGroupName,
+  ModelPackageGroupDescription: params.ModelPackageGroupDescription,
+  Tags: params.Tags,
+  ManagedConfiguration: params.ManagedConfiguration,
+});
+
+const keyRequest = (key: SageMakerModelPackageGroupKey) => ({
+  ModelPackageGroupName: key.ModelPackageGroupName,
+});
+
+const readParams = (output: DescribeModelPackageGroupOutput) => ({
+  ModelPackageGroupDescription: output.ModelPackageGroupDescription,
+  ManagedConfiguration: output.ManagedConfiguration,
+  ModelPackageGroupArn: output.ModelPackageGroupArn,
+  CreationTime: output.CreationTime,
+  CreatedBy: output.CreatedBy,
+  ModelPackageGroupStatus: output.ModelPackageGroupStatus,
+});
+
+/**
+ * Creates a model group.
+ *
+ * Follows the blueprint `aws/sagemaker/model-package-group` at version 1.0.0.
+ */
+export const SageMakerModelPackageGroup = sageMakerModelPackageGroup
+  .defineSchema(sageMakerModelPackageGroupItems)
+  .defineOperations({
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createModelPackageGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeModelPackageGroupOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeModelPackageGroup(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SageMakerModelPackageGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteModelPackageGroup(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<SageMakerModelPackageGroupDependencies>()
+  .deriveParams(async () => ({}));
+
+export type SageMakerModelPackageGroupInstance = InstanceType<
+  typeof SageMakerModelPackageGroup
+>;

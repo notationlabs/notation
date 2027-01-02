@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/iotsitewise/gateway",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that the name of a gateway is unique, and lists ResourceAlreadyExistsException with status 409 for CreateGateway. The request has no idempotency token.",
+  "fields": {
+    "gatewayPlatform": {
+      "external": true
+    }
+  }
+}

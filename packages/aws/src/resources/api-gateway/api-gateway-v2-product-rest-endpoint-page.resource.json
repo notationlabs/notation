@@ -3,6 +3,9 @@
   "level": "untested",
   "deletes": false,
   "omitFields": ["DisplayContent"],
+  "omitEvidence": {
+    "DisplayContent": "UpdateProductRestEndpointPage is a PATCH, and the blueprints record that the PATCH calls of API Gateway v2 that were tested, such as UpdateApi and UpdateRoute, keep what a request leaves out."
+  },
   "omitRequests": ["IncludeRawDisplayContent", "ResourceOwnerAccountId"],
   "fields": {
     "PortalProductId": {

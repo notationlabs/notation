@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/ivschat/room",
+  "level": "untested",
+  "outputs": ["id"],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the ARN on creation, and that the name need not be unique. The request has no idempotency token.",
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't say how to remove the name. Set it to another value instead."
+    },
+    "maximumMessageRatePerSecond": {
+      "clear": 10
+    },
+    "maximumMessageLength": {
+      "clear": 500
+    },
+    "messageReviewHandler": {
+      "rejectClear": "AWS doesn't say how to remove the handler. Set it to another value instead.",
+      "external": true
+    },
+    "loggingConfigurationIdentifiers": {
+      "rejectClear": "AWS doesn't say how to remove the logging configurations. Set it to another value instead.",
+      "external": true
+    }
+  }
+}

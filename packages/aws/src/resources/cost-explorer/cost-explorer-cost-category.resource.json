@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/cost-explorer/cost-category",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {},
+  "newKeyEvidence": "The blueprint describes CostCategoryArn as the unique identifier of the newly created cost category, which AWS assigns. It says that the name is unique, and records no idempotency token and no create that returns an existing category.",
+  "fields": {
+    "EffectiveStart": {
+      "required": true
+    },
+    "DefaultValue": {
+      "rejectClear": "AWS doesn't document how an update removes the default value. Set another value instead."
+    },
+    "SplitChargeRules": {
+      "rejectClear": "AWS doesn't document how an update removes the split charge rules. Set another value instead."
+    },
+    "Rules": {
+      "external": true
+    }
+  },
+  "omitRequests": ["EffectiveOn"],
+  "deletedWhenSet": "EffectiveEnd"
+}

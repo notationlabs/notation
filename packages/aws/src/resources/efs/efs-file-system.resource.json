@@ -2,13 +2,22 @@
   "blueprint": "aws/efs/file-system",
   "deletes": "files",
   "updateCalls": ["UpdateFileSystem"],
-  "deletedStates": { "LifeCycleState": ["deleted"] },
+  "deletedStates": {
+    "LifeCycleState": ["deleted"]
+  },
   "deletionRefused": "EFS only deletes a file system without mount targets or a replication. Delete those first.",
   "outputs": ["FileSystemArn"],
   "fields": {
-    "KmsKeyId": { "external": true },
-    "ThroughputMode": { "clear": "bursting" },
-    "ProvisionedThroughputInMibps": { "clearByOmission": true },
+    "KmsKeyId": {
+      "external": true
+    },
+    "ThroughputMode": {
+      "clear": "bursting"
+    },
+    "ProvisionedThroughputInMibps": {
+      "clearByOmission": true,
+      "notSentBack": "AWS uses it only with the ThroughputMode provisioned, and deploy might reset that mode."
+    },
     "Backup": {
       "rejectReplace": "Deploy can only set Backup when it creates the file system. Keep the old value, and change the backup policy of the file system in AWS."
     },

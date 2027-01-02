@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/kendra/search-index",
+  "level": "untested",
+  "name": "KendraIndex",
+  "deletes": "data sources and indexed documents",
+  "newKeyEvidence": "The blueprint records Id as the identifier that CreateIndex returns for the resource that it creates. Its only documented link to an earlier request is ClientToken: \"Reusing the same ClientToken across create requests creates a single resource.\" The resource never repeats a token.",
+  "tags": false,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "ServerSideEncryptionConfiguration": {
+      "external": true
+    },
+    "UserTokenConfigurations": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes UserTokenConfigurations. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "UserContextPolicy": {
+      "rejectClear": "AWS doesn't document how an update removes UserContextPolicy. Set the value that you want instead."
+    },
+    "UserGroupResolutionConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes UserGroupResolutionConfiguration. Set the value that you want instead."
+    }
+  },
+  "omitRequests": [
+    "ClientToken",
+    "DocumentMetadataConfigurationUpdates",
+    "CapacityUnits"
+  ]
+}

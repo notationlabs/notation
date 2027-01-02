@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/vpc-lattice/target-group",
+  "level": "untested",
+  "deletes": "target registrations",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateTargetGroup makes a new target group with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "omitFields": ["config"],
+  "outputs": ["arn"]
+}

@@ -1,0 +1,541 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFirewallRuleInput,
+  UpdateFirewallRuleInput,
+  ListFirewallRulesOutput,
+} from "@notation/blueprints-aws-route53resolver";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { route53ResolverClient } from "src/resources/route53resolver/client";
+import type { Route53ResolverFirewallRuleGroupInstance } from "src/resources/route53resolver/route53-resolver-firewall-rule-group";
+import type { Route53ResolverFirewallDomainListInstance } from "src/resources/route53resolver/route53-resolver-firewall-domain-list";
+
+const values = (
+  await optionalPackage(
+    "route53resolver",
+    () => import("@notation/blueprints-aws-route53resolver/firewall-rule"),
+  )
+).values;
+
+export type Route53ResolverFirewallRuleKey = {
+  FirewallRuleGroupId: string;
+  FirewallDomainListId: string;
+  Qtype: string;
+  FirewallThreatProtectionId: string;
+};
+
+export type Route53ResolverFirewallRuleCreateParams = {
+  FirewallRuleGroupId: string;
+  FirewallDomainListId: string;
+  Qtype: string;
+  Priority: number;
+  Action: (typeof values)["Action"][number];
+  BlockResponse?: (typeof values)["BlockResponse"][number];
+  BlockOverrideDomain?: string;
+  BlockOverrideDnsType?: (typeof values)["BlockOverrideDnsType"][number];
+  BlockOverrideTtl?: number;
+  Name: string;
+  FirewallDomainRedirectionAction?: (typeof values)["FirewallDomainRedirectionAction"][number];
+  DnsThreatProtection?: (typeof values)["DnsThreatProtection"][number];
+  ConfidenceThreshold?: (typeof values)["ConfidenceThreshold"][number];
+  FirewallRuleType?: v.InferOutput<
+    (typeof route53ResolverFirewallRuleItems)["FirewallRuleType"]["value"]
+  >;
+  CreatorRequestId: string;
+};
+
+export type Route53ResolverFirewallRuleUpdateParams = {
+  Priority: number;
+  Action: (typeof values)["Action"][number];
+  BlockResponse?: (typeof values)["BlockResponse"][number];
+  BlockOverrideDomain?: string;
+  BlockOverrideDnsType?: (typeof values)["BlockOverrideDnsType"][number];
+  BlockOverrideTtl?: number;
+  Name: string;
+  FirewallDomainRedirectionAction?: (typeof values)["FirewallDomainRedirectionAction"][number];
+  ConfidenceThreshold?: (typeof values)["ConfidenceThreshold"][number];
+};
+
+export type Route53ResolverFirewallRuleReadResult = {
+  CreationTime?: string;
+  ModificationTime?: string;
+  Status?: string;
+  StatusMessage?: string;
+};
+
+export type Route53ResolverFirewallRuleSchema = {
+  Key: Route53ResolverFirewallRuleKey;
+  CreateParams: Route53ResolverFirewallRuleCreateParams;
+  UpdateParams: Route53ResolverFirewallRuleUpdateParams;
+  ReadResult: Route53ResolverFirewallRuleReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type Route53ResolverFirewallRuleDependencies = {
+  firewallRuleGroup: Route53ResolverFirewallRuleGroupInstance;
+  firewallDomainList: Route53ResolverFirewallDomainListInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns FirewallThreatProtectionId.
+const route53ResolverFirewallRule = resource<Route53ResolverFirewallRuleSchema>(
+  {
+    type: "aws/route53resolver/Route53ResolverFirewallRule",
+    provider: "@notation/aws/resources/route53resolver",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const route53ResolverFirewallRuleItems = {
+  // TODO: check: 1 to 64 characters.
+  /**
+   * The unique identifier of the firewall rule group where you want to create the rule.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  FirewallRuleGroupId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters.
+  /**
+   * The ID of the domain list that you want to use in the rule.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  FirewallDomainListId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 16 characters.
+  // TODO: derive Qtype, or leave it a param that the user sets.
+  /**
+   * The DNS query type you want the rule to evaluate.
+   *
+   * Constraint: 1 to 16 characters
+   */
+  Qtype: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** ID of the DNS Firewall Advanced rule. */
+  FirewallThreatProtectionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The setting that determines the processing order of the rule in the rule group. */
+  Priority: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The action that DNS Firewall should take on a DNS query when it matches one of the domains in the rule's domain list, or a threat in a DNS Firewall Advanced rule: */
+  Action: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.Action),
+  },
+  // TODO: required when Action is BLOCK, which the schema may not check.
+  /** The way that you want DNS Firewall to block the request, used with the rule action setting BLOCK. */
+  BlockResponse: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.BlockResponse),
+  },
+  // TODO: check: 1 to 255 characters.
+  // TODO: required when BlockResponse is OVERRIDE, which the schema may not
+  //   check.
+  /**
+   * The custom DNS record to send back in response to the query.
+   *
+   * Constraint: 1 to 255 characters
+   */
+  BlockOverrideDomain: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when BlockResponse is OVERRIDE, which the schema may not
+  //   check.
+  /** The DNS record's type. */
+  BlockOverrideDnsType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.BlockOverrideDnsType),
+  },
+  // TODO: check: 0 to 604800.
+  // TODO: required when BlockResponse is OVERRIDE, which the schema may not
+  //   check.
+  /**
+   * The recommended amount of time, in seconds, for the DNS resolver or web browser to cache the provided override record.
+   *
+   * Constraint: 0 to 604800
+   */
+  BlockOverrideTtl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_'
+  //   ']+)$.
+  /**
+   * A name that lets you identify the rule in the rule group.
+   *
+   * Constraint: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_' ']+)$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** How you want the the rule to evaluate DNS redirection in the DNS redirection chain, such as CNAME or DNAME. */
+  FirewallDomainRedirectionAction: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.FirewallDomainRedirectionAction),
+  },
+  // TODO: UpdateFirewallRule sends it, and the update leaves it out, since
+  //   UpdateFirewallRule doesn't change it.
+  /** The type of the DNS Firewall Advanced rule. */
+  DnsThreatProtection: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.DnsThreatProtection),
+  },
+  /** The confidence threshold for DNS Firewall Advanced. */
+  ConfidenceThreshold: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ConfidenceThreshold),
+  },
+  // TODO: UpdateFirewallRule sends it, and the update leaves it out, since
+  //   UpdateFirewallRule doesn't change it.
+  // TODO: FirewallRuleType.PartnerThreatProtection.Partner: check: 1 to 128
+  //   characters.
+  // TODO: FirewallRuleType.FirewallAdvancedContentCategory.Category: check: 1
+  //   to 128 characters.
+  // TODO: FirewallRuleType.FirewallAdvancedThreatCategory.Category: check: 1 to
+  //   128 characters.
+  // TODO: FirewallRuleType.DnsThreatProtection.Value: check: 1 to 128
+  //   characters.
+  // TODO: FirewallRuleType.AutoAllowlist.InitialDataTimeframeHours: check: 1 to
+  //   168.
+  // TODO: FirewallRuleType.AutoAllowlist.ImportFromFirewallDomainListId: check:
+  //   1 to 64 characters.
+  // TODO: FirewallRuleType.AutoAllowlist.ImportFromFirewallDomainListId: Keep
+  //   the seed list unchanged until the managed list leaves IMPORTING. Changes
+  //   can affect the copy and deleting the seed makes the copy fail.
+  // TODO: FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId:
+  //   check: 1 to 64 characters.
+  // TODO: FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId: an
+  //   output inside an input value, left out.
+  /** The rule type configuration for the firewall rule. */
+  FirewallRuleType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Configures the rule to match a third-party threat feed delivered through Amazon Web Services Marketplace. */
+      PartnerThreatProtection: v.optional(
+        v.object({
+          /**
+           * The identifier of the partner threat-protection product, exactly as returned in the Value field of a FirewallRuleTypeDefinition with RuleType set to PartnerThreatProtection.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          Partner: v.string(),
+        }),
+      ),
+      /** Configures the rule to match an Amazon Web Services-managed content category (for example, VIOLENCE_AND_HATE_SPEECH). */
+      FirewallAdvancedContentCategory: v.optional(
+        v.object({
+          /**
+           * The content category identifier.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          Category: v.string(),
+        }),
+      ),
+      /** Configures the rule to match an Amazon Web Services-managed advanced threat category (for example, PHISHING). */
+      FirewallAdvancedThreatCategory: v.optional(
+        v.object({
+          /**
+           * The threat category identifier.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          Category: v.string(),
+        }),
+      ),
+      /** Configures the rule to match a built-in DNS Firewall Advanced threat detector — DGA, DNS_TUNNELING, or DICTIONARY_DGA. */
+      DnsThreatProtection: v.optional(
+        v.object({
+          /**
+           * The type of DNS threat protection.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          Value: v.string(),
+          /** The confidence threshold for DNS Firewall Advanced. */
+          ConfidenceThreshold: v.picklist(
+            values["FirewallRuleType.DnsThreatProtection.ConfidenceThreshold"],
+          ),
+        }),
+      ),
+      /** Configures the rule as an AutoAllowlist rule, which observes the DNS traffic of the VPCs that use the rule group, through a rule group association or a Route 53 Profile, so that you can review the domains and allow them. */
+      AutoAllowlist: v.optional(
+        v.object({
+          /**
+           * The look-back window, in hours, of historical DNS traffic that DNS Firewall uses to seed the initial set of observed domains when you create the rule.
+           *
+           * Constraint: 1 to 168
+           */
+          InitialDataTimeframeHours: v.pipe(v.number(), v.integer()),
+          /**
+           * The ID of a domain list whose domains DNS Firewall copies into the AutoAllowlist rule's managed domain list after you create the rule.
+           *
+           * Constraint: 1 to 64 characters
+           */
+          ImportFromFirewallDomainListId: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** A unique string defined by you to identify the request. */
+  CreatorRequestId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time that the rule was created, in Unix time format and Coordinated Universal Time (UTC). */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the rule was last modified, in Unix time format and Coordinated Universal Time (UTC). */
+  ModificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while CREATING or CREATION_FAILED, blocks UpdateFirewallRule.
+  /** The lifecycle state of the firewall rule. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An additional message about the rule's lifecycle state. */
+  StatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: Route53ResolverFirewallRuleCreateParams,
+): CreateFirewallRuleInput => ({
+  FirewallRuleGroupId: params.FirewallRuleGroupId,
+  FirewallDomainListId: params.FirewallDomainListId,
+  Priority: params.Priority,
+  Action: params.Action,
+  BlockResponse: params.BlockResponse,
+  BlockOverrideDomain: params.BlockOverrideDomain,
+  BlockOverrideDnsType: params.BlockOverrideDnsType,
+  BlockOverrideTtl: params.BlockOverrideTtl,
+  Name: params.Name,
+  FirewallDomainRedirectionAction: params.FirewallDomainRedirectionAction,
+  Qtype: params.Qtype,
+  DnsThreatProtection: params.DnsThreatProtection,
+  ConfidenceThreshold: params.ConfidenceThreshold,
+  FirewallRuleType: params.FirewallRuleType,
+  CreatorRequestId: params.CreatorRequestId,
+});
+
+const updateRequest = (
+  key: Route53ResolverFirewallRuleKey,
+  params: Route53ResolverFirewallRuleUpdateParams,
+): UpdateFirewallRuleInput => ({
+  FirewallRuleGroupId: key.FirewallRuleGroupId,
+  FirewallDomainListId: key.FirewallDomainListId,
+  FirewallThreatProtectionId: key.FirewallThreatProtectionId,
+  Priority: params.Priority,
+  Action: params.Action,
+  BlockResponse: params.BlockResponse,
+  BlockOverrideDomain: params.BlockOverrideDomain,
+  BlockOverrideDnsType: params.BlockOverrideDnsType,
+  BlockOverrideTtl: params.BlockOverrideTtl,
+  Name: params.Name,
+  FirewallDomainRedirectionAction: params.FirewallDomainRedirectionAction,
+  Qtype: key.Qtype,
+  ConfidenceThreshold: params.ConfidenceThreshold,
+});
+
+const readRequest = (key: Route53ResolverFirewallRuleKey) => ({
+  FirewallRuleGroupId: key.FirewallRuleGroupId,
+});
+
+const deleteRequest = (key: Route53ResolverFirewallRuleKey) => ({
+  FirewallRuleGroupId: key.FirewallRuleGroupId,
+  FirewallDomainListId: key.FirewallDomainListId,
+  FirewallThreatProtectionId: key.FirewallThreatProtectionId,
+  Qtype: key.Qtype,
+});
+
+const readParams = (
+  output: NonNullable<ListFirewallRulesOutput["FirewallRules"]>[number],
+) => ({
+  Priority: output.Priority,
+  Action: output.Action,
+  BlockResponse: output.BlockResponse,
+  BlockOverrideDomain: output.BlockOverrideDomain,
+  BlockOverrideDnsType: output.BlockOverrideDnsType,
+  BlockOverrideTtl: output.BlockOverrideTtl,
+  Name: output.Name,
+  FirewallDomainRedirectionAction: output.FirewallDomainRedirectionAction,
+  DnsThreatProtection: output.DnsThreatProtection,
+  ConfidenceThreshold: output.ConfidenceThreshold,
+  FirewallRuleType: output.FirewallRuleType,
+  CreatorRequestId: output.CreatorRequestId,
+  CreationTime: output.CreationTime,
+  ModificationTime: output.ModificationTime,
+  Status: output.Status,
+  StatusMessage: output.StatusMessage,
+});
+
+/**
+ * Matches a domain list or another DNS Firewall match source and applies the
+ * configured DNS action.
+ *
+ * Follows the blueprint `aws/route53resolver/firewall-rule` at version 1.0.0.
+ */
+export const Route53ResolverFirewallRule = route53ResolverFirewallRule
+  .defineSchema(route53ResolverFirewallRuleItems)
+  .defineOperations({
+    // TODO: Reuse the same CreatorRequestId when retrying a failed create
+    //   request.
+    // TODO: A rule group can have one AutoAllowlist rule. It uses ALLOW,
+    //   matches all query types and always inspects redirections. AWS creates the
+    //   managed domain list and can seed it from a customer-owned, same-Region
+    //   list in COMPLETE status.
+    // TODO: Partner feeds stay in CREATING during entitlement verification.
+    //   AutoAllowlist initialization scans historical queries across associated
+    //   VPCs and can take days for groups used by thousands of VPCs.
+    create: async (params) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        const output = await route53Resolver.createFirewallRule(
+          createRequest(params),
+        );
+        return {
+          FirewallThreatProtectionId:
+            output.FirewallRule.FirewallThreatProtectionId,
+        };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Page through the rule group and match the domain list ID or threat
+    //   protection ID and any Qtype restriction.
+    // TODO: the request of ListFirewallRules leaves out Priority, which no
+    //   field maps. Optional additional filter for the rules to retrieve.
+    // TODO: the request of ListFirewallRules leaves out Action, which no field
+    //   maps. Optional additional filter for the rules to retrieve.
+    // TODO: the request of ListFirewallRules leaves out MaxResults, which no
+    //   field maps. The maximum number of objects that you want Resolver to
+    //   return for this request.
+    // TODO: the request of ListFirewallRules leaves out NextToken, which no
+    //   field maps. For the first call to this list request, omit this value.
+    // TODO: ListFirewallRules returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: ListFirewallRulesOutput | undefined;
+      const route53Resolver = route53ResolverClient();
+      try {
+        output = await route53Resolver.listFirewallRules(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, route53Resolver.listFirewallRules);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.FirewallRules?.find(
+        (entry) =>
+          entry.FirewallRuleGroupId === key.FirewallRuleGroupId &&
+          entry.FirewallDomainListId === key.FirewallDomainListId &&
+          entry.Qtype === key.Qtype &&
+          entry.FirewallThreatProtectionId === key.FirewallThreatProtectionId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "Route53ResolverFirewallRule was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: AWS refuses updates while the rule is CREATING or CREATION_FAILED.
+    //   An AutoAllowlist update cannot include FirewallRuleType, even with the
+    //   current settings.
+    // TODO: Use a unique priority in the group. DNS Firewall evaluates lower
+    //   priority numbers first.
+    // TODO: the request of UpdateFirewallRule leaves out DnsThreatProtection,
+    //   since the param is immutable, and UpdateFirewallRule doesn't change it.
+    // TODO: the request of UpdateFirewallRule leaves out FirewallRuleType,
+    //   since the param is immutable, and UpdateFirewallRule doesn't change it.
+    update: async (key, _patch, params) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        await route53Resolver.updateFirewallRule(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete an AutoAllowlist rule by its FirewallThreatProtectionId. The
+    //   managed domain list and the allowed domains are deleted with it.
+    delete: async (key) => {
+      const route53Resolver = route53ResolverClient();
+      try {
+        await route53Resolver.deleteFirewallRule(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, route53Resolver.deleteFirewallRule);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<Route53ResolverFirewallRuleDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    FirewallRuleGroupId: deps.firewallRuleGroup.output.Id,
+    FirewallDomainListId: deps.firewallDomainList.output.Id,
+  }));
+
+export type Route53ResolverFirewallRuleInstance = InstanceType<
+  typeof Route53ResolverFirewallRule
+>;

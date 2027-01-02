@@ -11,6 +11,12 @@ Route 53 answers DNS queries for your domains. A hosted zone holds the DNS recor
 | [`AmazonRoute53HealthCheck`](#health-check) | A check that records can follow | **Untested** |
 | [`AmazonRoute53QueryLoggingConfig`](#query-logging) | The log of the DNS queries of a zone | **Untested** |
 | [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | **Untested** |
+| [`AmazonRoute53TrafficPolicyInstance`](#traffic-policy-instance) | The records that a traffic policy makes for a name | **Untested** |
+| [`AmazonRoute53VPCAssociationAuthorization`](#vpc-association-authorization) | Lets a VPC of another account use a private zone | **Untested** |
+| [`AmazonRoute53ReusableDelegationSet`](#reusable-delegation-set) | Name servers that several zones share | **Untested** |
+| [`AmazonRoute53KeySigningKey`](#dnssec) | A key that DNSSEC needs to sign a zone | **Untested** |
+| [`AmazonRoute53DNSSEC`](#dnssec) | Whether Route 53 signs the answers of a zone | **Untested** |
+| [`AmazonRoute53CidrCollection`](#cidr-collection) | A named list of IP ranges for IP-based routing | **Untested** |
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -42,7 +48,7 @@ The output `NameServers` lists the zone's name servers. Set them at the registra
 | :--- | :--- |
 | `Name` | Required. Lowercase letters, digits, `-` and `_`, without a dot at the end |
 | `VPC` | Makes the zone private. `VPCId` and `VPCRegion` are the VPC that can resolve its names |
-| `DelegationSetId` | The ID of a reusable delegation set, which gives a public zone its name servers |
+| `DelegationSetId` | The ID of a [reusable delegation set](#reusable-delegation-set), which gives a public zone its name servers |
 | `Comment` | Up to 256 characters |
 | `Tags` | Up to 10 tags as an object. Deploy removes a tag that isn't in your code |
 
@@ -206,7 +212,7 @@ export const weighted = new Route53TrafficPolicyVersion("weighted-v2", {
 });
 ```
 
-**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your traffic policy instances at its `Version`, then remove the old one. Notation doesn't manage the instances, and Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
+**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your [traffic policy instances](#traffic-policy-instance) at its `Version`, then remove the old one. Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
 
 Route 53 can still return a version after it is deleted. If someone deletes the version outside Notation, deploy might not notice. Deploy also can't see whether the document differs from your code.
 
@@ -220,6 +226,185 @@ If a deploy stops while it creates a version, Route 53 might have made it althou
 
 The output `Version` is the number that Route 53 gave the version.
 
+## Traffic policy instance
+
+An instance applies a version of a traffic policy to a DNS name. Route 53 then makes the records for the name:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53TrafficPolicyInstance } from "@notation/aws/resources/route53";
+
+new AmazonRoute53TrafficPolicyInstance("www-policy", {
+  config: {
+    HostedZoneId: zone.outputRef("Id"), // <- a public zone
+    Name: "www.example.com",
+    TTL: 60,
+    TrafficPolicyId: "12345678-1234-1234-1234-123456789012",
+    TrafficPolicyVersion: weighted.outputRef("Version"),
+  },
+});
+```
+
+**AWS charges for each instance every month.** An account can have 5 instances by default.
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required. The ID of a public zone. Can't change |
+| `Name` | Required. A DNS name without other records. Can't change |
+| `TTL` | Required. How many seconds resolvers can keep an answer |
+| `TrafficPolicyId` | Required. The ID of the traffic policy |
+| `TrafficPolicyVersion` | Required. A version with the same record type as the current one |
+
+Deploy waits until Route 53 has applied the records, and fails if Route 53 reports a failure. The `Message` of the instance in Route 53 then says why.
+
+**Destroy deletes the records, so the name stops working.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first. Don't declare an [`AmazonRoute53ResourceRecordSet`](#record-set) for the same name, because Route 53 manages its records.
+
+If a deploy stops while it creates an instance, Route 53 might have made it although Notation has no record of it. Look for it in Route 53 before you deploy again, and delete it if it is yours.
+
+## VPC association authorization
+
+A private zone can also answer the queries of a VPC in another AWS account. First, the owner of the zone authorizes the VPC:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53VPCAssociationAuthorization } from "@notation/aws/resources/route53";
+
+new AmazonRoute53VPCAssociationAuthorization("partner-vpc", {
+  config: {
+    HostedZoneId: "Z0123456789ABCDEFGHIJ", // <- a private zone of your account
+    VPCId: "vpc-0123456789abcdef0", // <- the VPC of the other account
+    VPCRegion: "eu-west-1",
+  },
+});
+```
+
+Then the owner of the VPC associates it with the zone, which Notation doesn't do. AWS recommends that you remove the authorization afterwards, so that nobody can use it again. The association stays in place.
+
+All three parameters are required, and deploy refuses to change them. To authorize another VPC, declare another resource.
+
+Deploy refuses an authorization that already exists. If someone else creates the same one at the same moment, deploy could take it over.
+
+## Reusable delegation set
+
+Route 53 gives each new zone its own four name servers. A reusable delegation set lets several zones have the same ones, so you can use one list at the registrar for all of your domains:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53ReusableDelegationSet } from "@notation/aws/resources/route53";
+
+export const nameServers = new AmazonRoute53ReusableDelegationSet(
+  "name-servers",
+  { config: { CallerReference: "shop-name-servers-1" } },
+);
+
+export const shopZone = new AmazonRoute53HostedZone("shop-zone", {
+  config: {
+    Name: "shop.example",
+    DelegationSetId: nameServers.outputRef("Id"),
+  },
+});
+```
+
+`CallerReference` is required, and is a text of up to 128 characters that no earlier set has used. To make a set from the name servers of an existing zone, also give its ID as `HostedZoneId`. The output `NameServers` lists the name servers.
+
+Deploy refuses a change of both parameters. Route 53 refuses to delete a set that a zone uses. If you delete the set, a new one gets other name servers.
+
+## DNSSEC
+
+DNSSEC lets resolvers check that the answers for your domain are genuine. Three things work together:
+
+1. A **key-signing key** of the zone, which uses a KMS key of yours.
+2. The **signing** of the zone, which adds a signature to every answer.
+3. A **DS record** in the parent zone, such as `com`, which tells resolvers to trust the key. You add it at your registrar.
+
+**While the DS record exists, resolvers that check DNSSEC refuse every answer that the key didn't sign.** So if the signing or the key goes away first, your domain is unreachable for their users until the DS record has expired everywhere. Notation can't see the DS record, and can't add or remove it for you.
+
+This creates a key and signs the public zone of `example.com`:
+
+```ts [infra/dns.ts]
+import {
+  AmazonRoute53DNSSEC,
+  AmazonRoute53KeySigningKey,
+} from "@notation/aws/resources/route53";
+
+export const signingKey = new AmazonRoute53KeySigningKey("signing-key", {
+  config: {
+    HostedZoneId: zone.outputRef("Id"),
+    Name: "main",
+    KmsArn:
+      "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+  },
+});
+
+export const signing = new AmazonRoute53DNSSEC("signing", {
+  config: {
+    // From the key, not from the zone, so that deploy creates the key first
+    HostedZoneId: signingKey.outputRef("HostedZoneId"),
+  },
+});
+```
+
+`AmazonRoute53KeySigningKey` has these parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required, can't change. A public zone |
+| `Name` | Required, can't change. 3 to 128 letters, digits and underscores |
+| `KmsArn` | Required, can't change. A KMS key in `us-east-1` with the key spec `ECC_NIST_P256` and the usage `SIGN_VERIFY`. Its policy must let `dnssec-route53.amazonaws.com` use it. Each key-signing key needs its own |
+| `Status` | `"ACTIVE"`, which is the default, or `"INACTIVE"` |
+
+The output `DSRecord` is the record to add at the registrar. Some registrars ask for its parts, which are the outputs `KeyTag`, `SigningAlgorithmType`, `DigestAlgorithmType` and `DigestValue`, or for the `PublicKey`. `DNSKEYRecord` is the record of the key in your own zone.
+
+`AmazonRoute53DNSSEC` has these parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required, can't change |
+| `ServeSignature` | `"SIGNING"`, which is the default, or `"NOT_SIGNING"` |
+
+Deploy waits until all name servers of Route 53 have a change. It takes over signing that is already on, but never a key that it didn't create.
+
+### Turn DNSSEC on
+
+1. Lower the TTLs of your records, and wait until the old TTLs are over. If something goes wrong, resolvers then forget it sooner.
+2. Deploy the key and the signing.
+3. Wait until the longest TTL of the zone is over, so that no resolver has an answer without a signature.
+4. Add the `DSRecord` at the registrar.
+
+### Turn DNSSEC off
+
+1. **Remove the DS record at the registrar first.**
+2. Wait until the TTL of the DS record is over.
+3. Set `ServeSignature: "NOT_SIGNING"` and deploy.
+4. Remove both resources and deploy again.
+
+Deploy and destroy refuse to delete `AmazonRoute53DNSSEC` while the zone is signing, and to delete a key of a zone that is signing unless the key is `INACTIVE`. That includes a key with `ACTION_NEEDED` or `INTERNAL_FAILURE`. Route 53 itself refuses to turn off the signing or a key when it finds the DS record in the parent zone. **It can't know that resolvers still have a removed DS record in their cache**, so the wait in step 2 is up to you.
+
+### Change the key
+
+Use a separate deploy for each step that changes your code:
+
+1. Declare a second key with its own ID, `Name` and `KmsArn`, and deploy.
+2. Add its `DSRecord` at the registrar, next to the old one. Wait until the TTL of the DS record is over.
+3. Remove the old DS record at the registrar, and wait for its TTL again.
+4. Set the old key to `Status: "INACTIVE"` and deploy. If `AmazonRoute53DNSSEC` takes its `HostedZoneId` from the old key, take it from the new one.
+5. Remove the old key and deploy.
+
+**Don't disable or delete the KMS key of a key that is in use.** Route 53 then can't sign, and reports `ACTION_NEEDED` or `INTERNAL_FAILURE`. Deploy fails with the message of Route 53 and changes nothing. Repair the key in Route 53, then deploy again. AWS bills the KMS key.
+
+## CIDR collection
+
+IP-based routing answers a query by the address of the client. A CIDR collection has a name and a list of locations, each with its IP ranges, which record sets can use:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53CidrCollection } from "@notation/aws/resources/route53";
+
+export const offices = new AmazonRoute53CidrCollection("offices", {
+  config: { Name: "offices" },
+});
+```
+
+`Name` is required, and has up to 64 letters, digits, `-` and `_`. Deploy refuses to change it, and refuses a name that a collection of the account already has. The outputs are `Id` and `Arn`.
+
+**Notation doesn't manage the locations and IP ranges yet.** A new collection is empty, so add them with another tool, such as the AWS console. Deploy leaves them as they are. Route 53 refuses to delete a collection that still has IP ranges, so delete them yourself before you destroy the collection.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -231,3 +416,9 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Health check | `CreateHealthCheck`, `GetHealthCheck`, `UpdateHealthCheck`, `DeleteHealthCheck`, `ListTagsForResource`, `ChangeTagsForResource` |
 | Query logging | `CreateQueryLoggingConfig`, `GetQueryLoggingConfig`, `DeleteQueryLoggingConfig` |
 | Traffic policy version | `CreateTrafficPolicyVersion`, `GetTrafficPolicy`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |
+| Traffic policy instance | `CreateTrafficPolicyInstance`, `GetTrafficPolicyInstance`, `UpdateTrafficPolicyInstance`, `DeleteTrafficPolicyInstance` |
+| VPC association authorization | `CreateVPCAssociationAuthorization`, `ListVPCAssociationAuthorizations`, `DeleteVPCAssociationAuthorization` |
+| Reusable delegation set | `CreateReusableDelegationSet`, `GetReusableDelegationSet`, `DeleteReusableDelegationSet` |
+| DNSSEC key | `CreateKeySigningKey`, `GetDNSSEC`, `ActivateKeySigningKey`, `DeactivateKeySigningKey`, `DeleteKeySigningKey`, `GetChange` |
+| DNSSEC signing | `EnableHostedZoneDNSSEC`, `DisableHostedZoneDNSSEC`, `GetDNSSEC`, `GetChange` |
+| CIDR collection | `CreateCidrCollection`, `ListCidrCollections`, `DeleteCidrCollection` |

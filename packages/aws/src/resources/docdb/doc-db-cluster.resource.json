@@ -1,0 +1,110 @@
+{
+  "blueprint": "aws/docdb/db-cluster",
+  "level": "standard",
+  "cost": true,
+  "deletes": "database and its automated backups",
+  "name": "DocDBCluster",
+  "createCall": "CreateDBCluster",
+  "updateCalls": ["ModifyDBCluster"],
+  "fields": {
+    "EnableCloudwatchLogsExports": {
+      "rejectReplace": "Deploy can't change the log exports of a cluster."
+    },
+    "DBClusterIdentifier": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,62}$"
+    },
+    "Engine": {
+      "pattern": "^docdb$"
+    },
+    "DBClusterParameterGroupName": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove DBClusterParameterGroupName. Set it to another value instead."
+    },
+    "VpcSecurityGroupIds": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove VpcSecurityGroupIds. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "DBSubnetGroupName": {
+      "external": true
+    },
+    "KmsKeyId": {
+      "external": true
+    },
+    "MasterUserSecretKmsKeyId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove MasterUserSecretKmsKeyId. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "GlobalClusterIdentifier": {
+      "external": true
+    },
+    "DeletionProtection": {
+      "required": true
+    },
+    "BackupRetentionPeriod": {
+      "rejectClear": "AWS doesn't say how to remove BackupRetentionPeriod. Set it to another value instead."
+    },
+    "EngineVersion": {
+      "rejectClear": "AWS doesn't say how to remove EngineVersion. Set it to another value instead."
+    },
+    "Port": {
+      "rejectClear": "AWS doesn't say how to remove Port. Set it to another value instead."
+    },
+    "MasterUserPassword": {
+      "rejectClear": "AWS doesn't say how to remove MasterUserPassword. Set it to another value instead."
+    },
+    "PreferredBackupWindow": {
+      "rejectClear": "AWS doesn't say how to remove PreferredBackupWindow. Set it to another value instead."
+    },
+    "PreferredMaintenanceWindow": {
+      "rejectClear": "AWS doesn't say how to remove PreferredMaintenanceWindow. Set it to another value instead."
+    },
+    "StorageType": {
+      "rejectClear": "AWS doesn't say how to remove StorageType. Set it to another value instead."
+    },
+    "ServerlessV2ScalingConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove ServerlessV2ScalingConfiguration. Set it to another value instead."
+    },
+    "ManageMasterUserPassword": {
+      "rejectClear": "AWS doesn't say how to remove ManageMasterUserPassword. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "NetworkType": {
+      "rejectClear": "AWS doesn't say how to remove NetworkType. Set it to another value instead."
+    },
+    "CopyTagsToSnapshot": {
+      "rejectClear": "AWS doesn't say how to remove CopyTagsToSnapshot. Set it to another value instead."
+    }
+  },
+  "applyImmediately": true,
+  "omitRequests": [
+    "NewDBClusterIdentifier",
+    "PreSignedUrl",
+    "AllowMajorVersionUpgrade",
+    "RotateMasterUserPassword",
+    "FinalDBSnapshotIdentifier",
+    "CloudwatchLogsExportConfiguration",
+    "CloudwatchLogsExportConfiguration.EnableLogTypes",
+    "CloudwatchLogsExportConfiguration.DisableLogTypes"
+  ],
+  "sendValues": [
+    {
+      "call": "DeleteDBCluster",
+      "path": "SkipFinalSnapshot",
+      "value": true,
+      "evidence": "It only says that AWS makes no final snapshot of this cluster. AWS refuses a delete that has neither this nor a name for the snapshot."
+    }
+  ],
+  "waitStates": {
+    "Status": [
+      "creating",
+      "modifying",
+      "renaming",
+      "resetting-master-credentials",
+      "upgrading",
+      "deleting"
+    ]
+  },
+  "outputs": ["DBClusterArn", "Endpoint", "ReaderEndpoint"]
+}

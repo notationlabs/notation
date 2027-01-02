@@ -1,0 +1,235 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateCodeRepositoryInput,
+  UpdateCodeRepositoryInput,
+  DescribeCodeRepositoryOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+
+export type SageMakerCodeRepositoryKey = {
+  CodeRepositoryName: string;
+};
+
+export type SageMakerCodeRepositoryCreateParams = {
+  CodeRepositoryName: string;
+  GitConfig: v.InferOutput<
+    (typeof sageMakerCodeRepositoryItems)["GitConfig"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof sageMakerCodeRepositoryItems)["Tags"]["value"]>;
+};
+
+export type SageMakerCodeRepositoryUpdateParams = {
+  GitConfig: v.InferOutput<
+    (typeof sageMakerCodeRepositoryItems)["GitConfig"]["value"]
+  >;
+};
+
+export type SageMakerCodeRepositoryReadResult = {
+  CodeRepositoryArn?: string;
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+};
+
+export type SageMakerCodeRepositorySchema = {
+  Key: SageMakerCodeRepositoryKey;
+  CreateParams: SageMakerCodeRepositoryCreateParams;
+  UpdateParams: SageMakerCodeRepositoryUpdateParams;
+  ReadResult: SageMakerCodeRepositoryReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const sageMakerCodeRepository = resource<SageMakerCodeRepositorySchema>({
+  type: "aws/sagemaker/SageMakerCodeRepository",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerCodeRepositoryItems = {
+  // TODO: check: 1 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the Git repository.
+   *
+   * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  CodeRepositoryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GitConfig.RepositoryUrl: check: 11 to 1024 characters, matching
+  //   ^https://([^/]+)/?.{3,1016}$.
+  // TODO: GitConfig.Branch: check: 1 to 1024 characters, matching ^[^
+  //   ~^:?*\[]+$.
+  // TODO: GitConfig.SecretArn: check: 1 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:secretsmanager:[a-z0-9\-]*:[0-9]{12}:secret:.
+  /** Specifies details about the repository, including the URL where the repository is located, the default branch, and credentials to use to access the repository. */
+  GitConfig: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * The URL where the Git repository is located.
+       *
+       * Constraint: 11 to 1024 characters, matching ^https://([^/]+)/?.{3,1016}$
+       */
+      RepositoryUrl: v.string(),
+      /**
+       * The default branch for the Git repository.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[^ ~^:?*\[]+$
+       */
+      Branch: v.optional(v.string()),
+      /**
+       * The Amazon Resource Name (ARN) of the Amazon Web Services Secrets Manager secret that contains the credentials used to access the git repository.
+       *
+       * Constraint: 1 to 2048 characters, matching ^arn:aws[a-z\-]*:secretsmanager:[a-z0-9\-]*:[0-9]{12}:secret:
+       */
+      SecretArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeCodeRepository doesn't return it.
+  /**
+   * An array of key-value pairs.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the new repository. */
+  CodeRepositoryArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the repository was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time that the repository was last changed. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerCodeRepositoryCreateParams,
+): CreateCodeRepositoryInput => ({
+  CodeRepositoryName: params.CodeRepositoryName,
+  GitConfig: params.GitConfig,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SageMakerCodeRepositoryKey,
+  params: SageMakerCodeRepositoryUpdateParams,
+): UpdateCodeRepositoryInput => ({
+  CodeRepositoryName: key.CodeRepositoryName,
+  GitConfig: params.GitConfig,
+});
+
+const keyRequest = (key: SageMakerCodeRepositoryKey) => ({
+  CodeRepositoryName: key.CodeRepositoryName,
+});
+
+const readParams = (output: DescribeCodeRepositoryOutput) => ({
+  GitConfig: output.GitConfig,
+  CodeRepositoryArn: output.CodeRepositoryArn,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+});
+
+/**
+ * Creates a Git repository as a resource in your SageMaker AI account.
+ *
+ * Follows the blueprint `aws/sagemaker/code-repository` at version 1.0.0.
+ */
+export const SageMakerCodeRepository = sageMakerCodeRepository
+  .defineSchema(sageMakerCodeRepositoryItems)
+  .defineOperations({
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createCodeRepository(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeCodeRepositoryOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeCodeRepository(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SageMakerCodeRepository was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateCodeRepository(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteCodeRepository(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type SageMakerCodeRepositoryInstance = InstanceType<
+  typeof SageMakerCodeRepository
+>;

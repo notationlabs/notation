@@ -10,9 +10,13 @@ import {
 } from "@notation/reconciler";
 import {
   collectResourceGraph,
+  diffParams,
+  isCredentialSource,
+  mapCredentialMarkers,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  revealSensitive,
   type BaseResource,
   type ResourceOperationContext,
 } from "@notation/resource";
@@ -27,8 +31,26 @@ type Example<T extends Options> = (prefix: string) => T & {
   changed: NonNullable<T["config"]>;
   /** A different mutable value to write outside deploy before checking drift repair. */
   drift?: NonNullable<T["config"]>;
-  /** Set to false when deletion and recreation are unsafe. */
+  /**
+   * Part of the error with which the resource refuses to be replaced. Deploy
+   * must then refuse `changed`, and keep the resource.
+   */
+  refusesReplace?: string;
+  /**
+   * How many seconds after a create a read can still miss the resource, even
+   * after another read found it. The test waits for that time before it
+   * deploys again, as deploy would take the resource for a deleted one.
+   */
+  createLag?: number;
+  /**
+   * How many seconds the test waits for a read to show a change, or for an
+   * operation that the test calls itself. Defaults to 75.
+   */
+  timeout?: number;
+  /** Set to false when deletion and recreation are unsafe or too slow. */
   recreate?: boolean;
+  /** Lets deploy lose the data that replacing the subject deletes. */
+  approveLoss?: boolean;
   /** Inputs that the provider never returns. */
   writeOnly?: (keyof NonNullable<T["config"]>)[];
 };
@@ -37,9 +59,14 @@ export function testLifecycle<T extends Options>(
   Resource: Constructor<T>,
   prefix: string,
   example: Example<NoInfer<T>>,
+  /** How many milliseconds the provider can take for each change. */
+  timeout?: number,
 ) {
-  it("deploys, reconciles and destroys", { tags: ["lifecycle"] }, () =>
-    runLifecycle(Resource, prefix, example),
+  it(
+    "deploys, reconciles and destroys",
+    // The test makes several changes, so it can need more than the usual limit.
+    { tags: ["lifecycle"], ...(timeout && { timeout: timeout * 4 }) },
+    () => runLifecycle(Resource, prefix, example, timeout),
   );
 }
 
@@ -129,7 +156,7 @@ export async function runLifecycle<T extends Options>(
   Resource: Constructor<T>,
   prefix: string,
   example: Example<NoInfer<T>>,
-  timeout = 75_000,
+  defaultTimeout = 75_000,
 ) {
   if (!/^ne2e-[a-z0-9-]+$/.test(prefix)) {
     throw new Error("Expected an ne2e- run prefix");
@@ -148,6 +175,7 @@ export async function runLifecycle<T extends Options>(
       { scope },
     );
     for (const resource of resources) {
+      if (isCredentialSource(resource)) continue;
       if (!resource.read || (resource === subject && resource.find)) {
         throw new Error(
           "Use readable resources and a subject that cannot adopt an existing instance",
@@ -159,6 +187,9 @@ export async function runLifecycle<T extends Options>(
   };
   type Graph = Awaited<ReturnType<typeof declare>>;
   const initial = await declare("config");
+  const timeout = initial.spec.timeout
+    ? initial.spec.timeout * 1000
+    : defaultTimeout;
   const changed = await declare("changed");
   const dir = mkdtempSync(join(tmpdir(), prefix + "-"));
   const runtime = new NodeDurableRuntime({
@@ -190,22 +221,29 @@ export async function runLifecycle<T extends Options>(
   }
 
   async function remember(resource: BaseResource) {
+    if (isCredentialSource(resource)) return;
     const record = await runtime.state.get(resource.id);
     if (!record || record.lastOperation === "creating") return;
     const key = resource.keyOf(record.output);
-    const read = () => resource.read!(key, undefined, record.params);
+    const params = revealSensitive(record.params);
+    const read = () => resource.read!(key, undefined, params);
     observed.set(JSON.stringify([resource.id, key]), read);
-    return { key, read, params: record.params };
+    return { key, read, params };
   }
 
   async function deploy(graph: Graph, decision: string) {
     const { resources, subject } = graph;
+    // Deploy reads a source, and never creates or changes it.
+    const managed = resources.filter((r) => !isCredentialSource(r));
     expect(resources.map((r) => r.id).sort()).toEqual(
       initial.resources.map((r) => r.id).sort(),
     );
     const decisions: string[] = [];
     const emit: ReconcilerEventEmitter = (event) => {
-      if (event.event === "reconciler.deploy.decision") {
+      if (
+        event.event === "reconciler.deploy.decision" &&
+        managed.some(({ id }) => id === event.resourceId)
+      ) {
         decisions.push(`${event.resourceId} ${event.decision}`);
       }
       if (
@@ -221,10 +259,11 @@ export async function runLifecycle<T extends Options>(
       resources,
       runtime,
       emit,
+      ...(graph.spec.approveLoss && { params: { approval: "all" } }),
     });
     expect(takenOver).toBe(false);
     expect(decisions.sort()).toEqual(
-      resources
+      managed
         .map(
           (r) =>
             `${r.id} ${r === subject || decision === "create" ? decision : "noop"}`,
@@ -239,14 +278,22 @@ export async function runLifecycle<T extends Options>(
 
   async function exercise() {
     const created = await deploy(initial, "create");
+    await sleep((initial.spec.createLag ?? 0) * 1000);
     const same = await deploy(await declare("config"), "noop");
     expect(same.key).toEqual(created.key);
     const { subject, spec } = changed;
-    const updated = await deploy(
-      changed,
-      subject.update ? "update" : "replace",
-    );
-    if (subject.update) expect(updated.key).toEqual(created.key);
+    const refused = spec.refusesReplace;
+    let updated: typeof created;
+    if (refused) {
+      if (subject.update) {
+        throw new Error("Only a resource without an update can refuse changes");
+      }
+      await expect(deploy(changed, "replace")).rejects.toThrow(refused);
+      updated = await deploy(await declare("config"), "noop");
+    } else {
+      updated = await deploy(changed, subject.update ? "update" : "replace");
+    }
+    if (subject.update || refused) expect(updated.key).toEqual(created.key);
     if (spec.drift) {
       if (!subject.update) {
         throw new Error("Drift repair needs an update operation");
@@ -266,13 +313,42 @@ export async function runLifecycle<T extends Options>(
         }
       }
       const patch = observable(drifted, params);
+      // As in a deploy, an update gets only the params that differ.
+      const { patch: changes } = diffParams(
+        subject.schema,
+        updated.params,
+        params,
+        { canUpdate: true },
+      );
       const state = getOperationState(subject);
+      // Params only have a marker in place of a secret. Deploy loads the secret
+      // right before the call, so a call outside deploy has to do it too.
+      const secrets = new Map<string, unknown>();
+      for (const source of drifted.resources.filter(isCredentialSource)) {
+        const input = await source.getParams();
+        secrets.set(source.id, await source.loadCredential(input, {} as any));
+      }
+      const withSecrets = (value: object) =>
+        mapCredentialMarkers(value, ({ $credential }) =>
+          secrets.get($credential.resource),
+        ) as Record<string, unknown>;
       await settle(
         (context) =>
-          subject.update!(updated.key, patch, params, state, context),
+          subject.update!(
+            updated.key,
+            withSecrets(changes),
+            withSecrets(params),
+            state,
+            context,
+          ),
         timeout,
       );
-      await waitForRead(updated.read, timeout, patch);
+      // A read can return a value in the form of the config it gets.
+      await waitForRead(
+        () => subject.read!(updated.key, undefined, params),
+        timeout,
+        patch,
+      );
       await deploy(await declare("changed"), "drift-update");
     }
     if (spec.recreate !== false) {
@@ -282,7 +358,10 @@ export async function runLifecycle<T extends Options>(
         timeout,
       );
       await waitForRead(updated.read, timeout);
-      await deploy(await declare("changed"), "drift-recreate");
+      await deploy(
+        await declare(refused ? "config" : "changed"),
+        "drift-recreate",
+      );
     }
   }
 
@@ -318,9 +397,18 @@ export async function runLifecycle<T extends Options>(
     rmSync(dir, { recursive: true });
   }
 
+  let failure: unknown;
   try {
     await exercise();
-  } finally {
-    await cleanup();
+  } catch (error) {
+    failure = error;
   }
+  try {
+    await cleanup();
+  } catch (error) {
+    if (!failure) throw error;
+    const { message } = error as Error;
+    throw new AggregateError([failure, error], `${failure}\n${message}`);
+  }
+  if (failure) throw failure;
 }

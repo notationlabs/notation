@@ -165,6 +165,34 @@
       "Resource": "arn:aws:logs:*:*:log-group:/aws/lambda/ne2e-*"
     },
     {
+      "Sid": "LogsSubscriptionFilters",
+      "Effect": "Allow",
+      "Action": [
+        "logs:PutSubscriptionFilter",
+        "logs:DescribeSubscriptionFilters",
+        "logs:DeleteSubscriptionFilter"
+      ],
+      "Resource": "arn:aws:logs:*:*:log-group:/aws/lambda/ne2e-*"
+    },
+    {
+      "Sid": "CloudWatchDescribeAlarms",
+      "Effect": "Allow",
+      "Action": "cloudwatch:DescribeAlarms",
+      "Resource": "*"
+    },
+    {
+      "Sid": "CloudWatchAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ],
+      "Resource": "arn:aws:cloudwatch:*:*:alarm:ne2e-*"
+    },
+    {
       "Sid": "Sqs",
       "Effect": "Allow",
       "Action": [
@@ -216,7 +244,12 @@
         "sns:SetTopicAttributes",
         "sns:ListTagsForResource",
         "sns:TagResource",
-        "sns:UntagResource"
+        "sns:UntagResource",
+        "sns:Subscribe",
+        "sns:ListSubscriptionsByTopic",
+        "sns:GetSubscriptionAttributes",
+        "sns:SetSubscriptionAttributes",
+        "sns:Unsubscribe"
       ],
       "Resource": "arn:aws:sns:*:*:ne2e-*"
     },

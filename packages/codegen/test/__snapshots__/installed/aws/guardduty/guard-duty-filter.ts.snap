@@ -1,0 +1,323 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateFilterInput,
+  UpdateFilterInput,
+  GetFilterOutput,
+} from "@notation/blueprints-aws-guardduty";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { guardDutyClient } from "src/resources/guardduty/client";
+import type { GuardDutyDetectorInstance } from "src/resources/guardduty/guard-duty-detector";
+
+const values = (
+  await optionalPackage(
+    "guardduty",
+    () => import("@notation/blueprints-aws-guardduty/filter"),
+  )
+).values;
+
+export type GuardDutyFilterKey = {
+  DetectorId: string;
+  Name: string;
+};
+
+export type GuardDutyFilterCreateParams = {
+  DetectorId: string;
+  Name: string;
+  Description?: string;
+  Action?: (typeof values)["Action"][number];
+  Rank?: number;
+  FindingCriteria: v.InferOutput<
+    (typeof guardDutyFilterItems)["FindingCriteria"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type GuardDutyFilterUpdateParams = {
+  Description?: string;
+  Action?: (typeof values)["Action"][number];
+  Rank?: number;
+  FindingCriteria: v.InferOutput<
+    (typeof guardDutyFilterItems)["FindingCriteria"]["value"]
+  >;
+};
+
+export type GuardDutyFilterReadResult = {
+  CreatedAt?: Date;
+  UpdatedAt?: Date;
+  Version?: number;
+};
+
+export type GuardDutyFilterSchema = {
+  Key: GuardDutyFilterKey;
+  CreateParams: GuardDutyFilterCreateParams;
+  UpdateParams: GuardDutyFilterUpdateParams;
+  ReadResult: GuardDutyFilterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GuardDutyFilterDependencies = {
+  guardDutyDetector: GuardDutyDetectorInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const guardDutyFilter = resource<GuardDutyFilterSchema>({
+  type: "aws/guardduty/GuardDutyFilter",
+  provider: "@notation/aws/resources/guardduty",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const guardDutyFilterItems = {
+  // TODO: check: 1 to 300 characters.
+  /**
+   * The detector ID associated with the GuardDuty account for which you want to create a filter.
+   *
+   * Constraint: 1 to 300 characters
+   */
+  DetectorId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 64 characters.
+  /**
+   * The name of the filter.
+   *
+   * Constraint: 3 to 64 characters
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 512 characters.
+  /**
+   * The description of the filter.
+   *
+   * Constraint: 0 to 512 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 300 characters.
+  /**
+   * Specifies the action that is to be applied to the findings that match the filter.
+   *
+   * Constraint: 1 to 300 characters
+   */
+  Action: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.Action),
+  },
+  // TODO: check: 1 to 100.
+  /**
+   * Specifies the position of the filter in the list of current filters.
+   *
+   * Constraint: 1 to 100
+   */
+  Rank: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: FindingCriteria.Criterion[].Matches: check: 0 to 5 entries, each
+  //   entry 1 to 512 characters.
+  // TODO: FindingCriteria.Criterion[].NotMatches: check: 0 to 5 entries, each
+  //   entry 1 to 512 characters.
+  /** Represents the criteria to be used in the filter for querying findings. */
+  FindingCriteria: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Represents a map of finding properties that match specified conditions and values when querying findings. */
+      Criterion: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /** Represents the equal condition to be applied to a single field when querying for findings. */
+            Eq: v.optional(v.array(v.string())),
+            /** Represents the not equal condition to be applied to a single field when querying for findings. */
+            Neq: v.optional(v.array(v.string())),
+            /** Represents a greater than condition to be applied to a single field when querying for findings. */
+            Gt: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a greater than or equal condition to be applied to a single field when querying for findings. */
+            Gte: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a less than condition to be applied to a single field when querying for findings. */
+            Lt: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a less than or equal condition to be applied to a single field when querying for findings. */
+            Lte: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents an equal condition to be applied to a single field when querying for findings. */
+            Equals: v.optional(v.array(v.string())),
+            /** Represents a not equal condition to be applied to a single field when querying for findings. */
+            NotEquals: v.optional(v.array(v.string())),
+            /** Represents a greater than condition to be applied to a single field when querying for findings. */
+            GreaterThan: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a greater than or equal condition to be applied to a single field when querying for findings. */
+            GreaterThanOrEqual: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a less than condition to be applied to a single field when querying for findings. */
+            LessThan: v.optional(v.pipe(v.number(), v.integer())),
+            /** Represents a less than or equal condition to be applied to a single field when querying for findings. */
+            LessThanOrEqual: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Represents the match condition to be applied to a single field when querying for findings.
+             *
+             * Constraint: 0 to 5 entries, each entry 1 to 512 characters
+             */
+            Matches: v.optional(v.array(v.string())),
+            /**
+             * Represents the not match condition to be applied to a single field when querying for findings.
+             *
+             * Constraint: 0 to 5 entries, each entry 1 to 512 characters
+             */
+            NotMatches: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/guardduty/tags,
+  //   UntagResource of aws/guardduty/tags, which the update doesn't make.
+  // TODO: check: 1 to 200 entries.
+  /**
+   * The tags to be added to a new filter resource.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The timestamp when the filter was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp when the filter was last updated. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The version of the filter. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: GuardDutyFilterCreateParams,
+): CreateFilterInput => ({
+  DetectorId: params.DetectorId,
+  Name: params.Name,
+  Description: params.Description,
+  Action: params.Action,
+  Rank: params.Rank,
+  FindingCriteria: params.FindingCriteria,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: GuardDutyFilterKey,
+  params: GuardDutyFilterUpdateParams,
+): UpdateFilterInput => ({
+  DetectorId: key.DetectorId,
+  FilterName: key.Name,
+  Description: params.Description,
+  Action: params.Action,
+  Rank: params.Rank,
+  FindingCriteria: params.FindingCriteria,
+});
+
+const keyRequest = (key: GuardDutyFilterKey) => ({
+  DetectorId: key.DetectorId,
+  FilterName: key.Name,
+});
+
+const readParams = (output: GetFilterOutput) => ({
+  Description: output.Description,
+  Action: output.Action,
+  Rank: output.Rank,
+  FindingCriteria: output.FindingCriteria,
+  Tags: output.Tags,
+  CreatedAt: output.CreatedAt,
+  UpdatedAt: output.UpdatedAt,
+  Version: output.Version,
+});
+
+/**
+ * Stores finding criteria for reuse or automatically archives matching
+ * GuardDuty findings.
+ *
+ * Follows the blueprint `aws/guardduty/filter` at version 1.0.0.
+ */
+export const GuardDutyFilter = guardDutyFilter
+  .defineSchema(guardDutyFilterItems)
+  .defineOperations({
+    // TODO: the request of CreateFilter leaves out ClientToken, which no field
+    //   maps. The idempotency token for the create request.
+    create: async (params) => {
+      const guardDuty = guardDutyClient();
+      try {
+        await guardDuty.createFilter(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetFilterOutput | undefined;
+      const guardDuty = guardDutyClient();
+      try {
+        output = await guardDuty.getFilter(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GuardDutyFilter was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const guardDuty = guardDutyClient();
+      try {
+        await guardDuty.updateFilter(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete the saved filter by name for the specified detector.
+    delete: async (key) => {
+      const guardDuty = guardDutyClient();
+      try {
+        await guardDuty.deleteFilter(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<GuardDutyFilterDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DetectorId: deps.guardDutyDetector.output.DetectorId,
+  }));
+
+export type GuardDutyFilterInstance = InstanceType<typeof GuardDutyFilter>;

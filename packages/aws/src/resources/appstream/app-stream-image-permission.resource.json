@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/appstream/image-permission",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that UpdateImagePermissions replaces the permissions for the selected AWS account, which the request names together with the image. They are the whole key.",
+    "readEvidence": "DescribeImagePermissions takes the same image name and lists the grant of each recipient by its account ID. An account ID has one form, 12 digits."
+  },
+  "fields": {
+    "Name": {
+      "external": true
+    },
+    "SharedAccountId": {
+      "pattern": "^\\d{12}$"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/omics/annotation-store",
+  "level": "untested",
+  "deletes": "imported annotations",
+  "omitRequests": ["force"],
+  "tags": {
+    "resource": "storeArn"
+  },
+  "deletedStates": {},
+  "fields": {
+    "reference": {
+      "external": true
+    },
+    "sseConfig": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

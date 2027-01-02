@@ -159,13 +159,13 @@ Because Notation reads live provider state directly and writes no database, stat
 
 Local and remote stores keep one record per deployed resource or credential source, keyed by its logical `id`:
 
-| Category          | Stored data                                                               |
-| :---------------- | :------------------------------------------------------------------------ |
-| Identity          | Logical `id`, resource `type`, `provider` package, and `group` membership |
-| Configuration     | Desired inputs, last applied parameters, and provider outputs             |
-| Dependencies      | Sorted `dependsOn` IDs for orphan sweeps and teardown order               |
-| Lifecycle status  | Current operation state and last update timestamp                         |
-| Retired instances | Older instances kept after create-first replacement until deleted         |
+| Category          | Stored data                                                                                                                |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| Identity          | Logical `id`, resource `type`, `provider` package, and `group` membership                                                  |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs, with a hash in place of each [secret value](#secret-values) |
+| Dependencies      | Sorted `dependsOn` IDs for orphan sweeps and teardown order                                                                |
+| Lifecycle status  | Current operation state and last update timestamp                                                                          |
+| Retired instances | Older instances kept after create-first replacement until deleted                                                          |
 
 The persisted `provider` package lets Notation load resource classes during orphan cleanup even after declarations are removed. Deleting a resource removes its record once any retired instances finish deleting.
 
@@ -176,9 +176,39 @@ Notation protects deployment state from concurrent modifications at two levels:
 - **Deployment holds** – Stateful `deploy` and `destroy` runs acquire an exclusive hold on `<app>:<stage>` before changing app resources, causing overlapping runs to warn and wait. The hold is a lease that the running process renews, so the hold of a crashed run expires within 60 seconds.
 - **Checkpointed mutations** – State updates execute inside durable workflow steps with optimistic concurrency checks so replayed steps never overwrite newer state.
 
-## Secret markers
+## Secret values
 
-Notation never writes plaintext secrets or minted credentials to state records or workflow logs. Minted credentials persist only as opaque version markers, and external sources record revisions such as hashes or explicit versions (see [Secrets](./secrets.md)).
+State, workflow logs, plans, events and errors don't contain the value of a secret. What they have in its place depends on how you pass the secret:
+
+| Secret                                                                                         | In state                      |
+| :--------------------------------------------------------------------------------------------- | :---------------------------- |
+| A [credential](./secrets.md), such as `stripeKey.credentials.value`                            | The version of the credential |
+| Any other value of a sensitive parameter, such as an environment variable of a Lambda function | A salted hash of the value    |
+
+Here is the record of a function whose code sets `STAGE` to `"prod"`:
+
+```json
+{
+  "Environment": {
+    "Variables": { "STAGE": { "$sensitive": "scrypt:5d0c3b1f…" } }
+  }
+}
+```
+
+Deploy compares the hashes, so it still finds a changed value. It sends the value from your code to the provider.
+
+- **Someone who reads the state can guess a short value** and check the guess against its hash. Use a credential for a password.
+- **Parameters that aren't sensitive are stored as text.** Don't put a secret in a description or a tag.
+
+Sometimes deploy needs a value that is neither in your code nor returned by the provider. It then stops, and the error says what to do. For example, a resource takes a token that the provider showed only once.
+
+### Upgrading from v0.45.0
+
+Before v0.46.0, state held these values as text. The first deploy with a newer CLI replaces them with hashes, without changing a cloud resource.
+
+**Everyone who deploys an app has to upgrade together, CI included.** An older CLI takes each hash for a changed value. It would update or replace the resource, and write the value into the state again.
+
+Older workflow logs keep the values, in the shared store or in `.notation/workflows.db`. If someone could read them who shouldn't know a secret, change that secret.
 
 ## Programmatic runtime
 

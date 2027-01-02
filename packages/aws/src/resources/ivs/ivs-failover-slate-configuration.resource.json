@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ivs/failover-slate-configuration",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that IVS assigns an ARN to the failover slate configuration. It records no unique name and no idempotency token, and lists ConflictException with status 409 for CreateFailoverSlateConfiguration as a refusal.",
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't document how to remove the name. Set another value instead."
+    },
+    "activationThresholdSeconds": {
+      "clear": 3
+    },
+    "minSlateDisplaySeconds": {
+      "clear": 3
+    },
+    "maxSlateDisplaySeconds": {
+      "clear": 60
+    }
+  }
+}

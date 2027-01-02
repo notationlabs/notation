@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/database-migration-service/connection",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "TestConnection takes only the ARNs of the replication instance and the endpoint, which are the whole key. It tests this pair again and changes no other connection.",
+    "readEvidence": "DescribeConnections lists the connection records of the account with both ARNs. TestConnection accepts both only as ARNs."
+  },
+  "deletes": false,
+  "fields": {
+    "ReplicationInstanceArn": {
+      "external": true
+    },
+    "EndpointArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "LocationGeofenceCollection",
+  "blueprint": "aws/location/geofence-collection",
+  "level": "untested",
+  "deletes": "geofences",
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "KmsKeyId": {
+      "external": true
+    }
+  },
+  "outputs": ["CollectionArn"]
+}

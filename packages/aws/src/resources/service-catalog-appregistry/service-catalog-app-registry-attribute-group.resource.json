@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/service-catalog-appregistry/attribute-group",
+  "level": "untested",
+  "outputs": ["arn"],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the ID and that CreateAttributeGroup stores a new group, and lists ConflictException with status 409 as a refusal. The blueprint's only documented link to an earlier request is the client token, which the resource never repeats.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    }
+  }
+}

@@ -18,6 +18,34 @@ When a takeover or read lacks a marker, `addCredentialMarkers` inserts a `null` 
 
 `omitCredentials` strips a resource's own credential fields, and `getOperationState` replaces taken credential markers with `undefined` before `update`, `delete`, or `rotate`. `assertNoHiddenCredential` rejects any `hidden: true` param referencing a `CredentialRef` because hidden params are omitted from state and would trigger rotation on every deploy. `assertNoReplaceOnlyCredential` rejects a credential in a param that only a replace changes (`immutable`, `primaryKey`, `secondaryKey`, or any param of a resource without `update`), whether it comes from config or a contribution: each new version, including one minted for another consumer, would replace the resource. It checks the refs in config and in contributions of values, and the markers in the planned params, which catch a function contribution once the producer has a record. `planKnownParams` runs both checks, so plan and deploy's `notation:validate` fail before any change.
 
+## Sensitive values
+
+A value of a `sensitive` field that isn't a credential has a marker with its hash (`packages/resource/src/sensitive-value.ts`):
+
+```ts [packages/resource/src/sensitive-value.ts]
+export type SensitiveMarker = { $sensitive: string };
+```
+
+The hash is `scrypt`, salted with the resource ID, the field and the path. So two resources have different hashes for one value, and every process computes the same hash for the same value. This lets diffs compare markers.
+
+`hideSensitive(resource, values)` puts the markers in, and keeps each value in the memory of the process. `revealSensitive(values)` puts the values back. The engine works with markers, and reveals them only for a call:
+
+| Step | What happens |
+| :--- | :--- |
+| `readParams` and `readPlanParams` (`packages/reconciler/src/sensitive-outputs.ts`) | Compute the params from code, and hide them |
+| `create` and `update` | `revealForCall` inside the journaled step. It throws if the value changed since the deploy computed its params |
+| `read` | Gets revealed params. The step hides the result before it returns |
+| `find` | `revealForLookup` makes the read of a missing value throw. A lookup by a hash would find nothing, and deploy would create the resource twice |
+| Errors | `messageScrubber` removes the revealed values before a step records the error |
+
+**A process that continues a deploy has no values at first.** So it computes the params from code again (`holdDeclaredValues`) before it makes a call.
+
+**Outputs.** When code takes a sensitive output of another resource that state has only as a marker, `MissingSensitiveValue` is thrown. `withSensitiveOutputs` catches it, looks for the value in the code of that resource, then reads the resource from the provider, and runs the code again. If neither has the value, the error says to replace that resource.
+
+**Records from before v0.46.0** hold the values. `DurableStateBackend` hides them as it reads them (`recordHider`), and marks the record as `unhidden`. A deploy that has nothing else to change then writes the record again. A record whose class can't be loaded stays as it is.
+
+**The Blood engine** keeps the values in state, and passes them to TypeScript providers. `packages/core/src/orchestrator/serve-providers.ts` hides both sides before it compares them, so Blood can work with a record that has markers.
+
 ## In-Memory Credential Tracking
 
 `packages/reconciler/src/credentials.ts` maintains two process-local structures that never leave memory:

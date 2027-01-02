@@ -10,6 +10,10 @@ import type {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GatewayTrafficProfileKey = {
   AccountId: string;
@@ -122,6 +126,26 @@ const readParams = (output: NonNullable<GetTrafficProfileOutput>) => ({
   TrafficProfileName: output.name,
 });
 
+const readOutput = async (key: GatewayTrafficProfileKey) => {
+  let output: GetTrafficProfileOutput | undefined;
+  try {
+    output = await gateway.getTrafficProfile(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, gateway.getTrafficProfile) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GatewayTrafficProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Manages a reusable expression for Gateway
  * policy conditions.
@@ -150,30 +174,21 @@ export const GatewayTrafficProfile = gatewayTrafficProfile
     },
 
     read: async (key) => {
-      let output: GetTrafficProfileOutput | undefined;
-      try {
-        output = await gateway.getTrafficProfile(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, gateway.getTrafficProfile) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GatewayTrafficProfile was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       try {
-        await gateway.updateTrafficProfile(updateRequest(key, params));
+        await gateway.updateTrafficProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

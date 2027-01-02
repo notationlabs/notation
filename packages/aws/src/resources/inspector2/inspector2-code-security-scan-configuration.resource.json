@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/inspector2/code-security-scan-configuration",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "scanConfigurationArn"
+  },
+  "newKeyEvidence": "AWS assigns the ARN of the created scan configuration. The blueprint records no unique name and no idempotency token, and lists ConflictException with status 409 for CreateCodeSecurityScanConfiguration."
+}

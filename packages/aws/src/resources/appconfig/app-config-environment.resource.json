@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/appconfig/environment",
+  "level": "untested",
+  "waitStates": {},
+  "omitRequests": ["DeletionProtectionCheck"],
+  "tags": false,
+  "deletes": "deployment history",
+  "newKeyEvidence": "The blueprint records Id as the identifier of an environment that CreateEnvironment returns, with HTTP status 201. It records no unique name and no idempotency token.",
+  "fields": {
+    "ApplicationId": {
+      "external": true
+    },
+    "Monitors": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the alarms. Set another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

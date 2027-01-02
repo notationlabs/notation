@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/bedrock/automated-reasoning-policy",
+  "level": "untested",
+  "deletes": "policy definition",
+  "omitRequests": [
+    "clientRequestToken",
+    "force"
+  ],
+  "newKeyEvidence": "The blueprint describes the name as unique, and lists ConflictException for CreateAutomatedReasoningPolicy. Its only link to an earlier request is clientRequestToken, which the resource never repeats.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove description. Set it to another value instead."
+    },
+    "kmsKeyId": {
+      "external": true
+    },
+    "policyDefinition": {
+      "writeOnly": true
+    },
+    "tagsConfig": {
+      "name": "Tags"
+    }
+  }
+}

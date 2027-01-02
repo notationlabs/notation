@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/codeconnections/repository-link",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateRepositoryLink refuses creation with ResourceAlreadyExistsException when the repository link already exists. AWS assigns RepositoryLinkId.",
+  "fields": {
+    "ConnectionArn": {
+      "external": true
+    },
+    "EncryptionKeyArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the encryption key. Set another value instead."
+    }
+  }
+}

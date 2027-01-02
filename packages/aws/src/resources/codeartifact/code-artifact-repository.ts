@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CodeArtifactRepositoryKey = {
   DomainOwner: string;
@@ -241,10 +245,16 @@ export const CodeArtifactRepository = codeArtifactRepository
     update: async (key, patch, params) => {
       const codeArtifact = codeArtifactClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Upstreams",
+        ]);
         try {
-          await codeArtifact.updateRepository(updateRequest(key, params));
+          await codeArtifact.updateRepository(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

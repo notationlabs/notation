@@ -13,6 +13,10 @@ Deploying these resources requires a `CLOUDFLARE_API_TOKEN` with a permission fo
 | [`AccessTag`](#tags), **Untested** | A label for applications | **Access: Tags Write** |
 | [`AccessCertificate`](#certificates), **Untested** | A CA that verifies client certificates | **Access: Mutual TLS Certificates Write** |
 | [`AccessApplicationCa`](#application-cas), **Untested** | The key pair that signs SSH certificates for an application | **Access: Apps Write** |
+| [`AccessIdentityProvider`](#identity-providers), **Untested** | A login method, such as SAML or a one-time PIN | **Access: Identity Providers Write** |
+| [`AccessCustomPage`](#custom-pages), **Untested** | A page that Access shows to visitors, such as the login page | **Access: Custom Pages Write** |
+| [`AccessMcpServer`](#mcp-servers), **Untested** | An MCP server that portals offer | **MCP Portals Write** |
+| [`AccessMcpPortal`](#mcp-portals), **Untested** | One endpoint for several MCP servers | **MCP Portals Write** |
 | [`AccessIdpFederationGrant`](#identity-provider-grants), **Untested** | The sharing of an identity provider with other accounts | **Access: Identity Providers Write** |
 | [`AccessUserPopulation`](#user-populations), **Untested** | A named set of SCIM users | **Access: Organizations Write** |
 
@@ -331,13 +335,136 @@ Copy the public key from the dashboard to the `TrustedUserCAKeys` of your SSH se
 
 An application has at most one CA. Deploy refuses to take over one that already exists.
 
+## Identity providers
+
+An identity provider is a login method that Access offers to visitors. `access.AccessIdentityProvider` is **Untested**, and it decides who can log in, so test the login before a policy depends on it. This one uses SAML:
+
+```ts [infra/access.ts]
+export const companyLogin = new access.AccessIdentityProvider("login:company", {
+  config: {
+    IdentityProviderName: "Company login",
+    Type: "saml",
+    Config: {
+      issuer_url: "https://login.example.com",
+      sso_target_url: "https://login.example.com/sso/saml",
+      idp_public_certs: [signingCertificatePem],
+      attributes: ["groups"],
+    },
+  },
+});
+```
+
+`Config` depends on `Type`, and Notation doesn't check that they fit. A one-time PIN has the type `"onetimepin"` and the config `{}`. Use the output `IdentityProviderId` in the `AllowedIdps` of an [application](#protect-an-application) or in a `login_method` rule.
+
+A provider such as Google, GitHub or Okta gives you a client ID and a client secret. Set the environment variable `GOOGLE_CLIENT_SECRET` to the secret where you run deploy, and pass it as `ClientSecret`, next to `Config`:
+
+```ts [infra/login.ts]
+import { sources } from "@notation/std/resources";
+
+const googleSecret = new sources.Env("google-client-secret", {
+  config: { key: "GOOGLE_CLIENT_SECRET", version: "1" }, // ← see below
+});
+
+export const googleLogin = new access.AccessIdentityProvider("login:google", {
+  config: {
+    IdentityProviderName: "Google",
+    Type: "google",
+    Config: { client_id: "1234.apps.googleusercontent.com" },
+    ClientSecret: googleSecret.credentials.value,
+  },
+});
+```
+
+`ClientSecret` must be a [credential](../../core/secrets.md). Plan refuses plain text, because Notation would save it in the state.
+
+**Change `version` each time you change the identity provider.** It isn't documented if Cloudflare keeps the secret when an update leaves it out, so each update has to send it. Deploy only has the value when the credential changes, and refuses the update otherwise. The secret itself can stay the same. Without `version` and `track`, deploy updates the identity provider each time.
+
+Cloudflare doesn't return the secret, so deploy can't notice that someone changed it. Deploy also refuses to remove `ClientSecret`. Declare another identity provider instead.
+
+`ScimConfig` lets the identity provider update and remove users. **Cloudflare shows the SCIM secret only once, and Notation doesn't save or output it.** After the first deploy with SCIM, open the identity provider in the dashboard, select **Regenerate Secret**, and copy the endpoint and the new secret from there.
+
+An update replaces the whole identity provider. It removes the SCIM settings and the SAML certificate set if your code doesn't have them, also when someone set them in the dashboard. If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
+
+**When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
+
+## Custom pages
+
+Access can show your own HTML when a visitor logs in or is refused. `access.AccessCustomPage` is **Untested**, and needs a pay-as-you-go or Enterprise plan of Zero Trust:
+
+```ts [infra/access.ts]
+export const refused = new access.AccessCustomPage("page:refused", {
+  config: {
+    CustomPageName: `${app}--${stage}--refused`,
+    Type: "forbidden",
+    ContractVersion: 0, // ← serves the HTML as it is
+    CustomHtml: "<h1>Ask the support team for access</h1>",
+  },
+});
+```
+
+With a `ContractVersion` above 0, Access renders `CustomHtml` as a Liquid template. A `"login"` page then needs exactly one `<cf-access-authbox></cf-access-authbox>`, and an `"interstitial"` page exactly one `<cf-access-cli-approval></cf-access-cli-approval>`, outside conditions and loops. If a template can't be rendered safely, Access shows its built-in page.
+
+Notation doesn't assign a page to an application. Do that in Cloudflare with the output `Uid`. Deploy changes the HTML in place, for every application that uses the page. If each deploy updates the page again, Cloudflare has cleaned up the HTML. Write it in your code as Cloudflare returns it.
+
+Remove the page from its applications and from the account's defaults before you delete it. Deploy asks you to approve the delete, and refuses a new `Type`.
+
+## MCP servers
+
+A portal offers the tools of Model Context Protocol (MCP) servers. `access.AccessMcpServer` is **Untested**. It registers a server with Access:
+
+```ts [infra/access.ts]
+export const docsServer = new access.AccessMcpServer("mcp:docs", {
+  config: {
+    McpServerId: "docs",
+    McpServerName: "Documentation",
+    Hostname: "https://mcp.example.com/mcp", // ← a URL
+    AuthType: "unauthenticated",
+  },
+});
+```
+
+**Policies of a server only decide whether portals show it.** Someone who is refused can still connect to its own URL, so protect that too.
+
+A server with the `AuthType` `"bearer"` takes its token in `AuthCredentials`, or a JSON object of headers. One with `"oauth"` needs an administrator to log in from the dashboard before Cloudflare reads its tools. To use your own OAuth client, set `AuthCredentials` to a JSON object with `auth_mode` `"manual"`, and its secret as `ClientSecret`. Deploy hides both values and never reads them back, so it doesn't notice when someone changes them. Take them from a [source](./secrets.md) to keep them out of your code.
+
+Cloudflare keeps the credentials, `XaaMode` and `AutomaticXaaEnabled` when an update leaves them out, so deploy refuses to remove them from a server. Nor can you remove `Description`, only change it. It also refuses a new `McpServerId`, `AuthType` or `Hostname`. Deploy doesn't wait until Cloudflare has read the tools, or start that again. Check the server's status in the dashboard.
+
+Deploy refuses to take over a server that already exists. A delete loses the registration and its credentials, so deploy asks you to approve it.
+
+## MCP portals
+
+`access.AccessMcpPortal` is **Untested**. It gives MCP clients one endpoint for several servers:
+
+```ts [infra/access.ts]
+export const tools = new access.AccessMcpPortal("portal:tools", {
+  config: {
+    McpPortalId: "tools",
+    McpPortalName: "Company tools",
+    Hostname: "tools.example.com", // ← in an active zone of Cloudflare
+    Servers: [
+      {
+        server_id: docsServer.outputRef("McpServerId"),
+        default_disabled: false,
+        on_behalf: false,
+      },
+    ],
+  },
+});
+```
+
+Cloudflare creates an Access application for each portal. Notation doesn't manage that application, so **set its policies and login methods in Cloudflare before you share the address**.
+
+`Servers` is the whole list. Deploy removes a server that someone added in the dashboard. A server can rename or hide its tools with `updated_tools` and `updated_prompts`. Cloudflare returns the names in another form than it takes them, so each deploy then updates the portal again. To avoid that, set them on the `AccessMcpServer`.
+
+Deploy refuses to take over a portal that already exists, and refuses a new `McpPortalId`. It also refuses to remove `Description`, `CodeMode` or `AllowCodeMode` once they are set, because Cloudflare doesn't document what that does. When you delete a portal, its clients can't connect. Deploy asks you to approve the delete.
+
 ## Identity provider grants
 
 The accounts of a Cloudflare Organization can share an identity provider. `access.AccessIdpFederationGrant` is **Untested**. It allows the sharing of an identity provider of this account:
 
 ```ts [infra/access.ts]
 export const sharedLogin = new access.AccessIdpFederationGrant("grant:login", {
-  config: { IdpId: "<identity provider ID>" },
+  config: { IdpId: companyLogin.outputRef("IdentityProviderId") },
 });
 ```
 
@@ -463,5 +590,9 @@ Each of these classes of `access` derives `AccountId` from `CLOUDFLARE_ACCOUNT_I
 | `AccessTag` | `TagName` is required and immutable | |
 | `AccessCertificate` | `CertificateName`, `AssociatedHostnames` and `Certificate` are required. `Certificate` is immutable | `CertificateId` |
 | `AccessApplicationCa` | `AppId` is required and immutable | |
+| `AccessIdentityProvider` | `IdentityProviderName`, `Type` and `Config` are required. `ClientSecret` is a credential. `SamlCertificateSetId` is the ID of a certificate set for encrypted SAML. `ScimConfig` takes `enabled`, `identity_update_behavior`, `seat_deprovision` and `user_deprovision` | `IdentityProviderId` |
+| `AccessCustomPage` | `CustomPageName`, `ContractVersion`, `CustomHtml` and `Type` are required. `Type` is immutable: `"login"`, `"forbidden"`, `"identity_denied"` or `"interstitial"` | `Uid` |
+| `AccessMcpServer` | `McpServerName` is required. `McpServerId`, `Hostname` and `AuthType` are required and immutable. `AuthCredentials` and `ClientSecret` are secrets. `SecureWebGateway` and `IsSharedOauthCallbackEnabled` default to `false`, and `UpdatedTools` and `UpdatedPrompts` to `[]`. `XaaMode` is `"automatic"`, `"allow_unadvertised"` or `"off"`. Prefer it to the older `AutomaticXaaEnabled`, and don't set both. `Description` is optional | |
+| `AccessMcpPortal` | `McpPortalName` and `Hostname` are required. `McpPortalId` is required and immutable. `Servers` defaults to `[]`, and `SecureWebGateway` to `false`. `CodeMode` is `"off"`, `"opt_in"`, `"default_on"` or `"enforced"`. Prefer it to the older `AllowCodeMode`, and don't set both. `Description` is optional | |
 | `AccessIdpFederationGrant` | `IdpId` is required and immutable | `IdpFederationGrantId` |
 | `AccessUserPopulation` | `UserPopulationName` is required, at most 128 bytes in UTF-8 | `UserPopulationId` |

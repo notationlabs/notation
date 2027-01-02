@@ -1,0 +1,154 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutResourcePolicyInput,
+  GetResourcePolicyOutput,
+} from "@notation/blueprints-aws-bedrock";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { bedrockClient } from "src/resources/bedrock/client";
+
+export type BedrockResourcePolicyKey = {
+  ResourceArn: string;
+};
+
+export type BedrockResourcePolicyCreateParams = {
+  ResourceArn: string;
+  ResourcePolicy: string;
+};
+
+export type BedrockResourcePolicyUpdateParams = {
+  ResourcePolicy: string;
+};
+
+export type BedrockResourcePolicyReadResult = {};
+
+export type BedrockResourcePolicySchema = {
+  Key: BedrockResourcePolicyKey;
+  CreateParams: BedrockResourcePolicyCreateParams;
+  UpdateParams: BedrockResourcePolicyUpdateParams;
+  ReadResult: BedrockResourcePolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const bedrockResourcePolicy = resource<BedrockResourcePolicySchema>({
+  type: "aws/bedrock/BedrockResourcePolicy",
+  provider: "@notation/aws/resources/bedrock",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const bedrockResourcePolicyItems = {
+  // TODO: check: 1 to 255 characters.
+  /**
+   * The ARN of the Bedrock resource to which this resource policy applies.
+   *
+   * Constraint: 1 to 255 characters
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 20480 characters, matching ^[\t\n\r -ÿ]+$.
+  /**
+   * The JSON string representing the Bedrock resource policy.
+   *
+   * Constraint: 1 to 20480 characters, matching ^[
+   * 
+ -ÿ]+$
+   */
+  ResourcePolicy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: BedrockResourcePolicyCreateParams,
+): PutResourcePolicyInput => ({
+  resourceArn: params.ResourceArn,
+  resourcePolicy: params.ResourcePolicy,
+});
+
+const updateRequest = (
+  key: BedrockResourcePolicyKey,
+  params: BedrockResourcePolicyUpdateParams,
+): PutResourcePolicyInput => ({
+  resourceArn: key.ResourceArn,
+  resourcePolicy: params.ResourcePolicy,
+});
+
+const keyRequest = (key: BedrockResourcePolicyKey) => ({
+  resourceArn: key.ResourceArn,
+});
+
+const readParams = (output: GetResourcePolicyOutput) => ({
+  ResourcePolicy: output.resourcePolicy,
+});
+
+/**
+ * A resource-based policy attached to a Bedrock resource ARN.
+ *
+ * Follows the blueprint `aws/bedrock/resource-policy` at version 1.0.0.
+ */
+export const BedrockResourcePolicy = bedrockResourcePolicy
+  .defineSchema(bedrockResourcePolicyItems)
+  .defineOperations({
+    create: async (params) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.putResourcePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetResourcePolicyOutput | undefined;
+      const bedrock = bedrockClient();
+      try {
+        output = await bedrock.getResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.getResourcePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("BedrockResourcePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.putResourcePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.deleteResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.deleteResourcePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type BedrockResourcePolicyInstance = InstanceType<
+  typeof BedrockResourcePolicy
+>;

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/appfabric/app-bundle",
+  "level": "untested",
+  "deletes": "metadata",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "customerManagedKeyIdentifier": {
+      "external": true
+    }
+  }
+}

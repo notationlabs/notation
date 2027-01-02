@@ -197,7 +197,10 @@ export type DeploymentHoldState = v.InferOutput<
  * A read of a resource record, carrying the identity a write is made against.
  * Its state is `null` when the resource has no record.
  */
-export type ResourceSnapshot = StoreSnapshot<ResourceRecord | null>;
+export type ResourceSnapshot = StoreSnapshot<ResourceRecord | null> & {
+  /** Set if the store still has the sensitive values that `state` hides. */
+  unhidden?: true;
+};
 
 export function toStateNode(snapshot: ResourceSnapshot): StateNode | undefined {
   if (snapshot.state === null) return undefined;

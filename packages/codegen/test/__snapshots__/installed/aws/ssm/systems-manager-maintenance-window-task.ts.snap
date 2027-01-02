@@ -1,0 +1,772 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  RegisterTaskWithMaintenanceWindowInput,
+  UpdateMaintenanceWindowTaskInput,
+  GetMaintenanceWindowTaskOutput,
+} from "@notation/blueprints-aws-ssm";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { systemsManagerClient } from "src/resources/ssm/client";
+import type { SystemsManagerMaintenanceWindowInstance } from "src/resources/ssm/systems-manager-maintenance-window";
+import type { SystemsManagerMaintenanceWindowTargetInstance } from "src/resources/ssm/systems-manager-maintenance-window-target";
+import type { SystemsManagerDocumentInstance } from "src/resources/ssm/systems-manager-document";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "ssm",
+    () => import("@notation/blueprints-aws-ssm/maintenance-window-task"),
+  )
+).values;
+
+export type SystemsManagerMaintenanceWindowTaskKey = {
+  WindowId: string;
+  WindowTaskId: string;
+};
+
+export type SystemsManagerMaintenanceWindowTaskCreateParams = {
+  WindowId: string;
+  Targets?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["Targets"]["value"]
+  >;
+  TaskArn: string;
+  ServiceRoleArn?: string;
+  TaskType: (typeof values)["TaskType"][number];
+  TaskParameters?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["TaskParameters"]["value"]
+  >;
+  TaskInvocationParameters?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["TaskInvocationParameters"]["value"]
+  >;
+  Priority?: number;
+  MaxConcurrency?: string;
+  MaxErrors?: string;
+  LoggingInfo?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["LoggingInfo"]["value"]
+  >;
+  Name?: string;
+  Description?: string;
+  CutoffBehavior?: (typeof values)["CutoffBehavior"][number];
+  AlarmConfiguration?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["AlarmConfiguration"]["value"]
+  >;
+};
+
+export type SystemsManagerMaintenanceWindowTaskUpdateParams = {
+  Targets?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["Targets"]["value"]
+  >;
+  TaskArn: string;
+  ServiceRoleArn?: string;
+  TaskParameters?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["TaskParameters"]["value"]
+  >;
+  TaskInvocationParameters?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["TaskInvocationParameters"]["value"]
+  >;
+  Priority?: number;
+  MaxConcurrency?: string;
+  MaxErrors?: string;
+  LoggingInfo?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["LoggingInfo"]["value"]
+  >;
+  Name?: string;
+  Description?: string;
+  CutoffBehavior?: (typeof values)["CutoffBehavior"][number];
+  AlarmConfiguration?: v.InferOutput<
+    (typeof systemsManagerMaintenanceWindowTaskItems)["AlarmConfiguration"]["value"]
+  >;
+};
+
+export type SystemsManagerMaintenanceWindowTaskReadResult = {};
+
+export type SystemsManagerMaintenanceWindowTaskSchema = {
+  Key: SystemsManagerMaintenanceWindowTaskKey;
+  CreateParams: SystemsManagerMaintenanceWindowTaskCreateParams;
+  UpdateParams: SystemsManagerMaintenanceWindowTaskUpdateParams;
+  ReadResult: SystemsManagerMaintenanceWindowTaskReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SystemsManagerMaintenanceWindowTaskDependencies = {
+  maintenanceWindow: SystemsManagerMaintenanceWindowInstance;
+  maintenanceWindowTarget: SystemsManagerMaintenanceWindowTargetInstance;
+  document: SystemsManagerDocumentInstance;
+  iAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns WindowTaskId.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+const systemsManagerMaintenanceWindowTask =
+  resource<SystemsManagerMaintenanceWindowTaskSchema>({
+    type: "aws/ssm/SystemsManagerMaintenanceWindowTask",
+    provider: "@notation/aws/resources/ssm",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const systemsManagerMaintenanceWindowTaskItems = {
+  // TODO: check: 20 characters, matching ^mw-[0-9a-f]{17}$.
+  /**
+   * The ID of the maintenance window the task should be added to.
+   *
+   * Constraint: 20 characters, matching ^mw-[0-9a-f]{17}$
+   */
+  WindowId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the task in the maintenance window. */
+  WindowTaskId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 5 entries.
+  // TODO: Run Command always requires targets. Automation, Lambda and Step
+  //   Functions can be targetless for supported tasks. A task registered with
+  //   multiple targets runs its target invocations sequentially.
+  // TODO: Targets[].Key: check: 1 to 163 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=\-@]*$|resource-groups:ResourceTypeFilters|resource-groups:Name$.
+  // TODO: Targets[].Values: check: 0 to 50 entries.
+  /**
+   * The targets (either managed nodes or maintenance window targets).
+   *
+   * Constraint: 0 to 5 entries
+   */
+  Targets: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * User-defined criteria for sending commands that target managed nodes that meet the criteria.
+         *
+         * Constraint: 1 to 163 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=\-@]*$|resource-groups:ResourceTypeFilters|resource-groups:Name$
+         */
+        Key: v.optional(v.string()),
+        /**
+         * User-defined criteria that maps to Key.
+         *
+         * Constraint: 0 to 50 entries
+         */
+        Values: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 1600 characters.
+  /**
+   * The ARN of the task to run.
+   *
+   * Constraint: 1 to 1600 characters
+   */
+  TaskArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the IAM service role for Amazon Web Services Systems Manager to assume when running a maintenance window task. */
+  ServiceRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of task being registered. */
+  TaskType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.TaskType),
+  },
+  // TODO: This property is deprecated. Supply parameters through
+  //   TaskInvocationParameters.
+  // TODO: TaskParameters[].Values: check: each entry 1 to 255 characters.
+  /** The parameters that should be passed to the task when it is run. */
+  TaskParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * This field contains an array of 0 or more strings, each 1 to 255 characters in length.
+         *
+         * Constraint: each entry 1 to 255 characters
+         */
+        Values: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: RegisterTaskWithMaintenanceWindow doesn't send
+  //   TaskInvocationParameters.RunCommand.Parameters,
+  //   TaskInvocationParameters.Automation.Parameters, which the value accepts.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Set only the member for the task type.
+  // TODO: TaskInvocationParameters.RunCommand.Comment: check: 0 to 100
+  //   characters.
+  // TODO:
+  //   TaskInvocationParameters.RunCommand.CloudWatchOutputConfig.CloudWatchLogGroupName:
+  //   check: 1 to 512 characters.
+  // TODO: TaskInvocationParameters.RunCommand.DocumentHash: check: 0 to 256
+  //   characters.
+  // TODO: TaskInvocationParameters.RunCommand.DocumentVersion: check: matching
+  //   ^([$]LATEST|[$]DEFAULT|^[1-9][0-9]*$)$.
+  // TODO: TaskInvocationParameters.RunCommand.OutputS3BucketName: check: 3 to
+  //   63 characters.
+  // TODO: TaskInvocationParameters.RunCommand.OutputS3KeyPrefix: check: 0 to
+  //   500 characters.
+  // TODO: TaskInvocationParameters.RunCommand.TimeoutSeconds: check: 30 to
+  //   2592000.
+  // TODO: TaskInvocationParameters.Automation.DocumentVersion: check: matching
+  //   ^([$]LATEST|[$]DEFAULT|^[1-9][0-9]*$)$.
+  // TODO: TaskInvocationParameters.Automation.Parameters: check: 1 to 200
+  //   entries.
+  // TODO: TaskInvocationParameters.StepFunctions.Input: check: 0 to 4096
+  //   characters.
+  // TODO: TaskInvocationParameters.StepFunctions.Name: check: 1 to 80
+  //   characters.
+  // TODO: TaskInvocationParameters.Lambda.ClientContext: check: 1 to 8000
+  //   characters.
+  // TODO: TaskInvocationParameters.Lambda.Qualifier: check: 1 to 128
+  //   characters.
+  // TODO: TaskInvocationParameters.Lambda.Payload: check: 0 to 4096 bytes.
+  /** The parameters that the task should use during execution. */
+  TaskInvocationParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The parameters for a RUN_COMMAND task type. */
+      RunCommand: v.optional(
+        v.object({
+          /**
+           * Information about the commands to run.
+           *
+           * Constraint: 0 to 100 characters
+           */
+          Comment: v.optional(v.string()),
+          CloudWatchOutputConfig: v.optional(
+            v.object({
+              /**
+               * The name of the CloudWatch Logs log group where you want to send command output.
+               *
+               * Constraint: 1 to 512 characters
+               */
+              CloudWatchLogGroupName: v.optional(v.string()),
+              /** Enables Systems Manager to send command output to CloudWatch Logs. */
+              CloudWatchOutputEnabled: v.optional(v.boolean()),
+            }),
+          ),
+          /**
+           * The SHA-256 or SHA-1 hash created by the system when the document was created.
+           *
+           * Constraint: 0 to 256 characters
+           */
+          DocumentHash: v.optional(v.string()),
+          /** SHA-256 or SHA-1. */
+          DocumentHashType: v.optional(
+            v.picklist(
+              values["TaskInvocationParameters.RunCommand.DocumentHashType"],
+            ),
+          ),
+          /**
+           * The Amazon Web Services Systems Manager document (SSM document) version to use in the request.
+           *
+           * Constraint: matching ^([$]LATEST|[$]DEFAULT|^[1-9][0-9]*$)$
+           */
+          DocumentVersion: v.optional(v.string()),
+          /** Configurations for sending notifications about command status changes on a per-managed node basis. */
+          NotificationConfig: v.optional(
+            v.object({
+              /** An Amazon Resource Name (ARN) for an Amazon Simple Notification Service (Amazon SNS) topic. */
+              NotificationArn: v.optional(v.string()),
+              /** The different events for which you can receive notifications. */
+              NotificationEvents: v.optional(
+                v.array(
+                  v.picklist(
+                    values[
+                      "TaskInvocationParameters.RunCommand.NotificationConfig.NotificationEvents"
+                    ],
+                  ),
+                ),
+              ),
+              /** The type of notification. */
+              NotificationType: v.optional(
+                v.picklist(
+                  values[
+                    "TaskInvocationParameters.RunCommand.NotificationConfig.NotificationType"
+                  ],
+                ),
+              ),
+            }),
+          ),
+          /**
+           * The name of the Amazon Simple Storage Service (Amazon S3) bucket.
+           *
+           * Constraint: 3 to 63 characters
+           */
+          OutputS3BucketName: v.optional(v.string()),
+          /**
+           * The S3 bucket subfolder.
+           *
+           * Constraint: 0 to 500 characters
+           */
+          OutputS3KeyPrefix: v.optional(v.string()),
+          /** The parameters for the RUN_COMMAND task execution. */
+          Parameters: v.optional(v.record(v.string(), v.any())),
+          /** The Amazon Resource Name (ARN) of the IAM service role for Amazon Web Services Systems Manager to assume when running a maintenance window task. */
+          ServiceRoleArn: v.optional(v.string()),
+          /**
+           * If this time is reached and the command hasn't already started running, it doesn't run.
+           *
+           * Constraint: 30 to 2592000
+           */
+          TimeoutSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The parameters for an AUTOMATION task type. */
+      Automation: v.optional(
+        v.object({
+          /**
+           * The version of an Automation runbook to use during task execution.
+           *
+           * Constraint: matching ^([$]LATEST|[$]DEFAULT|^[1-9][0-9]*$)$
+           */
+          DocumentVersion: v.optional(v.string()),
+          /**
+           * The parameters for the AUTOMATION task.
+           *
+           * Constraint: 1 to 200 entries
+           */
+          Parameters: v.optional(v.record(v.string(), v.any())),
+        }),
+      ),
+      /** The parameters for a STEP_FUNCTIONS task type. */
+      StepFunctions: v.optional(
+        v.object({
+          /**
+           * The inputs for the STEP_FUNCTIONS task.
+           *
+           * Constraint: 0 to 4096 characters
+           */
+          Input: v.optional(v.string()),
+          /**
+           * The name of the STEP_FUNCTIONS task.
+           *
+           * Constraint: 1 to 80 characters
+           */
+          Name: v.optional(v.string()),
+        }),
+      ),
+      /** The parameters for a LAMBDA task type. */
+      Lambda: v.optional(
+        v.object({
+          /**
+           * Pass client-specific information to the Lambda function that you are invoking.
+           *
+           * Constraint: 1 to 8000 characters
+           */
+          ClientContext: v.optional(v.string()),
+          /**
+           * (Optional) Specify an Lambda function version or alias name.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          Qualifier: v.optional(v.string()),
+          /**
+           * JSON to provide to your Lambda function as input.
+           *
+           * Constraint: 0 to 4096 bytes
+           */
+          Payload: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: at least 0.
+  /**
+   * The priority of the task in the maintenance window, the lower the number the higher the priority.
+   *
+   * Constraint: at least 0
+   */
+  Priority: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 7 characters, matching
+  //   ^([1-9][0-9]*|[1-9][0-9]%|[1-9]%|100%)$.
+  // TODO: Required for a task with targets. For a targetless task, omit this
+  //   field. AWS supplies a placeholder value of 1 that does not affect
+  //   execution.
+  /**
+   * The maximum number of targets this task can be run for, in parallel.
+   *
+   * Constraint: 1 to 7 characters, matching ^([1-9][0-9]*|[1-9][0-9]%|[1-9]%|100%)$
+   */
+  MaxConcurrency: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 7 characters, matching
+  //   ^([1-9][0-9]*|[0]|[1-9][0-9]%|[0-9]%|100%)$.
+  // TODO: Required for a task with targets. For a targetless task, omit this
+  //   field. AWS supplies a placeholder value of 1 that does not affect
+  //   execution.
+  /**
+   * The maximum number of errors allowed before this task stops being scheduled.
+   *
+   * Constraint: 1 to 7 characters, matching ^([1-9][0-9]*|[0]|[1-9][0-9]%|[0-9]%|100%)$
+   */
+  MaxErrors: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Use the S3 output configuration inside
+  //   TaskInvocationParameters.RunCommand. LoggingInfo is deprecated.
+  // TODO: LoggingInfo.S3BucketName: check: 3 to 63 characters.
+  // TODO: LoggingInfo.S3KeyPrefix: check: 0 to 500 characters.
+  // TODO: LoggingInfo.S3Region: check: 3 to 20 characters.
+  /** A structure containing information about an Amazon Simple Storage Service (Amazon S3) bucket to write managed node-level logs to. */
+  LoggingInfo: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The name of an S3 bucket where execution logs are stored.
+       *
+       * Constraint: 3 to 63 characters
+       */
+      S3BucketName: v.string(),
+      /**
+       * (Optional) The S3 bucket subfolder.
+       *
+       * Constraint: 0 to 500 characters
+       */
+      S3KeyPrefix: v.optional(v.string()),
+      /**
+       * The Amazon Web Services Region where the S3 bucket is located.
+       *
+       * Constraint: 3 to 20 characters
+       */
+      S3Region: v.string(),
+    }),
+  },
+  // TODO: check: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$.
+  /**
+   * An optional name for the task.
+   *
+   * Constraint: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters.
+  /**
+   * An optional description for the task.
+   *
+   * Constraint: 1 to 128 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Indicates whether tasks should continue to run after the cutoff time specified in the maintenance windows is reached.
+   *
+   * Default: `CONTINUE_TASK`.
+   */
+  CutoffBehavior: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.CutoffBehavior),
+  },
+  // TODO: AlarmConfiguration.Alarms: check: 1 entries.
+  // TODO: AlarmConfiguration.Alarms[].Name: check: 1 to 255 characters,
+  //   matching ^(?!\s*$).+$.
+  /** The CloudWatch alarm you want to apply to your maintenance window task. */
+  AlarmConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** When this value is true, your automation or command continues to run in cases where we can’t retrieve alarm status information from CloudWatch. */
+      IgnorePollAlarmFailure: v.optional(v.boolean()),
+      /**
+       * The name of the CloudWatch alarm specified in the configuration.
+       *
+       * Constraint: 1 entries
+       */
+      Alarms: v.array(
+        v.object({
+          /**
+           * The name of your CloudWatch alarm.
+           *
+           * Constraint: 1 to 255 characters, matching ^(?!\s*$).+$
+           */
+          Name: v.string(),
+        }),
+      ),
+    }),
+  },
+} as const;
+
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+function utf8Text(bytes: Uint8Array): string;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined;
+function utf8Text(bytes: Uint8Array | null | undefined): string | undefined {
+  return bytes == null ? undefined : new TextDecoder().decode(bytes);
+}
+
+const createRequest = (
+  params: SystemsManagerMaintenanceWindowTaskCreateParams,
+): RegisterTaskWithMaintenanceWindowInput => ({
+  WindowId: params.WindowId,
+  Targets: params.Targets,
+  TaskArn: params.TaskArn,
+  ServiceRoleArn: params.ServiceRoleArn,
+  TaskType: params.TaskType,
+  TaskParameters: params.TaskParameters,
+  TaskInvocationParameters: params.TaskInvocationParameters && {
+    RunCommand: {
+      Comment: params.TaskInvocationParameters.RunCommand?.Comment,
+      CloudWatchOutputConfig:
+        params.TaskInvocationParameters.RunCommand?.CloudWatchOutputConfig,
+      DocumentHash: params.TaskInvocationParameters.RunCommand?.DocumentHash,
+      DocumentHashType:
+        params.TaskInvocationParameters.RunCommand?.DocumentHashType,
+      DocumentVersion:
+        params.TaskInvocationParameters.RunCommand?.DocumentVersion,
+      NotificationConfig:
+        params.TaskInvocationParameters.RunCommand?.NotificationConfig,
+      OutputS3BucketName:
+        params.TaskInvocationParameters.RunCommand?.OutputS3BucketName,
+      OutputS3KeyPrefix:
+        params.TaskInvocationParameters.RunCommand?.OutputS3KeyPrefix,
+      ServiceRoleArn:
+        params.TaskInvocationParameters.RunCommand?.ServiceRoleArn,
+      TimeoutSeconds:
+        params.TaskInvocationParameters.RunCommand?.TimeoutSeconds,
+    },
+    Automation: {
+      DocumentVersion:
+        params.TaskInvocationParameters.Automation?.DocumentVersion,
+    },
+    StepFunctions: params.TaskInvocationParameters.StepFunctions,
+    Lambda: params.TaskInvocationParameters.Lambda && {
+      ...params.TaskInvocationParameters.Lambda,
+      Payload: utf8Bytes(params.TaskInvocationParameters.Lambda.Payload),
+    },
+  },
+  Priority: params.Priority,
+  MaxConcurrency: params.MaxConcurrency,
+  MaxErrors: params.MaxErrors,
+  LoggingInfo: params.LoggingInfo,
+  Name: params.Name,
+  Description: params.Description,
+  CutoffBehavior: params.CutoffBehavior,
+  AlarmConfiguration: params.AlarmConfiguration,
+});
+
+const updateRequest = (
+  key: SystemsManagerMaintenanceWindowTaskKey,
+  params: SystemsManagerMaintenanceWindowTaskUpdateParams,
+): UpdateMaintenanceWindowTaskInput => ({
+  WindowId: key.WindowId,
+  WindowTaskId: key.WindowTaskId,
+  Targets: params.Targets,
+  TaskArn: params.TaskArn,
+  ServiceRoleArn: params.ServiceRoleArn,
+  TaskParameters: params.TaskParameters,
+  TaskInvocationParameters: params.TaskInvocationParameters && {
+    RunCommand: {
+      Comment: params.TaskInvocationParameters.RunCommand?.Comment,
+      CloudWatchOutputConfig:
+        params.TaskInvocationParameters.RunCommand?.CloudWatchOutputConfig,
+      DocumentHash: params.TaskInvocationParameters.RunCommand?.DocumentHash,
+      DocumentHashType:
+        params.TaskInvocationParameters.RunCommand?.DocumentHashType,
+      DocumentVersion:
+        params.TaskInvocationParameters.RunCommand?.DocumentVersion,
+      NotificationConfig:
+        params.TaskInvocationParameters.RunCommand?.NotificationConfig,
+      OutputS3BucketName:
+        params.TaskInvocationParameters.RunCommand?.OutputS3BucketName,
+      OutputS3KeyPrefix:
+        params.TaskInvocationParameters.RunCommand?.OutputS3KeyPrefix,
+      ServiceRoleArn:
+        params.TaskInvocationParameters.RunCommand?.ServiceRoleArn,
+      TimeoutSeconds:
+        params.TaskInvocationParameters.RunCommand?.TimeoutSeconds,
+    },
+    Automation: {
+      DocumentVersion:
+        params.TaskInvocationParameters.Automation?.DocumentVersion,
+    },
+    StepFunctions: params.TaskInvocationParameters.StepFunctions,
+    Lambda: params.TaskInvocationParameters.Lambda && {
+      ...params.TaskInvocationParameters.Lambda,
+      Payload: utf8Bytes(params.TaskInvocationParameters.Lambda.Payload),
+    },
+  },
+  Priority: params.Priority,
+  MaxConcurrency: params.MaxConcurrency,
+  MaxErrors: params.MaxErrors,
+  LoggingInfo: params.LoggingInfo,
+  Name: params.Name,
+  Description: params.Description,
+  CutoffBehavior: params.CutoffBehavior,
+  AlarmConfiguration: params.AlarmConfiguration,
+});
+
+const keyRequest = (key: SystemsManagerMaintenanceWindowTaskKey) => ({
+  WindowId: key.WindowId,
+  WindowTaskId: key.WindowTaskId,
+});
+
+const readParams = (output: GetMaintenanceWindowTaskOutput) => ({
+  Targets: output.Targets,
+  TaskArn: output.TaskArn,
+  ServiceRoleArn: output.ServiceRoleArn,
+  TaskType: output.TaskType,
+  TaskParameters: output.TaskParameters,
+  TaskInvocationParameters: output.TaskInvocationParameters && {
+    ...output.TaskInvocationParameters,
+    Lambda: output.TaskInvocationParameters.Lambda && {
+      ...output.TaskInvocationParameters.Lambda,
+      Payload: utf8Text(output.TaskInvocationParameters.Lambda.Payload),
+    },
+  },
+  Priority: output.Priority,
+  MaxConcurrency: output.MaxConcurrency,
+  MaxErrors: output.MaxErrors,
+  LoggingInfo: output.LoggingInfo,
+  Name: output.Name,
+  Description: output.Description,
+  CutoffBehavior: output.CutoffBehavior,
+  AlarmConfiguration: output.AlarmConfiguration,
+});
+
+/**
+ * Registers a Run Command, Automation, Lambda or Step Functions task in a
+ * maintenance window.
+ *
+ * Follows the blueprint `aws/ssm/maintenance-window-task` at version 1.0.0.
+ */
+export const SystemsManagerMaintenanceWindowTask =
+  systemsManagerMaintenanceWindowTask
+    .defineSchema(systemsManagerMaintenanceWindowTaskItems)
+    .defineOperations({
+      // TODO: the request of RegisterTaskWithMaintenanceWindow leaves out
+      //   TaskInvocationParameters.RunCommand.Parameters, which no field maps. Each
+      //   task parameter maps to a list of strings.
+      // TODO: the request of RegisterTaskWithMaintenanceWindow leaves out
+      //   TaskInvocationParameters.Automation.Parameters, which no field maps. Each
+      //   task parameter maps to a list of strings.
+      // TODO: the request of RegisterTaskWithMaintenanceWindow leaves out
+      //   ClientToken, which no field maps. User-provided idempotency token.
+      create: async (params) => {
+        const systemsManager = systemsManagerClient();
+        try {
+          const output = await systemsManager.registerTaskWithMaintenanceWindow(
+            createRequest(params),
+          );
+          return { WindowTaskId: output.WindowTaskId };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetMaintenanceWindowTaskOutput | undefined;
+        const systemsManager = systemsManagerClient();
+        try {
+          output = await systemsManager.getMaintenanceWindowTask(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            systemsManager.getMaintenanceWindowTask,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "SystemsManagerMaintenanceWindowTask was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: the request of UpdateMaintenanceWindowTask leaves out
+      //   TaskInvocationParameters.RunCommand.Parameters, which no field maps. Each
+      //   task parameter maps to a list of strings.
+      // TODO: the request of UpdateMaintenanceWindowTask leaves out
+      //   TaskInvocationParameters.Automation.Parameters, which no field maps. Each
+      //   task parameter maps to a list of strings.
+      // TODO: the request of UpdateMaintenanceWindowTask leaves out Replace,
+      //   which no field maps. Replace eligible optional fields that are omitted
+      //   instead of keeping them.
+      update: async (key, _patch, params) => {
+        const systemsManager = systemsManagerClient();
+        try {
+          await systemsManager.updateMaintenanceWindowTask(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const systemsManager = systemsManagerClient();
+        try {
+          await systemsManager.deregisterTaskFromMaintenanceWindow(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            systemsManager.deregisterTaskFromMaintenanceWindow,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<SystemsManagerMaintenanceWindowTaskDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      WindowId: deps.maintenanceWindow.output.WindowId,
+      TaskArn: deps.document.output.Name,
+      ServiceRoleArn: deps.iAMRole.output.Arn,
+    }));
+
+export type SystemsManagerMaintenanceWindowTaskInstance = InstanceType<
+  typeof SystemsManagerMaintenanceWindowTask
+>;

@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/resiliencehub/app",
+  "level": "untested",
+  "deletes": "assessments",
+  "readCall": "DescribeApp",
+  "updateCalls": ["UpdateApp"],
+  "tags": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken", "clearResiliencyPolicyArn", "forceDelete"],
+  "newKeyEvidence": "The blueprint records no lookup by name. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    },
+    "policyArn": {
+      "rejectClear": "AWS doesn't say how to remove the policy with this call. Set it to another value instead.",
+      "external": true
+    },
+    "assessmentSchedule": {
+      "clear": "Disabled"
+    },
+    "permissionModel": {
+      "rejectClear": "AWS doesn't say how to remove the permission model. Set it to another value instead.",
+      "external": true
+    },
+    "eventSubscriptions": {
+      "rejectClear": "AWS doesn't say how to remove the subscriptions. Set it to another value instead.",
+      "external": true
+    },
+    "awsApplicationArn": {
+      "external": true
+    }
+  }
+}

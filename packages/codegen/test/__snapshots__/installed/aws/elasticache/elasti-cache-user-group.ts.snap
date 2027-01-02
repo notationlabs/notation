@@ -1,0 +1,299 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserGroupInput,
+  ModifyUserGroupInput,
+  DescribeUserGroupsOutput,
+} from "@notation/blueprints-aws-elasticache";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { elastiCacheClient } from "src/resources/elasticache/client";
+import type { ElastiCacheUserInstance } from "src/resources/elasticache/elasti-cache-user";
+import type { ElastiCacheReplicationGroupInstance } from "src/resources/elasticache/elasti-cache-replication-group";
+import type { ElastiCacheServerlessCacheInstance } from "src/resources/elasticache/elasti-cache-serverless-cache";
+
+const values = (
+  await optionalPackage(
+    "elasticache",
+    () => import("@notation/blueprints-aws-elasticache/user-group"),
+  )
+).values;
+
+export type ElastiCacheUserGroupKey = {
+  UserGroupId: string;
+};
+
+export type ElastiCacheUserGroupCreateParams = {
+  UserGroupId: string;
+  Engine: string;
+  UserIds?: Array<string>;
+  Tags?: v.InferOutput<(typeof elastiCacheUserGroupItems)["Tags"]["value"]>;
+};
+
+export type ElastiCacheUserGroupUpdateParams = {
+  Engine: string;
+  UserIds?: Array<string>;
+};
+
+export type ElastiCacheUserGroupReadResult = {
+  Status?: (typeof values)["Status"][number];
+  MinimumEngineVersion?: string;
+  PendingChanges?: v.InferOutput<
+    (typeof elastiCacheUserGroupItems)["PendingChanges"]["value"]
+  >;
+  ReplicationGroups?: Array<string>;
+  ServerlessCaches?: Array<string>;
+  ARN?: string;
+};
+
+export type ElastiCacheUserGroupSchema = {
+  Key: ElastiCacheUserGroupKey;
+  CreateParams: ElastiCacheUserGroupCreateParams;
+  UpdateParams: ElastiCacheUserGroupUpdateParams;
+  ReadResult: ElastiCacheUserGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ElastiCacheUserGroupDependencies = {
+  user: ElastiCacheUserInstance;
+  replicationGroup: ElastiCacheReplicationGroupInstance;
+  serverlessCache: ElastiCacheServerlessCacheInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const elastiCacheUserGroup = resource<ElastiCacheUserGroupSchema>({
+  type: "aws/elasticache/ElastiCacheUserGroup",
+  provider: "@notation/aws/resources/elasticache",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const elastiCacheUserGroupItems = {
+  // TODO: check: Up to 40 characters by default. Starts with an ASCII letter,
+  //   uses only ASCII letters, digits or hyphens, and cannot contain consecutive
+  //   hyphens.
+  /**
+   * The identifier of the user group.
+   *
+   * Constraint: Up to 40 characters by default. Starts with an ASCII letter, uses only ASCII letters, digits or hyphens, and cannot contain consecutive hyphens.
+   */
+  UserGroupId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: matching ^[a-zA-Z]*$.
+  // TODO: Valkey groups attach only to Valkey caches and can include Valkey or
+  //   Redis OSS users. A Valkey user can belong only to a Valkey group.
+  /**
+   * Sets the engine listed in a user group.
+   *
+   * Constraint: matching ^[a-zA-Z]*$
+   */
+  Engine: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: at least 1 entries, each entry at least 1 characters, each
+  //   entry matching ^[a-zA-Z][a-zA-Z0-9\-]*$.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: A Redis OSS user group must include a user named default. A Valkey
+  //   user group cannot contain the built-in default user and does not require a
+  //   replacement. To replace a Redis OSS default user, add the new user and
+  //   remove the previous user in the same ModifyUserGroup request.
+  /**
+   * The list of user IDs that belong to the user group.
+   *
+   * Constraint: at least 1 entries, each entry at least 1 characters, each entry matching ^[a-zA-Z][a-zA-Z0-9\-]*$
+   */
+  UserIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/elasticache/tags, RemoveTagsFromResource of aws/elasticache/tags, which
+  //   the update doesn't make.
+  // TODO: DescribeUserGroups doesn't return it.
+  /** A list of tags to be added to this resource. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The key for the tag. */
+        Key: v.optional(v.string()),
+        /** The tag's value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Indicates user group status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The minimum engine version required, which is Redis OSS 6.0 */
+  MinimumEngineVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of updates being applied to the user group. */
+  PendingChanges: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The list of user IDs to remove. */
+      UserIdsToRemove: v.optional(v.array(v.string())),
+      /** The list of user IDs to add. */
+      UserIdsToAdd: v.optional(v.array(v.string())),
+    }),
+  },
+  /** A list of replication groups that the user group can access. */
+  ReplicationGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Indicates which serverless caches the specified user group is associated with. */
+  ServerlessCaches: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Amazon Resource Name (ARN) of the user group. */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: ElastiCacheUserGroupCreateParams,
+): CreateUserGroupInput => ({
+  UserGroupId: params.UserGroupId,
+  Engine: params.Engine,
+  UserIds: params.UserIds,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: ElastiCacheUserGroupKey,
+  params: ElastiCacheUserGroupUpdateParams,
+): ModifyUserGroupInput => ({
+  UserGroupId: key.UserGroupId,
+  UserIdsToAdd: params.UserIds,
+  UserIdsToRemove: params.UserIds,
+  Engine: params.Engine,
+});
+
+const keyRequest = (key: ElastiCacheUserGroupKey) => ({
+  UserGroupId: key.UserGroupId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeUserGroupsOutput["UserGroups"]>[number],
+) => ({
+  Engine: output.Engine,
+  UserIds: output.UserIds,
+  Status: output.Status,
+  MinimumEngineVersion: output.MinimumEngineVersion,
+  PendingChanges: output.PendingChanges,
+  ReplicationGroups: output.ReplicationGroups,
+  ServerlessCaches: output.ServerlessCaches,
+  ARN: output.ARN,
+});
+
+/**
+ * A group of Valkey or Redis OSS users that can be associated with a cache.
+ *
+ * Follows the blueprint `aws/elasticache/user-group` at version 1.0.0.
+ */
+export const ElastiCacheUserGroup = elastiCacheUserGroup
+  .defineSchema(elastiCacheUserGroupItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   UserGroupAlreadyExistsFault already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.createUserGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeUserGroups leaves out MaxRecords, which no
+    //   field maps. The maximum number of records to include in the response.
+    // TODO: the request of DescribeUserGroups leaves out Marker, which no field
+    //   maps. An optional marker returned from a prior request.
+    // TODO: DescribeUserGroups returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeUserGroupsOutput | undefined;
+      const elastiCache = elastiCacheClient();
+      try {
+        output = await elastiCache.describeUserGroups(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.describeUserGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.UserGroups?.find(
+        (entry) => entry.UserGroupId === key.UserGroupId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("ElastiCacheUserGroup was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Removing a user from a group terminates that user’s open
+    //   connections to associated caches.
+    update: async (key, _patch, params) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.modifyUserGroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disassociate a user group from replication groups before deleting
+    //   it.
+    delete: async (key) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.deleteUserGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.deleteUserGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ElastiCacheUserGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    UserIds: deps.user.output.UserId,
+  }));
+
+export type ElastiCacheUserGroupInstance = InstanceType<
+  typeof ElastiCacheUserGroup
+>;

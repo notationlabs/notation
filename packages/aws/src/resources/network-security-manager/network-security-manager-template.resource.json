@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/network-security-manager/template",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry with the same client token and the same parameters returns the original result, and describes the token as \"A unique, case-sensitive token that you provide to ensure that the operation completes no more than one time.\" The resource never sends it. The blueprint lists ConflictException with status 409 for the create, and records no name that must be unique.",
+  "tags": {
+    "resource": "templateArn"
+  },
+  "fields": {
+    "isPublished": {
+      "writeOnly": true
+    },
+    "templateDescription": {
+      "rejectClear": "AWS doesn't say how an update removes TemplateDescription. Set it to another value instead."
+    },
+    "associatedRuleList": {
+      "external": true,
+      "writeOnly": true
+    }
+  }
+}

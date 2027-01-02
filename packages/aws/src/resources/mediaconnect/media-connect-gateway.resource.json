@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/mediaconnect/gateway",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "GatewayState": ["DELETED"]
+  },
+  "newKeyEvidence": "The blueprint says that CreateGateway creates a new gateway, and that AWS assigns GatewayArn to identify it for its lifetime. CreateGateway takes no idempotency token, and the blueprint lists ConflictException with status 409 as a refusal.",
+  "waitForDelete": true
+}

@@ -2,6 +2,7 @@
   "blueprint": "cloudflare/ssl/client-certificate",
   "level": "untested",
   "deletes": "client certificate",
+  "deletedStates": {},
   "outputs": ["certificate", "expires_on", "fingerprint_sha256"],
   "fields": {
     "zone_id": {

@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/route53/vpc-association-authorization",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "HostedZoneId": {
+      "external": true
+    },
+    "VPCId": {
+      "external": true
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that an authorization is scoped to one hosted zone and one VPC, identified by its ID and Region. Those three fields are the whole request and the whole key, so a repeated create has nothing else to change.",
+    "readEvidence": "ListVPCAssociationAuthorizations takes the same HostedZoneId as the create, and lists the VPCId and VPCRegion of every authorization of the zone. The resource sends no option that leaves entries out."
+  }
+}

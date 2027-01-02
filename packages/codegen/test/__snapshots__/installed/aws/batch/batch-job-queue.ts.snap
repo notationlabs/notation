@@ -1,0 +1,347 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateJobQueueInput,
+  UpdateJobQueueInput,
+  DescribeJobQueuesOutput,
+} from "@notation/blueprints-aws-batch";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { batchClient } from "src/resources/batch/client";
+import type { BatchComputeEnvironmentInstance } from "src/resources/batch/batch-compute-environment";
+import type { BatchSchedulingPolicyInstance } from "src/resources/batch/batch-scheduling-policy";
+
+const values = (
+  await optionalPackage(
+    "batch",
+    () => import("@notation/blueprints-aws-batch/job-queue"),
+  )
+).values;
+
+export type BatchJobQueueKey = {
+  JobQueueArn: string;
+};
+
+export type BatchJobQueueCreateParams = {
+  JobQueueName: string;
+  State?: (typeof values)["state"][number];
+  SchedulingPolicyArn?: string;
+  Priority: number;
+  ComputeEnvironmentOrder?: v.InferOutput<
+    (typeof batchJobQueueItems)["ComputeEnvironmentOrder"]["value"]
+  >;
+  ServiceEnvironmentOrder?: v.InferOutput<
+    (typeof batchJobQueueItems)["ServiceEnvironmentOrder"]["value"]
+  >;
+  JobQueueType?: (typeof values)["jobQueueType"][number];
+  Tags?: Record<string, string>;
+  JobStateTimeLimitActions?: v.InferOutput<
+    (typeof batchJobQueueItems)["JobStateTimeLimitActions"]["value"]
+  >;
+};
+
+export type BatchJobQueueUpdateParams = {
+  State?: (typeof values)["state"][number];
+  SchedulingPolicyArn?: string;
+  Priority: number;
+  ComputeEnvironmentOrder?: v.InferOutput<
+    (typeof batchJobQueueItems)["ComputeEnvironmentOrder"]["value"]
+  >;
+  ServiceEnvironmentOrder?: v.InferOutput<
+    (typeof batchJobQueueItems)["ServiceEnvironmentOrder"]["value"]
+  >;
+  JobStateTimeLimitActions?: v.InferOutput<
+    (typeof batchJobQueueItems)["JobStateTimeLimitActions"]["value"]
+  >;
+};
+
+export type BatchJobQueueReadResult = {
+  Status?: (typeof values)["status"][number];
+  StatusReason?: string;
+};
+
+export type BatchJobQueueSchema = {
+  Key: BatchJobQueueKey;
+  CreateParams: BatchJobQueueCreateParams;
+  UpdateParams: BatchJobQueueUpdateParams;
+  ReadResult: BatchJobQueueReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BatchJobQueueDependencies = {
+  computeEnvironment: BatchComputeEnvironmentInstance;
+  schedulingPolicy: BatchSchedulingPolicyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns JobQueueArn.
+// TODO: depend on aws/batch/service-environment, which has no resource in the
+//   package yet.
+const batchJobQueue = resource<BatchJobQueueSchema>({
+  type: "aws/batch/BatchJobQueue",
+  provider: "@notation/aws/resources/batch",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const batchJobQueueItems = {
+  /** The Amazon Resource Name (ARN) of the job queue. */
+  JobQueueArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the job queue. */
+  JobQueueName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Disabling the queue rejects new submissions while allowing jobs
+  //   already in the queue to finish.
+  /** The state of the job queue. */
+  State: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.state),
+  },
+  // TODO: A queue created without a fair-share scheduling policy uses FIFO
+  //   scheduling. AWS Batch does not allow adding a fair-share scheduling policy
+  //   to a FIFO queue.
+  /** The Amazon Resource Name (ARN) of the fair-share scheduling policy. */
+  SchedulingPolicyArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The priority of the job queue. */
+  Priority: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Wait for compute environments to reach VALID before associating them.
+  //   The environments must have the same architecture. Do not mix EC2 or EC2
+  //   Spot with Fargate or Fargate Spot.
+  /** The set of compute environments mapped to a job queue and their order relative to each other. */
+  ComputeEnvironmentOrder: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The order of the compute environment. */
+        order: v.pipe(v.number(), v.integer()),
+        /** The Amazon Resource Name (ARN) of the compute environment. */
+        computeEnvironment: v.string(),
+      }),
+    ),
+  },
+  // TODO: A queue can specify service environments or compute environments.
+  //   Service environments associated with a queue must have the same type.
+  /** A list of service environments that this job queue can use to allocate jobs. */
+  ServiceEnvironmentOrder: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The order of the service environment. */
+        order: v.pipe(v.number(), v.integer()),
+        /** The name or ARN of the service environment. */
+        serviceEnvironment: v.string(),
+      }),
+    ),
+  },
+  /** The type of job queue. */
+  JobQueueType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jobQueueType),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/batch/tags,
+  //   UntagResource of aws/batch/tags, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * The tags that you apply to the job queue to help you categorize and organize your resources.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: AWS Batch applies the configured action to a job that remains
+  //   RUNNABLE at the head of the queue past its time limit. CANCEL applies to
+  //   ECS, Fargate, and EKS compute queues, and TERMINATE applies to SageMaker
+  //   Training service queues.
+  // TODO: jobStateTimeLimitActions[].maxTimeSeconds: check: 600 to 86400
+  //   seconds.
+  /** The set of actions that Batch performs on jobs that remain at the head of the job queue in the specified state longer than specified times. */
+  JobStateTimeLimitActions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The reason to log for the action being taken. */
+        reason: v.string(),
+        /** The state of the job needed to trigger the action. */
+        state: v.picklist(values["jobStateTimeLimitActions[].state"]),
+        /**
+         * The approximate amount of time, in seconds, that must pass with the job in the specified state before the action is taken.
+         *
+         * Constraint: 600 to 86400 seconds
+         */
+        maxTimeSeconds: v.pipe(v.number(), v.integer()),
+        /** The action to take when a job is at the head of the job queue in the specified state for the specified period of time. */
+        action: v.picklist(values["jobStateTimeLimitActions[].action"]),
+      }),
+    ),
+  },
+  /** The status of the job queue (for example, CREATING or VALID). */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** A short, human-readable string to provide additional details for the current status of the job queue. */
+  StatusReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: BatchJobQueueCreateParams,
+): CreateJobQueueInput => ({
+  jobQueueName: params.JobQueueName,
+  state: params.State,
+  schedulingPolicyArn: params.SchedulingPolicyArn,
+  priority: params.Priority,
+  computeEnvironmentOrder: params.ComputeEnvironmentOrder,
+  serviceEnvironmentOrder: params.ServiceEnvironmentOrder,
+  jobQueueType: params.JobQueueType,
+  tags: params.Tags,
+  jobStateTimeLimitActions: params.JobStateTimeLimitActions,
+});
+
+const updateRequest = (
+  key: BatchJobQueueKey,
+  params: BatchJobQueueUpdateParams,
+): UpdateJobQueueInput => ({
+  jobQueue: key.JobQueueArn,
+  state: params.State,
+  schedulingPolicyArn: params.SchedulingPolicyArn,
+  priority: params.Priority,
+  computeEnvironmentOrder: params.ComputeEnvironmentOrder,
+  serviceEnvironmentOrder: params.ServiceEnvironmentOrder,
+  jobStateTimeLimitActions: params.JobStateTimeLimitActions,
+});
+
+const readRequest = (key: BatchJobQueueKey) => ({});
+
+const deleteRequest = (key: BatchJobQueueKey) => ({
+  jobQueue: key.JobQueueArn,
+});
+
+const readParams = (
+  output: NonNullable<DescribeJobQueuesOutput["jobQueues"]>[number],
+) => ({
+  JobQueueName: output.jobQueueName,
+  State: output.state,
+  SchedulingPolicyArn: output.schedulingPolicyArn,
+  Priority: output.priority,
+  ComputeEnvironmentOrder: output.computeEnvironmentOrder,
+  ServiceEnvironmentOrder: output.serviceEnvironmentOrder,
+  JobQueueType: output.jobQueueType,
+  Tags: output.tags,
+  JobStateTimeLimitActions: output.jobStateTimeLimitActions,
+  Status: output.status,
+  StatusReason: output.statusReason,
+});
+
+/**
+ * A queue that routes submitted jobs to compute or service environments.
+ *
+ * Follows the blueprint `aws/batch/job-queue` at version 1.0.0.
+ */
+export const BatchJobQueue = batchJobQueue
+  .defineSchema(batchJobQueueItems)
+  .defineOperations({
+    create: async (params) => {
+      const batch = batchClient();
+      try {
+        const output = await batch.createJobQueue(createRequest(params));
+        return { JobQueueArn: output.jobQueueArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeJobQueues leaves out jobQueues, which no
+    //   field maps. Filter by job queue name or ARN.
+    // TODO: the request of DescribeJobQueues leaves out maxResults, which no
+    //   field maps. The maximum number of results returned by DescribeJobQueues
+    //   in paginated output.
+    // TODO: the request of DescribeJobQueues leaves out nextToken, which no
+    //   field maps. The nextToken value returned from a previous paginated
+    //   DescribeJobQueues request where maxResults was used and the results
+    //   exceeded the value of that parameter.
+    // TODO: DescribeJobQueues sends no field of the key, so the request doesn't
+    //   name the resource.
+    // TODO: DescribeJobQueues returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeJobQueuesOutput | undefined;
+      const batch = batchClient();
+      try {
+        output = await batch.describeJobQueues(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.jobQueues?.find(
+        (entry) => entry.jobQueueArn === key.JobQueueArn,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("BatchJobQueue was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    update: async (key, _patch, params) => {
+      const batch = batchClient();
+      try {
+        await batch.updateJobQueue(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: before DeleteJobQueue, make UpdateJobQueue when State is not
+    //   DISABLED.
+    // TODO: Deleting a queue eventually terminates its jobs. The queue can be
+    //   deleted with compute environments still associated.
+    delete: async (key) => {
+      const batch = batchClient();
+      try {
+        await batch.deleteJobQueue(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<BatchJobQueueDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SchedulingPolicyArn: deps.schedulingPolicy.output.Arn,
+  }));
+
+export type BatchJobQueueInstance = InstanceType<typeof BatchJobQueue>;

@@ -1,0 +1,480 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBClusterSnapshotInput,
+  DescribeDBClusterSnapshotsOutput,
+} from "@notation/blueprints-aws-rds";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { rdsClient } from "src/resources/rds/client";
+import type { RDSDBClusterInstance } from "src/resources/rds/rdsdb-cluster";
+import type { RDSDBClusterSnapshotInstance } from "src/resources/rds/rdsdb-cluster-snapshot";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "rds",
+    () => import("@notation/blueprints-aws-rds/db-cluster-snapshot"),
+  )
+).values;
+
+export type RDSDBClusterSnapshotKey = {
+  DBClusterSnapshotIdentifier: string;
+};
+
+export type RDSDBClusterSnapshotCreateParams = {
+  DBClusterSnapshotIdentifier: string;
+  DBClusterIdentifier: string;
+  TagList?: v.InferOutput<
+    (typeof rdsdbClusterSnapshotItems)["TagList"]["value"]
+  >;
+};
+
+export type RDSDBClusterSnapshotUpdateParams = {};
+
+export type RDSDBClusterSnapshotReadResult = {
+  DBClusterSnapshotArn?: string;
+  DbClusterResourceId?: string;
+  Status?: string;
+  SnapshotType?: string;
+  PercentProgress?: number;
+  SnapshotCreateTime?: Date;
+  ClusterCreateTime?: Date;
+  Engine?: string;
+  EngineMode?: string;
+  EngineVersion?: string;
+  AllocatedStorage?: number;
+  Port?: number;
+  VpcId?: string;
+  AvailabilityZones?: Array<string>;
+  MasterUsername?: string;
+  LicenseModel?: string;
+  StorageEncrypted?: boolean;
+  StorageEncryptionType?: (typeof values)["StorageEncryptionType"][number];
+  StorageType?: string;
+  StorageThroughput?: number;
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+  IAMDatabaseAuthenticationEnabled?: boolean;
+  CustomDataGroupPresent?: boolean;
+  DBSystemId?: string;
+  DBClusterSnapshotDataGroups?: v.InferOutput<
+    (typeof rdsdbClusterSnapshotItems)["DBClusterSnapshotDataGroups"]["value"]
+  >;
+};
+
+export type RDSDBClusterSnapshotSchema = {
+  Key: RDSDBClusterSnapshotKey;
+  CreateParams: RDSDBClusterSnapshotCreateParams;
+  UpdateParams: RDSDBClusterSnapshotUpdateParams;
+  ReadResult: RDSDBClusterSnapshotReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RDSDBClusterSnapshotDependencies = {
+  dBCluster: RDSDBClusterInstance;
+  dBClusterSnapshot: RDSDBClusterSnapshotInstance;
+  key: KMSKeyInstance;
+  vpc: EC2VpcInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyDBClusterSnapshotAttribute.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: SourceDBClusterSnapshotArn is not a param, since
+//   CreateDBClusterSnapshot doesn't send it. It is set by CopyDBClusterSnapshot.
+// TODO: KmsKeyId is not a param, since CreateDBClusterSnapshot doesn't send it.
+//   It is set by CopyDBClusterSnapshot.
+// TODO: DBClusterSnapshotAttributes is not a param, since
+//   CreateDBClusterSnapshot doesn't send it. It is set by
+//   ModifyDBClusterSnapshotAttribute.
+// TODO: depend on aws/rds/data-group, which has no resource in the package yet.
+const rdsdbClusterSnapshot = resource<RDSDBClusterSnapshotSchema>({
+  type: "aws/rds/RDSDBClusterSnapshot",
+  provider: "@notation/aws/resources/rds",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const rdsdbClusterSnapshotItems = {
+  // TODO: check: 1 to 63 letters, digits or hyphens. It starts with a letter,
+  //   doesn't end with a hyphen and has no two hyphens in a row.
+  /**
+   * The name of the snapshot.
+   *
+   * Constraint: 1 to 63 letters, digits or hyphens. It starts with a letter, doesn't end with a hyphen and has no two hyphens in a row.
+   */
+  DBClusterSnapshotIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The DB cluster that the snapshot was taken from. */
+  DBClusterIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/rds/tags,
+  //   RemoveTagsFromResource of aws/rds/tags, which the update doesn't make.
+  /** The tags on the resource. */
+  TagList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The tag key. */
+        Key: v.optional(v.string()),
+        /** The tag value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The ARN of the snapshot. */
+  DBClusterSnapshotArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The resource ID of the source cluster. */
+  DbClusterResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while copying or creating or failed, blocks CopyDBClusterSnapshot.
+  /** The state of the snapshot. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** How the snapshot was made, such as `manual` or `automated`. */
+  SnapshotType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The share of the data that has been transferred. */
+  PercentProgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** When the snapshot was taken. */
+  SnapshotCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** When the source cluster was created. */
+  ClusterCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The database engine. */
+  Engine: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The engine mode. */
+  EngineMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A snapshot can't be restored to an engine version that is past the
+  //   end of standard support.
+  /** The engine version. */
+  EngineVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The allocated storage in GiB. */
+  AllocatedStorage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The port of the cluster at the time of the snapshot. */
+  Port: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The VPC of the cluster. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The zones in which instances can be restored. */
+  AvailabilityZones: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The master username. */
+  MasterUsername: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The license model. */
+  LicenseModel: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether an AWS managed or customer managed key encrypts the snapshot. */
+  StorageEncrypted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** How the data is encrypted at rest. */
+  StorageEncryptionType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.StorageEncryptionType),
+  },
+  /** The storage type, for Aurora clusters. */
+  StorageType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The storage throughput, for Multi-AZ DB clusters. */
+  StorageThroughput: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The cluster's backup retention in days. */
+  BackupRetentionPeriod: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The cluster's backup window. */
+  PreferredBackupWindow: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether IAM database authentication is on. */
+  IAMDatabaseAuthenticationEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Whether the snapshot contains data groups that you created. */
+  CustomDataGroupPresent: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Reserved for future use. */
+  DBSystemId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDBClusterSnapshots doesn't return it.
+  /** The data groups in the snapshot. */
+  DBClusterSnapshotDataGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The data group. */
+        DataGroupIdentifier: v.optional(v.string()),
+        /** The name of the data group. */
+        DataGroupName: v.optional(v.string()),
+        /** The cluster that the snapshot was created from. */
+        DBClusterIdentifier: v.optional(v.string()),
+        /** When the snapshot was created. */
+        DBClusterSnapshotCreateTime: v.optional(v.date()),
+        /** The key ARN that encrypts the data group. */
+        KmsKeyId: v.optional(v.string()),
+        /** The encryption context of the data group. */
+        AdditionalEncryptionContext: v.optional(
+          v.record(v.string(), v.string()),
+        ),
+        /** How the data group is encrypted. */
+        StorageEncryptionType: v.optional(
+          v.picklist(
+            values["DBClusterSnapshotDataGroups[].StorageEncryptionType"],
+          ),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: RDSDBClusterSnapshotCreateParams,
+): CreateDBClusterSnapshotInput => ({
+  DBClusterSnapshotIdentifier: params.DBClusterSnapshotIdentifier,
+  DBClusterIdentifier: params.DBClusterIdentifier,
+  Tags: params.TagList?.map((entry) => ({
+    Key: entry.Key,
+    Value: entry.Value,
+  })),
+});
+
+const keyRequest = (key: RDSDBClusterSnapshotKey) => ({
+  DBClusterSnapshotIdentifier: key.DBClusterSnapshotIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeDBClusterSnapshotsOutput["DBClusterSnapshots"]
+  >[number],
+) => ({
+  DBClusterIdentifier: output.DBClusterIdentifier,
+  TagList: output.TagList,
+  DBClusterSnapshotArn: output.DBClusterSnapshotArn,
+  DbClusterResourceId: output.DbClusterResourceId,
+  Status: output.Status,
+  SnapshotType: output.SnapshotType,
+  PercentProgress: output.PercentProgress,
+  SnapshotCreateTime: output.SnapshotCreateTime,
+  ClusterCreateTime: output.ClusterCreateTime,
+  Engine: output.Engine,
+  EngineMode: output.EngineMode,
+  EngineVersion: output.EngineVersion,
+  AllocatedStorage: output.AllocatedStorage,
+  Port: output.Port,
+  VpcId: output.VpcId,
+  AvailabilityZones: output.AvailabilityZones,
+  MasterUsername: output.MasterUsername,
+  LicenseModel: output.LicenseModel,
+  StorageEncrypted: output.StorageEncrypted,
+  StorageEncryptionType: output.StorageEncryptionType,
+  StorageType: output.StorageType,
+  StorageThroughput: output.StorageThroughput,
+  BackupRetentionPeriod: output.BackupRetentionPeriod,
+  PreferredBackupWindow: output.PreferredBackupWindow,
+  IAMDatabaseAuthenticationEnabled: output.IAMDatabaseAuthenticationEnabled,
+  CustomDataGroupPresent: output.CustomDataGroupPresent,
+  DBSystemId: output.DBSystemId,
+});
+
+/**
+ * A stored copy of the storage volume of an Aurora or Multi-AZ DB cluster,
+ * which a new cluster can be restored from.
+ *
+ * Follows the blueprint `aws/rds/db-cluster-snapshot` at version 1.1.0.
+ */
+export const RDSDBClusterSnapshot = rdsdbClusterSnapshot
+  .defineSchema(rdsdbClusterSnapshotItems)
+  .defineOperations({
+    // TODO: CopyDBClusterSnapshot can make the step instead of
+    //   CreateDBClusterSnapshot.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBClusterSnapshotAlreadyExistsFault already exists.
+    // TODO: Deleting a cluster with DeleteDBCluster also creates a snapshot,
+    //   named by FinalDBSnapshotIdentifier, unless SkipFinalSnapshot is true.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const rds = rdsClient();
+      try {
+        await rds.createDBClusterSnapshot(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDBClusterSnapshots, make
+    //   DescribeDBClusterSnapshotAttributes when the snapshot is manual and its
+    //   sharing is needed.
+    // TODO: after DescribeDBClusterSnapshots, make
+    //   DescribeDBClusterSnapshotDataGroups when CustomDataGroupPresent is true.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out IncludeShared,
+    //   which no field maps. Also return snapshots shared with this account.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out IncludePublic,
+    //   which no field maps. Also return public snapshots.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out Filters, which
+    //   no field maps. Filters on the results.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out
+    //   Filters[].Name, which no field maps, though DescribeDBClusterSnapshots
+    //   requires it.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out
+    //   Filters[].Values, which no field maps, though DescribeDBClusterSnapshots
+    //   requires it.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out MaxRecords,
+    //   which no field maps. Page size.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out Marker, which
+    //   no field maps. Token of the next page.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out
+    //   DBClusterIdentifier, since the request is built from the key.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out
+    //   DbClusterResourceId, since the request is built from the key.
+    // TODO: the request of DescribeDBClusterSnapshots leaves out SnapshotType,
+    //   since the request is built from the key.
+    // TODO: DescribeDBClusterSnapshots returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBClusterSnapshotsOutput | undefined;
+      const rds = rdsClient();
+      try {
+        output = await rds.describeDBClusterSnapshots(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.describeDBClusterSnapshots);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBClusterSnapshots?.find(
+        (entry) =>
+          entry.DBClusterSnapshotIdentifier === key.DBClusterSnapshotIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("RDSDBClusterSnapshot was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: DeleteDBClusterSnapshot asks for an `available` snapshot, but a
+    //   copy in progress is cancelled by deleting its target while it is
+    //   `copying`.
+    // TODO: Manual snapshots don't expire, and outlive their cluster.
+    delete: async (key) => {
+      const rds = rdsClient();
+      try {
+        await rds.deleteDBClusterSnapshot(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.deleteDBClusterSnapshot);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RDSDBClusterSnapshotDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBClusterIdentifier: deps.dBCluster.output.DBClusterIdentifier,
+    DBClusterSnapshotIdentifier:
+      deps.dBClusterSnapshot.output.DBClusterSnapshotIdentifier,
+  }));
+
+export type RDSDBClusterSnapshotInstance = InstanceType<
+  typeof RDSDBClusterSnapshot
+>;

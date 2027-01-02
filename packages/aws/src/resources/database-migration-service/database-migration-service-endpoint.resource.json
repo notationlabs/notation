@@ -1,0 +1,160 @@
+{
+  "blueprint": "aws/database-migration-service/endpoint",
+  "level": "untested",
+  "omitRequests": ["ExactSettings"],
+  "deletes": false,
+  "secrets": {
+    "ExtraConnectionAttributes": true,
+    "RedshiftSettings.AfterConnectScript": true,
+    "PostgreSQLSettings.AfterConnectScript": true,
+    "MySQLSettings.AfterConnectScript": true,
+    "GcpMySQLSettings.AfterConnectScript": true
+  },
+  "omitFields": [
+    "MongoDbSettings.Password",
+    "KafkaSettings.SslClientKeyPassword",
+    "KafkaSettings.SaslPassword",
+    "RedshiftSettings.AfterConnectScript",
+    "RedshiftSettings.Password",
+    "PostgreSQLSettings.AfterConnectScript",
+    "PostgreSQLSettings.Password",
+    "MySQLSettings.AfterConnectScript",
+    "MySQLSettings.Password",
+    "OracleSettings.AsmPassword",
+    "OracleSettings.Password",
+    "OracleSettings.SecurityDbEncryption",
+    "SybaseSettings.Password",
+    "MicrosoftSQLServerSettings.Password",
+    "IBMDb2Settings.Password",
+    "DocDbSettings.Password",
+    "RedisSettings.AuthPassword",
+    "GcpMySQLSettings.AfterConnectScript",
+    "GcpMySQLSettings.Password"
+  ],
+  "fields": {
+    "EndpointArn": {
+      "external": true
+    },
+    "Username": {
+      "rejectClear": "AWS doesn't say how to remove Username. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "Password": {
+      "rejectClear": "AWS doesn't say how to remove Password. Set it to another value instead."
+    },
+    "ServerName": {
+      "rejectClear": "AWS doesn't say how to remove ServerName. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "Port": {
+      "rejectClear": "AWS doesn't say how to remove Port. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "DatabaseName": {
+      "rejectClear": "AWS doesn't say how to remove DatabaseName. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "ExtraConnectionAttributes": {
+      "rejectClear": "AWS doesn't say how to remove ExtraConnectionAttributes. Set it to another value instead."
+    },
+    "KmsKeyId": {
+      "external": true
+    },
+    "CertificateArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove CertificateArn. Set it to another value instead."
+    },
+    "SslMode": {
+      "rejectClear": "AWS doesn't say how to remove SslMode. Set it to another value instead."
+    },
+    "ServiceAccessRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove ServiceAccessRoleArn. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "ExternalTableDefinition": {
+      "rejectClear": "AWS doesn't say how to remove ExternalTableDefinition. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
+    },
+    "DynamoDbSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove DynamoDbSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
+    },
+    "S3Settings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove S3Settings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
+    },
+    "DmsTransferSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove DmsTransferSettings. Set it to another value instead."
+    },
+    "MongoDbSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove MongoDbSettings. Set it to another value instead."
+    },
+    "KinesisSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove KinesisSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
+    },
+    "KafkaSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove KafkaSettings. Set it to another value instead."
+    },
+    "ElasticsearchSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove ElasticsearchSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
+    },
+    "NeptuneSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove NeptuneSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
+    },
+    "RedshiftSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove RedshiftSettings. Set it to another value instead."
+    },
+    "PostgreSQLSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove PostgreSQLSettings. Set it to another value instead."
+    },
+    "MySQLSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove MySQLSettings. Set it to another value instead."
+    },
+    "OracleSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove OracleSettings. Set it to another value instead."
+    },
+    "SybaseSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove SybaseSettings. Set it to another value instead."
+    },
+    "MicrosoftSQLServerSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove MicrosoftSQLServerSettings. Set it to another value instead."
+    },
+    "IBMDb2Settings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove IBMDb2Settings. Set it to another value instead."
+    },
+    "DocDbSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove DocDbSettings. Set it to another value instead."
+    },
+    "RedisSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove RedisSettings. Set it to another value instead."
+    },
+    "GcpMySQLSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove GcpMySQLSettings. Set it to another value instead."
+    },
+    "TimestreamSettings": {
+      "rejectClear": "AWS doesn't say how to remove TimestreamSettings. Set it to another value instead."
+    }
+  }
+}

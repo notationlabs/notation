@@ -1,0 +1,237 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutMethodResponseInput,
+  UpdateMethodResponseInput,
+  GetMethodResponseOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayModelInstance } from "src/resources/api-gateway-rest/api-gateway-model";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+import type { APIGatewayResourceInstance } from "src/resources/api-gateway-rest/api-gateway-resource";
+import type { APIGatewayResourceMethodInstance } from "src/resources/api-gateway-rest/api-gateway-resource-method";
+
+export type APIGatewayMethodResponseKey = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+  StatusCode: string;
+};
+
+export type APIGatewayMethodResponseCreateParams = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+  StatusCode: string;
+  ResponseParameters?: Record<string, boolean>;
+  ResponseModels?: Record<string, string>;
+};
+
+export type APIGatewayMethodResponseUpdateParams = {
+  ResponseParameters?: Record<string, boolean>;
+  ResponseModels?: Record<string, string>;
+};
+
+export type APIGatewayMethodResponseReadResult = {};
+
+export type APIGatewayMethodResponseSchema = {
+  Key: APIGatewayMethodResponseKey;
+  CreateParams: APIGatewayMethodResponseCreateParams;
+  UpdateParams: APIGatewayMethodResponseUpdateParams;
+  ReadResult: APIGatewayMethodResponseReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayMethodResponseDependencies = {
+  model: APIGatewayModelInstance;
+  restApi: APIGatewayRestApiInstance;
+  resource: APIGatewayResourceInstance;
+  method: APIGatewayResourceMethodInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const apiGatewayMethodResponse = resource<APIGatewayMethodResponseSchema>({
+  type: "aws/apiGatewayRest/APIGatewayMethodResponse",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayMethodResponseItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The Resource identifier for the Method resource. */
+  ResourceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The HTTP verb of the Method resource. */
+  HttpMethod: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: matching ^[1-5]\d\d$.
+  // TODO: The status code must be a three-digit string.
+  /**
+   * The method response's status code.
+   *
+   * Constraint: matching ^[1-5]\d\d$
+   */
+  StatusCode: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Declare headers in responseParameters before mapping integration
+  //   response values to them.
+  /** A key-value map specifying required or optional response parameters that API Gateway can send back to the caller. */
+  ResponseParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.boolean()),
+  },
+  /** Specifies the Model resources used for the response's content type. */
+  ResponseModels: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayMethodResponseCreateParams,
+): PutMethodResponseInput => ({
+  restApiId: params.RestApiId,
+  resourceId: params.ResourceId,
+  httpMethod: params.HttpMethod,
+  statusCode: params.StatusCode,
+  responseParameters: params.ResponseParameters,
+  responseModels: params.ResponseModels,
+});
+
+const updateRequest = (
+  key: APIGatewayMethodResponseKey,
+  params: APIGatewayMethodResponseUpdateParams,
+): UpdateMethodResponseInput => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+  statusCode: key.StatusCode,
+});
+
+const keyRequest = (key: APIGatewayMethodResponseKey) => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+  statusCode: key.StatusCode,
+});
+
+const readParams = (output: GetMethodResponseOutput) => ({
+  ResponseParameters: output.responseParameters,
+  ResponseModels: output.responseModels,
+});
+
+/**
+ * A declared HTTP response status, parameters and models for a REST API method.
+ *
+ * Follows the blueprint `aws/api-gateway/method-response` at version 1.0.0.
+ */
+export const APIGatewayMethodResponse = apiGatewayMethodResponse
+  .defineSchema(apiGatewayMethodResponseItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.putMethodResponse(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetMethodResponseOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getMethodResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getMethodResponse);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayMethodResponse was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateMethodResponse leaves out patchOperations,
+    //   which no field maps. For more information about supported patch
+    //   operations, see Patch Operations.
+    // TODO: the request of UpdateMethodResponse leaves out
+    //   patchOperations[].op, which no field maps. An update operation to be
+    //   performed with this PATCH request.
+    // TODO: the request of UpdateMethodResponse leaves out
+    //   patchOperations[].path, which no field maps. The op operation's target,
+    //   as identified by a JSON Pointer value that references a location within
+    //   the targeted resource.
+    // TODO: the request of UpdateMethodResponse leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateMethodResponse leaves out
+    //   patchOperations[].from, which no field maps. The copy update operation's
+    //   source as identified by a JSON-Pointer value referencing the location
+    //   within the targeted resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateMethodResponse(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteMethodResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteMethodResponse);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayMethodResponseDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.model.output.RestApiId,
+    ResponseModels: deps.model.output.ModelName,
+    ResourceId: deps.resource.output.ResourceId,
+    HttpMethod: deps.method.output.HttpMethod,
+  }));
+
+export type APIGatewayMethodResponseInstance = InstanceType<
+  typeof APIGatewayMethodResponse
+>;

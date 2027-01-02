@@ -1,0 +1,322 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateVerifiedAccessGroupInput,
+  ModifyVerifiedAccessGroupInput,
+  DescribeVerifiedAccessGroupsOutput,
+} from "@notation/blueprints-aws-ec2";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2VerifiedAccessInstanceInstance } from "src/resources/ec2/ec2-verified-access-instance";
+
+export type EC2VerifiedAccessGroupKey = {
+  VerifiedAccessGroupId: string;
+};
+
+export type EC2VerifiedAccessGroupCreateParams = {
+  VerifiedAccessInstanceId: string;
+  Description?: string;
+  PolicyDocument?: string;
+  SseSpecification?: v.InferOutput<
+    (typeof ec2VerifiedAccessGroupItems)["SseSpecification"]["value"]
+  >;
+};
+
+export type EC2VerifiedAccessGroupUpdateParams = {
+  VerifiedAccessInstanceId: string;
+  Description?: string;
+};
+
+export type EC2VerifiedAccessGroupReadResult = {
+  Owner?: string;
+  VerifiedAccessGroupArn?: string;
+  CreationTime?: string;
+  LastUpdatedTime?: string;
+  DeletionTime?: string;
+};
+
+export type EC2VerifiedAccessGroupSchema = {
+  Key: EC2VerifiedAccessGroupKey;
+  CreateParams: EC2VerifiedAccessGroupCreateParams;
+  UpdateParams: EC2VerifiedAccessGroupUpdateParams;
+  ReadResult: EC2VerifiedAccessGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2VerifiedAccessGroupDependencies = {
+  verifiedAccessInstance: EC2VerifiedAccessInstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VerifiedAccessGroupId.
+// TODO: PolicyEnabled is not a param, since CreateVerifiedAccessGroup doesn't
+//   send it. It is set by ModifyVerifiedAccessGroupPolicy.
+// TODO: Tags is not a param, since CreateVerifiedAccessGroup doesn't send it.
+//   It is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2VerifiedAccessGroup = resource<EC2VerifiedAccessGroupSchema>({
+  type: "aws/ec2/EC2VerifiedAccessGroup",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2VerifiedAccessGroupItems = {
+  /** The ID of the Verified Access group. */
+  VerifiedAccessGroupId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the Verified Access instance. */
+  VerifiedAccessInstanceId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** A description for the Verified Access group. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyVerifiedAccessGroupPolicy,
+  //   which the update doesn't make.
+  // TODO: DescribeVerifiedAccessGroups doesn't return it.
+  /** The Verified Access policy document. */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyVerifiedAccessGroupPolicy,
+  //   which the update doesn't make.
+  /** The options for server side encryption. */
+  SseSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Enable or disable the use of customer managed KMS keys for server side encryption. */
+      CustomerManagedKeyEnabled: v.optional(v.boolean()),
+      /** The ARN of the KMS key. */
+      KmsKeyArn: v.optional(v.string()),
+    }),
+  },
+  /** The Amazon Web Services account number that owns the group. */
+  Owner: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the Verified Access group. */
+  VerifiedAccessGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The creation time. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The last updated time. */
+  LastUpdatedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The deletion time. */
+  DeletionTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2VerifiedAccessGroupCreateParams,
+): CreateVerifiedAccessGroupInput => ({
+  VerifiedAccessInstanceId: params.VerifiedAccessInstanceId,
+  Description: params.Description,
+  PolicyDocument: params.PolicyDocument,
+  SseSpecification: params.SseSpecification,
+});
+
+const updateRequest = (
+  key: EC2VerifiedAccessGroupKey,
+  params: EC2VerifiedAccessGroupUpdateParams,
+): ModifyVerifiedAccessGroupInput => ({
+  VerifiedAccessGroupId: key.VerifiedAccessGroupId,
+  VerifiedAccessInstanceId: params.VerifiedAccessInstanceId,
+  Description: params.Description,
+});
+
+const readRequest = (key: EC2VerifiedAccessGroupKey) => ({});
+
+const deleteRequest = (key: EC2VerifiedAccessGroupKey) => ({
+  VerifiedAccessGroupId: key.VerifiedAccessGroupId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeVerifiedAccessGroupsOutput["VerifiedAccessGroups"]
+  >[number],
+) => ({
+  VerifiedAccessInstanceId: output.VerifiedAccessInstanceId,
+  Description: output.Description,
+  SseSpecification: output.SseSpecification,
+  Owner: output.Owner,
+  VerifiedAccessGroupArn: output.VerifiedAccessGroupArn,
+  CreationTime: output.CreationTime,
+  LastUpdatedTime: output.LastUpdatedTime,
+  DeletionTime: output.DeletionTime,
+});
+
+/**
+ * Manages verified access group in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/verified-access-group` at version 1.1.0.
+ */
+export const EC2VerifiedAccessGroup = ec2VerifiedAccessGroup
+  .defineSchema(ec2VerifiedAccessGroupItems)
+  .defineOperations({
+    // TODO: the request of CreateVerifiedAccessGroup leaves out ClientToken,
+    //   which no field maps. A unique, case-sensitive token that you provide to
+    //   ensure idempotency of your modification request.
+    // TODO: the request of CreateVerifiedAccessGroup leaves out
+    //   TagSpecifications, which no field maps. The tags to assign to the
+    //   Verified Access group.
+    // TODO: the request of CreateVerifiedAccessGroup leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateVerifiedAccessGroup leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateVerifiedAccessGroup leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateVerifiedAccessGroup leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    // TODO: the request of CreateVerifiedAccessGroup leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createVerifiedAccessGroup(
+          createRequest(params),
+        );
+        return {
+          VerifiedAccessGroupId:
+            output.VerifiedAccessGroup.VerifiedAccessGroupId,
+        };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match VerifiedAccessGroupId in the results. Follow pagination when
+    //   the request can return more than one page.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out
+    //   VerifiedAccessGroupIds, which no field maps. The ID of the Verified
+    //   Access groups.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out
+    //   VerifiedAccessInstanceId, which no field maps. The ID of the Verified
+    //   Access instance.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out MaxResults,
+    //   which no field maps. The maximum number of results to return with a
+    //   single call.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out NextToken,
+    //   which no field maps. The token for the next page of results.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out Filters,
+    //   which no field maps. One or more filters.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeVerifiedAccessGroups leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response.
+    // TODO: DescribeVerifiedAccessGroups sends no field of the key, so the
+    //   request doesn't name the resource.
+    // TODO: DescribeVerifiedAccessGroups returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeVerifiedAccessGroupsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeVerifiedAccessGroups(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.VerifiedAccessGroups?.find(
+        (entry) => entry.VerifiedAccessGroupId === key.VerifiedAccessGroupId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2VerifiedAccessGroup was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make ModifyVerifiedAccessGroup only when The request changes the
+    //   settings or state managed by ModifyVerifiedAccessGroup.
+    // TODO: after ModifyVerifiedAccessGroup, make
+    //   ModifyVerifiedAccessGroupPolicy when The request changes the settings or
+    //   state managed by ModifyVerifiedAccessGroupPolicy.
+    // TODO: the request of ModifyVerifiedAccessGroup leaves out ClientToken,
+    //   which no field maps. A unique, case-sensitive token that you provide to
+    //   ensure idempotency of your modification request.
+    // TODO: the request of ModifyVerifiedAccessGroup leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyVerifiedAccessGroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteVerifiedAccessGroup leaves out ClientToken,
+    //   which no field maps. A unique, case-sensitive token that you provide to
+    //   ensure idempotency of your modification request.
+    // TODO: the request of DeleteVerifiedAccessGroup leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteVerifiedAccessGroup(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<EC2VerifiedAccessGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VerifiedAccessInstanceId:
+      deps.verifiedAccessInstance.output.VerifiedAccessInstanceId,
+  }));
+
+export type EC2VerifiedAccessGroupInstance = InstanceType<
+  typeof EC2VerifiedAccessGroup
+>;

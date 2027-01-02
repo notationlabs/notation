@@ -1,0 +1,109 @@
+[
+  {
+    "config": {
+      "Env": {
+        "KEY": "private-key",
+        "MODE": "private-mode"
+      },
+      "Pin": "private-pin",
+      "Secret": "private-secret",
+      "Size": 1,
+      "name": "app"
+    },
+    "dependsOn": [],
+    "group": null,
+    "id": "test:item:app",
+    "lastOperation": "create",
+    "lastOperationAt": "2027-01-02T08:37:38.740Z",
+    "output": {
+      "Env": {
+        "KEY": "private-key",
+        "MODE": "private-mode"
+      },
+      "Mode": "private-default",
+      "Pin": "private-pin",
+      "Secret": "private-secret",
+      "Size": 1,
+      "Token": "private-token-app",
+      "name": "app"
+    },
+    "params": {
+      "Env": {
+        "KEY": "private-key",
+        "MODE": "private-mode"
+      },
+      "Pin": "private-pin",
+      "Secret": "private-secret",
+      "Size": 1,
+      "name": "app"
+    },
+    "provider": "test",
+    "type": "test/sensitive/item"
+  },
+  {
+    "config": {
+      "Secret": "private-orphan",
+      "name": "orphan"
+    },
+    "dependsOn": [],
+    "group": null,
+    "id": "test:item:orphan",
+    "lastOperation": "create",
+    "lastOperationAt": "2027-01-02T08:37:38.740Z",
+    "output": {
+      "Mode": "private-default",
+      "Secret": "private-orphan",
+      "Token": "private-token-orphan",
+      "name": "orphan"
+    },
+    "params": {
+      "Secret": "private-orphan",
+      "name": "orphan"
+    },
+    "provider": "test",
+    "type": "test/sensitive/item"
+  },
+  {
+    "config": {
+      "name": "producer"
+    },
+    "dependsOn": [],
+    "group": null,
+    "id": "test:item:producer",
+    "lastOperation": "create",
+    "lastOperationAt": "2027-01-02T08:37:38.740Z",
+    "output": {
+      "Mode": "private-default",
+      "Token": "private-token-producer",
+      "name": "producer"
+    },
+    "params": {
+      "name": "producer"
+    },
+    "provider": "test",
+    "type": "test/sensitive/item"
+  },
+  {
+    "config": {
+      "Secret": "private-token-producer",
+      "name": "reader"
+    },
+    "dependsOn": ["test:item:producer"],
+    "group": null,
+    "id": "test:item:reader",
+    "lastOperation": "create",
+    "lastOperationAt": "2027-01-02T08:37:38.750Z",
+    "output": {
+      "Mode": "private-default",
+      "Secret": "private-token-producer",
+      "Token": "private-token-reader",
+      "name": "reader"
+    },
+    "params": {
+      "Secret": "private-token-producer",
+      "name": "reader"
+    },
+    "provider": "test",
+    "type": "test/sensitive/item"
+  }
+]

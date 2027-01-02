@@ -1,0 +1,52 @@
+{
+  "blueprint": "aws/network-firewall/firewall-policy",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that FirewallPolicyName is unique in the account and Region, and CreateFirewallPolicy names no other policy.",
+    "readEvidence": "ListFirewallPolicies returns the name of each policy in the account and Region. The resource sends no filter, and goes through every page. A name has only letters, digits and hyphens, so there is no second form of it such as an ARN."
+  },
+  "keyFields": ["FirewallPolicyName"],
+  "omitRequests": ["DryRun"],
+  "waitForDelete": true,
+  "fields": {
+    "StatelessRuleGroupReferences": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes StatelessRuleGroupReferences. Set it to another value instead."
+    },
+    "StatefulRuleGroupReferences": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes StatefulRuleGroupReferences. Set it to another value instead."
+    },
+    "TLSInspectionConfigurationArn": {
+      "external": true,
+      "rejectClear": "AWS can't add a TLS inspection configuration to a policy or remove it. It can only exchange one for another."
+    },
+    "Route53ResolvedIPValidation": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Route53ResolvedIPValidation. Set it to another value instead."
+    },
+    "EncryptionConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionConfiguration. Set it to another value instead."
+    },
+    "StatelessCustomActions": {
+      "rejectClear": "AWS doesn't say how an update removes StatelessCustomActions. Set it to another value instead."
+    },
+    "StatefulDefaultActions": {
+      "rejectClear": "AWS doesn't say how an update removes StatefulDefaultActions. Set it to another value instead."
+    },
+    "StatefulEngineOptions": {
+      "rejectClear": "AWS doesn't say how an update removes StatefulEngineOptions. Set it to another value instead."
+    },
+    "PolicyVariables": {
+      "rejectClear": "AWS doesn't say how an update removes PolicyVariables. Set it to another value instead."
+    },
+    "EnableTLSSessionHolding": {
+      "rejectClear": "AWS doesn't say how an update removes EnableTLSSessionHolding. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/mailmanager/ingress-point",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records IngressPointId as the identifier that CreateIngressPoint returns for the resource that it creates. It says that AWS requires a unique ingress endpoint name. It describes ClientToken as an idempotency token for the request, and the resource never repeats a token. It lists ConflictException as the answer to a conflict.",
+  "omitFields": [
+    "IngressPointConfiguration.SmtpPassword",
+    "IngressPointConfiguration.TlsAuthConfiguration"
+  ],
+  "fields": {
+    "RuleSetId": {
+      "external": true
+    },
+    "TrafficPolicyId": {
+      "external": true
+    },
+    "NetworkConfiguration": {
+      "external": true
+    },
+    "IngressPointConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes IngressPointConfiguration. Set the value that you want instead."
+    },
+    "TlsPolicy": {
+      "rejectClear": "AWS doesn't document how an update removes TlsPolicy. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken", "IncludeTrustStoreContents", "StatusToUpdate"]
+}

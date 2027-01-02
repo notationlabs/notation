@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/ivs-realtime/ingest-configuration",
+  "level": "untested",
+  "name": "IVSRealTimeIngestConfiguration",
+  "deletes": "stream key, which broadcasters use",
+  "newKeyEvidence": "The blueprint records that CreateIngestConfiguration returns an ingest configuration and its assigned ARN. The request has no idempotency token, and the blueprint calls the name optional and doesn't list it as unique.",
+  "fields": {
+    "stageArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the stage. Set another value instead."
+    }
+  },
+  "omitRequests": [
+    "force"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/appsync/api",
+  "level": "untested",
+  "deletes": "channel namespaces and API keys",
+  "newKeyEvidence": "The blueprint says that AppSync assigns an API ID on creation. It records no unique name, and no token that links a request to an earlier one.",
+  "outputs": [
+    "apiArn",
+    "dns"
+  ],
+  "tags": {
+    "resource": "apiArn"
+  },
+  "fields": {
+    "ownerContact": {
+      "rejectClear": "AWS doesn't say how to remove ownerContact. Set it to another value instead."
+    },
+    "eventConfig": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,336 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateDetectorInput,
+  UpdateDetectorInput,
+  GetDetectorOutput,
+} from "@notation/blueprints-aws-guardduty";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { guardDutyClient } from "src/resources/guardduty/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "guardduty",
+    () => import("@notation/blueprints-aws-guardduty/detector"),
+  )
+).values;
+
+export type GuardDutyDetectorKey = {
+  DetectorId: string;
+};
+
+export type GuardDutyDetectorCreateParams = {
+  Enable: boolean;
+  FindingPublishingFrequency?: (typeof values)["FindingPublishingFrequency"][number];
+  DataSources?: v.InferOutput<
+    (typeof guardDutyDetectorItems)["DataSources"]["value"]
+  >;
+  Tags?: Record<string, string>;
+  Features?: v.InferOutput<
+    (typeof guardDutyDetectorItems)["Features"]["value"]
+  >;
+};
+
+export type GuardDutyDetectorUpdateParams = {
+  Enable: boolean;
+  FindingPublishingFrequency?: (typeof values)["FindingPublishingFrequency"][number];
+  DataSources?: v.InferOutput<
+    (typeof guardDutyDetectorItems)["DataSources"]["value"]
+  >;
+  Features?: v.InferOutput<
+    (typeof guardDutyDetectorItems)["Features"]["value"]
+  >;
+};
+
+export type GuardDutyDetectorReadResult = {
+  CreatedAt?: string;
+  ServiceRole?: string;
+  Status?: (typeof values)["Status"][number];
+  UpdatedAt?: string;
+};
+
+export type GuardDutyDetectorSchema = {
+  Key: GuardDutyDetectorKey;
+  CreateParams: GuardDutyDetectorCreateParams;
+  UpdateParams: GuardDutyDetectorUpdateParams;
+  ReadResult: GuardDutyDetectorReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GuardDutyDetectorDependencies = {
+  iAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns DetectorId.
+const guardDutyDetector = resource<GuardDutyDetectorSchema>({
+  type: "aws/guardduty/GuardDutyDetector",
+  provider: "@notation/aws/resources/guardduty",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const guardDutyDetectorItems = {
+  /** The unique ID of the created detector. */
+  DetectorId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GetDetector doesn't return it.
+  /** A Boolean value that specifies whether the detector is to be enabled. */
+  Enable: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  /** A value that specifies how frequently updated findings are exported. */
+  FindingPublishingFrequency: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.FindingPublishingFrequency),
+  },
+  // TODO: DataSources.S3Logs.Status: an output inside an input value, left out.
+  // TODO: DataSources.Kubernetes.AuditLogs.Status: an output inside an input
+  //   value, left out.
+  // TODO:
+  //   DataSources.MalwareProtection.ScanEc2InstanceWithFindings.EbsVolumesStatus:
+  //   an output inside an input value, left out.
+  // TODO: DataSources.MalwareProtection.ServiceRole: an output inside an input
+  //   value, left out.
+  // TODO: DataSources.CloudTrail: an output inside an input value, left out.
+  // TODO: DataSources.DNSLogs: an output inside an input value, left out.
+  // TODO: DataSources.FlowLogs: an output inside an input value, left out.
+  // TODO: GetDetector doesn't return it.
+  /** Describes which data sources will be enabled for the detector. */
+  DataSources: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Describes whether S3 data event logs are enabled as a data source. */
+      S3Logs: v.optional(
+        v.object({
+          /** The status of S3 data event logs as a data source. */
+          Enable: v.boolean(),
+        }),
+      ),
+      /** Describes whether any Kubernetes logs are enabled as data sources. */
+      Kubernetes: v.optional(
+        v.object({
+          /** The status of Kubernetes audit logs as a data source. */
+          AuditLogs: v.object({
+            /** The status of Kubernetes audit logs as a data source. */
+            Enable: v.boolean(),
+          }),
+        }),
+      ),
+      /** Describes whether Malware Protection is enabled as a data source. */
+      MalwareProtection: v.optional(
+        v.object({
+          /** Describes the configuration of Malware Protection for EC2 instances with findings. */
+          ScanEc2InstanceWithFindings: v.optional(
+            v.object({
+              /** Describes the configuration for scanning EBS volumes as data source. */
+              EbsVolumes: v.optional(v.boolean()),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/guardduty/tags,
+  //   UntagResource of aws/guardduty/tags, which the update doesn't make.
+  // TODO: check: 1 to 200 entries.
+  /**
+   * The tags to be added to a new detector resource.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: Features[].AdditionalConfiguration[].UpdatedAt: an output inside an
+  //   input value, left out.
+  // TODO: Features[].AdditionalConfiguration[].ManagedBy: an output inside an
+  //   input value, left out.
+  // TODO: Features[].UpdatedAt: an output inside an input value, left out.
+  // TODO: Features[].ManagedBy: an output inside an input value, left out.
+  /** A list of features that will be configured for the detector. */
+  Features: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the feature. */
+        Name: v.optional(
+          v.picklist([
+            "S3_DATA_EVENTS",
+            "EKS_AUDIT_LOGS",
+            "EBS_MALWARE_PROTECTION",
+            "RDS_LOGIN_EVENTS",
+            "LAMBDA_NETWORK_LOGS",
+            "EKS_RUNTIME_MONITORING",
+            "RUNTIME_MONITORING",
+            "AI_PROTECTION",
+            "AI_ANALYST",
+          ]),
+        ),
+        /** The status of the feature. */
+        Status: v.optional(v.picklist(values["Features[].Status"])),
+        /** Additional configuration for a resource. */
+        AdditionalConfiguration: v.optional(
+          v.array(
+            v.object({
+              /** Name of the additional configuration. */
+              Name: v.optional(
+                v.picklist(values["Features[].AdditionalConfiguration[].Name"]),
+              ),
+              /** Status of the additional configuration. */
+              Status: v.optional(
+                v.picklist(
+                  values["Features[].AdditionalConfiguration[].Status"],
+                ),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  /** The timestamp of when the detector was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The GuardDuty service role. */
+  ServiceRole: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The detector status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The last-updated timestamp for the detector. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: GuardDutyDetectorCreateParams,
+): CreateDetectorInput => ({
+  Enable: params.Enable,
+  FindingPublishingFrequency: params.FindingPublishingFrequency,
+  DataSources: params.DataSources,
+  Tags: params.Tags,
+  Features: params.Features,
+});
+
+const updateRequest = (
+  key: GuardDutyDetectorKey,
+  params: GuardDutyDetectorUpdateParams,
+): UpdateDetectorInput => ({
+  DetectorId: key.DetectorId,
+  Enable: params.Enable,
+  FindingPublishingFrequency: params.FindingPublishingFrequency,
+  DataSources: params.DataSources,
+  Features: params.Features,
+});
+
+const keyRequest = (key: GuardDutyDetectorKey) => ({
+  DetectorId: key.DetectorId,
+});
+
+const readParams = (output: GetDetectorOutput) => ({
+  FindingPublishingFrequency: output.FindingPublishingFrequency,
+  Tags: output.Tags,
+  Features: output.Features,
+  CreatedAt: output.CreatedAt,
+  ServiceRole: output.ServiceRole,
+  Status: output.Status,
+  UpdatedAt: output.UpdatedAt,
+});
+
+/**
+ * Configures GuardDuty and its protection features for an AWS account and
+ * Region.
+ *
+ * Follows the blueprint `aws/guardduty/detector` at version 1.0.0.
+ */
+export const GuardDutyDetector = guardDutyDetector
+  .defineSchema(guardDutyDetectorItems)
+  .defineOperations({
+    // TODO: Inspect UnprocessedDataSources for data sources GuardDuty could not
+    //   enable on the new detector.
+    // TODO: the request of CreateDetector leaves out ClientToken, which no
+    //   field maps. The idempotency token for the create request.
+    create: async (params) => {
+      const guardDuty = guardDutyClient();
+      try {
+        const output = await guardDuty.createDetector(createRequest(params));
+        return { DetectorId: output.DetectorId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDetectorOutput | undefined;
+      const guardDuty = guardDutyClient();
+      try {
+        output = await guardDuty.getDetector(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GuardDutyDetector was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Disassociate or delete all member accounts before suspending
+    //   GuardDuty. Suspension stops monitoring and new findings while preserving
+    //   existing findings.
+    update: async (key, _patch, params) => {
+      const guardDuty = guardDutyClient();
+      try {
+        await guardDuty.updateDetector(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disassociate or delete all member accounts before disabling
+    //   GuardDuty. Disabling removes settings and findings. Malware Protection
+    //   for S3 plans continue independently.
+    delete: async (key) => {
+      const guardDuty = guardDutyClient();
+      try {
+        await guardDuty.deleteDetector(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<GuardDutyDetectorDependencies>()
+  .deriveParams(async () => ({}));
+
+export type GuardDutyDetectorInstance = InstanceType<typeof GuardDutyDetector>;

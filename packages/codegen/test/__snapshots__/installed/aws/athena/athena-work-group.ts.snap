@@ -1,0 +1,706 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateWorkGroupInput,
+  UpdateWorkGroupInput,
+  GetWorkGroupOutput,
+} from "@notation/blueprints-aws-athena";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { athenaClient } from "src/resources/athena/client";
+import type { IAMIdentityCenterApplicationInstance } from "src/resources/sso-admin/iam-identity-center-application";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "athena",
+    () => import("@notation/blueprints-aws-athena/workgroup"),
+  )
+).values;
+
+export type AthenaWorkGroupKey = {
+  Name: string;
+};
+
+export type AthenaWorkGroupCreateParams = {
+  Name: string;
+  Configuration?: v.InferOutput<
+    (typeof athenaWorkGroupItems)["Configuration"]["value"]
+  >;
+  Description?: string;
+  Tags?: v.InferOutput<(typeof athenaWorkGroupItems)["Tags"]["value"]>;
+};
+
+export type AthenaWorkGroupUpdateParams = {
+  Configuration?: v.InferOutput<
+    (typeof athenaWorkGroupItems)["Configuration"]["value"]
+  >;
+  Description?: string;
+};
+
+export type AthenaWorkGroupReadResult = {
+  CreationTime?: Date;
+  IdentityCenterApplicationArn?: string;
+};
+
+export type AthenaWorkGroupSchema = {
+  Key: AthenaWorkGroupKey;
+  CreateParams: AthenaWorkGroupCreateParams;
+  UpdateParams: AthenaWorkGroupUpdateParams;
+  ReadResult: AthenaWorkGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AthenaWorkGroupDependencies = {
+  application: IAMIdentityCenterApplicationInstance;
+  role: IAMRoleInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: State is not a param, since CreateWorkGroup doesn't send it. It is set
+//   by UpdateWorkGroup.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+const athenaWorkGroup = resource<AthenaWorkGroupSchema>({
+  type: "aws/athena/AthenaWorkGroup",
+  provider: "@notation/aws/resources/athena",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const athenaWorkGroupItems = {
+  // TODO: check: matching ^[a-zA-Z0-9._-]{1,128}$.
+  /**
+   * The workgroup name.
+   *
+   * Constraint: matching ^[a-zA-Z0-9._-]{1,128}$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: CreateWorkGroup doesn't send
+  //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled,
+  //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes,
+  //   which the value accepts.
+  // TODO: Configuration.ResultConfiguration.OutputLocation: Send
+  //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveOutputLocation as
+  //   true to remove ResultConfiguration.OutputLocation.
+  // TODO: Configuration.ResultConfiguration.EncryptionConfiguration: Send
+  //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveEncryptionConfiguration
+  //   as true to remove ResultConfiguration.EncryptionConfiguration.
+  // TODO: Configuration.ResultConfiguration.ExpectedBucketOwner: check: 12
+  //   characters, matching ^[0-9]+$.
+  // TODO: Configuration.ResultConfiguration.ExpectedBucketOwner: Send
+  //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveExpectedBucketOwner
+  //   as true to remove ResultConfiguration.ExpectedBucketOwner.
+  // TODO: Configuration.ResultConfiguration.AclConfiguration: Send
+  //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveAclConfiguration as
+  //   true to remove ResultConfiguration.AclConfiguration.
+  // TODO: Configuration.ManagedQueryResultsConfiguration: To enable managed
+  //   query results, leave the customer S3 output location unconfigured.
+  // TODO:
+  //   Configuration.ManagedQueryResultsConfiguration.EncryptionConfiguration:
+  //   Send
+  //   ConfigurationUpdates.ManagedQueryResultsConfigurationUpdates.RemoveEncryptionConfiguration
+  //   as true to remove ManagedQueryResultsConfiguration.EncryptionConfiguration.
+  // TODO:
+  //   Configuration.ManagedQueryResultsConfiguration.EncryptionConfiguration.KmsKey:
+  //   check: 1 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$.
+  // TODO: Configuration.EnforceWorkGroupConfiguration: When enabled, workgroup
+  //   settings override client-side settings and Athena ignores the minimum
+  //   encryption flag.
+  // TODO: Configuration.BytesScannedCutoffPerQuery: check: at least 10000000.
+  // TODO: Configuration.BytesScannedCutoffPerQuery: Send
+  //   ConfigurationUpdates.RemoveBytesScannedCutoffPerQuery as true to remove
+  //   BytesScannedCutoffPerQuery.
+  // TODO: Configuration.EngineVersion.SelectedEngineVersion: check: 1 to 128
+  //   characters.
+  // TODO: Configuration.EngineVersion.EffectiveEngineVersion: check: 1 to 128
+  //   characters.
+  // TODO: Configuration.EngineVersion.EffectiveEngineVersion: an output inside
+  //   an input value, left out.
+  // TODO: Configuration.AdditionalConfiguration: check: 1 to 128 characters.
+  // TODO: Configuration.ExecutionRole: check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogGroup:
+  //   check: 1 to 512 characters, matching ^[a-zA-Z0-9._/-]+$.
+  // TODO:
+  //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogStreamNamePrefix:
+  //   check: 1 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes:
+  //   check: Each map value is a list of log levels.
+  // TODO:
+  //   Configuration.MonitoringConfiguration.ManagedLoggingConfiguration.KmsKey:
+  //   check: 1 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$.
+  // TODO: Configuration.MonitoringConfiguration.S3LoggingConfiguration.KmsKey:
+  //   check: 1 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$.
+  // TODO:
+  //   Configuration.MonitoringConfiguration.S3LoggingConfiguration.LogLocation:
+  //   check: 0 to 1024 characters, matching
+  //   ^s3://[a-z0-9][a-z0-9\-]*[a-z0-9](/.*)?$.
+  // TODO: Configuration.EngineConfiguration.CoordinatorDpuSize: check: 1.
+  // TODO: Configuration.EngineConfiguration.MaxConcurrentDpus: check: 2 to
+  //   5000.
+  // TODO: Configuration.EngineConfiguration.DefaultExecutorDpuSize: check: 1.
+  // TODO: Configuration.EngineConfiguration.Classifications[].Name: check: 1 to
+  //   128 characters.
+  // TODO: Configuration.CustomerContentEncryptionConfiguration: Send
+  //   ConfigurationUpdates.RemoveCustomerContentEncryptionConfiguration as true
+  //   to remove CustomerContentEncryptionConfiguration.
+  // TODO: Configuration.CustomerContentEncryptionConfiguration.KmsKey: check: 1
+  //   to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$.
+  // TODO: Configuration.IdentityCenterConfiguration.IdentityCenterInstanceArn:
+  //   check: 0 to 255 characters, matching
+  //   ^arn:(aws|aws-us-gov|aws-cn|aws-iso|aws-iso-b):sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$.
+  // TODO: Configuration.SystemTableStatuses: check: 0 to 50 entries.
+  // TODO: Configuration.SystemTableStatuses: an output inside an input value,
+  //   left out.
+  /** Contains configuration information for creating an Athena SQL workgroup or Spark enabled Athena workgroup. */
+  Configuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The configuration for the workgroup, which includes the location in Amazon S3 where query and calculation results are stored and the encryption option, if any, used for query and calculation results. */
+      ResultConfiguration: v.optional(
+        v.object({
+          /** The location in Amazon S3 where your query and calculation results are stored, such as s3://path/to/query/bucket/. */
+          OutputLocation: v.optional(v.string()),
+          /** If query and calculation results are encrypted in Amazon S3, indicates the encryption option used (for example, SSE_KMS or CSE_KMS) and key information. */
+          EncryptionConfiguration: v.optional(
+            v.object({
+              /** Indicates whether Amazon S3 server-side encryption with Amazon S3-managed keys (SSE_S3), server-side encryption with KMS-managed keys (SSE_KMS), or client-side encryption with KMS-managed keys (CSE_KMS) is used. */
+              EncryptionOption: v.picklist(
+                values[
+                  "Configuration.ResultConfiguration.EncryptionConfiguration.EncryptionOption"
+                ],
+              ),
+              /** For SSE_KMS and CSE_KMS, this is the KMS key ARN or ID. */
+              KmsKey: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The Amazon Web Services account ID that you expect to be the owner of the Amazon S3 bucket specified by ResultConfiguration$OutputLocation.
+           *
+           * Constraint: 12 characters, matching ^[0-9]+$
+           */
+          ExpectedBucketOwner: v.optional(v.string()),
+          /** Indicates that an Amazon S3 canned ACL should be set to control ownership of stored query results. */
+          AclConfiguration: v.optional(
+            v.object({
+              /** The Amazon S3 canned ACL that Athena should specify when storing query results, including data files inserted by Athena as the result of statements like CTAS or INSERT INTO. */
+              S3AclOption: v.picklist(
+                values[
+                  "Configuration.ResultConfiguration.AclConfiguration.S3AclOption"
+                ],
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** The configuration for storing results in Athena owned storage, which includes whether this feature is enabled; whether encryption configuration, if any, is used for encrypting query results. */
+      ManagedQueryResultsConfiguration: v.optional(
+        v.object({
+          /**
+           * If set to true, allows you to store query results in Athena owned storage.
+           *
+           * Default: `false`.
+           */
+          Enabled: v.boolean(),
+          /** If you encrypt query and calculation results in Athena owned storage, this field indicates the encryption option (for example, SSE_KMS or CSE_KMS) and key information. */
+          EncryptionConfiguration: v.optional(
+            v.object({
+              /**
+               * The ARN of an KMS key for encrypting managed query results.
+               *
+               * Constraint: 1 to 2048 characters, matching ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$
+               */
+              KmsKey: v.string(),
+            }),
+          ),
+        }),
+      ),
+      /** If set to "true", the settings for the workgroup override client-side settings. */
+      EnforceWorkGroupConfiguration: v.optional(v.boolean()),
+      /** Indicates that the Amazon CloudWatch metrics are enabled for the workgroup. */
+      PublishCloudWatchMetricsEnabled: v.optional(v.boolean()),
+      /**
+       * The upper data usage limit (cutoff) for the amount of bytes a single query in a workgroup is allowed to scan.
+       *
+       * Constraint: at least 10000000
+       */
+      BytesScannedCutoffPerQuery: v.optional(v.pipe(v.number(), v.integer())),
+      /** If set to true, allows members assigned to a workgroup to reference Amazon S3 Requester Pays buckets in queries. */
+      RequesterPaysEnabled: v.optional(v.boolean()),
+      /** The engine version that all queries running on the workgroup use. */
+      EngineVersion: v.optional(
+        v.object({
+          /**
+           * The engine version requested by the user.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          SelectedEngineVersion: v.optional(v.string()),
+        }),
+      ),
+      /**
+       * Specifies a user defined JSON string that is passed to the notebook engine.
+       *
+       * Constraint: 1 to 128 characters
+       */
+      AdditionalConfiguration: v.optional(v.string()),
+      /**
+       * The ARN of the execution role used to access user resources for Spark sessions and IAM Identity Center enabled workgroups.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      ExecutionRole: v.optional(v.string()),
+      /** Contains the configuration settings for managed log persistence, delivering logs to Amazon S3 buckets, Amazon CloudWatch log groups etc. */
+      MonitoringConfiguration: v.optional(
+        v.object({
+          /** Configuration settings for delivering logs to Amazon CloudWatch log groups. */
+          CloudWatchLoggingConfiguration: v.optional(
+            v.object({
+              /** Enables CloudWatch logging. */
+              Enabled: v.optional(v.boolean()),
+              /**
+               * The name of the log group in Amazon CloudWatch Logs where you want to publish your logs.
+               *
+               * Constraint: 1 to 512 characters, matching ^[a-zA-Z0-9._/-]+$
+               */
+              LogGroup: v.optional(v.string()),
+              /**
+               * Prefix for the CloudWatch log stream name.
+               *
+               * Constraint: 1 to 512 characters, matching ^[^:*]*$
+               */
+              LogStreamNamePrefix: v.optional(v.string()),
+              /**
+               * Maps each Spark log type to a list of logging levels.
+               *
+               * Constraint: Each map value is a list of log levels.
+               */
+              LogTypes: v.optional(v.record(v.string(), v.any())),
+            }),
+          ),
+          /** Configuration settings for managed log persistence. */
+          ManagedLoggingConfiguration: v.optional(
+            v.object({
+              /** Enables mamanged log persistence. */
+              Enabled: v.boolean(),
+              /**
+               * The KMS key ARN to encrypt the logs stored in managed log persistence.
+               *
+               * Constraint: 1 to 2048 characters, matching ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$
+               */
+              KmsKey: v.optional(v.string()),
+            }),
+          ),
+          /** Configuration settings for delivering logs to Amazon S3 buckets. */
+          S3LoggingConfiguration: v.optional(
+            v.object({
+              /** Enables S3 log delivery. */
+              Enabled: v.boolean(),
+              /**
+               * The KMS key ARN to encrypt the logs published to the given Amazon S3 destination.
+               *
+               * Constraint: 1 to 2048 characters, matching ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$
+               */
+              KmsKey: v.optional(v.string()),
+              /**
+               * The Amazon S3 destination URI for log publishing.
+               *
+               * Constraint: 0 to 1024 characters, matching ^s3://[a-z0-9][a-z0-9\-]*[a-z0-9](/.*)?$
+               */
+              LogLocation: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      EngineConfiguration: v.optional(
+        v.object({
+          /**
+           * The number of DPUs to use for the coordinator.
+           *
+           * Constraint: 1
+           */
+          CoordinatorDpuSize: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The maximum number of DPUs that can run concurrently.
+           *
+           * Constraint: 2 to 5000
+           */
+          MaxConcurrentDpus: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The default number of DPUs to use for executors.
+           *
+           * Constraint: 1
+           */
+          DefaultExecutorDpuSize: v.optional(v.pipe(v.number(), v.integer())),
+          /** Contains additional notebook engine MAP parameter mappings in the form of key-value pairs. */
+          AdditionalConfigs: v.optional(v.record(v.string(), v.string())),
+          /** Specifies custom jar files and Spark properties for use cases like cluster encryption, table formats, and general Spark tuning. */
+          SparkProperties: v.optional(v.record(v.string(), v.string())),
+          /** The configuration classifications that can be specified for the engine. */
+          Classifications: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the configuration classification.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                Name: v.optional(v.string()),
+                /** A set of properties specified within a configuration classification. */
+                Properties: v.optional(v.record(v.string(), v.string())),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** Specifies the KMS key that is used to encrypt the user's data stores in Athena. */
+      CustomerContentEncryptionConfiguration: v.optional(
+        v.object({
+          /**
+           * The customer managed KMS key that is used to encrypt the user's data stores in Athena.
+           *
+           * Constraint: 1 to 2048 characters, matching ^(arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:key/?[a-zA-Z_0-9+=,.@\-_/]+|arn:aws[a-z\-]*:kms:([a-z0-9\-]+):\d{12}:alias/?[a-zA-Z_0-9+=,.@\-_/]+|alias/[a-zA-Z0-9/_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$
+           */
+          KmsKey: v.string(),
+        }),
+      ),
+      /** Enforces a minimal level of encryption for the workgroup for query and calculation results that are written to Amazon S3. */
+      EnableMinimumEncryptionConfiguration: v.optional(v.boolean()),
+      /** Specifies whether the workgroup is IAM Identity Center supported. */
+      IdentityCenterConfiguration: v.optional(
+        v.object({
+          /** Specifies whether the workgroup is IAM Identity Center supported. */
+          EnableIdentityCenter: v.optional(v.boolean()),
+          /**
+           * The IAM Identity Center instance ARN that the workgroup associates to.
+           *
+           * Constraint: 0 to 255 characters, matching ^arn:(aws|aws-us-gov|aws-cn|aws-iso|aws-iso-b):sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$
+           */
+          IdentityCenterInstanceArn: v.optional(v.string()),
+        }),
+      ),
+      /** Specifies whether Amazon S3 access grants are enabled for query results. */
+      QueryResultsS3AccessGrantsConfiguration: v.optional(
+        v.object({
+          /** Specifies whether Amazon S3 access grants are enabled for query results. */
+          EnableS3AccessGrants: v.boolean(),
+          /** When enabled, appends the user ID as an Amazon S3 path prefix to the query result output location. */
+          CreateUserLevelPrefix: v.optional(v.boolean()),
+          /** The authentication type used for Amazon S3 access grants. */
+          AuthenticationType: v.picklist(
+            values[
+              "Configuration.QueryResultsS3AccessGrantsConfiguration.AuthenticationType"
+            ],
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 1024 characters.
+  /**
+   * The workgroup description.
+   *
+   * Constraint: 0 to 1024 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/athena/resource-tags, UntagResource of aws/athena/resource-tags, which
+  //   the update doesn't make.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetWorkGroup doesn't return it.
+  /** A list of comma separated tags to add to the workgroup that is created. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * A tag key.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.optional(v.string()),
+        /**
+         * A tag value.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The date and time the workgroup was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The ARN of the IAM Identity Center enabled application associated with the workgroup. */
+  IdentityCenterApplicationArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AthenaWorkGroupCreateParams,
+): CreateWorkGroupInput => ({
+  Name: params.Name,
+  Description: params.Description,
+  Tags: params.Tags,
+  Configuration: params.Configuration && {
+    EngineVersion: {
+      SelectedEngineVersion:
+        params.Configuration.EngineVersion?.SelectedEngineVersion,
+    },
+    ResultConfiguration: params.Configuration.ResultConfiguration,
+    ManagedQueryResultsConfiguration:
+      params.Configuration.ManagedQueryResultsConfiguration,
+    EnforceWorkGroupConfiguration:
+      params.Configuration.EnforceWorkGroupConfiguration,
+    PublishCloudWatchMetricsEnabled:
+      params.Configuration.PublishCloudWatchMetricsEnabled,
+    BytesScannedCutoffPerQuery: params.Configuration.BytesScannedCutoffPerQuery,
+    RequesterPaysEnabled: params.Configuration.RequesterPaysEnabled,
+    AdditionalConfiguration: params.Configuration.AdditionalConfiguration,
+    ExecutionRole: params.Configuration.ExecutionRole,
+    EngineConfiguration: params.Configuration.EngineConfiguration,
+    CustomerContentEncryptionConfiguration:
+      params.Configuration.CustomerContentEncryptionConfiguration,
+    EnableMinimumEncryptionConfiguration:
+      params.Configuration.EnableMinimumEncryptionConfiguration,
+    IdentityCenterConfiguration:
+      params.Configuration.IdentityCenterConfiguration,
+    QueryResultsS3AccessGrantsConfiguration:
+      params.Configuration.QueryResultsS3AccessGrantsConfiguration,
+    MonitoringConfiguration: {
+      CloudWatchLoggingConfiguration: {
+        LogGroup:
+          params.Configuration.MonitoringConfiguration
+            ?.CloudWatchLoggingConfiguration?.LogGroup,
+        LogStreamNamePrefix:
+          params.Configuration.MonitoringConfiguration
+            ?.CloudWatchLoggingConfiguration?.LogStreamNamePrefix,
+      },
+      ManagedLoggingConfiguration:
+        params.Configuration.MonitoringConfiguration
+          ?.ManagedLoggingConfiguration,
+      S3LoggingConfiguration:
+        params.Configuration.MonitoringConfiguration?.S3LoggingConfiguration,
+    },
+  },
+});
+
+const updateRequest = (
+  key: AthenaWorkGroupKey,
+  params: AthenaWorkGroupUpdateParams,
+): UpdateWorkGroupInput => ({
+  Description: params.Description,
+  ConfigurationUpdates: params.Configuration && {
+    EnforceWorkGroupConfiguration:
+      params.Configuration.EnforceWorkGroupConfiguration,
+    PublishCloudWatchMetricsEnabled:
+      params.Configuration.PublishCloudWatchMetricsEnabled,
+    BytesScannedCutoffPerQuery: params.Configuration.BytesScannedCutoffPerQuery,
+    RequesterPaysEnabled: params.Configuration.RequesterPaysEnabled,
+    AdditionalConfiguration: params.Configuration.AdditionalConfiguration,
+    ExecutionRole: params.Configuration.ExecutionRole,
+    CustomerContentEncryptionConfiguration:
+      params.Configuration.CustomerContentEncryptionConfiguration,
+    EnableMinimumEncryptionConfiguration:
+      params.Configuration.EnableMinimumEncryptionConfiguration,
+    QueryResultsS3AccessGrantsConfiguration:
+      params.Configuration.QueryResultsS3AccessGrantsConfiguration,
+    EngineConfiguration: params.Configuration.EngineConfiguration,
+    ResultConfigurationUpdates: {
+      OutputLocation: params.Configuration.ResultConfiguration?.OutputLocation,
+      EncryptionConfiguration:
+        params.Configuration.ResultConfiguration?.EncryptionConfiguration,
+      ExpectedBucketOwner:
+        params.Configuration.ResultConfiguration?.ExpectedBucketOwner,
+      AclConfiguration:
+        params.Configuration.ResultConfiguration?.AclConfiguration,
+    },
+    ManagedQueryResultsConfigurationUpdates: {
+      Enabled: params.Configuration.ManagedQueryResultsConfiguration?.Enabled,
+      EncryptionConfiguration:
+        params.Configuration.ManagedQueryResultsConfiguration
+          ?.EncryptionConfiguration,
+    },
+    EngineVersion: {
+      SelectedEngineVersion:
+        params.Configuration.EngineVersion?.SelectedEngineVersion,
+    },
+    MonitoringConfiguration: {
+      CloudWatchLoggingConfiguration: {
+        LogGroup:
+          params.Configuration.MonitoringConfiguration
+            ?.CloudWatchLoggingConfiguration?.LogGroup,
+        LogStreamNamePrefix:
+          params.Configuration.MonitoringConfiguration
+            ?.CloudWatchLoggingConfiguration?.LogStreamNamePrefix,
+      },
+      ManagedLoggingConfiguration:
+        params.Configuration.MonitoringConfiguration
+          ?.ManagedLoggingConfiguration,
+      S3LoggingConfiguration:
+        params.Configuration.MonitoringConfiguration?.S3LoggingConfiguration,
+    },
+  },
+  WorkGroup: key.Name,
+});
+
+const keyRequest = (key: AthenaWorkGroupKey) => ({ WorkGroup: key.Name });
+
+const readParams = (output: GetWorkGroupOutput) => ({
+  Configuration: output.WorkGroup?.Configuration,
+  Description: output.WorkGroup?.Description,
+  CreationTime: output.WorkGroup?.CreationTime,
+  IdentityCenterApplicationArn: output.WorkGroup?.IdentityCenterApplicationArn,
+});
+
+/**
+ * Controls the engine, results, access and query settings for a group of Athena
+ * users.
+ *
+ * Follows the blueprint `aws/athena/workgroup` at version 1.0.0.
+ */
+export const AthenaWorkGroup = athenaWorkGroup
+  .defineSchema(athenaWorkGroupItems)
+  .defineOperations({
+    // TODO: Choose the engine type at creation. You can update the version
+    //   within the engine type, but switching between Athena SQL and Spark
+    //   requires a new workgroup.
+    // TODO: the request of CreateWorkGroup leaves out
+    //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled,
+    //   which no field maps, though CreateWorkGroup requires it.
+    // TODO: the request of CreateWorkGroup leaves out
+    //   Configuration.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes,
+    //   which no field maps. Maps each Spark log type to a list of logging
+    //   levels.
+    create: async (params) => {
+      const athena = athenaClient();
+      try {
+        await athena.createWorkGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetWorkGroupOutput | undefined;
+      const athena = athenaClient();
+      try {
+        output = await athena.getWorkGroup(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AthenaWorkGroup was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveOutputLocation,
+    //   which no field maps. If set to "true", indicates that the
+    //   previously-specified query results location (also known as a client-side
+    //   setting) for queries in this workgroup should be ignored and set to null.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveEncryptionConfiguration,
+    //   which no field maps. If set to "true", indicates that the
+    //   previously-specified encryption configuration (also known as the
+    //   client-side setting) for queries in this workgroup should be ignored and
+    //   set to null.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveExpectedBucketOwner,
+    //   which no field maps. If set to "true", removes the Amazon Web Services
+    //   account ID previously specified for
+    //   ResultConfiguration$ExpectedBucketOwner.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.ResultConfigurationUpdates.RemoveAclConfiguration,
+    //   which no field maps. If set to true, indicates that the
+    //   previously-specified ACL configuration for queries in this workgroup
+    //   should be ignored and set to null.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.ManagedQueryResultsConfigurationUpdates.RemoveEncryptionConfiguration,
+    //   which no field maps. If set to true, it removes workgroup from Athena
+    //   owned storage.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.RemoveBytesScannedCutoffPerQuery, which no field
+    //   maps. Indicates that the data usage control limit per query is removed.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.RemoveCustomerContentEncryptionConfiguration, which
+    //   no field maps. Removes content encryption configuration from an Apache
+    //   Spark-enabled Athena workgroup.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled,
+    //   which no field maps, though UpdateWorkGroup requires it.
+    // TODO: the request of UpdateWorkGroup leaves out
+    //   ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes,
+    //   which no field maps. Maps each Spark log type to a list of logging
+    //   levels.
+    // TODO: the request of UpdateWorkGroup leaves out State, since the create
+    //   doesn't send State. The blueprint doesn't record whether UpdateWorkGroup
+    //   keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const athena = athenaClient();
+      try {
+        await athena.updateWorkGroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Athena refuses to delete the primary workgroup. Set
+    //   RecursiveDeleteOption to delete a workgroup that contains named queries,
+    //   query executions or notebooks together with its contents.
+    // TODO: Deleting a workgroup also removes its settings and per-query scan
+    //   limits.
+    // TODO: the request of DeleteWorkGroup leaves out RecursiveDeleteOption,
+    //   which no field maps. The option to delete the workgroup and its contents
+    //   even if the workgroup contains any named queries, query executions, or
+    //   notebooks.
+    delete: async (key) => {
+      const athena = athenaClient();
+      try {
+        await athena.deleteWorkGroup(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<AthenaWorkGroupDependencies>()
+  .deriveParams(async () => ({}));
+
+export type AthenaWorkGroupInstance = InstanceType<typeof AthenaWorkGroup>;

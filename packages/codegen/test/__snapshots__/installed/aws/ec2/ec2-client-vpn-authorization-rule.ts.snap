@@ -1,0 +1,281 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AuthorizeClientVpnIngressInput,
+  DescribeClientVpnAuthorizationRulesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2ClientVpnEndpointInstance } from "src/resources/ec2/ec2-client-vpn-endpoint";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/client-vpn-authorization-rule"),
+  )
+).values;
+
+export type EC2ClientVpnAuthorizationRuleKey = {
+  ClientVpnEndpointId: string;
+  TargetNetworkCidr: string;
+  AccessGroupId: string;
+  AuthorizeAllGroups: boolean;
+};
+
+export type EC2ClientVpnAuthorizationRuleCreateParams = {
+  ClientVpnEndpointId: string;
+  TargetNetworkCidr: string;
+  AccessGroupId: string;
+  AuthorizeAllGroups: boolean;
+  Description?: string;
+};
+
+export type EC2ClientVpnAuthorizationRuleUpdateParams = {};
+
+export type EC2ClientVpnAuthorizationRuleReadResult = {
+  Status?: v.InferOutput<
+    (typeof ec2ClientVpnAuthorizationRuleItems)["Status"]["value"]
+  >;
+  GroupId?: string;
+  AccessAll?: boolean;
+  DestinationCidr?: string;
+};
+
+export type EC2ClientVpnAuthorizationRuleSchema = {
+  Key: EC2ClientVpnAuthorizationRuleKey;
+  CreateParams: EC2ClientVpnAuthorizationRuleCreateParams;
+  UpdateParams: EC2ClientVpnAuthorizationRuleUpdateParams;
+  ReadResult: EC2ClientVpnAuthorizationRuleReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2ClientVpnAuthorizationRuleDependencies = {
+  clientVPNEndpoint: EC2ClientVpnEndpointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ec2ClientVpnAuthorizationRule =
+  resource<EC2ClientVpnAuthorizationRuleSchema>({
+    type: "aws/ec2/EC2ClientVpnAuthorizationRule",
+    provider: "@notation/aws/resources/ec2",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const ec2ClientVpnAuthorizationRuleItems = {
+  /** The ID of the Client VPN endpoint. */
+  ClientVpnEndpointId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: derive TargetNetworkCidr, or leave it a param that the user sets.
+  /** The IPv4 address range, in CIDR notation, of the network for which access is being authorized. */
+  TargetNetworkCidr: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: derive AccessGroupId, or leave it a param that the user sets.
+  /** The ID of the group to grant access to, for example, the Active Directory group or identity provider (IdP) group. */
+  AccessGroupId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Indicates whether to grant access to all clients. */
+  AuthorizeAllGroups: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.boolean(),
+  },
+  /** A brief description of the authorization rule. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The current state of the authorization rule. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The state of the authorization rule. */
+      Code: v.optional(v.picklist(values["Status.Code"])),
+      /** A message about the status of the authorization rule, if applicable. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The ID of the Active Directory group to which the authorization rule grants access. */
+  GroupId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates whether the authorization rule grants access to all clients. */
+  AccessAll: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The IPv4 address range, in CIDR notation, of the network to which the authorization rule applies. */
+  DestinationCidr: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2ClientVpnAuthorizationRuleCreateParams,
+): AuthorizeClientVpnIngressInput => ({
+  ClientVpnEndpointId: params.ClientVpnEndpointId,
+  TargetNetworkCidr: params.TargetNetworkCidr,
+  AccessGroupId: params.AccessGroupId,
+  AuthorizeAllGroups: params.AuthorizeAllGroups,
+  Description: params.Description,
+});
+
+const readRequest = (key: EC2ClientVpnAuthorizationRuleKey) => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+});
+
+const deleteRequest = (key: EC2ClientVpnAuthorizationRuleKey) => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+  TargetNetworkCidr: key.TargetNetworkCidr,
+  AccessGroupId: key.AccessGroupId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeClientVpnAuthorizationRulesOutput["AuthorizationRules"]
+  >[number],
+) => ({
+  Description: output.Description,
+  Status: output.Status,
+  GroupId: output.GroupId,
+  AccessAll: output.AccessAll,
+  DestinationCidr: output.DestinationCidr,
+});
+
+/**
+ * Manages client VPN authorization rule in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/client-vpn-authorization-rule` at version 1.1.0.
+ */
+export const EC2ClientVpnAuthorizationRule = ec2ClientVpnAuthorizationRule
+  .defineSchema(ec2ClientVpnAuthorizationRuleItems)
+  .defineOperations({
+    // TODO: Specify an access group or authorize all groups for the
+    //   destination. A route and an authorization rule are separate requirements.
+    // TODO: the request of AuthorizeClientVpnIngress leaves out ClientToken,
+    //   which no field maps. Unique, case-sensitive identifier that you provide
+    //   to ensure the idempotency of the request.
+    // TODO: the request of AuthorizeClientVpnIngress leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.authorizeClientVpnIngress(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match ClientVpnEndpointId, TargetNetworkCidr, AccessGroupId,
+    //   AuthorizeAllGroups in the results. Follow pagination when the request can
+    //   return more than one page.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   DryRun, which no field maps. Checks whether you have the required
+    //   permissions for the action, without actually making the request, and
+    //   provides an error response.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   NextToken, which no field maps. The token to retrieve the next page of
+    //   results.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   Filters, which no field maps. One or more filters.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeClientVpnAuthorizationRules leaves out
+    //   MaxResults, which no field maps. The maximum number of results to return
+    //   for the request in a single page.
+    // TODO: DescribeClientVpnAuthorizationRules returns its result in pages,
+    //   and the draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeClientVpnAuthorizationRulesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeClientVpnAuthorizationRules(
+          readRequest(key),
+        );
+      } catch (error) {
+        const known = matchError(
+          error,
+          ec2.describeClientVpnAuthorizationRules,
+        );
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.AuthorizationRules?.find(
+        (entry) => entry.ClientVpnEndpointId === key.ClientVpnEndpointId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "EC2ClientVpnAuthorizationRule was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of RevokeClientVpnIngress leaves out RevokeAllGroups,
+    //   which no field maps. Indicates whether access should be revoked for all
+    //   groups for a single TargetNetworkCidr that earlier authorized ingress for
+    //   all groups using AuthorizeAllGroups.
+    // TODO: the request of RevokeClientVpnIngress leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.revokeClientVpnIngress(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.revokeClientVpnIngress);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2ClientVpnAuthorizationRuleDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClientVpnEndpointId: deps.clientVPNEndpoint.output.ClientVpnEndpointId,
+  }));
+
+export type EC2ClientVpnAuthorizationRuleInstance = InstanceType<
+  typeof EC2ClientVpnAuthorizationRule
+>;

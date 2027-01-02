@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/shield/protection-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResourceType": {
+      "clearByOmission": true,
+      "notSentBack": "AWS accepts it only with the Pattern BY_RESOURCE_TYPE, and the config always sets Pattern."
+    },
+    "Members": {
+      "external": true,
+      "clearByOmission": true,
+      "notSentBack": "AWS accepts it only with the Pattern ARBITRARY, and the config always sets Pattern."
+    }
+  },
+  "tags": {
+    "resource": "ProtectionGroupArn"
+  }
+}

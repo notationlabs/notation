@@ -155,9 +155,6 @@ const r2EventNotificationItems = {
   //   surrogate becomes U+FFFD.
   // TODO: rules[].ruleId: an output inside an input value, left out.
   // TODO: rules[].createdAt: an output inside an input value, left out.
-  // TODO: GET
-  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
-  //   doesn't return it.
   /** The rules of this queue for this bucket. */
   Rules: {
     propertyType: "param",
@@ -234,6 +231,7 @@ const keyRequest = (key: R2EventNotificationKey) => ({
 
 const readParams = (output: GetEventNotificationRulesOutput) => ({
   QueueName: output.queueName,
+  Rules: output.rules,
 });
 
 /**

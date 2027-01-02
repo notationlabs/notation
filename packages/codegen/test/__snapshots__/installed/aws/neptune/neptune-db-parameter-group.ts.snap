@@ -1,0 +1,237 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBParameterGroupInput,
+  DescribeDBParameterGroupsOutput,
+} from "@notation/blueprints-aws-neptune";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { neptuneClient } from "src/resources/neptune/client";
+import type { NeptuneDBParameterGroupInstance } from "src/resources/neptune/neptune-db-parameter-group";
+
+export type NeptuneDBParameterGroupKey = {
+  DBParameterGroupName: string;
+};
+
+export type NeptuneDBParameterGroupCreateParams = {
+  DBParameterGroupName: string;
+  DBParameterGroupFamily: string;
+  Tags?: v.InferOutput<(typeof neptuneDBParameterGroupItems)["Tags"]["value"]>;
+  Description: string;
+};
+
+export type NeptuneDBParameterGroupUpdateParams = {};
+
+export type NeptuneDBParameterGroupReadResult = {
+  DBParameterGroupArn?: string;
+};
+
+export type NeptuneDBParameterGroupSchema = {
+  Key: NeptuneDBParameterGroupKey;
+  CreateParams: NeptuneDBParameterGroupCreateParams;
+  UpdateParams: NeptuneDBParameterGroupUpdateParams;
+  ReadResult: NeptuneDBParameterGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type NeptuneDBParameterGroupDependencies = {
+  dbParameterGroup: NeptuneDBParameterGroupInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyDBParameterGroup, ResetDBParameterGroup.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: SourceDBParameterGroupIdentifier is not a param, since
+//   CreateDBParameterGroup doesn't send it. It is set by CopyDBParameterGroup.
+// TODO: Parameters is not a param, since CreateDBParameterGroup doesn't send
+//   it. It is set by ModifyDBParameterGroup, ResetDBParameterGroup.
+const neptuneDBParameterGroup = resource<NeptuneDBParameterGroupSchema>({
+  type: "aws/neptune/NeptuneDBParameterGroup",
+  provider: "@notation/aws/resources/neptune",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const neptuneDBParameterGroupItems = {
+  // TODO: check: CreateDBParameterGroup: Must be 1 to 255 letters, numbers, or
+  //   hyphens. First character must be a letter Cannot end with a hyphen or
+  //   contain two consecutive hyphens CopyDBParameterGroup: Cannot be null,
+  //   empty, or blank. Must contain from 1 to 255 letters, numbers, or hyphens.
+  //   First character must be a letter. Cannot end with a hyphen or contain two
+  //   consecutive hyphens.
+  /**
+   * The name of the DB parameter group.
+   *
+   * Constraint: CreateDBParameterGroup: Must be 1 to 255 letters, numbers, or hyphens. First character must be a letter Cannot end with a hyphen or contain two consecutive hyphens CopyDBParameterGroup: Cannot be null, empty, or blank. Must contain from 1 to 255 letters, numbers, or hyphens. First character must be a letter. Cannot end with a hyphen or contain two consecutive hyphens.
+   */
+  DBParameterGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The DB parameter group family name. */
+  DBParameterGroupFamily: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/neptune/tags, RemoveTagsFromResource of aws/neptune/tags, which the
+  //   update doesn't make.
+  // TODO: DescribeDBParameterGroups doesn't return it.
+  /** The tags to be assigned to the new DB parameter group. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** A key is the required name of the tag. */
+        Key: v.optional(v.string()),
+        /** A value is the optional value of the tag. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) for the DB parameter group. */
+  DBParameterGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The description for the DB parameter group. */
+  Description: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: NeptuneDBParameterGroupCreateParams,
+): CreateDBParameterGroupInput => ({
+  DBParameterGroupName: params.DBParameterGroupName,
+  DBParameterGroupFamily: params.DBParameterGroupFamily,
+  Description: params.Description,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: NeptuneDBParameterGroupKey) => ({
+  DBParameterGroupName: key.DBParameterGroupName,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeDBParameterGroupsOutput["DBParameterGroups"]
+  >[number],
+) => ({
+  DBParameterGroupFamily: output.DBParameterGroupFamily,
+  DBParameterGroupArn: output.DBParameterGroupArn,
+  Description: output.Description,
+});
+
+/**
+ * Creates a new DB parameter group.
+ *
+ * Follows the blueprint `aws/neptune/db-parameter-group` at version 1.0.0.
+ */
+export const NeptuneDBParameterGroup = neptuneDBParameterGroup
+  .defineSchema(neptuneDBParameterGroupItems)
+  .defineOperations({
+    // TODO: CopyDBParameterGroup can make the step instead of
+    //   CreateDBParameterGroup.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBParameterGroupAlreadyExists already exists.
+    // TODO: A new group starts with values for its engine family. Copy an
+    //   existing group to start with its settings.
+    // TODO: After creating a group, wait at least five minutes before creating
+    //   the first database that uses it as the default group.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const neptune = neptuneClient();
+      try {
+        await neptune.createDBParameterGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDBParameterGroups, make DescribeDBParameters.
+    // TODO: Read the group by name, then use the parameter describe operation
+    //   to read its settings and engine metadata.
+    // TODO: the request of DescribeDBParameterGroups leaves out Filters, which
+    //   no field maps. This parameter is not currently supported.
+    // TODO: the request of DescribeDBParameterGroups leaves out Filters[].Name,
+    //   which no field maps, though DescribeDBParameterGroups requires it. This
+    //   parameter is not currently supported.
+    // TODO: the request of DescribeDBParameterGroups leaves out
+    //   Filters[].Values, which no field maps, though DescribeDBParameterGroups
+    //   requires it. This parameter is not currently supported.
+    // TODO: the request of DescribeDBParameterGroups leaves out MaxRecords,
+    //   which no field maps. The maximum number of records to include in the
+    //   response. If more records exist than the specified MaxRecords value, a
+    //   pagination token called a marker is included in the response so that the
+    //   remaining results can be retrieved. Default: 100 Constraints: Minimum 20,
+    //   maximum 100.
+    // TODO: the request of DescribeDBParameterGroups leaves out Marker, which
+    //   no field maps. An optional pagination token provided by a previous
+    //   DescribeDBParameterGroups request. If this parameter is specified, the
+    //   response includes only records beyond the marker, up to the value
+    //   specified by MaxRecords .
+    // TODO: DescribeDBParameterGroups returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBParameterGroupsOutput | undefined;
+      const neptune = neptuneClient();
+      try {
+        output = await neptune.describeDBParameterGroups(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, neptune.describeDBParameterGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBParameterGroups?.find(
+        (entry) => entry.DBParameterGroupName === key.DBParameterGroupName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "NeptuneDBParameterGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Detach the group from every database that uses it before deleting
+    //   it.
+    delete: async (key) => {
+      const neptune = neptuneClient();
+      try {
+        await neptune.deleteDBParameterGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, neptune.deleteDBParameterGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<NeptuneDBParameterGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBParameterGroupName: deps.dbParameterGroup.output.DBParameterGroupName,
+  }));
+
+export type NeptuneDBParameterGroupInstance = InstanceType<
+  typeof NeptuneDBParameterGroup
+>;

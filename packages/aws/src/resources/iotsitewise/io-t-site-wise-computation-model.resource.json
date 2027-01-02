@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/iotsitewise/computation-model",
+  "level": "untested",
+  "deletes": "trained model",
+  "omitRequests": ["clientToken", "computationModelVersion"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique case-sensitive identifier that you can provide to ensure the idempotency of the request.\" The resource never sends it. The create fails with ResourceAlreadyExistsException if the model already exists.",
+  "omitFields": ["computationModelDataBinding[].list"],
+  "fields": {
+    "computationModelDataBinding": {
+      "external": true
+    },
+    "computationModelDescription": {
+      "rejectClear": "AWS doesn't say how an update removes ComputationModelDescription. Set it to another value instead."
+    }
+  }
+}

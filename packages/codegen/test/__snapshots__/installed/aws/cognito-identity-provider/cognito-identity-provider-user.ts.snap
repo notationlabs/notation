@@ -1,0 +1,330 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AdminCreateUserInput,
+  AdminUpdateUserAttributesInput,
+  AdminGetUserOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () => import("@notation/blueprints-aws-cognito-identity-provider/user"),
+  )
+).values;
+
+export type CognitoIdentityProviderUserKey = {
+  UserPoolId: string;
+  Username: string;
+};
+
+export type CognitoIdentityProviderUserCreateParams = {
+  UserPoolId: string;
+  Username: string;
+  Attributes: v.InferOutput<
+    (typeof cognitoIdentityProviderUserItems)["Attributes"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderUserUpdateParams = {
+  Attributes: v.InferOutput<
+    (typeof cognitoIdentityProviderUserItems)["Attributes"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderUserReadResult = {
+  UserCreateDate?: Date;
+  UserLastModifiedDate?: Date;
+  Enabled?: boolean;
+  UserStatus?: (typeof values)["UserStatus"][number];
+  MFAOptions?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserItems)["MFAOptions"]["value"]
+  >;
+  PreferredMfaSetting?: string;
+  UserMFASettingList?: Array<string>;
+};
+
+export type CognitoIdentityProviderUserSchema = {
+  Key: CognitoIdentityProviderUserKey;
+  CreateParams: CognitoIdentityProviderUserCreateParams;
+  UpdateParams: CognitoIdentityProviderUserUpdateParams;
+  ReadResult: CognitoIdentityProviderUserReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+const cognitoIdentityProviderUser = resource<CognitoIdentityProviderUserSchema>(
+  {
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderUser",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const cognitoIdentityProviderUserItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The ID of the user pool where you want to create a user.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * The value that you want to set as the username sign-in attribute.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  Username: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: required, since AdminUpdateUserAttributes refuses a request without
+  //   it, though AdminCreateUser accepts one.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Clear attributes by passing their names to AdminDeleteUserAttributes
+  //   or by sending blank values with AdminUpdateUserAttributes. If the pool
+  //   requires attribute verification, an email or phone change remains pending
+  //   unless the administrator sets the corresponding verified flag to true.
+  // TODO: Attributes[].Name: check: 1 to 32 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r ]+$.
+  // TODO: Attributes[].Value: check: 0 to 2048 characters.
+  /** An array of name-value pairs that contain user attributes and attribute values to be set for the user to be created. */
+  Attributes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The name of the attribute, for example email or custom:department.
+         *
+         * Constraint: 1 to 32 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r ]+$
+         */
+        Name: v.string(),
+        /**
+         * The value of the attribute.
+         *
+         * Constraint: 0 to 2048 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The date and time when the item was created. */
+  UserCreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was modified. */
+  UserLastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Indicates whether the user's account is enabled or disabled. */
+  Enabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The user status. */
+  UserStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.UserStatus),
+  },
+  /** The user's MFA configuration. */
+  MFAOptions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The delivery medium to send the MFA code. */
+        DeliveryMedium: v.optional(
+          v.picklist(values["MFAOptions[].DeliveryMedium"]),
+        ),
+        /** The attribute name of the MFA option type. */
+        AttributeName: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The user's preferred MFA. */
+  PreferredMfaSetting: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The MFA options that are activated for the user. */
+  UserMFASettingList: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderUserCreateParams,
+): AdminCreateUserInput => ({
+  UserPoolId: params.UserPoolId,
+  Username: params.Username,
+  UserAttributes: params.Attributes,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderUserKey,
+  params: CognitoIdentityProviderUserUpdateParams,
+): AdminUpdateUserAttributesInput => ({
+  UserPoolId: key.UserPoolId,
+  Username: key.Username,
+  UserAttributes: params.Attributes,
+});
+
+const keyRequest = (key: CognitoIdentityProviderUserKey) => ({
+  UserPoolId: key.UserPoolId,
+  Username: key.Username,
+});
+
+const readParams = (output: AdminGetUserOutput) => ({
+  Attributes: output.UserAttributes,
+  UserCreateDate: output.UserCreateDate,
+  UserLastModifiedDate: output.UserLastModifiedDate,
+  Enabled: output.Enabled,
+  UserStatus: output.UserStatus,
+  MFAOptions: output.MFAOptions,
+  PreferredMfaSetting: output.PreferredMfaSetting,
+  UserMFASettingList: output.UserMFASettingList,
+});
+
+/**
+ * User profile provisioned by a user pool administrator.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/user` at version 1.0.0.
+ */
+export const CognitoIdentityProviderUser = cognitoIdentityProviderUser
+  .defineSchema(cognitoIdentityProviderUserItems)
+  .defineOperations({
+    // TODO: Cognito sends an invitation unless MessageAction is SUPPRESS. For a
+    //   password-based user, the temporary password must be changed before normal
+    //   sign-in. RESEND issues a new invitation and resets the temporary password
+    //   validity period.
+    // TODO: ForceAliasCreation applies only when email_verified or
+    //   phone_number_verified is true. It moves the alias from an existing user.
+    //   Without it, reusing an existing alias returns AliasExistsException.
+    // TODO: Creating with a username that already exists returns
+    //   UsernameExistsException unless the request is resending the invitation.
+    // TODO: the request of AdminCreateUser leaves out ValidationData, which no
+    //   field maps. Temporary user attributes that contribute to the outcomes of
+    //   your pre sign-up Lambda trigger.
+    // TODO: the request of AdminCreateUser leaves out ValidationData[].Name,
+    //   which no field maps, though AdminCreateUser requires it. The name of the
+    //   attribute, for example email or custom:department.
+    // TODO: the request of AdminCreateUser leaves out ValidationData[].Value,
+    //   which no field maps. The value of the attribute.
+    // TODO: the request of AdminCreateUser leaves out TemporaryPassword, which
+    //   no field maps. Temporary password for the invited user.
+    // TODO: the request of AdminCreateUser leaves out ForceAliasCreation, which
+    //   no field maps. This parameter is used only if the phone_number_verified
+    //   or email_verified attribute is set to True.
+    // TODO: the request of AdminCreateUser leaves out MessageAction, which no
+    //   field maps. Set to RESEND to resend the invitation message to a user that
+    //   already exists, and to reset the temporary-password duration with a new
+    //   temporary password.
+    // TODO: the request of AdminCreateUser leaves out DesiredDeliveryMediums,
+    //   which no field maps. Specify EMAIL if email will be used to send the
+    //   welcome message.
+    // TODO: the request of AdminCreateUser leaves out ClientMetadata, which no
+    //   field maps. A map of custom key-value pairs that you can provide as input
+    //   for any custom workflows that this action triggers.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.adminCreateUser(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: AdminGetUser contributes to monthly active user billing. ListUsers
+    //   is eventually consistent.
+    read: async (key) => {
+      let output: AdminGetUserOutput | undefined;
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        output = await cognitoIdentityProvider.adminGetUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentityProvider.adminGetUser);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CognitoIdentityProviderUser was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make AdminUpdateUserAttributes only when Attribute values are set
+    //   or changed.
+    // TODO: after AdminUpdateUserAttributes, make AdminDeleteUserAttributes
+    //   when Attributes are removed by name.
+    // TODO: after AdminUpdateUserAttributes, make AdminEnableUser or
+    //   AdminDisableUser when The desired account state changes. Use
+    //   AdminEnableUser to enable or AdminDisableUser to disable.
+    // TODO: the request of AdminUpdateUserAttributes leaves out ClientMetadata,
+    //   which no field maps. A map of custom key-value pairs that you can provide
+    //   as input for any custom workflows that this action triggers.
+    update: async (key, _patch, params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.adminUpdateUserAttributes(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.adminDeleteUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          cognitoIdentityProvider.adminDeleteUser,
+        );
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type CognitoIdentityProviderUserInstance = InstanceType<
+  typeof CognitoIdentityProviderUser
+>;

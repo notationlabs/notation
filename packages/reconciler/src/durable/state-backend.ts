@@ -3,6 +3,7 @@ import type { DeploymentHoldLease } from "./deployment-hold";
 import type { ReconcilerEventEmitter } from "../events";
 import type { StateNode } from "@notation/state";
 import type { AwsTarget } from "../aws-target";
+import type { HideRecord } from "../sensitive";
 import {
   appliedStore,
   deploymentTargetStore,
@@ -34,6 +35,8 @@ export class DurableStateBackend {
     readonly checkLocalCopy?: () => Promise<void>,
     /** The store that a workflow writes the records to. */
     readonly recordStore = resourceStateStore,
+    /** See `hiding`. */
+    private readonly hide: HideRecord = (record) => record,
   ) {
     this.deploymentId = deploymentId;
     this.#client = client;
@@ -41,7 +44,7 @@ export class DurableStateBackend {
     // another deployment's stores.
     this.#prefix = `${encodeURIComponent(deploymentId)}:`;
     if (recordStore !== legacyResourceStore) {
-      this.#ids = new ResourceIdUpgrade(client, this.#prefix);
+      this.#ids = new ResourceIdUpgrade(client, this.#prefix, hide);
     }
   }
 
@@ -57,6 +60,21 @@ export class DurableStateBackend {
       this.deploymentId,
       this.checkLocalCopy,
       legacyResourceStore,
+      this.hide,
+    );
+  }
+
+  /**
+   * The same records, with a marker in place of each sensitive value that a
+   * record from before state had markers still holds. See `recordHider`.
+   */
+  hiding(hide: HideRecord) {
+    return new DurableStateBackend(
+      this.#client,
+      this.deploymentId,
+      this.checkLocalCopy,
+      this.recordStore,
+      hide,
     );
   }
 
@@ -81,7 +99,7 @@ export class DurableStateBackend {
   async snapshot(id: string): Promise<ResourceSnapshot> {
     const projected = await this.#ids?.projection();
     const snapshot = projected?.get(id);
-    if (snapshot) return snapshot;
+    if (snapshot) return this.#hidden(snapshot);
     return this.#read(this.storeId(id));
   }
 
@@ -107,7 +125,7 @@ export class DurableStateBackend {
   async #snapshots(): Promise<ResourceSnapshot[]> {
     const projected = await this.#ids?.projection(true);
     if (projected) {
-      return [...projected.values()];
+      return [...projected.values()].map((found) => this.#hidden(found));
     }
     const ids = await this.#client.listStores(this.recordStore);
     return Promise.all(
@@ -150,7 +168,16 @@ export class DurableStateBackend {
       });
   }
 
-  #read(storeId: string): Promise<ResourceSnapshot> {
-    return this.#client.store(this.recordStore, storeId).get();
+  async #read(storeId: string): Promise<ResourceSnapshot> {
+    return this.#hidden(
+      await this.#client.store(this.recordStore, storeId).get(),
+    );
+  }
+
+  #hidden(snapshot: ResourceSnapshot): ResourceSnapshot {
+    const state = snapshot.state && this.hide(snapshot.state);
+    return state === snapshot.state
+      ? snapshot
+      : { ...snapshot, state, unhidden: true };
   }
 }

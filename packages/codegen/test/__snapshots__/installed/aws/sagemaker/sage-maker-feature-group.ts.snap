@@ -1,0 +1,567 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFeatureGroupInput,
+  UpdateFeatureGroupInput,
+  DescribeFeatureGroupOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/feature-group"),
+  )
+).values;
+
+export type SageMakerFeatureGroupKey = {
+  FeatureGroupName: string;
+};
+
+export type SageMakerFeatureGroupCreateParams = {
+  FeatureGroupName: string;
+  RecordIdentifierFeatureName: string;
+  EventTimeFeatureName: string;
+  FeatureDefinitions: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["FeatureDefinitions"]["value"]
+  >;
+  OnlineStoreConfig?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["OnlineStoreConfig"]["value"]
+  >;
+  OfflineStoreConfig?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["OfflineStoreConfig"]["value"]
+  >;
+  ThroughputConfig?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["ThroughputConfig"]["value"]
+  >;
+  RoleArn?: string;
+  Description?: string;
+  Tags?: v.InferOutput<(typeof sageMakerFeatureGroupItems)["Tags"]["value"]>;
+};
+
+export type SageMakerFeatureGroupUpdateParams = {
+  FeatureDefinitions: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["FeatureDefinitions"]["value"]
+  >;
+  OnlineStoreConfig?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["OnlineStoreConfig"]["value"]
+  >;
+  ThroughputConfig?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["ThroughputConfig"]["value"]
+  >;
+};
+
+export type SageMakerFeatureGroupReadResult = {
+  FeatureGroupArn?: string;
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  FeatureGroupStatus?: (typeof values)["FeatureGroupStatus"][number];
+  OfflineStoreStatus?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["OfflineStoreStatus"]["value"]
+  >;
+  LastUpdateStatus?: v.InferOutput<
+    (typeof sageMakerFeatureGroupItems)["LastUpdateStatus"]["value"]
+  >;
+  FailureReason?: string;
+  OnlineStoreTotalSizeBytes?: number;
+};
+
+export type SageMakerFeatureGroupSchema = {
+  Key: SageMakerFeatureGroupKey;
+  CreateParams: SageMakerFeatureGroupCreateParams;
+  UpdateParams: SageMakerFeatureGroupUpdateParams;
+  ReadResult: SageMakerFeatureGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerFeatureGroupDependencies = {
+  key: KMSKeyInstance;
+  role: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const sageMakerFeatureGroup = resource<SageMakerFeatureGroupSchema>({
+  type: "aws/sagemaker/SageMakerFeatureGroup",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerFeatureGroupItems = {
+  // TODO: check: 1 to 64 characters, matching
+  //   ^[a-zA-Z0-9]([_-]*[a-zA-Z0-9]){0,63}$.
+  /**
+   * The name of the FeatureGroup.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9]([_-]*[a-zA-Z0-9]){0,63}$
+   */
+  FeatureGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters, matching
+  //   ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$.
+  /**
+   * The name of the Feature whose value uniquely identifies a Record defined in the FeatureStore.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$
+   */
+  RecordIdentifierFeatureName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters, matching
+  //   ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$.
+  /**
+   * The name of the feature that stores the EventTime of a Record in a FeatureGroup.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$
+   */
+  EventTimeFeatureName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2500 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: FeatureDefinitions[].FeatureName: check: 1 to 64 characters, matching
+  //   ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$.
+  // TODO: FeatureDefinitions[].CollectionConfig.VectorConfig.Dimension: check:
+  //   1 to 8192.
+  /**
+   * A list of Feature names and types.
+   *
+   * Constraint: 1 to 2500 entries
+   */
+  FeatureDefinitions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The name of a feature.
+         *
+         * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9]([-_]*[a-zA-Z0-9]){0,63}$
+         */
+        FeatureName: v.string(),
+        /** The value type of a feature. */
+        FeatureType: v.picklist(values["FeatureDefinitions[].FeatureType"]),
+        /** A grouping of elements where each element within the collection must have the same feature type (String, Integral, or Fractional). */
+        CollectionType: v.optional(
+          v.picklist(values["FeatureDefinitions[].CollectionType"]),
+        ),
+        /** Configuration for your collection. */
+        CollectionConfig: v.optional(
+          v.strictObject({
+            /** Configuration for your vector collection type. */
+            VectorConfig: v.object({
+              /**
+               * The number of elements in your vector.
+               *
+               * Constraint: 1 to 8192
+               */
+              Dimension: v.pipe(v.number(), v.integer()),
+            }),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: OnlineStoreConfig.SecurityConfig.KmsKeyId: check: 0 to 2048
+  //   characters, matching ^[a-zA-Z0-9:/_-]*$.
+  // TODO: OnlineStoreConfig.TtlDuration.Value: check: at least 1.
+  /** You can turn the OnlineStore on or off by specifying True for the EnableOnlineStore flag in OnlineStoreConfig. */
+  OnlineStoreConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Use to specify KMS Key ID (KMSKeyId) for at-rest encryption of your OnlineStore. */
+      SecurityConfig: v.optional(
+        v.object({
+          /**
+           * The Amazon Web Services Key Management Service (KMS) key ARN that SageMaker Feature Store uses to encrypt the Amazon S3 objects at rest using Amazon S3 server-side encryption.
+           *
+           * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+           */
+          KmsKeyId: v.optional(v.string()),
+        }),
+      ),
+      /** Turn OnlineStore off by specifying False for the EnableOnlineStore flag. */
+      EnableOnlineStore: v.optional(v.boolean()),
+      /** Time to live duration, where the record is hard deleted after the expiration time is reached; ExpiresAt = EventTime + TtlDuration. */
+      TtlDuration: v.optional(
+        v.object({
+          /** TtlDuration time unit. */
+          Unit: v.optional(
+            v.picklist(values["OnlineStoreConfig.TtlDuration.Unit"]),
+          ),
+          /**
+           * TtlDuration time value.
+           *
+           * Constraint: at least 1
+           */
+          Value: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Option for different tiers of low latency storage for real-time data retrieval. */
+      StorageType: v.optional(
+        v.picklist(values["OnlineStoreConfig.StorageType"]),
+      ),
+    }),
+  },
+  // TODO: OfflineStoreConfig.S3StorageConfig.S3Uri: check: 0 to 1024
+  //   characters, matching ^(https|s3)://([^/]+)/?(.*)$.
+  // TODO: OfflineStoreConfig.S3StorageConfig.KmsKeyId: check: 0 to 2048
+  //   characters, matching ^[a-zA-Z0-9:/_-]*$.
+  // TODO: OfflineStoreConfig.S3StorageConfig.ResolvedOutputS3Uri: check: 0 to
+  //   1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$.
+  // TODO: OfflineStoreConfig.DataCatalogConfig.TableName: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: OfflineStoreConfig.DataCatalogConfig.Catalog: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: OfflineStoreConfig.DataCatalogConfig.Database: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /** Use this to configure an OfflineFeatureStore. */
+  OfflineStoreConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The Amazon Simple Storage (Amazon S3) location of OfflineStore. */
+      S3StorageConfig: v.object({
+        /**
+         * The S3 URI, or location in Amazon S3, of OfflineStore.
+         *
+         * Constraint: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$
+         */
+        S3Uri: v.string(),
+        /**
+         * The Amazon Web Services Key Management Service (KMS) key ARN of the key used to encrypt any objects written into the OfflineStore S3 location.
+         *
+         * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+         */
+        KmsKeyId: v.optional(v.string()),
+        /**
+         * The S3 path where offline records are written.
+         *
+         * Constraint: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$
+         */
+        ResolvedOutputS3Uri: v.optional(v.string()),
+      }),
+      /** Set to True to disable the automatic creation of an Amazon Web Services Glue table when configuring an OfflineStore. */
+      DisableGlueTableCreation: v.optional(v.boolean()),
+      /** The meta data of the Glue table for the OfflineStore. */
+      DataCatalogConfig: v.optional(
+        v.object({
+          /**
+           * The name of the Glue table.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          TableName: v.string(),
+          /**
+           * The name of the Glue table catalog.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          Catalog: v.string(),
+          /**
+           * The name of the Glue table database.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          Database: v.string(),
+        }),
+      ),
+      /** Format for the offline store table. */
+      TableFormat: v.optional(
+        v.picklist(values["OfflineStoreConfig.TableFormat"]),
+      ),
+    }),
+  },
+  // TODO: ThroughputConfig.ProvisionedReadCapacityUnits: check: 0 to 10000000.
+  // TODO: ThroughputConfig.ProvisionedWriteCapacityUnits: check: 0 to 10000000.
+  ThroughputConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The mode used for your feature group throughput: ON_DEMAND or PROVISIONED. */
+      ThroughputMode: v.picklist(values["ThroughputConfig.ThroughputMode"]),
+      /**
+       * For provisioned feature groups with online store enabled, this indicates the read throughput you are billed for and can consume without throttling.
+       *
+       * Constraint: 0 to 10000000
+       */
+      ProvisionedReadCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * For provisioned feature groups, this indicates the write throughput you are billed for and can consume without throttling.
+       *
+       * Constraint: 0 to 10000000
+       */
+      ProvisionedWriteCapacityUnits: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+    }),
+  },
+  // TODO: check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  /**
+   * The Amazon Resource Name (ARN) of the IAM execution role used to persist data into the OfflineStore if an OfflineStoreConfig is provided.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 128 characters.
+  /**
+   * A free-form description of a FeatureGroup.
+   *
+   * Constraint: 0 to 128 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeFeatureGroup doesn't return it.
+  /**
+   * Tags used to identify Features in each FeatureGroup.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the FeatureGroup. */
+  FeatureGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A timestamp indicating when SageMaker created the FeatureGroup. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A timestamp indicating when the feature group was last updated. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The status of the feature group. */
+  FeatureGroupStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.FeatureGroupStatus),
+  },
+  /** The status of the OfflineStore. */
+  OfflineStoreStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** An OfflineStore status. */
+      Status: v.optional(v.picklist(values["OfflineStoreStatus.Status"])),
+      /** The justification for why the OfflineStoreStatus is Blocked (if applicable). */
+      BlockedReason: v.optional(v.string()),
+    }),
+  },
+  /** A value indicating whether the update made to the feature group was successful. */
+  LastUpdateStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A value that indicates whether the update was made successful. */
+      Status: v.optional(v.picklist(values["LastUpdateStatus.Status"])),
+      /** If the update wasn't successful, indicates the reason why it failed. */
+      FailureReason: v.optional(v.string()),
+    }),
+  },
+  /** The reason that the FeatureGroup failed to be replicated in the OfflineStore. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The size of the OnlineStore in bytes. */
+  OnlineStoreTotalSizeBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerFeatureGroupCreateParams,
+): CreateFeatureGroupInput => ({
+  FeatureGroupName: params.FeatureGroupName,
+  RecordIdentifierFeatureName: params.RecordIdentifierFeatureName,
+  EventTimeFeatureName: params.EventTimeFeatureName,
+  FeatureDefinitions: params.FeatureDefinitions,
+  OnlineStoreConfig: params.OnlineStoreConfig,
+  OfflineStoreConfig: params.OfflineStoreConfig,
+  ThroughputConfig: params.ThroughputConfig,
+  RoleArn: params.RoleArn,
+  Description: params.Description,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SageMakerFeatureGroupKey,
+  params: SageMakerFeatureGroupUpdateParams,
+): UpdateFeatureGroupInput => ({
+  FeatureGroupName: key.FeatureGroupName,
+  FeatureAdditions: params.FeatureDefinitions,
+  OnlineStoreConfig: params.OnlineStoreConfig,
+  ThroughputConfig: params.ThroughputConfig,
+});
+
+const keyRequest = (key: SageMakerFeatureGroupKey) => ({
+  FeatureGroupName: key.FeatureGroupName,
+});
+
+const readParams = (output: DescribeFeatureGroupOutput) => ({
+  RecordIdentifierFeatureName: output.RecordIdentifierFeatureName,
+  EventTimeFeatureName: output.EventTimeFeatureName,
+  FeatureDefinitions: output.FeatureDefinitions,
+  OnlineStoreConfig: output.OnlineStoreConfig,
+  OfflineStoreConfig: output.OfflineStoreConfig,
+  ThroughputConfig: output.ThroughputConfig,
+  RoleArn: output.RoleArn,
+  Description: output.Description,
+  FeatureGroupArn: output.FeatureGroupArn,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+  FeatureGroupStatus: output.FeatureGroupStatus,
+  OfflineStoreStatus: output.OfflineStoreStatus,
+  LastUpdateStatus: output.LastUpdateStatus,
+  FailureReason: output.FailureReason,
+  OnlineStoreTotalSizeBytes: output.OnlineStoreTotalSizeBytes,
+});
+
+/**
+ * Create a new FeatureGroup.
+ *
+ * Follows the blueprint `aws/sagemaker/feature-group` at version 1.0.0.
+ */
+export const SageMakerFeatureGroup = sageMakerFeatureGroup
+  .defineSchema(sageMakerFeatureGroupItems)
+  .defineOperations({
+    // TODO: Supply an online store configuration, an offline store
+    //   configuration, or both. Provisioning an InMemory online store can take
+    //   about 10 to 15 minutes.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createFeatureGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeFeatureGroup leaves out NextToken, which no
+    //   field maps. A token to resume pagination of the list of Features
+    //   (FeatureDefinitions). 2,500 Features are returned by default.
+    read: async (key) => {
+      let output: DescribeFeatureGroupOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeFeatureGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.describeFeatureGroup);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SageMakerFeatureGroup was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Send either FeatureAdditions or OnlineStoreConfig. Feature
+    //   additions are additive and a feature cannot be removed.
+    // TODO: A changed default online store TTL applies to records added after
+    //   the update. A record TTL takes precedence. Set both TtlDuration.Unit and
+    //   TtlDuration.Value to null to remove the default.
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateFeatureGroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The online store becomes inaccessible immediately. SageMaker
+    //   deletes online store data and retains offline data and any AWS Glue
+    //   database and tables it created for the offline store. Deleting an
+    //   InMemory online store can take about 10 to 15 minutes.
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteFeatureGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.deleteFeatureGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<SageMakerFeatureGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.role.output.Arn,
+  }));
+
+export type SageMakerFeatureGroupInstance = InstanceType<
+  typeof SageMakerFeatureGroup
+>;

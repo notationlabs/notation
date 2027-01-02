@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/rolesanywhere/profile",
+  "outputs": ["profileArn"],
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateProfile"],
+  "newKeyEvidence": "The blueprint records that CreateProfile returns the created profile and its ID, which AWS assigns. It records no lookup by name, and AWS refuses an alias that another profile has.",
+  "fields": {
+    "sessionPolicy": {
+      "rejectClear": "AWS does not document how to remove the session policy. Set the policy that you want instead."
+    },
+    "durationSeconds": {
+      "rejectClear": "AWS does not document how to reset the duration. Set the duration that you want instead."
+    },
+    "acceptRoleSessionName": {
+      "rejectClear": "AWS does not document how to reset this setting. Set it to true or false instead."
+    },
+    "tipConfiguration": {
+      "rejectClear": "AWS keeps the configuration if an update leaves it out. Set status to DISABLED instead."
+    },
+    "roleArns": {
+      "external": true
+    },
+    "managedPolicyArns": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the list. Set the policies that you want instead."
+    },
+    "enabled": {
+      "required": true,
+      "rejectReplace": "Enable or disable the profile in AWS instead, and leave this value in the code as it is"
+    }
+  }
+}

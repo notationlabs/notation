@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/fms/resource-set-association",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the resource set and the ARN of the member, which are the whole key, so a repeated create can only make the same membership again.",
+    "readEvidence": "ListResourceSetResources takes the same resource set ID and returns the ARN of each member. BatchAssociateResource accepts a member only as an ARN."
+  },
+  "deletes": false,
+  "fields": {
+    "ResourceSetIdentifier": {
+      "external": true
+    },
+    "URI": {
+      "external": true
+    }
+  }
+}

@@ -69,6 +69,15 @@ Skip live checks for faster runs with `--no-drift-detection`:
 
 Skipping drift detection still allows recovery reads. After an [interrupted delete](./recovery.md#interrupted-deletes), deploy checks a readable instance before reusing its outputs.
 
+### Settings that your code leaves out
+
+Plan doesn't show a setting that someone changed outside Notation if your code doesn't have it and the resource has no default for it. Many AWS updates remove such a setting unless the request contains it. So for most AWS resources, deploy reads the resource before an update and sends these settings back.
+
+- **You delete a setting from your code** – Deploy removes it from the resource too, or refuses if AWS can't remove it.
+- **AWS refuses a setting that deploy sends back** – The deploy fails, and the error names the settings. Set them in your code.
+- **A setting contains a secret, or AWS doesn't return all of it** – Deploy doesn't send it back, so an update might remove it. The description of the resource in your editor names these settings.
+- **Someone changes the setting while deploy makes the update** – Their change can be lost.
+
 ## Replacement
 
 Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement. The old resource is deleted with its data, so messages that are still in the old queue are lost.

@@ -1,17 +1,25 @@
 # AWS CloudFront
 
-A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests. Notation manages these smaller resources. It has no resource for the distribution itself yet, so create the distribution with another tool and pass it the IDs.
+A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests.
 
-| Class                                                                   | Manages                                                              | Status       |
-| :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
-| [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
-| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
-| [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
-| [`CloudFrontPublicKey`](#public-key)                                    | A public key that checks signed URLs and cookies                     |              |
-| [`CloudFrontKeyGroup`](#key-group)                                      | The public keys that signed URLs and cookies are checked with        | **Untested** |
-| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)          | Additional CloudWatch metrics for a distribution                     | **Untested** |
-| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)           | Logs of requests that go to a Kinesis data stream                    | **Untested** |
-| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy) | The share of traffic that goes to a staging distribution             | **Untested** |
+| Class                                                                      | Manages                                                               | Status       |
+| :------------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------- |
+| [`CloudFrontDistribution`](#distribution)                                  | The origins, cache behaviors, domain names and certificate of a site  | **Untested** |
+| [`CloudFrontCachePolicy`](#cache-policy)                                   | The cache key, and how long objects stay in the cache                 |              |
+| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)                  | The headers, cookies and query strings that go to the origin          |              |
+| [`CloudFrontOriginAccessControl`](#origin-access-control)                  | How CloudFront signs its requests to an origin, such as an S3 bucket  |              |
+| [`CloudFrontPublicKey`](#public-key)                                       | A public key that checks signed URLs and cookies                      |              |
+| [`CloudFrontKeyGroup`](#key-group)                                         | The public keys that signed URLs and cookies are checked with         | **Untested** |
+| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)             | Additional CloudWatch metrics for a distribution                      | **Untested** |
+| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)              | Logs of requests that go to a Kinesis data stream                     | **Untested** |
+| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy)    | The share of traffic that goes to a staging distribution              | **Untested** |
+| [`CloudFrontFieldLevelEncryptionProfile`](#field-level-encryption-profile) | The form fields that CloudFront encrypts for the origin               | **Untested** |
+| [`CloudFrontResourcePolicy`](#resource-policy)                             | Who can use a VPC origin                                              | **Untested** |
+| [`CloudFrontResponseHeadersPolicy`](#response-headers-policy)              | The headers that CloudFront adds to responses or removes              | **Untested** |
+| [`CloudFrontVpcOrigin`](#vpc-origin)                                       | An origin in a private subnet                                         | **Untested** |
+| [`CloudFrontTrustStore`](#trust-store)                                     | The certificate authorities that client certificates are checked with | **Untested** |
+| [`CloudFrontConnectionGroup`](#connection-group)                           | How viewers connect to the tenants of a multi-tenant distribution     | **Untested** |
+| [`CloudFrontKeyValueStore`](#key-value-store)                              | A store that CloudFront Functions read                                | **Untested** |
 
 > **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
 
@@ -25,17 +33,145 @@ Import the classes from the path of the service, `@notation/aws/resources/cloudf
 
 ## Changes and deletes
 
-Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration and [all but the comment of a public key](#public-key). **A change applies to every distribution that uses the resource.**
+Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration, a trust store, a key-value store or a connection group, and [all but the comment of a public key](#public-key). **A change of a policy, a key group or another shared resource applies to every distribution that uses it.**
 
-Each name must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
+A distribution has no name. Each name of the other resources must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
 
-Deleting one of these resources deletes only settings. CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
+Deleting one of these resources deletes only settings, except for the [distribution](#change-or-delete-a-distribution) and the [key-value store](#key-value-store). CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
 
 ### Lists in another order
 
 **CloudFront can return the names in a list in another order than your code.** Every deploy then shows a change and sends the same settings again. This affects the lists of headers, cookies and query strings in the two kinds of policies. Run `notation plan` after the first deploy. If it shows a change in the order, try writing the names in the order that CloudFront returned.
 
-`Quantity` must be the number of names in `Items`.
+`Quantity` must be the number of names in `Items`. A distribution takes plain lists instead, and ignores their order where it has no meaning.
+
+## Distribution
+
+This distribution serves an API from `api.example.com`, and everything below `/assets/` from an S3 bucket. It uses the [cache policy](#cache-policy) `pages` and the [origin access control](#origin-access-control) `assets` from below:
+
+```ts [infra/cdn.ts]
+import { CloudFrontDistribution } from "@notation/aws/resources/cloudfront";
+
+export const site = new CloudFrontDistribution("site", {
+  config: {
+    Enabled: true,
+    Comment: "shop",
+    Origins: [
+      {
+        Id: "api", // <- the name that the behaviors use
+        DomainName: "api.example.com",
+        CustomOriginConfig: {
+          HTTPPort: 80,
+          HTTPSPort: 443,
+          OriginProtocolPolicy: "https-only",
+          OriginSslProtocols: ["TLSv1.2"],
+        },
+      },
+      {
+        Id: "assets",
+        DomainName: "shop-assets.s3.eu-west-2.amazonaws.com",
+        S3OriginConfig: {},
+        OriginAccessControlId: assets.outputRef("Id"),
+      },
+    ],
+    DefaultCacheBehavior: {
+      TargetOriginId: "api",
+      ViewerProtocolPolicy: "redirect-to-https",
+      CachePolicyId: pages.outputRef("Id"),
+    },
+    CacheBehaviors: [
+      {
+        PathPattern: "/assets/*", // <- CloudFront uses the first match
+        TargetOriginId: "assets",
+        ViewerProtocolPolicy: "redirect-to-https",
+        CachePolicyId: pages.outputRef("Id"),
+        Compress: true,
+      },
+    ],
+  },
+});
+```
+
+The output `DomainName` is the address, such as `d111111abcdef8.cloudfront.net`. The other outputs are `Id` and `ARN`. Deploy doesn't wait until all edge locations have a new distribution, which takes some minutes.
+
+The members have the names of CloudFront's API, but lists are plain lists without `Quantity` and `Items`. `CachedMethods` is next to `AllowedMethods`, and not inside it.
+
+### Your own domain name
+
+Your own names need a certificate of AWS Certificate Manager in `us-east-1` that covers them. Add the [certificate](./acm.md#certificate) and the names:
+
+```ts
+Aliases: ["www.example.com"],
+ViewerCertificate: {
+  ACMCertificateArn: certificate.outputRef("CertificateArn"),
+  SSLSupportMethod: "sni-only",
+  MinimumProtocolVersion: "TLSv1.2_2021",
+},
+```
+
+If ACM hasn't issued the certificate yet, deploy tries again for about 10 minutes. Then point the DNS record of each name to the output `DomainName`. Create fails if another distribution has one of the names.
+
+A stage has one region for all its AWS resources. If yours isn't `us-east-1`, declare the certificate in another stage and write its ARN in your code.
+
+**`SSLSupportMethod: "vip"` and `"static-ip"` cost several hundred dollars a month.** Use `"sni-only"`.
+
+### Headers with a secret
+
+CloudFront can add a header to its requests, so that an origin can refuse requests that don't come from CloudFront. The value of such a header is a secret, so **Notation takes only a [credential](../../core/secrets.md), and refuses text**. Name the headers by origin in `OriginCustomHeaders`:
+
+```ts [infra/cdn.ts]
+import { sources } from "@notation/std/resources";
+
+const originKey = new sources.Env("origin-key", {
+  config: { key: "ORIGIN_KEY", track: "scrypt" },
+});
+
+// In the config of the distribution:
+OriginCustomHeaders: {
+  api: { "X-Origin-Verify": originKey.credentials.value }, // <- "api" is the Id of the origin
+},
+```
+
+State and plans never contain the value. Everyone who can read the distribution in AWS can still see it. Deploy notices if someone removes the header or adds another one, which it shows as `[undeclared]`. It can't notice a value that someone changed in AWS.
+
+No other parameter of a distribution takes a credential, because state keeps the other settings as plain text.
+
+### Change or delete a distribution
+
+Deploy sends all settings on each change, and then waits until every edge location uses them. An origin that the same deploy deletes therefore stays until no edge location needs it. Deploy undoes changes that someone made outside your code to the parameters in the [table](#parameters-of-a-distribution).
+
+Deploy keeps these settings as they are in AWS, because the resource can't manage them: the continuous deployment policy, the anycast IP list, mutual TLS with viewers, the connection function and cache tags. It also keeps a web ACL that someone attached, such as AWS Firewall Manager, unless your code sets `WebACLId`.
+
+**Destroying a distribution takes the site down, and its `cloudfront.net` name never comes back.** Deploy first disables the distribution, and then waits until every edge location has stopped it. This takes some minutes. If you interrupt it, the distribution stays disabled, and the next destroy goes on from there.
+
+If a deploy stops while it creates a distribution, CloudFront might have made it although Notation has no record of it. Look for it in CloudFront before you deploy again, and delete it if you don't need it.
+
+### Parameters of a distribution
+
+| Parameter              | Description                                                                                                                                                                       |
+| :--------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Enabled`              | Required. Whether the distribution answers requests                                                                                                                               |
+| `Origins`              | Required. Each has an `Id`, a `DomainName` and exactly one of `S3OriginConfig`, `CustomOriginConfig` and `VpcOriginConfig`. A bucket that is a website needs `CustomOriginConfig` |
+| `DefaultCacheBehavior` | Required. What to do with a request that matches no other behavior                                                                                                                |
+| `CacheBehaviors`       | Behaviors with a `PathPattern`, in the order in which CloudFront tries them                                                                                                       |
+| `OriginCustomHeaders`  | [Headers](#headers-with-a-secret) for each origin                                                                                                                                 |
+| `OriginGroups`         | Pairs of origins. The second member takes over when the first answers with one of the `StatusCodes`                                                                               |
+| `Aliases`              | Your own domain names, in lowercase                                                                                                                                               |
+| `ViewerCertificate`    | A certificate of ACM or IAM. Defaults to the one of `cloudfront.net`                                                                                                              |
+| `CustomErrorResponses` | Pages and cache times for errors. `ErrorCachingMinTTL` is required in each                                                                                                        |
+| `DefaultRootObject`    | The object for `/`, such as `"index.html"`                                                                                                                                        |
+| `WebACLId`             | The ARN of a [web ACL](./wafv2.md#web-acl) with the scope `"CLOUDFRONT"`                                                                                                          |
+| `Logging`              | Access logs in an S3 bucket, as `{ Enabled: true, Bucket: "logs.s3.amazonaws.com" }`. Defaults to off                                                                             |
+| `PriceClass`           | `"PriceClass_100"`, `"PriceClass_200"` or `"PriceClass_All"`, which is the default                                                                                                |
+| `HttpVersion`          | `"http1.1"`, `"http2"`, `"http3"` or `"http2and3"`. Defaults to `"http2"`                                                                                                         |
+| `IsIPV6Enabled`        | Defaults to `true`                                                                                                                                                                |
+| `Restrictions`         | The countries that can or can't see the site. Defaults to no restriction                                                                                                          |
+| `Comment`              | At most 128 characters                                                                                                                                                            |
+| `Tags`                 | Up to 50 tags, as an object. Deploy removes a tag that isn't in your code                                                                                                         |
+
+A behavior needs a `TargetOriginId`, a `ViewerProtocolPolicy` and a `CachePolicyId`. It can also set `OriginRequestPolicyId`, `ResponseHeadersPolicyId`, `AllowedMethods`, `CachedMethods`, `Compress`, `TrustedKeyGroups`, `TrustedSigners`, `FunctionAssociations`, `LambdaFunctionAssociations`, `RealtimeLogConfigArn`, `GrpcConfig`, `SmoothStreaming` and `FieldLevelEncryptionId`.
+
+The resource can't make a staging distribution or a distribution with tenants. It also leaves out the older cache settings `ForwardedValues`, `MinTTL`, `DefaultTTL` and `MaxTTL`, which a cache policy replaces, and a VPC origin of another account.
 
 ## Cache policy
 
@@ -275,7 +411,7 @@ export const canary = new CloudFrontContinuousDeploymentPolicy("canary", {
 });
 ```
 
-The staging distribution must be enabled, and no other policy can use it. CloudFront sets the policy on the staging distribution itself. Set the output `Id` as the `ContinuousDeploymentPolicyId` of the primary distribution.
+The staging distribution must be enabled, and no other policy can use it. CloudFront sets the policy on the staging distribution itself. Set the output `Id` as the `ContinuousDeploymentPolicyId` of the primary distribution in CloudFront. `CloudFrontDistribution` can't set it, but keeps it.
 
 **Set `Enabled: false` in your code when you promote the staging distribution.** CloudFront disables the policy during the promotion. With `Enabled: true` in your code, the next deploy enables it again and sends traffic to the staging distribution.
 
@@ -287,17 +423,225 @@ The staging distribution must be enabled, and no other policy can use it. CloudF
 
 Before you delete the policy, remove it from the primary distribution. CloudFront also refuses the delete while a change of the staging distribution is still deploying, so deploy again after a few minutes.
 
+## Field-level encryption profile
+
+A profile names the form fields that CloudFront encrypts with a public key. Only the holder of the private key can then read them behind the origin:
+
+```ts [infra/cdn.ts]
+import { CloudFrontFieldLevelEncryptionProfile } from "@notation/aws/resources/cloudfront";
+
+export const cards = new CloudFrontFieldLevelEncryptionProfile("cards", {
+  config: {
+    Name: "shop-cards",
+    CallerReference: "shop-cards",
+    EncryptionEntities: {
+      Quantity: 1,
+      Items: [
+        {
+          PublicKeyId: "K2JCJMDEHXQW5F",
+          ProviderId: "shop",
+          FieldPatterns: { Quantity: 1, Items: ["card_*"] },
+        },
+      ],
+    },
+  },
+});
+```
+
+| Parameter            | Description                                                                                                                                                                  |
+| :------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`               | Required. 1 to 128 letters, digits, `_` and `-`                                                                                                                              |
+| `CallerReference`    | Required. 1 to 128 characters, unique among the profiles of the account. Can't change                                                                                        |
+| `EncryptionEntities` | Required. Exactly one entry, with a public key and 1 to 10 field names. A name can end with `*`. CloudFront can return the names in [another order](#lists-in-another-order) |
+| `Comment`            | Up to 128 characters                                                                                                                                                         |
+
+Notation has no class for the field-level encryption configuration that puts a profile to use, so create it with another tool. CloudFront refuses to delete a profile that a configuration uses.
+
+**CloudFront refuses to delete the public key while the profile names it.** To change to another key, add the new [`CloudFrontPublicKey`](#public-key) next to the old one, and use its ID in the profile. Remove the old key in a later deploy. Don't change `EncodedKey` of a key that a profile uses.
+
+## Resource policy
+
+This policy lets another account use a [VPC origin](#vpc-origin):
+
+```ts [infra/cdn.ts]
+import { CloudFrontResourcePolicy } from "@notation/aws/resources/cloudfront";
+
+const origin = "arn:aws:cloudfront::123456789012:vpcorigin/vo_EXAMPLE";
+
+export const sharing = new CloudFrontResourcePolicy("sharing", {
+  config: {
+    ResourceArn: origin,
+    PolicyDocument: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::210987654321:root" },
+          Action: "cloudfront:GetVpcOrigin",
+          Resource: origin,
+        },
+      ],
+    }),
+  },
+});
+```
+
+Both parameters are required, and `ResourceArn` can't change. Write the principal as an ARN and not as an account ID. CloudFront returns the ARN, so every deploy would show a change.
+
+Deploy fails if the origin already has a policy. **If someone else adds a policy between this check and the create, deploy overwrites it.** Destroying the resource removes the policy, and the other account loses access. CloudFront refuses this while it still deploys a new origin.
+
+## Response headers policy
+
+This policy sets security headers and a header of your own, and removes `Server`:
+
+```ts [infra/headers.ts]
+import { CloudFrontResponseHeadersPolicy } from "@notation/aws/resources/cloudfront";
+
+export const headers = new CloudFrontResponseHeadersPolicy("headers", {
+  config: {
+    Name: "shop-headers",
+    Comment: "Headers of the shop",
+    CustomHeadersConfig: {
+      Quantity: 1,
+      Items: [{ Header: "x-shop", Value: "eu", Override: true }],
+    },
+    RemoveHeadersConfig: { Quantity: 1, Items: [{ Header: "Server" }] },
+  },
+});
+```
+
+The policy can also have a `CorsConfig`, a `SecurityHeadersConfig` and a `ServerTimingHeadersConfig`. `Quantity` is the number of `Items`.
+
+CloudFront also returns the headers that you leave out of a `SecurityHeadersConfig`, as empty objects. **If you don't set all six of them, every deploy shows a change** and sends the same settings again. The same happens without `AccessControlExposeHeaders` in a `CorsConfig`.
+
+## VPC origin
+
+A VPC origin lets CloudFront reach a load balancer or an EC2 instance in a private subnet:
+
+```ts [infra/origin.ts]
+import { CloudFrontVpcOrigin } from "@notation/aws/resources/cloudfront";
+
+export const api = new CloudFrontVpcOrigin("api-origin", {
+  config: {
+    VpcOriginEndpointConfig: {
+      Name: "shop-api",
+      Arn: "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/shop/0a1b2c3d4e5f6071",
+      HTTPPort: 80,
+      HTTPSPort: 443,
+      OriginProtocolPolicy: "https-only",
+      OriginSslProtocols: { Quantity: 1, Items: ["TLSv1.2"] },
+      IpAddressType: "ipv4",
+    },
+  },
+});
+```
+
+- **Always set `OriginSslProtocols` and `IpAddressType`.** Otherwise CloudFront returns its defaults, and every deploy tries to change the origin.
+- CloudFront refuses to change or delete the origin while a distribution uses it, even a disabled one.
+- Deploy waits for CloudFront, which can take 10 minutes for a create.
+- [Tags](#tags) can't change.
+
+## Trust store
+
+A trust store has the certificate authorities that CloudFront checks the certificates of viewers with. CloudFront reads them from a PEM file in S3:
+
+```ts [infra/trust.ts]
+import { CloudFrontTrustStore } from "@notation/aws/resources/cloudfront";
+
+export const partners = new CloudFrontTrustStore("partners", {
+  config: {
+    Name: "shop-partners",
+    CaCertificatesBundleSource: {
+      CaCertificatesBundleS3Location: {
+        Bucket: "shop-certificates",
+        Key: "partners-1.pem",
+        Region: "eu-west-1",
+      },
+    },
+  },
+});
+```
+
+**Deploy can't see that the content of the file changed.** Upload new certificates under another `Key`, or set `Version`, and change your code. Deploy also can't see whether someone loaded another file outside your code.
+
+`UseClientCertificateOCSPEndpoint` is optional and `false` by default. A change of it makes CloudFront read the file again, so keep the file. `Name` and the [tags](#tags) can't change.
+
+## Connection group
+
+A connection group has the domain name that viewers of several distribution tenants connect to:
+
+```ts [infra/tenants.ts]
+import { CloudFrontConnectionGroup } from "@notation/aws/resources/cloudfront";
+
+export const tenants = new CloudFrontConnectionGroup("tenants", {
+  config: { Name: "shop-tenants", Ipv6Enabled: true, Enabled: true },
+});
+
+export const target = tenants.outputRef("RoutingEndpoint");
+```
+
+`AnycastIpListId` and `ViewerFallback` are optional. You can change them, but not remove them. `Name` and the [tags](#tags) can't change.
+
+Point the DNS records of the tenants to the output `RoutingEndpoint`. **If you delete the group, this domain name is lost**, and a new group gets another one. Deploy first disables the group and then deletes it. CloudFront refuses both while a tenant uses the group.
+
+## Key-value store
+
+A key-value store has data that CloudFront Functions read at the edge, such as redirects. `CloudFrontKeyValueStore` is **Untested**, and deploy never replaces it:
+
+```ts [infra/routes.ts]
+import { CloudFrontKeyValueStore } from "@notation/aws/resources/cloudfront";
+
+export const routes = new CloudFrontKeyValueStore("routes", {
+  config: {
+    Name: "shop-routes",
+    Comment: "Redirects of the shop",
+    ImportSource: {
+      SourceType: "S3",
+      SourceARN: "arn:aws:s3:::shop-data/routes.json",
+    },
+    Tags: { team: "shop" },
+  },
+});
+
+export const arn = routes.outputRef("ARN");
+```
+
+Notation manages the store, but not its pairs. Your application or the AWS CLI changes them with the KeyValueStore API. `ImportSource` is optional and fills the new store from a file such as `{ "data": [{ "key": "/old", "value": "/new" }] }`, with up to 5 MiB.
+
+- **Destroying the store deletes all of its pairs.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. CloudFront refuses it while a function uses the store. Remove the store from the function and publish the function first.
+- `Name` and `ImportSource` can't change, because a new store would lose the pairs. Keep `ImportSource` in your code after the first deploy. Deploy doesn't notice a change of the file.
+- If the import fails, the store is empty and can't be used. Delete it in CloudFront, fix the file, then deploy again.
+- CloudFront finds a store by its name, so deploy also compares the `Id`. If someone deletes your store and makes another with the name, deploy doesn't change or delete theirs.
+- If a deploy stops while it creates a store, the next one refuses the name. Delete the store if that deploy made it, then deploy again.
+
+The outputs are `Id` and `ARN`. A function takes the `ARN`.
+
+## Tags
+
+The distribution and the key-value store take tags as an object, such as `{ team: "shop" }`. Deploy changes them in place, and removes a tag that isn't in your code.
+
+The VPC origin, trust store and connection group take tags as `Tags: { Items: [{ Key: "team", Value: "shop" }] }`. Deploy sets them only when it creates the resource, and refuses a later change. Change them in CloudFront instead and leave your code as it is.
+
 ## AWS permissions
 
 The identity that deploys needs the `cloudfront` actions of each resource that you use:
 
-| Resource                     | Actions                                                                                                                                     |
-| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
-| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
-| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
-| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                     |
-| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
-| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
-| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |
-| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy` |
+| Resource                                                | Actions                                                                                                                                                                                                             |
+| :------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Distribution                                            | `CreateDistribution`, `GetDistribution`, `UpdateDistribution`, `DeleteDistribution`, `DisassociateDistributionWebACL`, `ListTagsForResource`, `TagResource`, `UntagResource`                                        |
+| Cache policy                                            | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                                                                                                     |
+| Origin request policy                                   | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                                                                                                     |
+| Origin access control                                   | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                                                                                                     |
+| Public key                                              | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                                                                                             |
+| Key group                                               | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                                                                                                 |
+| Monitoring subscription                                 | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                                                                                         |
+| Real-time log configuration                             | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role                                                                             |
+| Continuous deployment policy                            | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy`                                                                         |
+| Field-level encryption profile                          | `CreateFieldLevelEncryptionProfile`, `GetFieldLevelEncryptionProfile`, `UpdateFieldLevelEncryptionProfile`, `DeleteFieldLevelEncryptionProfile`                                                                     |
+| Resource policy                                         | `PutResourcePolicy`, `GetResourcePolicy`, `DeleteResourcePolicy`                                                                                                                                                    |
+| Response headers policy                                 | `CreateResponseHeadersPolicy`, `GetResponseHeadersPolicy`, `UpdateResponseHeadersPolicy`, `DeleteResponseHeadersPolicy`                                                                                             |
+| VPC origin                                              | `CreateVpcOrigin`, `GetVpcOrigin`, `UpdateVpcOrigin`, `DeleteVpcOrigin`, and `ec2:DescribeInstances` for an EC2 instance                                                                                            |
+| Trust store                                             | `CreateTrustStore`, `GetTrustStore`, `UpdateTrustStore`, `DeleteTrustStore`, and `s3:GetObject` on the file, or `s3:GetObjectVersion` with `Version`                                                                |
+| Connection group                                        | `CreateConnectionGroup`, `GetConnectionGroup`, `UpdateConnectionGroup`, `DeleteConnectionGroup`                                                                                                                     |
+| Key-value store                                         | `CreateKeyValueStore`, `DescribeKeyValueStore`, `UpdateKeyValueStore`, `DeleteKeyValueStore`, `ListTagsForResource`, `TagResource`, `UntagResource`. An import also needs `s3:GetObject` and `s3:GetBucketLocation` |
+| `Tags` of a VPC origin, trust store or connection group | `TagResource`                                                                                                                                                                                                       |

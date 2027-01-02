@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/application-insights/component",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "DescribeComponent",
+  "omitRequests": ["AccountId"],
+  "updateCalls": ["UpdateComponent"],
+  "fields": {
+    "ResourceGroupName": {
+      "external": true
+    }
+  }
+}

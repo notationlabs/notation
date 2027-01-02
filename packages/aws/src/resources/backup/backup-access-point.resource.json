@@ -1,0 +1,10 @@
+{
+  "name": "BackupAccessPoint",
+  "blueprint": "aws/backup/backup-access-point",
+  "level": "untested",
+  "waitForDelete": true,
+  "newKeyEvidence": "The blueprint says that the name of an access point must be unique in the account and Region, and that CreateBackupAccessPoint refuses a name that exists with AlreadyExistsException. The request has no idempotency token.",
+  "deletes": "protection of the recovery point from its lifecycle",
+  "tags": { "resource": "AccessPointArn" },
+  "fields": { "RecoveryPointArn": { "external": true } }
+}

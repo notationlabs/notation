@@ -1,0 +1,52 @@
+{
+  "blueprint": "cloudflare/healthchecks/health-check",
+  "level": "untested",
+  "name": "HealthCheck",
+  "deletes": false,
+  "createCall": "POST /zones/{zone_id}/healthchecks",
+  "readCall": "GET /zones/{zone_id}/healthchecks/{healthcheck_id}",
+  "updateCall": "PUT /zones/{zone_id}/healthchecks/{healthcheck_id}",
+  "deleteCall": "DELETE /zones/{zone_id}/healthchecks/{healthcheck_id}",
+  "secrets": {
+    "http_config.header": true
+  },
+  "omitFields": ["http_config.header"],
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "check_regions": {
+      "rejectClear": "Notation doesn't know how Cloudflare goes back to a region of its own choice. Keep CheckRegions, or declare another health check with a new resource ID."
+    },
+    "consecutive_fails": {
+      "clear": 1
+    },
+    "consecutive_successes": {
+      "clear": 1
+    },
+    "description": {
+      "clear": ""
+    },
+    "http_config": {
+      "rejectClear": "Notation doesn't know how Cloudflare resets HttpConfig. Keep it, or declare another health check with a new resource ID."
+    },
+    "tcp_config": {
+      "rejectClear": "Notation doesn't know how Cloudflare resets TcpConfig. Keep it, or declare another health check with a new resource ID."
+    },
+    "interval": {
+      "clear": 60
+    },
+    "retries": {
+      "clear": 2
+    },
+    "suspended": {
+      "clear": false
+    },
+    "timeout": {
+      "clear": 5
+    },
+    "type": {
+      "clear": "HTTP"
+    }
+  }
+}

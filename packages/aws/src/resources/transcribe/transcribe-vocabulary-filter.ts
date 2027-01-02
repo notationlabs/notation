@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { transcribeClient } from "src/resources/transcribe/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -166,9 +170,28 @@ const readParams = (output: NonNullable<GetVocabularyFilterOutput>) => ({
   EncryptionConfiguration: output.EncryptionConfiguration,
 });
 
+const readOutput = async (key: TranscribeVocabularyFilterKey) => {
+  let output: GetVocabularyFilterOutput | undefined;
+  const transcribe = transcribeClient();
+  try {
+    output = await transcribe.getVocabularyFilter(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, transcribe.getVocabularyFilter);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("TranscribeVocabularyFilter was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Stores a list of words for transcription
- * to mask, remove, or tag.
+ * to mask, remove, or tag. An update might remove a value that someone sets
+ * outside deploy for Words, VocabularyFilterFileUri, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/transcribe/vocabulary-filter` at version 1.0.0.
  */
@@ -176,18 +199,16 @@ export const TranscribeVocabularyFilter = transcribeVocabularyFilter
   .defineSchema(transcribeVocabularyFilterItems)
   .defineOperations({
     create: async (params) => {
-      const transcribe = transcribeClient();
-      try {
-        await transcribe.getVocabularyFilter(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing TranscribeVocabularyFilter.",
         );
-      } catch (error) {
-        const known = matchError(error, transcribe.getVocabularyFilter);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const transcribe = transcribeClient();
       try {
         await transcribe.createVocabularyFilter(createRequest(params));
       } catch (error) {
@@ -198,30 +219,23 @@ export const TranscribeVocabularyFilter = transcribeVocabularyFilter
     },
 
     read: async (key) => {
-      let output: GetVocabularyFilterOutput | undefined;
-      const transcribe = transcribeClient();
-      try {
-        output = await transcribe.getVocabularyFilter(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, transcribe.getVocabularyFilter);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "TranscribeVocabularyFilter was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "DataAccessRoleArn",
+        "EncryptionConfiguration",
+      ]);
       const transcribe = transcribeClient();
       try {
-        await transcribe.updateVocabularyFilter(updateRequest(key, params));
+        await transcribe.updateVocabularyFilter(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

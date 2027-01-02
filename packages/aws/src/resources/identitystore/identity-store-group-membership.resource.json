@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/identitystore/group-membership",
+  "level": "untested",
+  "deletes": "access",
+  "newKeyEvidence": "The blueprint says that the group and the user identify a membership within an identity store, and that CreateGroupMembership fails with ConflictException if the request would violate a uniqueness constraint. The request has no idempotency token.",
+  "fields": {
+    "IdentityStoreId": {
+      "external": true
+    },
+    "GroupId": {
+      "external": true
+    },
+    "MemberId": {
+      "external": true
+    }
+  }
+}

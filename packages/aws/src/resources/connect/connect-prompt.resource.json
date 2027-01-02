@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/connect/prompt",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreatePrompt, so a create with a name that is taken fails.",
+  "outputs": ["PromptARN"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "S3Uri": {
+      "writeOnly": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { beforeChange, changeSignal } from "@notation/resource";
 import { region } from "src/resources/config";
 import { verifiedCredentials } from "../context";
+import { matchByCode } from "./match-by-code";
 
 // Constructing an SDK client reads the AWS config files and environment, so
 // each client is constructed on the first call and reused after that. Then
@@ -12,6 +13,25 @@ function lazy<T>(create: () => T): () => T {
 }
 
 const READ = /^(get|head|list|describe)/;
+
+/** Makes every failed call of a client say what its error means. */
+function explainErrors<T extends object>(client: T, service: string): T {
+  for (const [name, method] of Object.entries(client)) {
+    if (typeof method !== "function") continue;
+    const explained = new Proxy(method, {
+      async apply(target, self, args) {
+        try {
+          return await Reflect.apply(target, self, args);
+        } catch (error) {
+          matchByCode(service, error);
+          throw error;
+        }
+      },
+    });
+    Object.assign(client, { [name]: explained });
+  }
+  return client;
+}
 
 // Stop a lost run before the SDK starts resolving credentials.
 function guardMethods<T extends object>(client: T, strict: boolean): T {
@@ -56,7 +76,7 @@ export function checked<T extends object>(
     } finally {
       strict = restore?.() ?? false;
     }
-    return guardMethods(client, strict);
+    return guardMethods(explainErrors(client, service), strict);
   });
 }
 

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/sagemaker/leaderboard",
+  "level": "untested",
+  "deletes": "entries",
+  "omitRequests": [
+    "ClientToken"
+  ],
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExists for CreateLeaderboard, with the advice to use a different resource name or to delete the existing resource first.",
+  "fields": {}
+}

@@ -16,6 +16,10 @@ type Conflict = {
    * change the others.
    */
   second: (params: Record<string, any>) => BaseResource;
+  /** The error of the second deployment, if the provider refuses the create. */
+  refusal?: RegExp;
+  /** The params of the first that the provider never returns. */
+  writeOnly?: readonly string[];
 };
 
 /**
@@ -23,7 +27,13 @@ type Conflict = {
  * app. Checks that the second deploy is refused, and that the first resource
  * stays as it was. Destroys the first deployment by the keys in its state.
  */
-export async function expectConflict({ prefix, first, second }: Conflict) {
+export async function expectConflict({
+  prefix,
+  first,
+  second,
+  refusal = /Refusing to take over an existing/,
+  writeOnly = [],
+}: Conflict) {
   const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
   const open = async (app: string, declare: () => BaseResource) => {
     const scope = { app, stage: "e2e" };
@@ -68,13 +78,18 @@ export async function expectConflict({ prefix, first, second }: Conflict) {
         record.params,
       );
     const before = await read();
-    expect(before).toMatchObject(record.params);
+    // A generated read leaves out the inputs that can't change, except the key.
+    const { schema } = owner.subject;
+    const readable = Object.entries(record.params).filter(([name]) => {
+      if (writeOnly.includes(name)) return false;
+      const item = schema[name]!;
+      return !("immutable" in item && item.immutable) || name in before;
+    });
+    expect(before).toMatchObject(Object.fromEntries(readable));
 
     const other = await open(`${prefix}-other`, () => second(record.params));
     try {
-      await expect(other.deploy()).rejects.toThrow(
-        /Refusing to take over an existing/,
-      );
+      await expect(other.deploy()).rejects.toThrow(refusal);
     } finally {
       other.runtime.close();
     }

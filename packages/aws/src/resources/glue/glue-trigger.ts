@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -329,7 +333,7 @@ export const GlueTrigger = glueTrigger
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -343,11 +347,20 @@ export const GlueTrigger = glueTrigger
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Schedule",
+            "Predicate",
+            "Description",
+            "EventBatchingCondition",
+          ]);
           const glue = glueClient();
           try {
-            await glue.updateTrigger(updateRequest(key, params));
+            await glue.updateTrigger(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update GlueTrigger", context, {
             updated: true,

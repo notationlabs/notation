@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/medialive/multiplex",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["RequestId", "PacketIdentifiersMapping"],
+  "newKeyEvidence": "MediaLive assigns the ID. The blueprint doesn't record that a name must be unique, and lists ConflictException with status 409 for CreateMultiplex. It describes RequestId as the unique ID of the request, and the resource never repeats one.",
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "waitStates": {
+    "State": ["CREATING", "DELETING"]
+  }
+}

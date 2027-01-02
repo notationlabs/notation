@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records policyId as the unique identifier that CreatePolicy returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "policyEngineId": {
+      "external": true
+    },
+    "validationMode": {
+      "rejectClear": "AWS doesn't document how an update removes ValidationMode. Set the value that you want instead.",
+      "writeOnly": true
+    },
+    "enforcementMode": {
+      "rejectClear": "AWS doesn't document how an update removes EnforcementMode. Set the value that you want instead."
+    },
+    "description": {
+      "required": true
+    }
+  },
+  "waitForDelete": true
+}

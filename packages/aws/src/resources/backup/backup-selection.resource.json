@@ -1,0 +1,12 @@
+{
+  "name": "BackupSelection",
+  "blueprint": "aws/backup/backup-selection",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["CreatorRequestId"],
+  "newKeyEvidence": "The blueprint says that SelectionId identifies an assignment in its plan, that a repeated CreatorRequestId identifies a retry, and that CreateBackupSelection refuses a selection that exists with AlreadyExistsException. The resource never repeats a token.",
+  "fields": {
+    "BackupPlanId": { "external": true },
+    "IamRoleArn": { "external": true }
+  }
+}

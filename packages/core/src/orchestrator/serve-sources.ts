@@ -11,6 +11,7 @@ import {
 import {
   isCredentialMarker,
   isCredentialSource,
+  revealSensitive,
   validateParams,
   validateValues,
   type BaseResource,
@@ -90,12 +91,14 @@ export function sourceSession(
       executionId,
       ...prefetchedFor(prefetched, source),
     };
-    const { result, warnings } = await readSource(
+    const { result: read, warnings } = await readSource(
       source,
       params,
       context,
       record,
     );
+    // The Blood engine compares and keeps the values themselves.
+    const result = revealSensitive(read);
     const change = decideSource(source, record, params, result);
     const { value } = change.output;
     if (!isCredentialMarker(value)) {

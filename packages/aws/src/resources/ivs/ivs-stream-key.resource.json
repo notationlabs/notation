@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ivs/stream-key",
+  "level": "untested",
+  "deletes": "value, which encoders use to broadcast",
+  "newKeyEvidence": "The blueprint says that CreateStreamKey fails with ServiceQuotaExceededException if the channel already has a key. It records no idempotency token.",
+  "fields": {
+    "channelArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,678 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateWorkflowInput,
+  UpdateWorkflowInput,
+  GetWorkflowOutput,
+} from "@notation/blueprints-aws-mwaa-serverless";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { mwaaServerlessClient } from "src/resources/mwaa-serverless/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+
+const values = (
+  await optionalPackage(
+    "mwaa-serverless",
+    () => import("@notation/blueprints-aws-mwaa-serverless/workflow"),
+  )
+).values;
+
+export type MWAAServerlessWorkflowKey = {
+  WorkflowArn: string;
+};
+
+export type MWAAServerlessWorkflowCreateParams = {
+  Name: string;
+  DefinitionS3Location: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["DefinitionS3Location"]["value"]
+  >;
+  Code?: v.InferOutput<(typeof mwaaServerlessWorkflowItems)["Code"]["value"]>;
+  RoleArn: string;
+  Description?: string;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["EncryptionConfiguration"]["value"]
+  >;
+  LoggingConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["LoggingConfiguration"]["value"]
+  >;
+  EngineVersion?: number;
+  NetworkConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["NetworkConfiguration"]["value"]
+  >;
+  Environment?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["Environment"]["value"]
+  >;
+  Tags?: Record<string, string>;
+  TriggerMode?: string;
+  OnBehalfOf?: (typeof values)["OnBehalfOf"][number];
+};
+
+export type MWAAServerlessWorkflowUpdateParams = {
+  DefinitionS3Location: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["DefinitionS3Location"]["value"]
+  >;
+  Code?: v.InferOutput<(typeof mwaaServerlessWorkflowItems)["Code"]["value"]>;
+  RoleArn: string;
+  Description?: string;
+  LoggingConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["LoggingConfiguration"]["value"]
+  >;
+  EngineVersion?: number;
+  NetworkConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["NetworkConfiguration"]["value"]
+  >;
+  Environment?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["Environment"]["value"]
+  >;
+  TriggerMode?: string;
+  OnBehalfOf?: (typeof values)["OnBehalfOf"][number];
+};
+
+export type MWAAServerlessWorkflowReadResult = {
+  CreatedAt?: Date;
+  RevisionId?: string;
+  WorkflowStatus?: (typeof values)["WorkflowStatus"][number];
+  WorkflowVersion?: string;
+  IsLatestVersion?: boolean;
+  Warnings?: Array<string>;
+  ModifiedAt?: Date;
+  CodeSnapshottedAt?: Date;
+  ScheduleConfiguration?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["ScheduleConfiguration"]["value"]
+  >;
+  WorkflowDefinition?: string;
+  IdentityContextStatus?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["IdentityContextStatus"]["value"]
+  >;
+  OnBehalfOfDetails?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["OnBehalfOfDetails"]["value"]
+  >;
+  WorkflowVersions?: v.InferOutput<
+    (typeof mwaaServerlessWorkflowItems)["WorkflowVersions"]["value"]
+  >;
+};
+
+export type MWAAServerlessWorkflowSchema = {
+  Key: MWAAServerlessWorkflowKey;
+  CreateParams: MWAAServerlessWorkflowCreateParams;
+  UpdateParams: MWAAServerlessWorkflowUpdateParams;
+  ReadResult: MWAAServerlessWorkflowReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type MWAAServerlessWorkflowDependencies = {
+  role: IAMRoleInstance;
+  key: KMSKeyInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  subnet: EC2SubnetInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns WorkflowArn.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+const mwaaServerlessWorkflow = resource<MWAAServerlessWorkflowSchema>({
+  type: "aws/mwaa-serverless/MWAAServerlessWorkflow",
+  provider: "@notation/aws/resources/mwaa-serverless",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const mwaaServerlessWorkflowItems = {
+  /** The Amazon Resource Name (ARN) of the newly created workflow. */
+  WorkflowArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching ^[a-zA-Z0-9]+[a-zA-Z0-9\.\-_]*$.
+  /**
+   * The name of the workflow.
+   *
+   * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9]+[a-zA-Z0-9\.\-_]*$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The source object must be a YAML definition that uses supported
+  //   operators. AWS snapshots it at creation and update, so overwriting the
+  //   source object leaves existing workflow versions unchanged.
+  /** The Amazon S3 location where the workflow definition file is stored. */
+  DefinitionS3Location: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The name of the Amazon S3 bucket that contains the workflow definition file. */
+      Bucket: v.string(),
+      /** The key (name) of the workflow definition file within the S3 bucket. */
+      ObjectKey: v.string(),
+      /** Optional. */
+      VersionId: v.optional(v.string()),
+    }),
+  },
+  // TODO: AWS snapshots the S3 code object on create and update. When VersionId
+  //   is omitted, AWS captures the latest object version at the time of that
+  //   request. Later changes to the source object leave the snapshot unchanged.
+  // TODO: Code.S3Location.Bucket: check: 3 to 63 characters.
+  // TODO: Code.S3Location.ObjectKey: check: 1 to 1024 characters.
+  // TODO: Code.S3Location.VersionId: check: 1 to 1024 characters.
+  /** The location of code artifacts in Amazon S3 for the workflow. */
+  Code: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.strictObject({
+      /** The Amazon S3 location of the code artifacts that your workflow tasks use during execution. */
+      S3Location: v.object({
+        /**
+         * The name of the Amazon S3 bucket.
+         *
+         * Constraint: 3 to 63 characters
+         */
+        Bucket: v.string(),
+        /**
+         * The key of the code artifact within the Amazon S3 bucket.
+         *
+         * Constraint: 1 to 1024 characters
+         */
+        ObjectKey: v.string(),
+        /**
+         * Specifies the version ID of the object in Amazon S3.
+         *
+         * Constraint: 1 to 1024 characters
+         */
+        VersionId: v.optional(v.string()),
+      }),
+    }),
+  },
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^arn:aws(?:-(?:cn|us-gov|iso|iso-b|iso-e|iso-f))?:iam::[0-9]{12}:role(/[a-zA-Z0-9+=,.@_\-]{1,512})*?/[a-zA-Z0-9+=,.@_\-]{1,64}$.
+  // TODO: AWS validates access to the execution role on create. The role needs
+  //   access to the resources that workflow tasks use. Target services check
+  //   runtime permissions.
+  // TODO: The execution role trust policy must allow
+  //   airflow-serverless.amazonaws.com to assume the role.
+  /**
+   * The Amazon Resource Name (ARN) of the IAM role that Amazon Managed Workflows for Apache Airflow Serverless assumes when executing the workflow.
+   *
+   * Constraint: 1 to 2048 characters, matching ^arn:aws(?:-(?:cn|us-gov|iso|iso-b|iso-e|iso-f))?:iam::[0-9]{12}:role(/[a-zA-Z0-9+=,.@_\-]{1,512})*?/[a-zA-Z0-9+=,.@_\-]{1,64}$
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching ^.+$.
+  /**
+   * An optional description of the workflow that you can use to provide additional context about the workflow's purpose and functionality.
+   *
+   * Constraint: 1 to 1024 characters, matching ^.+$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: EncryptionConfiguration.KmsKeyId: required when
+  //   EncryptionConfiguration.Type is CUSTOMER_MANAGED_KEY, which the schema may
+  //   not check.
+  // TODO: EncryptionConfiguration.KmsKeyId: The customer-managed key, workflow,
+  //   and S3 bucket used for workflow resources must be in the same Region.
+  /** The configuration for encrypting workflow data at rest and in transit. */
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.variant("Type", [
+      v.object({
+        /** The type of encryption to use. */
+        Type: v.literal("AWS_MANAGED_KEY"),
+        /** The ID or ARN of the Amazon Web Services KMS key to use for encryption. */
+        KmsKeyId: v.optional(v.string()),
+      }),
+      v.object({
+        /** The type of encryption to use. */
+        Type: v.literal("CUSTOMER_MANAGED_KEY"),
+        /** The ID or ARN of the Amazon Web Services KMS key to use for encryption. */
+        KmsKeyId: v.string(),
+      }),
+    ]),
+  },
+  // TODO: When no custom log group is configured at creation, AWS writes task
+  //   logs under /aws/mwaa-serverless/<workflow ARN resource name>/. The name in
+  //   that path includes the generated suffix.
+  /** The configuration for workflow logging. */
+  LoggingConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The name of the CloudWatch log group where workflow execution logs are stored. */
+      LogGroupName: v.string(),
+    }),
+  },
+  /** The version of the Amazon Managed Workflows for Apache Airflow Serverless engine that you want to use for this workflow. */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: On create, omitting NetworkConfiguration places tasks in the service
+  //   worker VPC. A supplied configuration places worker tasks in the specified
+  //   customer VPC.
+  // TODO: The networking guide requires private subnets in at least two
+  //   Availability Zones. Use security groups from the same VPC. Configure the
+  //   egress or VPC endpoint routes required by the workflow.
+  // TODO: NetworkConfiguration.SecurityGroupIds: check: each entry 1 to 255
+  //   characters, each entry matching ^sg-[a-z0-9]*$.
+  // TODO: NetworkConfiguration.SubnetIds: check: each entry 1 to 255
+  //   characters, each entry matching ^subnet-[a-z0-9]*$.
+  /** Network configuration for the workflow execution environment, including VPC security groups and subnets for secure network access. */
+  NetworkConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A list of VPC security group IDs to associate with the workflow execution environment.
+       *
+       * Constraint: each entry 1 to 255 characters, each entry matching ^sg-[a-z0-9]*$
+       */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+      /**
+       * A list of VPC subnet IDs where the workflow execution environment is deployed.
+       *
+       * Constraint: each entry 1 to 255 characters, each entry matching ^subnet-[a-z0-9]*$
+       */
+      SubnetIds: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: Environment.Variables: check: 0 to 50 entries, names 1 to 128
+  //   characters matching [a-zA-Z][a-zA-Z0-9_]*, values 0 to 255 characters.
+  // TODO: Environment.Variables: a change removes the entries that it leaves
+  //   out.
+  // TODO: Environment.Variables: AWS reserves names starting with AWS_ or
+  //   AIRFLOW__. It allows AIRFLOW__WORKERS__SECRETS_BACKEND,
+  //   AIRFLOW__WORKERS__SECRETS_BACKEND_KWARGS and names starting with
+  //   AIRFLOW__WORKERS__SECRETS_BACKEND_KWARG__.
+  // TODO: Environment.Variables: AWS encrypts the values with the workflow
+  //   customer-managed KMS key when configured and uses default encryption at
+  //   rest otherwise.
+  // TODO: Environment.Variables: GetWorkflow returns environment variable
+  //   values in plaintext.
+  /** The environment variables to set for tasks in the workflow. */
+  Environment: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A map of environment variable names to values.
+       *
+       * Constraint: 0 to 50 entries, names 1 to 128 characters matching [a-zA-Z][a-zA-Z0-9_]*, values 0 to 255 characters
+       */
+      Variables: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: check: Up to 50 user-created tags, keys 1 to 128 characters, values 0
+  //   to 256 characters.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Tag keys and values are case sensitive. AWS reserves the aws: prefix
+  //   in any case. The user guide allows letters, digits, spaces and the
+  //   characters _ . : / = + - @.
+  // TODO: Workflow tags do not propagate to tasks.
+  // TODO: GetWorkflow doesn't return it.
+  /**
+   * A map of tags to assign to the workflow resource.
+   *
+   * Constraint: Up to 50 user-created tags, keys 1 to 128 characters, values 0 to 256 characters
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: check: 1 to 255 characters, matching ^.*$.
+  // TODO: Switching to manual-only or disabled does not stop existing runs. To
+  //   stop those runs, use StopWorkflowRun.
+  /**
+   * The trigger mode for the workflow execution.
+   *
+   * Constraint: 1 to 255 characters, matching ^.*$
+   */
+  TriggerMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: ORIGIN_IDENTITY requires a workflow definition with a schedule and a
+  //   request signed using credentials with identity context. An update that
+  //   specifies ORIGIN_IDENTITY attaches the identity context from that update
+  //   request to scheduled runs of the new version.
+  // TODO: GetWorkflow doesn't return it.
+  /** Specifies whether scheduled runs of the workflow carry your identity context in addition to the execution role. */
+  OnBehalfOf: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.OnBehalfOf),
+  },
+  /** The timestamp when the workflow was created, in ISO 8601 date-time format. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetWorkflow doesn't return it.
+  /** A unique identifier for this revision of the workflow configuration. */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current status of the workflow. */
+  WorkflowStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.WorkflowStatus),
+  },
+  // TODO: check: 32 characters matching [a-z0-9]{32}.
+  /**
+   * The version identifier of the workflow.
+   *
+   * Constraint: 32 characters matching [a-z0-9]{32}
+   */
+  WorkflowVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetWorkflow doesn't return it.
+  /** A Boolean flag that indicates whether this workflow version is the latest version of the workflow. */
+  IsLatestVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GetWorkflow doesn't return it.
+  /** Warning messages generated during workflow creation. */
+  Warnings: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The timestamp when the workflow was last modified, in ISO 8601 date-time format. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The time at which the code artifacts were copied for this workflow, in ISO 8601 date-time format. */
+  CodeSnapshottedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The schedule configuration for the workflow. */
+  ScheduleConfiguration: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The schedule expression that determines when the workflow runs, as specified in the schedule parameter of the workflow's YAML definition. */
+      CronExpression: v.optional(v.string()),
+    }),
+  },
+  /** The workflow definition content. */
+  WorkflowDefinition: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Scheduled runs using origin identity fail when the identity context
+  //   expires. Update the workflow with ORIGIN_IDENTITY using credentials that
+  //   carry the intended identity context to restore scheduled runs.
+  /** The status of the identity context that scheduled runs of the workflow carry. */
+  IdentityContextStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The identity context has one of the following statuses: */
+      Status: v.optional(v.picklist(values["IdentityContextStatus.Status"])),
+      /** This message explains why Status is EXPIRED, for example because the identity context reached its maximum lifetime or was revoked. */
+      Reason: v.optional(v.string()),
+      /** This value is the latest time that scheduled runs can carry the identity context, in ISO 8601 date-time format. */
+      ExpiresAt: v.optional(v.date()),
+    }),
+  },
+  // TODO: OnBehalfOfDetails.Subject: check: 1 to 2048 characters.
+  /** Identity context attached to scheduled runs. */
+  OnBehalfOfDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Display identifier, such as an email address or user ID.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      Subject: v.optional(v.string()),
+    }),
+  },
+  // TODO: WorkflowVersions[].WorkflowVersion: check: 32 characters matching
+  //   [a-z0-9]{32}.
+  // TODO: WorkflowVersions[].TriggerMode: check: 1 to 255 characters, matching
+  //   ^.*$.
+  // TODO: GetWorkflow doesn't return it.
+  /** Summaries of the immutable versions of this workflow. */
+  WorkflowVersions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The version identifier of the workflow.
+         *
+         * Constraint: 32 characters matching [a-z0-9]{32}
+         */
+        WorkflowVersion: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) of the newly created workflow. */
+        WorkflowArn: v.optional(v.string()),
+        /** A Boolean flag that indicates whether this workflow version is the latest version of the workflow. */
+        IsLatestVersion: v.optional(v.boolean()),
+        /** The timestamp when the workflow was created, in ISO 8601 date-time format. */
+        CreatedAt: v.optional(v.date()),
+        /** The timestamp when the workflow was last modified, in ISO 8601 date-time format. */
+        ModifiedAt: v.optional(v.date()),
+        /** The Amazon S3 location where the workflow definition file is stored. */
+        DefinitionS3Location: v.optional(
+          v.object({
+            /** The name of the Amazon S3 bucket that contains the workflow definition file. */
+            Bucket: v.optional(v.string()),
+            /** The key (name) of the workflow definition file within the S3 bucket. */
+            ObjectKey: v.optional(v.string()),
+            /** Optional. */
+            VersionId: v.optional(v.string()),
+          }),
+        ),
+        /** The schedule configuration for the workflow. */
+        ScheduleConfiguration: v.optional(
+          v.object({
+            /** The schedule expression that determines when the workflow runs, as specified in the schedule parameter of the workflow's YAML definition. */
+            CronExpression: v.optional(v.string()),
+          }),
+        ),
+        /**
+         * The trigger mode for the workflow execution.
+         *
+         * Constraint: 1 to 255 characters, matching ^.*$
+         */
+        TriggerMode: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: MWAAServerlessWorkflowCreateParams,
+): CreateWorkflowInput => ({
+  Name: params.Name,
+  DefinitionS3Location: params.DefinitionS3Location,
+  Code: params.Code,
+  RoleArn: params.RoleArn,
+  Description: params.Description,
+  EncryptionConfiguration: params.EncryptionConfiguration,
+  LoggingConfiguration: params.LoggingConfiguration,
+  EngineVersion: params.EngineVersion,
+  NetworkConfiguration: params.NetworkConfiguration,
+  Environment: params.Environment,
+  Tags: params.Tags,
+  TriggerMode: params.TriggerMode,
+  OnBehalfOf: params.OnBehalfOf,
+});
+
+const updateRequest = (
+  key: MWAAServerlessWorkflowKey,
+  params: MWAAServerlessWorkflowUpdateParams,
+): UpdateWorkflowInput => ({
+  WorkflowArn: key.WorkflowArn,
+  DefinitionS3Location: params.DefinitionS3Location,
+  Code: params.Code,
+  RoleArn: params.RoleArn,
+  Description: params.Description,
+  LoggingConfiguration: params.LoggingConfiguration,
+  EngineVersion: params.EngineVersion,
+  NetworkConfiguration: params.NetworkConfiguration,
+  Environment: params.Environment,
+  TriggerMode: params.TriggerMode,
+  OnBehalfOf: params.OnBehalfOf,
+});
+
+const keyRequest = (key: MWAAServerlessWorkflowKey) => ({
+  WorkflowArn: key.WorkflowArn,
+});
+
+const readParams = (output: GetWorkflowOutput) => ({
+  Name: output.Name,
+  DefinitionS3Location: output.DefinitionS3Location,
+  Code: output.Code,
+  RoleArn: output.RoleArn,
+  Description: output.Description,
+  EncryptionConfiguration: output.EncryptionConfiguration,
+  LoggingConfiguration: output.LoggingConfiguration,
+  EngineVersion: output.EngineVersion,
+  NetworkConfiguration: output.NetworkConfiguration,
+  Environment: output.Environment,
+  TriggerMode: output.TriggerMode,
+  CreatedAt: output.CreatedAt,
+  WorkflowStatus: output.WorkflowStatus,
+  WorkflowVersion: output.WorkflowVersion,
+  ModifiedAt: output.ModifiedAt,
+  CodeSnapshottedAt: output.CodeSnapshottedAt,
+  ScheduleConfiguration: output.ScheduleConfiguration,
+  WorkflowDefinition: output.WorkflowDefinition,
+  IdentityContextStatus: output.IdentityContextStatus,
+  OnBehalfOfDetails: output.OnBehalfOf,
+});
+
+/**
+ * A versioned Apache Airflow workflow defined in YAML and run on demand or on a
+ * schedule.
+ *
+ * Follows the blueprint `aws/mwaa-serverless/workflow` at version 1.0.0.
+ */
+export const MWAAServerlessWorkflow = mwaaServerlessWorkflow
+  .defineSchema(mwaaServerlessWorkflowItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "refused", with
+    //   ConflictException refused.
+    // TODO: AWS creates the AWSServiceRoleForAmazonMWAAServerless
+    //   service-linked role if it is absent when a workflow is created. The
+    //   caller needs permission to create the role in that case.
+    // TODO: the request of CreateWorkflow leaves out ClientToken, which no
+    //   field maps. Optional case-sensitive idempotency token of 1 to 128
+    //   printable ASCII characters excluding spaces.
+    create: async (params) => {
+      const mwaaServerless = mwaaServerlessClient();
+      try {
+        const output = await mwaaServerless.createWorkflow(
+          createRequest(params),
+        );
+        return { WorkflowArn: output.WorkflowArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetWorkflow, make ListTagsForResource.
+    // TODO: after GetWorkflow, make ListWorkflowVersions when The caller needs
+    //   version history.
+    // TODO: the request of GetWorkflow leaves out WorkflowVersion, which no
+    //   field maps. Optional.
+    read: async (key) => {
+      let output: GetWorkflowOutput | undefined;
+      const mwaaServerless = mwaaServerlessClient();
+      try {
+        output = await mwaaServerless.getWorkflow(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, mwaaServerless.getWorkflow);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("MWAAServerlessWorkflow was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateWorkflow only when Workflow configuration changes.
+    // TODO: after UpdateWorkflow, make TagResource when Tag keys are added or
+    //   their values change.
+    // TODO: after UpdateWorkflow, make UntagResource when Tag keys are removed.
+    update: async (key, _patch, params) => {
+      const mwaaServerless = mwaaServerlessClient();
+      try {
+        await mwaaServerless.updateWorkflow(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The user guide requires stopping the workflow before deletion.
+    // TODO: Wait for workflow deletion to finish before deleting the
+    //   service-linked role. AWS needs that role for cleanup.
+    // TODO: the request of DeleteWorkflow leaves out WorkflowVersion, which no
+    //   field maps. Version to delete. Omit to delete the entire workflow and its
+    //   versions.
+    delete: async (key) => {
+      const mwaaServerless = mwaaServerlessClient();
+      try {
+        await mwaaServerless.deleteWorkflow(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, mwaaServerless.deleteWorkflow);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<MWAAServerlessWorkflowDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.role.output.Arn,
+  }));
+
+export type MWAAServerlessWorkflowInstance = InstanceType<
+  typeof MWAAServerlessWorkflow
+>;

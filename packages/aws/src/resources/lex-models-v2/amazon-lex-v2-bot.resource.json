@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/lex-models-v2/bot",
+  "level": "untested",
+  "deletes": "versions, locales, intents, slots and slot types",
+  "newKeyEvidence": "The blueprint says that bot names are unique in the account, and records ConflictException as the answer of CreateBot to a conflict. CreateBot has no idempotency token, and no documented create returns an existing one.",
+  "waitForDelete": true,
+  "omitRequests": [
+    "skipResourceInUseCheck"
+  ],
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "botMembers": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the members. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "errorLogSettings": {
+      "rejectClear": "AWS doesn't document how to remove the error log settings. Set another value instead."
+    },
+    "testBotAliasTags": {
+      "rejectReplace": "Notation can't change the tags of the test alias. Change them in the Lex console."
+    }
+  },
+  "tags": false
+}

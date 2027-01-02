@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/datazone/glossary",
+  "level": "untested",
+  "deletes": false,
+  "beforeDelete": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "owningProjectId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "status": {
+      "required": true
+    }
+  }
+}
