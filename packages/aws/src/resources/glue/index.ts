@@ -5,6 +5,7 @@ export * from "./glue-custom-entity-type";
 export * from "./glue-data-quality-evaluation-config";
 export * from "./glue-data-quality-ruleset";
 export * from "./glue-database";
+export * from "./glue-dev-endpoint";
 export * from "./glue-glossary";
 export * from "./glue-glossary-term";
 export * from "./glue-integration-resource-property";

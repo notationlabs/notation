@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/entityresolution/id-mapping-workflow",
+  "level": "untested",
+  "outputs": ["workflowArn"],
+  "deletes": false,
+  "tags": false,
+  "omitFields": [
+    "idMappingTechniques.providerProperties.providerConfiguration"
+  ],
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "inputSourceConfig": {
+      "external": true
+    },
+    "outputSourceConfig": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the output. Set it to the value that you want instead."
+    },
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the role. Set it to the value that you want instead."
+    },
+    "incrementalRunConfig": {
+      "rejectClear": "AWS does not document how to remove the incremental run configuration. Set it to the value that you want instead."
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/mediaconvert/preset",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "Category": {
+      "required": true
+    }
+  }
+}

@@ -11,6 +11,7 @@ Amazon OpenSearch Serverless runs search and vector search without servers to ma
 | [`OpenSearchServerlessIndex`](#index)                           | An index and its schema                            | **Untested** |
 | [`OpenSearchServerlessIngestionStream`](#ingestion-stream)      | A stream that copies documents from S3 to an index | **Untested** |
 | [`OpenSearchServerlessSecurityConfig`](#security-configuration) | A SAML identity provider for OpenSearch Dashboards | **Untested** |
+| [`OpenSearchServerlessVpcEndpoint`](#vpc-endpoint)              | Private access to collections from a VPC           | **Untested** |
 
 OpenSearch Serverless is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -161,6 +162,27 @@ export const staff = new OpenSearchServerlessSecurityConfig("staff", {
 
 After you destroy the configuration, the users and groups of the provider lose their access.
 
+## VPC endpoint
+
+An endpoint lets the clients in a VPC reach your collections without the internet:
+
+```ts [infra/search.ts]
+import { OpenSearchServerlessVpcEndpoint } from "@notation/aws/resources/opensearchserverless";
+
+export const access = new OpenSearchServerlessVpcEndpoint("search-access", {
+  config: {
+    VpcEndpointName: "shop-search",
+    VpcId: "vpc-0a1b2c3d4e5f60001",
+    SubnetIds: ["subnet-0a1b2c3d4e5f60001", "subnet-0a1b2c3d4e5f60002"],
+    SecurityGroupIds: ["sg-0a1b2c3d4e5f60001"],
+  },
+});
+```
+
+All four parameters are fixed. To change the subnets or the security groups, declare another endpoint with a new ID and name, then remove the old one. Deploy doesn't notice if someone changes them in AWS. The output is `VpcEndpointId`. Name it in the network policy of a collection to allow access through the endpoint.
+
+**A destroy can report an error after AWS has deleted the endpoint.** AWS doesn't document the error code for an endpoint that is gone, so deploy doesn't treat it as deleted. Run the command again, and it finishes. If someone deletes the endpoint outside your code, plan and deploy can fail in the same way.
+
 ## Permissions
 
 Deploy needs these permissions of `aoss`:
@@ -172,5 +194,6 @@ Deploy needs these permissions of `aoss`:
 | `OpenSearchServerlessIndex`           | `CreateIndex`, `GetIndex`, `UpdateIndex`, `DeleteIndex`                                                                            |
 | `OpenSearchServerlessIngestionStream` | `CreateIngestionStream`, `GetIngestionStream`, `DeleteIngestionStream`, and `iam:PassRole` for the role                            |
 | `OpenSearchServerlessSecurityConfig`  | `CreateSecurityConfig`, `GetSecurityConfig`, `UpdateSecurityConfig`, `DeleteSecurityConfig`                                        |
+| `OpenSearchServerlessVpcEndpoint`     | `CreateVpcEndpoint`, `BatchGetVpcEndpoint`, `DeleteVpcEndpoint`                                                                    |
 
 The first, second and fourth class also need `ListTagsForResource`, `TagResource` and `UntagResource`.

@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/workspaces-web/user-access-logging-settings",
+  "level": "untested",
+  "name": "WorkSpacesWebUserAccessLoggingSettings",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "kinesisStreamArn": {
+      "external": true
+    }
+  }
+}

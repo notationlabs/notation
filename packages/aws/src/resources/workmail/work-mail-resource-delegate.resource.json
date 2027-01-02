@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/workmail/resource-delegate",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the organization, the resource and the delegate, which are the whole key, so a repeated create can only make the same delegation again.",
+    "readEvidence": "ListResourceDelegates takes the same organization and resource, and returns the ID of each delegate. The pattern of EntityId allows only an ID."
+  },
+  "deletes": false,
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "ResourceId": {
+      "external": true
+    },
+    "EntityId": {
+      "external": true,
+      "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[rS]-[0-9a-f-]+)$"
+    }
+  }
+}

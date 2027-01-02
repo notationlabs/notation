@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/connect/lex-bot-association",
+  "level": "untested",
+  "omitRequests": [
+    "ClientToken"
+  ],
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the instance, the bot and its Region, which are the whole key, so a repeated create can only make the same association again.",
+    "readEvidence": "ListLexBots takes the same instance and returns the name and the Region of each bot."
+  },
+  "deletes": false,
+  "fields": {
+    "InstanceId": {
+      "external": true
+    }
+  }
+}

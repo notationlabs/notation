@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/iot/command",
+  "level": "untested",
+  "outputs": ["commandArn"],
+  "deletes": false,
+  "omitRequests": ["deprecated"],
+  "deletedStates": {
+    "pendingDeletion": ["true"]
+  },
+  "waitForDelete": false,
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "payload": {
+      "text": true
+    },
+    "mandatoryParameters": {
+      "text": true
+    },
+    "displayName": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}

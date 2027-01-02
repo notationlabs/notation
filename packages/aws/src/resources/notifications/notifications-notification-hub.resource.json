@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/notifications/notification-hub",
+  "level": "untested",
+  "deletes": "access to the notifications stored in the hub",
+  "acceptCreateRace": {
+    "createEvidence": "RegisterNotificationHub takes only the Region, which is the whole key.",
+    "readEvidence": "ListNotificationHubs returns every hub of the account with its Region."
+  }
+}

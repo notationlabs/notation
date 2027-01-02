@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/service-catalog/portfolio-principal-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociatePrincipalWithPortfolio grants one principal access to one portfolio. The portfolio, the principal ARN or pattern, and its type are the blueprint's identity, so it changes no other grant.",
+    "readEvidence": "ListPrincipalsForPortfolio takes the same PortfolioId as the create, and returns the ARN or pattern and the type of every grant, which the blueprint documents as its identity."
+  },
+  "fields": {
+    "PortfolioId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["AcceptLanguage"]
+}
