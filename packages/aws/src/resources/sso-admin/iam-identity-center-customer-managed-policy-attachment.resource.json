@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/sso-admin/customer-managed-policy-attachment",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AttachCustomerManagedPolicyReferenceToPermissionSet sends only the key: the instance, the permission set, and the name and path of one policy. The blueprint describes that it attaches this policy, and names no change to other policies of the permission set.",
+    "readEvidence": "The blueprint says to page through ListCustomerManagedPolicyReferencesInPermissionSet and to match the name and path, and that the attachment is absent if no page has a match. IAM Identity Center ignores the case of names, and the read fails if a name differs only in case. Path is part of the key, so the config always has the value that the list returns."
+  },
+  "fields": {
+    "InstanceArn": {
+      "external": true
+    },
+    "PermissionSetArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/imagebuilder/lifecycle-policy",
+  "level": "untested",
+  "name": "ImageBuilderLifecyclePolicy",
+  "tags": {
+    "resource": "lifecyclePolicyArn"
+  },
+  "deletes": false,
+  "fields": {
+    "description": {
+      "clearByOmission": true
+    },
+    "status": {
+      "clearByOmission": true
+    },
+    "executionRole": {
+      "external": true
+    }
+  }
+}

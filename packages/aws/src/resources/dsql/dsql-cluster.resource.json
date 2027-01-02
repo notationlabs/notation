@@ -1,0 +1,37 @@
+{
+  "blueprint": "aws/dsql/cluster",
+  "level": "untested",
+  "deletes": "database",
+  "deleteCall": "DeleteCluster",
+  "beforeDelete": false,
+  "replayToken": "clientToken",
+  "newKeyEvidence": "The blueprint says that only a repeated client token identifies an idempotent request. Otherwise CreateCluster assigns a new identifier.",
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "omitFields": ["multiRegionProperties", "versions"],
+  "fields": {
+    "policy": {
+      "rejectReplace": "Deploy can set the policy only when it creates the cluster. Keep the old value, and change the policy of the cluster in AWS."
+    },
+    "deletionProtectionEnabled": {
+      "required": true
+    },
+    "kmsEncryptionKey": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove kmsEncryptionKey. Set it to another value instead."
+    },
+    "recoveryPeriodInDays": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove recoveryPeriodInDays. Set it to another value instead."
+    },
+    "metricGroups": {
+      "clear": []
+    },
+    "source": {
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken", "includeDeleted"],
+  "outputs": ["arn", "endpoint"]
+}

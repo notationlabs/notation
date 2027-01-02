@@ -8,6 +8,7 @@ Amazon SageMaker AI builds, trains and hosts machine learning models. These reso
 | :------------------------------------------------------------------------- | :------------------------------------------------------ | :----------- |
 | [`SageMakerAction`](#actions-and-contexts)                                 | An action in the lineage of your models                 | **Untested** |
 | [`SageMakerContext`](#actions-and-contexts)                                | A context in the lineage of your models                 | **Untested** |
+| [`SageMakerAssociation`](#association)                                     | A link between two parts of the lineage                 | **Untested** |
 | [`SageMakerExperiment`](#experiment)                                       | A group of trials                                       | **Untested** |
 | [`SageMakerTrial`](#trials-and-trial-components)                           | A set of steps in an experiment                         | **Untested** |
 | [`SageMakerTrialComponent`](#trials-and-trial-components)                  | A step of a trial, such as a training run               | **Untested** |
@@ -28,6 +29,7 @@ Amazon SageMaker AI builds, trains and hosts machine learning models. These reso
 | [`SageMakerModelMonitorConfig`](#model-monitor-config)                     | Scheduled evaluations of an endpoint or a Bedrock model | **Untested** |
 | [`SageMakerInferenceExperiment`](#inference-experiment)                    | A test of a new model on the traffic of an endpoint     | **Untested** |
 | [`SageMakerInferenceRouter`](#inference-router)                            | Where requests for inference go                         | **Untested** |
+| [`SageMakerInferenceGateway`](#inference-gateway)                          | A cluster's gateway in a global inference gateway       | **Untested** |
 | [`SageMakerMlflowTrackingServer`](#mlflow-tracking-server)                 | A managed MLflow server                                 | **Untested** |
 
 SageMaker AI is an [optional service](./overview.md#optional-services), so install its package first:
@@ -87,6 +89,26 @@ export const churn = new SageMakerContext("sagemaker:churn", {
 `Description`, `Properties` and `Tags` can change, and so can the `Status` of an action.
 
 **Check the properties in AWS after you remove one from your code.** Deploy sends the properties that you declare, and doesn't ask AWS to remove the others. If each deploy plans the same change, AWS kept the property.
+
+## Association
+
+An association links two parts of the lineage by their ARNs. This records that an approval contributed to a project:
+
+```ts [infra/lineage.ts]
+import { SageMakerAssociation } from "@notation/aws/resources/sagemaker";
+
+export const approved = new SageMakerAssociation("sagemaker:approved", {
+  config: {
+    SourceArn: "arn:aws:sagemaker:eu-west-1:123456789012:action/churn-approval",
+    DestinationArn: "arn:aws:sagemaker:eu-west-1:123456789012:context/churn",
+    AssociationType: "ContributedTo",
+  },
+});
+```
+
+**Nothing in an association can change, and it has no tags.** To change the type, remove the association and deploy, then declare it again. A delete keeps the source and the destination.
+
+Deploy refuses an association that exists. If someone else creates the same one between that check and the create, deploy can take it over.
 
 ## Experiment
 
@@ -509,6 +531,29 @@ export const chat = new SageMakerInferenceRouter("sagemaker:router", {
 
 `RoutingTargets` and `Tags` can change. An update replaces all the targets at once, and typically takes effect within about two minutes. SageMaker AI can accept a destination that it can't check, and requests to it then fail.
 
+## Inference gateway
+
+A global inference gateway spreads requests over the gateways of several SageMaker HyperPod clusters. This adds the gateway of a cluster to it:
+
+```ts [infra/inference.ts]
+import { SageMakerInferenceGateway } from "@notation/aws/resources/sagemaker";
+
+export const ireland = new SageMakerInferenceGateway("sagemaker:ireland", {
+  config: {
+    Identifier: "chat",
+    ClusterArn: "arn:aws:sagemaker:eu-west-1:123456789012:cluster/a1b2c3d4e5f6",
+    Namespace: "inference",
+    Name: "chat-gateway",
+  },
+});
+```
+
+`Identifier` is the name, ARN or ID of the global gateway. `Name` is the `InferenceGatewayConfig` in the cluster. Create both outside Notation. All four parameters are fixed, and there are no tags.
+
+Deploy refuses a gateway that is already in the global gateway. If someone else adds it between that check and the create, deploy can take it over. A gateway can be in only one global gateway at a time.
+
+**AWS refuses to remove the last gateway of a global gateway.** Add another one first, or delete the global gateway.
+
 ## MLflow tracking server
 
 A tracking server records the experiments, runs and models of MLflow. AWS bills it for the time that it runs:
@@ -536,7 +581,7 @@ export const tracking = new SageMakerMlflowTrackingServer("sagemaker:mlflow", {
 
 ## Permissions
 
-Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`.
+Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`. An association needs `sagemaker:AddAssociation`, `sagemaker:ListAssociations` and `sagemaker:DeleteAssociation`. An inference gateway needs `sagemaker:AddInferenceGateway`, `sagemaker:ListInferenceGateways` and `sagemaker:RemoveInferenceGateway`.
 
 | Resource                                                                                                                                                                                 | Permissions                                                          |
 | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |

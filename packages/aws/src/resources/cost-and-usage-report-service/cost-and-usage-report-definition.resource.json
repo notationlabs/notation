@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/cost-and-usage-report-service/report-definition",
+  "level": "untested",
+  "name": "CostAndUsageReportDefinition",
+  "acceptCreateRace": {
+    "createEvidence": "PutReportDefinition fails with DuplicateReportNameException if the account already has a report with the name.",
+    "readEvidence": "DescribeReportDefinitions lists every report of the account. Report names are unique in the account and case sensitive."
+  },
+  "deletes": false,
+  "fields": {
+    "S3Bucket": {
+      "external": true
+    },
+    "AdditionalArtifacts": {
+      "rejectClear": "AWS might keep the old value. Set another one instead."
+    },
+    "RefreshClosedReports": {
+      "rejectClear": "AWS might keep the old value. Set another one instead."
+    },
+    "ReportVersioning": {
+      "rejectClear": "AWS might keep the old value. Set another one instead."
+    },
+    "BillingViewArn": {
+      "rejectClear": "AWS might keep the old value. Set another one instead."
+    }
+  }
+}

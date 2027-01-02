@@ -1,5 +1,6 @@
 export * from "./sage-maker-action";
 export * from "./sage-maker-ai-workload-config";
+export * from "./sage-maker-association";
 export * from "./sage-maker-context";
 export * from "./sage-maker-data-quality-job-definition";
 export * from "./sage-maker-experiment";
@@ -9,6 +10,7 @@ export * from "./sage-maker-human-task-ui";
 export * from "./sage-maker-hyper-parameter-tuning-job";
 export * from "./sage-maker-image";
 export * from "./sage-maker-inference-experiment";
+export * from "./sage-maker-inference-gateway";
 export * from "./sage-maker-inference-router";
 export * from "./sage-maker-mlflow-tracking-server";
 export * from "./sage-maker-model-bias-job-definition";
