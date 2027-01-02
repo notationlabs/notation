@@ -1,9 +1,7 @@
 {
   "blueprint": "aws/appsync/function",
-  "level": "untested",
-  "outputs": [
-    "functionArn"
-  ],
+  "level": "standard",
+  "outputs": ["functionArn"],
   "deletes": false,
   "newKeyEvidence": "The blueprint says that AppSync assigns the function ID, and that UpdateFunction can give a function another name. It records no unique name, and no token that links a request to an earlier one.",
   "fields": {
@@ -14,29 +12,44 @@
       "external": true
     },
     "description": {
-      "rejectClear": "AWS doesn't say how to remove description. Set it to another value instead."
+      "clearByOmission": true
     },
     "requestMappingTemplate": {
-      "rejectClear": "AWS doesn't say how to remove requestMappingTemplate. Set it to another value instead."
+      "clearByOmission": true
     },
     "responseMappingTemplate": {
-      "rejectClear": "AWS doesn't say how to remove responseMappingTemplate. Set it to another value instead."
+      "clearByOmission": true
     },
     "functionVersion": {
-      "rejectClear": "AWS doesn't say how to remove functionVersion. Set it to another value instead."
+      "clearByOmission": true
     },
     "maxBatchSize": {
-      "rejectClear": "AWS doesn't say how to remove maxBatchSize. Set it to another value instead."
+      "clearByOmission": true,
+      "sentBackWith": "dataSourceName"
     },
     "runtime": {
-      "rejectClear": "AWS doesn't say how to remove runtime. Set it to another value instead."
+      "clearByOmission": true
     },
     "code": {
-      "rejectClear": "AWS doesn't say how to remove code. Set it to another value instead."
+      "clearByOmission": true
     },
     "syncConfig": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove syncConfig. Set it to another value instead."
+      "clearByOmission": true,
+      "sentBackWith": "dataSourceName"
     }
-  }
+  },
+  "rejectReplacement": "Replacing this AppSyncFunction would stop the resolvers that use it. Declare another one with its own ID, move the resolvers to it, then remove this one.",
+  "blocksDeleteOf": {
+    "aws/appsync/AppSyncGraphqlApi": "DeleteGraphqlApi deletes the functions too. A read then answers that the API isn't found.",
+    "aws/appsync/AppSyncDataSource": "DeleteDataSource answers 'Data source is still in use by functions' while a function uses it."
+  },
+  "exclusive": [
+    ["code", "requestMappingTemplate"],
+    ["code", "responseMappingTemplate"],
+    ["code", "functionVersion"],
+    ["runtime", "requestMappingTemplate"],
+    ["runtime", "responseMappingTemplate"],
+    ["runtime", "functionVersion"]
+  ]
 }

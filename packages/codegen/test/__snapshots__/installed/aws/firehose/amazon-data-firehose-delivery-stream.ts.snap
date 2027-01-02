@@ -1,0 +1,4219 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDeliveryStreamInput,
+  TagDeliveryStreamInput,
+  DescribeDeliveryStreamOutput,
+} from "@notation/blueprints-aws-firehose";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { amazonDataFirehoseClient } from "src/resources/firehose/client";
+import type { CloudWatchLogsLogStreamInstance } from "src/resources/cloudwatch-logs/cloud-watch-logs-log-stream";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
+import type { EC2VpcEndpointServiceInstance } from "src/resources/ec2/ec2-vpc-endpoint-service";
+import type { GlueDatabaseInstance } from "src/resources/glue/glue-database";
+import type { GlueTableInstance } from "src/resources/glue/glue-table";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KafkaClusterInstance } from "src/resources/kafka/kafka-cluster";
+import type { KinesisStreamInstance } from "src/resources/kinesis/kinesis-stream";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "firehose",
+    () => import("@notation/blueprints-aws-firehose/delivery-stream"),
+  )
+).values;
+
+export type AmazonDataFirehoseDeliveryStreamKey = {
+  DeliveryStreamName: string;
+};
+
+export type AmazonDataFirehoseDeliveryStreamCreateParams = {
+  DeliveryStreamName: string;
+  DeliveryStreamType?: (typeof values)["DeliveryStreamType"][number];
+  DirectPutSourceConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["DirectPutSourceConfiguration"]["value"]
+  >;
+  KinesisStreamSourceConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["KinesisStreamSourceConfiguration"]["value"]
+  >;
+  DeliveryStreamEncryptionConfigurationInput?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["DeliveryStreamEncryptionConfigurationInput"]["value"]
+  >;
+  S3DestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["S3DestinationConfiguration"]["value"]
+  >;
+  ExtendedS3DestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["ExtendedS3DestinationConfiguration"]["value"]
+  >;
+  RedshiftDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["RedshiftDestinationConfiguration"]["value"]
+  >;
+  ElasticsearchDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["ElasticsearchDestinationConfiguration"]["value"]
+  >;
+  AmazonopensearchserviceDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["AmazonopensearchserviceDestinationConfiguration"]["value"]
+  >;
+  SplunkDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["SplunkDestinationConfiguration"]["value"]
+  >;
+  HttpEndpointDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["HttpEndpointDestinationConfiguration"]["value"]
+  >;
+  Tags: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["Tags"]["value"]
+  >;
+  AmazonOpenSearchServerlessDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["AmazonOpenSearchServerlessDestinationConfiguration"]["value"]
+  >;
+  MSKSourceConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["MSKSourceConfiguration"]["value"]
+  >;
+  SnowflakeDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["SnowflakeDestinationConfiguration"]["value"]
+  >;
+  IcebergDestinationConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["IcebergDestinationConfiguration"]["value"]
+  >;
+  DatabaseSourceConfiguration?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["DatabaseSourceConfiguration"]["value"]
+  >;
+};
+
+export type AmazonDataFirehoseDeliveryStreamUpdateParams = {
+  Tags: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["Tags"]["value"]
+  >;
+};
+
+export type AmazonDataFirehoseDeliveryStreamReadResult = {
+  VersionId?: string;
+  DeliveryStreamARN?: string;
+  DeliveryStreamStatus?: (typeof values)["DeliveryStreamStatus"][number];
+  FailureDescription?: v.InferOutput<
+    (typeof amazonDataFirehoseDeliveryStreamItems)["FailureDescription"]["value"]
+  >;
+  CreateTimestamp?: Date;
+  LastUpdateTimestamp?: Date;
+  DestinationId?: string;
+};
+
+export type AmazonDataFirehoseDeliveryStreamSchema = {
+  Key: AmazonDataFirehoseDeliveryStreamKey;
+  CreateParams: AmazonDataFirehoseDeliveryStreamCreateParams;
+  UpdateParams: AmazonDataFirehoseDeliveryStreamUpdateParams;
+  ReadResult: AmazonDataFirehoseDeliveryStreamReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AmazonDataFirehoseDeliveryStreamDependencies = {
+  cloudWatchLogsLogStream: CloudWatchLogsLogStreamInstance;
+  vPCSecurityGroup: EC2SecurityGroupInstance;
+  vPCSubnet: EC2SubnetInstance;
+  vPCEndpoint: EC2VpcEndpointInstance;
+  vPCEndpointService: EC2VpcEndpointServiceInstance;
+  glueDatabase: GlueDatabaseInstance;
+  glueTable: GlueTableInstance;
+  iAMRole: IAMRoleInstance;
+  amazonMSKCluster: KafkaClusterInstance;
+  kinesisDataStream: KinesisStreamInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+// TODO: depend on aws/glue/catalog, which has no resource in the package yet.
+// TODO: depend on aws/opensearch/domain, which has no resource in the package
+//   yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+// TODO: depend on aws/secretsmanager/secret, which has no resource in the
+//   package yet.
+const amazonDataFirehoseDeliveryStream =
+  resource<AmazonDataFirehoseDeliveryStreamSchema>({
+    type: "aws/firehose/AmazonDataFirehoseDeliveryStream",
+    provider: "@notation/aws/resources/firehose",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const amazonDataFirehoseDeliveryStreamItems = {
+  // TODO: check: 1 to 64 characters, matching ^[a-zA-Z0-9_.-]+$.
+  /**
+   * The name of the Firehose stream.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9_.-]+$
+   */
+  DeliveryStreamName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The Firehose stream type. */
+  DeliveryStreamType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.DeliveryStreamType),
+  },
+  // TODO: accepted only when DeliveryStreamType is DirectPut.
+  // TODO: DirectPutSourceConfiguration.ThroughputHintInMBs: check: 1 to 100.
+  /** The structure that configures parameters such as ThroughputHintInMBs for a stream configured with Direct PUT as a source. */
+  DirectPutSourceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The value that you configure for this parameter is for information purpose only and does not affect Firehose delivery throughput limit.
+       *
+       * Constraint: 1 to 100
+       */
+      ThroughputHintInMBs: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: required when DeliveryStreamType is KinesisStreamAsSource, which the
+  //   schema may not check.
+  // TODO: accepted only when DeliveryStreamType is KinesisStreamAsSource.
+  // TODO: KinesisStreamSourceConfiguration.KinesisStreamARN: check: 1 to 512
+  //   characters, matching
+  //   ^arn:.*:kinesis:[a-zA-Z0-9\-]+:\d{12}:stream/[a-zA-Z0-9_.-]+$.
+  // TODO: KinesisStreamSourceConfiguration.RoleARN: check: 1 to 512 characters,
+  //   matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: KinesisStreamSourceConfiguration.DeliveryStartTimestamp: an output
+  //   inside an input value, left out.
+  /** When a Kinesis data stream is used as the source for the Firehose stream, a KinesisStreamSourceConfiguration containing the Kinesis data stream Amazon Resource Name (ARN) and the role ARN for the source stream. */
+  KinesisStreamSourceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ARN of the source Kinesis data stream.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:kinesis:[a-zA-Z0-9\-]+:\d{12}:stream/[a-zA-Z0-9_.-]+$
+       */
+      KinesisStreamARN: v.string(),
+      /**
+       * The ARN of the role that provides access to the source Kinesis data stream.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+    }),
+  },
+  // TODO: immutable, since it is changed by StartDeliveryStreamEncryption,
+  //   which the update doesn't make.
+  // TODO: accepted only when DeliveryStreamType is DirectPut.
+  // TODO: For a customer-managed key, use a symmetric KMS key and session
+  //   credentials no more than six hours old. Firehose creates a grant on the
+  //   key.
+  // TODO: DeliveryStreamEncryptionConfigurationInput.KeyARN: check: 1 to 512
+  //   characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:key/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DeliveryStreamEncryptionConfigurationInput.KeyARN: required when
+  //   DeliveryStreamEncryptionConfigurationInput.KeyType is CUSTOMER_MANAGED_CMK,
+  //   which the schema may not check.
+  // TODO: DeliveryStreamEncryptionConfigurationInput.Status: an output inside
+  //   an input value, left out.
+  // TODO: DeliveryStreamEncryptionConfigurationInput.FailureDescription: an
+  //   output inside an input value, left out.
+  /** Used to specify the type and Amazon Resource Name (ARN) of the KMS key needed for Server-Side Encryption (SSE). */
+  DeliveryStreamEncryptionConfigurationInput: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.variant("KeyType", [
+      v.object({
+        /**
+         * If you set KeyType to CUSTOMER_MANAGED_CMK, you must specify the Amazon Resource Name (ARN) of the CMK.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:key/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        KeyARN: v.optional(v.string()),
+        /** Indicates the type of customer master key (CMK) to use for encryption. */
+        KeyType: v.literal("AWS_OWNED_CMK"),
+      }),
+      v.object({
+        /**
+         * If you set KeyType to CUSTOMER_MANAGED_CMK, you must specify the Amazon Resource Name (ARN) of the CMK.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:key/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        KeyARN: v.string(),
+        /** Indicates the type of customer master key (CMK) to use for encryption. */
+        KeyType: v.literal("CUSTOMER_MANAGED_CMK"),
+      }),
+    ]),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: S3DestinationConfiguration.RoleARN: check: 1 to 512 characters,
+  //   matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: S3DestinationConfiguration.BucketARN: check: 1 to 2048 characters,
+  //   matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: S3DestinationConfiguration.Prefix: check: 0 to 1024 characters,
+  //   matching .*.
+  // TODO: S3DestinationConfiguration.ErrorOutputPrefix: check: 0 to 1024
+  //   characters, matching .*.
+  // TODO: S3DestinationConfiguration.BufferingHints.SizeInMBs: check: 1 to 128.
+  // TODO: S3DestinationConfiguration.BufferingHints.IntervalInSeconds: check: 0
+  //   to 900.
+  // TODO:
+  //   S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: S3DestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO: S3DestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: DescribeDeliveryStream returns it in the entries of a list.
+  /** [Deprecated] The destination in Amazon S3. */
+  S3DestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The ARN of the S3 bucket.
+       *
+       * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+       */
+      BucketARN: v.string(),
+      /**
+       * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+       *
+       * Constraint: 0 to 1024 characters, matching .*
+       */
+      Prefix: v.optional(v.string()),
+      /**
+       * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+       *
+       * Constraint: 0 to 1024 characters, matching .*
+       */
+      ErrorOutputPrefix: v.optional(v.string()),
+      /** The buffering option. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 128
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The compression format. */
+      CompressionFormat: v.optional(
+        v.picklist(values["S3DestinationConfiguration.CompressionFormat"]),
+      ),
+      /** The encryption configuration. */
+      EncryptionConfiguration: v.optional(
+        v.object({
+          /** Specifically override existing encryption information to ensure that no encryption is used. */
+          NoEncryptionConfig: v.optional(
+            v.picklist(
+              values[
+                "S3DestinationConfiguration.EncryptionConfiguration.NoEncryptionConfig"
+              ],
+            ),
+          ),
+          /** The encryption key. */
+          KMSEncryptionConfig: v.optional(
+            v.object({
+              /**
+               * The Amazon Resource Name (ARN) of the encryption key.
+               *
+               * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AWSKMSKeyARN: v.string(),
+            }),
+          ),
+        }),
+      ),
+      /** The CloudWatch logging options for your Firehose stream. */
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: ExtendedS3DestinationConfiguration.RoleARN: check: 1 to 512
+  //   characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: ExtendedS3DestinationConfiguration.BucketARN: check: 1 to 2048
+  //   characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: ExtendedS3DestinationConfiguration.Prefix: check: 0 to 1024
+  //   characters, matching .*.
+  // TODO: ExtendedS3DestinationConfiguration.ErrorOutputPrefix: check: 0 to
+  //   1024 characters, matching .*.
+  // TODO: ExtendedS3DestinationConfiguration.BufferingHints.SizeInMBs: check: 1
+  //   to 128.
+  // TODO: ExtendedS3DestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: ExtendedS3DestinationConfiguration.S3BackupConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: ExtendedS3DestinationConfiguration.S3BackupConfiguration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: ExtendedS3DestinationConfiguration.S3BackupConfiguration.Prefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.RoleARN:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.CatalogId:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.DatabaseName:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.TableName:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.Region:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.VersionId:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.HiveJsonSerDe.TimestampFormats:
+  //   check: each entry 1 to 1024 characters, each entry matching ^(?!\s*$).+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe.BlockSizeBytes:
+  //   check: at least 67108864.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe.PageSizeBytes:
+  //   check: at least 65536.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe.MaxPaddingBytes:
+  //   check: at least 0.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.StripeSizeBytes:
+  //   check: at least 8388608.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.BlockSizeBytes:
+  //   check: at least 67108864.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.RowIndexStride:
+  //   check: at least 1000.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.PaddingTolerance:
+  //   check: 0 to 1.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.BloomFilterColumns:
+  //   check: each entry 1 to 1024 characters, each entry matching ^\S+$.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.BloomFilterFalsePositiveProbability:
+  //   check: 0 to 1.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.DictionaryKeyThreshold:
+  //   check: 0 to 1.
+  // TODO: ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration:
+  //   With dynamic partitioning enabled, update the partition keys and the S3
+  //   prefix expressions on the existing stream.
+  // TODO:
+  //   ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: ExtendedS3DestinationConfiguration.FileExtension: check: 0 to 128
+  //   characters, matching ^$|\.[0-9a-z!\-_.*'()]+$.
+  // TODO: ExtendedS3DestinationConfiguration.CustomTimeZone: check: 0 to 50
+  //   characters, matching ^$|[a-zA-Z/_]+$.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in Amazon S3. */
+  ExtendedS3DestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The ARN of the S3 bucket.
+       *
+       * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+       */
+      BucketARN: v.string(),
+      /**
+       * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+       *
+       * Constraint: 0 to 1024 characters, matching .*
+       */
+      Prefix: v.optional(v.string()),
+      /**
+       * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+       *
+       * Constraint: 0 to 1024 characters, matching .*
+       */
+      ErrorOutputPrefix: v.optional(v.string()),
+      /** The buffering option. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 128
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The compression format. */
+      CompressionFormat: v.optional(
+        v.picklist(
+          values["ExtendedS3DestinationConfiguration.CompressionFormat"],
+        ),
+      ),
+      /** The encryption configuration. */
+      EncryptionConfiguration: v.optional(
+        v.object({
+          /** Specifically override existing encryption information to ensure that no encryption is used. */
+          NoEncryptionConfig: v.optional(
+            v.picklist(
+              values[
+                "ExtendedS3DestinationConfiguration.EncryptionConfiguration.NoEncryptionConfig"
+              ],
+            ),
+          ),
+          /** The encryption key. */
+          KMSEncryptionConfig: v.optional(
+            v.object({
+              /**
+               * The Amazon Resource Name (ARN) of the encryption key.
+               *
+               * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AWSKMSKeyARN: v.string(),
+            }),
+          ),
+        }),
+      ),
+      /** The Amazon CloudWatch logging options for your Firehose stream. */
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      /** The data processing configuration. */
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The Amazon S3 backup mode. */
+      S3BackupMode: v.optional(
+        v.picklist(values["ExtendedS3DestinationConfiguration.S3BackupMode"]),
+      ),
+      /** The configuration for backup in Amazon S3. */
+      S3BackupConfiguration: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.string(),
+          /**
+           * The ARN of the S3 bucket.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+           */
+          BucketARN: v.string(),
+          /**
+           * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+           *
+           * Constraint: 0 to 1024 characters, matching .*
+           */
+          Prefix: v.optional(v.string()),
+          /**
+           * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+           *
+           * Constraint: 0 to 1024 characters, matching .*
+           */
+          ErrorOutputPrefix: v.optional(v.string()),
+          /** The buffering option. */
+          BufferingHints: v.optional(
+            v.object({
+              /**
+               * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+               *
+               * Constraint: 1 to 128
+               */
+              SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+              /**
+               * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+               *
+               * Constraint: 0 to 900
+               */
+              IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** The compression format. */
+          CompressionFormat: v.optional(
+            v.picklist(
+              values[
+                "ExtendedS3DestinationConfiguration.S3BackupConfiguration.CompressionFormat"
+              ],
+            ),
+          ),
+          /** The encryption configuration. */
+          EncryptionConfiguration: v.optional(
+            v.object({
+              /** Specifically override existing encryption information to ensure that no encryption is used. */
+              NoEncryptionConfig: v.optional(
+                v.picklist(
+                  values[
+                    "ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.NoEncryptionConfig"
+                  ],
+                ),
+              ),
+              /** The encryption key. */
+              KMSEncryptionConfig: v.optional(
+                v.object({
+                  /**
+                   * The Amazon Resource Name (ARN) of the encryption key.
+                   *
+                   * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                   */
+                  AWSKMSKeyARN: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** The CloudWatch logging options for your Firehose stream. */
+          CloudWatchLoggingOptions: v.optional(
+            v.object({
+              /** Enables or disables CloudWatch logging. */
+              Enabled: v.optional(v.boolean()),
+              /**
+               * The CloudWatch group name for logging.
+               *
+               * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+               */
+              LogGroupName: v.optional(v.string()),
+              /**
+               * The CloudWatch log stream name for logging.
+               *
+               * Constraint: 0 to 512 characters, matching ^[^:*]*$
+               */
+              LogStreamName: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /** The serializer, deserializer, and schema for converting data from the JSON format to the Parquet or ORC format before writing it to Amazon S3. */
+      DataFormatConversionConfiguration: v.optional(
+        v.object({
+          /** Specifies the Amazon Web Services Glue Data Catalog table that contains the column information. */
+          SchemaConfiguration: v.optional(
+            v.object({
+              /**
+               * The role that Firehose can use to access Amazon Web Services Glue.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              RoleARN: v.optional(v.string()),
+              /**
+               * The ID of the Amazon Web Services Glue Data Catalog.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              CatalogId: v.optional(v.string()),
+              /**
+               * Specifies the name of the Amazon Web Services Glue database that contains the schema for the output data.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              DatabaseName: v.optional(v.string()),
+              /**
+               * Specifies the Amazon Web Services Glue table that contains the column information that constitutes your data schema.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              TableName: v.optional(v.string()),
+              /**
+               * If you don't specify an Amazon Web Services Region, the default is the current Region.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              Region: v.optional(v.string()),
+              /**
+               * Specifies the table version for the output data schema.
+               *
+               * Constraint: 1 to 1024 characters, matching ^\S+$
+               */
+              VersionId: v.optional(v.string()),
+            }),
+          ),
+          /** Specifies the deserializer that you want Firehose to use to convert the format of your data from JSON. */
+          InputFormatConfiguration: v.optional(
+            v.object({
+              /** Specifies which deserializer to use. */
+              Deserializer: v.optional(
+                v.object({
+                  /** The OpenX SerDe. */
+                  OpenXJsonSerDe: v.optional(
+                    v.object({
+                      /** When set to true, specifies that the names of the keys include dots and that you want Firehose to replace them with underscores. */
+                      ConvertDotsInJsonKeysToUnderscores: v.optional(
+                        v.boolean(),
+                      ),
+                      /** When set to true, which is the default, Firehose converts JSON keys to lowercase before deserializing them. */
+                      CaseInsensitive: v.optional(v.boolean()),
+                      /** Maps column names to JSON keys that aren't identical to the column names. */
+                      ColumnToJsonKeyMappings: v.optional(
+                        v.record(v.string(), v.string()),
+                      ),
+                    }),
+                  ),
+                  /** The native Hive / HCatalog JsonSerDe. */
+                  HiveJsonSerDe: v.optional(
+                    v.object({
+                      /**
+                       * Indicates how you want Firehose to parse the date and timestamps that may be present in your input data JSON.
+                       *
+                       * Constraint: each entry 1 to 1024 characters, each entry matching ^(?!\s*$).+$
+                       */
+                      TimestampFormats: v.optional(v.array(v.string())),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** Specifies the serializer that you want Firehose to use to convert the format of your data to the Parquet or ORC format. */
+          OutputFormatConfiguration: v.optional(
+            v.object({
+              /** Specifies which serializer to use. */
+              Serializer: v.optional(
+                v.object({
+                  /** A serializer to use for converting data to the Parquet format before storing it in Amazon S3. */
+                  ParquetSerDe: v.optional(
+                    v.object({
+                      /**
+                       * The Hadoop Distributed File System (HDFS) block size.
+                       *
+                       * Constraint: at least 67108864
+                       */
+                      BlockSizeBytes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /**
+                       * The Parquet page size.
+                       *
+                       * Constraint: at least 65536
+                       */
+                      PageSizeBytes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /** The compression code to use over data blocks. */
+                      Compression: v.optional(
+                        v.picklist(
+                          values[
+                            "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe.Compression"
+                          ],
+                        ),
+                      ),
+                      /** Indicates whether to enable dictionary compression. */
+                      EnableDictionaryCompression: v.optional(v.boolean()),
+                      /**
+                       * The maximum amount of padding to apply.
+                       *
+                       * Constraint: at least 0
+                       */
+                      MaxPaddingBytes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /** Indicates the version of row format to output. */
+                      WriterVersion: v.optional(
+                        v.picklist(
+                          values[
+                            "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe.WriterVersion"
+                          ],
+                        ),
+                      ),
+                    }),
+                  ),
+                  /** A serializer to use for converting data to the ORC format before storing it in Amazon S3. */
+                  OrcSerDe: v.optional(
+                    v.object({
+                      /**
+                       * The number of bytes in each stripe.
+                       *
+                       * Constraint: at least 8388608
+                       */
+                      StripeSizeBytes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /**
+                       * The Hadoop Distributed File System (HDFS) block size.
+                       *
+                       * Constraint: at least 67108864
+                       */
+                      BlockSizeBytes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /**
+                       * The number of rows between index entries.
+                       *
+                       * Constraint: at least 1000
+                       */
+                      RowIndexStride: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                      /** Set this to true to indicate that you want stripes to be padded to the HDFS block boundaries. */
+                      EnablePadding: v.optional(v.boolean()),
+                      /**
+                       * A number between 0 and 1 that defines the tolerance for block padding as a decimal fraction of stripe size.
+                       *
+                       * Constraint: 0 to 1
+                       */
+                      PaddingTolerance: v.optional(v.number()),
+                      /** The compression code to use over data blocks. */
+                      Compression: v.optional(
+                        v.picklist(
+                          values[
+                            "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.Compression"
+                          ],
+                        ),
+                      ),
+                      /**
+                       * The column names for which you want Firehose to create bloom filters.
+                       *
+                       * Constraint: each entry 1 to 1024 characters, each entry matching ^\S+$
+                       */
+                      BloomFilterColumns: v.optional(v.array(v.string())),
+                      /**
+                       * The Bloom filter false positive probability (FPP).
+                       *
+                       * Constraint: 0 to 1
+                       */
+                      BloomFilterFalsePositiveProbability: v.optional(
+                        v.number(),
+                      ),
+                      /**
+                       * Represents the fraction of the total number of non-null rows.
+                       *
+                       * Constraint: 0 to 1
+                       */
+                      DictionaryKeyThreshold: v.optional(v.number()),
+                      /** The version of the file to write. */
+                      FormatVersion: v.optional(
+                        v.picklist(
+                          values[
+                            "ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe.FormatVersion"
+                          ],
+                        ),
+                      ),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** Defaults to true. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** The configuration of the dynamic partitioning mechanism that creates smaller data sets from the streaming data by partitioning it based on partition keys. */
+      DynamicPartitioningConfiguration: v.optional(
+        v.object({
+          /** The retry behavior in case Firehose is unable to deliver data to an Amazon S3 prefix. */
+          RetryOptions: v.optional(
+            v.object({
+              /**
+               * The period of time during which Firehose retries to deliver data to the specified destination.
+               *
+               * Constraint: 0 to 7200
+               */
+              DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** Specifies that the dynamic partitioning is enabled for this Firehose stream. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /**
+       * Specify a file extension.
+       *
+       * Constraint: 0 to 128 characters, matching ^$|\.[0-9a-z!\-_.*'()]+$
+       */
+      FileExtension: v.optional(v.string()),
+      /**
+       * The time zone you prefer.
+       *
+       * Constraint: 0 to 50 characters, matching ^$|[a-zA-Z/_]+$
+       */
+      CustomTimeZone: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: RedshiftDestinationConfiguration.RoleARN: check: 1 to 512 characters,
+  //   matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: RedshiftDestinationConfiguration.ClusterJDBCURL: check: 1 to 512
+  //   characters, matching
+  //   ^jdbc:(redshift|postgresql)://((?!-)[A-Za-z0-9-]{1,63}(?<!-)\.)+(redshift(-serverless)?)\.([a-zA-Z0-9\.\-]+):\d{1,5}/[a-zA-Z0-9_$-]+$.
+  // TODO: RedshiftDestinationConfiguration.CopyCommand.DataTableName: check: 1
+  //   to 512 characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.CopyCommand.DataTableColumns: check:
+  //   0 to 10240 characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.CopyCommand.CopyOptions: check: 0 to
+  //   10240 characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.Username: check: 1 to 512
+  //   characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.Password: check: 6 to 512
+  //   characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: RedshiftDestinationConfiguration.S3Configuration.RoleARN: check: 1 to
+  //   512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: RedshiftDestinationConfiguration.S3Configuration.BucketARN: check: 1
+  //   to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: RedshiftDestinationConfiguration.S3Configuration.Prefix: check: 0 to
+  //   1024 characters, matching .*.
+  // TODO: RedshiftDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: RedshiftDestinationConfiguration.S3BackupConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: RedshiftDestinationConfiguration.S3BackupConfiguration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: RedshiftDestinationConfiguration.S3BackupConfiguration.Prefix: check:
+  //   0 to 1024 characters, matching .*.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   RedshiftDestinationConfiguration.SecretsManagerConfiguration.SecretARN:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$.
+  // TODO: RedshiftDestinationConfiguration.SecretsManagerConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in Amazon Redshift. */
+  RedshiftDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The database connection string.
+       *
+       * Constraint: 1 to 512 characters, matching ^jdbc:(redshift|postgresql)://((?!-)[A-Za-z0-9-]{1,63}(?<!-)\.)+(redshift(-serverless)?)\.([a-zA-Z0-9\.\-]+):\d{1,5}/[a-zA-Z0-9_$-]+$
+       */
+      ClusterJDBCURL: v.string(),
+      /** The COPY command. */
+      CopyCommand: v.object({
+        /**
+         * The name of the target table.
+         *
+         * Constraint: 1 to 512 characters, matching .*
+         */
+        DataTableName: v.string(),
+        /**
+         * A comma-separated list of column names.
+         *
+         * Constraint: 0 to 10240 characters, matching .*
+         */
+        DataTableColumns: v.optional(v.string()),
+        /**
+         * Optional parameters to use with the Amazon Redshift COPY command.
+         *
+         * Constraint: 0 to 10240 characters, matching .*
+         */
+        CopyOptions: v.optional(v.string()),
+      }),
+      /**
+       * The name of the user.
+       *
+       * Constraint: 1 to 512 characters, matching .*
+       */
+      Username: v.optional(v.string()),
+      /**
+       * The user password.
+       *
+       * Constraint: 6 to 512 characters, matching .*
+       */
+      Password: v.optional(v.string()),
+      /** The retry behavior in case Firehose is unable to deliver documents to Amazon Redshift. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * The length of time during which Firehose retries delivery after a failure, starting from the initial request and including the first attempt.
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The configuration for the intermediate Amazon S3 location from which Amazon Redshift obtains data. */
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "RedshiftDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      /** The data processing configuration. */
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "RedshiftDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "RedshiftDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The Amazon S3 backup mode. */
+      S3BackupMode: v.optional(
+        v.picklist(values["RedshiftDestinationConfiguration.S3BackupMode"]),
+      ),
+      /** The configuration for backup in Amazon S3. */
+      S3BackupConfiguration: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.string(),
+          /**
+           * The ARN of the S3 bucket.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+           */
+          BucketARN: v.string(),
+          /**
+           * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+           *
+           * Constraint: 0 to 1024 characters, matching .*
+           */
+          Prefix: v.optional(v.string()),
+          /**
+           * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+           *
+           * Constraint: 0 to 1024 characters, matching .*
+           */
+          ErrorOutputPrefix: v.optional(v.string()),
+          /** The buffering option. */
+          BufferingHints: v.optional(
+            v.object({
+              /**
+               * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+               *
+               * Constraint: 1 to 128
+               */
+              SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+              /**
+               * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+               *
+               * Constraint: 0 to 900
+               */
+              IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** The compression format. */
+          CompressionFormat: v.optional(
+            v.picklist(
+              values[
+                "RedshiftDestinationConfiguration.S3BackupConfiguration.CompressionFormat"
+              ],
+            ),
+          ),
+          /** The encryption configuration. */
+          EncryptionConfiguration: v.optional(
+            v.object({
+              /** Specifically override existing encryption information to ensure that no encryption is used. */
+              NoEncryptionConfig: v.optional(
+                v.picklist(
+                  values[
+                    "RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.NoEncryptionConfig"
+                  ],
+                ),
+              ),
+              /** The encryption key. */
+              KMSEncryptionConfig: v.optional(
+                v.object({
+                  /**
+                   * The Amazon Resource Name (ARN) of the encryption key.
+                   *
+                   * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                   */
+                  AWSKMSKeyARN: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** The CloudWatch logging options for your Firehose stream. */
+          CloudWatchLoggingOptions: v.optional(
+            v.object({
+              /** Enables or disables CloudWatch logging. */
+              Enabled: v.optional(v.boolean()),
+              /**
+               * The CloudWatch group name for logging.
+               *
+               * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+               */
+              LogGroupName: v.optional(v.string()),
+              /**
+               * The CloudWatch log stream name for logging.
+               *
+               * Constraint: 0 to 512 characters, matching ^[^:*]*$
+               */
+              LogStreamName: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /** The CloudWatch logging options for your Firehose stream. */
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      /** The configuration that defines how you access secrets for Amazon Redshift. */
+      SecretsManagerConfiguration: v.optional(
+        v.object({
+          /**
+           * The ARN of the secret that stores your credentials.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$
+           */
+          SecretARN: v.optional(v.string()),
+          /**
+           * Specifies the role that Firehose assumes when calling the Secrets Manager API operation.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.optional(v.string()),
+          /** Specifies whether you want to use the secrets manager feature. */
+          Enabled: v.boolean(),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: Supply either DomainARN or ClusterEndpoint when creating this
+  //   destination.
+  // TODO: ElasticsearchDestinationConfiguration.RoleARN: check: 1 to 512
+  //   characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: ElasticsearchDestinationConfiguration.DomainARN: check: 1 to 512
+  //   characters, matching
+  //   ^arn:.*:es:[a-zA-Z0-9\-]+:\d{12}:domain/[a-z][-0-9a-z]{2,27}$.
+  // TODO: ElasticsearchDestinationConfiguration.ClusterEndpoint: check: 1 to
+  //   512 characters, matching ^https:.
+  // TODO: ElasticsearchDestinationConfiguration.IndexName: check: 1 to 80
+  //   characters, matching .*.
+  // TODO: ElasticsearchDestinationConfiguration.TypeName: check: 0 to 100
+  //   characters, matching .*.
+  // TODO: ElasticsearchDestinationConfiguration.TypeName: On Elasticsearch 6.x,
+  //   selecting a different document type for an existing index that already has
+  //   a type causes a runtime error.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO: ElasticsearchDestinationConfiguration.BufferingHints.SizeInMBs:
+  //   check: 1 to 100.
+  // TODO: ElasticsearchDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: ElasticsearchDestinationConfiguration.S3Configuration.RoleARN: check:
+  //   1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: ElasticsearchDestinationConfiguration.S3Configuration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: ElasticsearchDestinationConfiguration.S3Configuration.Prefix: check:
+  //   0 to 1024 characters, matching .*.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: ElasticsearchDestinationConfiguration.VpcConfiguration: The selected
+  //   subnets need free IP addresses for Firehose network interfaces. Delivery
+  //   can degrade or fail when Firehose cannot allocate an address.
+  // TODO: ElasticsearchDestinationConfiguration.VpcConfiguration.SubnetIds:
+  //   check: 1 to 16 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^\S+$.
+  // TODO: ElasticsearchDestinationConfiguration.VpcConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   ElasticsearchDestinationConfiguration.VpcConfiguration.SecurityGroupIds:
+  //   check: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching
+  //   ^\S+$.
+  // TODO: ElasticsearchDestinationConfiguration.VpcConfiguration.VpcId: an
+  //   output inside an input value, left out.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in Amazon OpenSearch Service. */
+  ElasticsearchDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the IAM role to be assumed by Firehose for calling the Amazon OpenSearch Service Configuration API and for indexing documents.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The ARN of the Amazon OpenSearch Service domain.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:es:[a-zA-Z0-9\-]+:\d{12}:domain/[a-z][-0-9a-z]{2,27}$
+       */
+      DomainARN: v.optional(v.string()),
+      /**
+       * The endpoint to use when communicating with the cluster.
+       *
+       * Constraint: 1 to 512 characters, matching ^https:
+       */
+      ClusterEndpoint: v.optional(v.string()),
+      /**
+       * The Elasticsearch index name.
+       *
+       * Constraint: 1 to 80 characters, matching .*
+       */
+      IndexName: v.string(),
+      /**
+       * The Elasticsearch type name.
+       *
+       * Constraint: 0 to 100 characters, matching .*
+       */
+      TypeName: v.optional(v.string()),
+      /** The Elasticsearch index rotation period. */
+      IndexRotationPeriod: v.optional(
+        v.picklist(
+          values["ElasticsearchDestinationConfiguration.IndexRotationPeriod"],
+        ),
+      ),
+      /** The buffering options. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 100
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The retry behavior in case Firehose is unable to deliver documents to Amazon OpenSearch Service. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * After an initial failure to deliver to Amazon OpenSearch Service, the total amount of time during which Firehose retries delivery (including the first attempt).
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Defines how documents should be delivered to Amazon S3. */
+      S3BackupMode: v.optional(
+        v.picklist(
+          values["ElasticsearchDestinationConfiguration.S3BackupMode"],
+        ),
+      ),
+      /** The configuration for the backup Amazon S3 location. */
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "ElasticsearchDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      /** The data processing configuration. */
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The Amazon CloudWatch logging options for your Firehose stream. */
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      /** The details of the VPC of the Amazon destination. */
+      VpcConfiguration: v.optional(
+        v.object({
+          /**
+           * The IDs of the subnets that you want Firehose to use to create ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 16 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SubnetIds: v.array(v.string()),
+          /**
+           * The ARN of the IAM role that you want the Firehose stream to use to create endpoints in the destination VPC.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.string(),
+          /**
+           * The IDs of the security groups that you want Firehose to use when it creates ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SecurityGroupIds: v.array(v.string()),
+        }),
+      ),
+      /** Indicates the method for setting up document ID. */
+      DocumentIdOptions: v.optional(
+        v.object({
+          /** When the FIREHOSE_DEFAULT option is chosen, Firehose generates a unique document ID for each record based on a unique internal identifier. */
+          DefaultDocumentIdFormat: v.picklist(
+            values[
+              "ElasticsearchDestinationConfiguration.DocumentIdOptions.DefaultDocumentIdFormat"
+            ],
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: Supply either DomainARN or ClusterEndpoint when creating this
+  //   destination.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.RoleARN: check: 1 to
+  //   512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.DomainARN: check: 1
+  //   to 512 characters, matching
+  //   ^arn:.*:es:[a-zA-Z0-9\-]+:\d{12}:domain/[a-z][-0-9a-z]{2,27}$.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.ClusterEndpoint:
+  //   check: 1 to 512 characters, matching ^https:.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.IndexName: check: 1
+  //   to 80 characters, matching .*.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.TypeName: check: 0 to
+  //   100 characters, matching .*.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.TypeName: On
+  //   Elasticsearch 6.x, selecting a different document type for an existing
+  //   index that already has a type causes a runtime error.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.BufferingHints.SizeInMBs:
+  //   check: 1 to 100.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.Prefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: AmazonopensearchserviceDestinationConfiguration.VpcConfiguration: The
+  //   selected subnets need free IP addresses for Firehose network interfaces.
+  //   Delivery can degrade or fail when Firehose cannot allocate an address.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.VpcConfiguration.SubnetIds:
+  //   check: 1 to 16 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^\S+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.VpcConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.VpcConfiguration.SecurityGroupIds:
+  //   check: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching
+  //   ^\S+$.
+  // TODO:
+  //   AmazonopensearchserviceDestinationConfiguration.VpcConfiguration.VpcId: an
+  //   output inside an input value, left out.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in Amazon OpenSearch Service. */
+  AmazonopensearchserviceDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the IAM role to be assumed by Firehose for calling the Amazon OpenSearch Service Configuration API and for indexing documents.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The ARN of the Amazon OpenSearch Service domain.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:es:[a-zA-Z0-9\-]+:\d{12}:domain/[a-z][-0-9a-z]{2,27}$
+       */
+      DomainARN: v.optional(v.string()),
+      /**
+       * The endpoint to use when communicating with the cluster.
+       *
+       * Constraint: 1 to 512 characters, matching ^https:
+       */
+      ClusterEndpoint: v.optional(v.string()),
+      /**
+       * The ElasticsearAmazon OpenSearch Service index name.
+       *
+       * Constraint: 1 to 80 characters, matching .*
+       */
+      IndexName: v.string(),
+      /**
+       * The Amazon OpenSearch Service type name.
+       *
+       * Constraint: 0 to 100 characters, matching .*
+       */
+      TypeName: v.optional(v.string()),
+      /** The Amazon OpenSearch Service index rotation period. */
+      IndexRotationPeriod: v.optional(
+        v.picklist(
+          values[
+            "AmazonopensearchserviceDestinationConfiguration.IndexRotationPeriod"
+          ],
+        ),
+      ),
+      /** The buffering options. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 100
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The retry behavior in case Firehose is unable to deliver documents to Amazon OpenSearch Service. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * After an initial failure to deliver to Amazon OpenSearch Service, the total amount of time during which Firehose retries delivery (including the first attempt).
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Defines how documents should be delivered to Amazon S3. */
+      S3BackupMode: v.optional(
+        v.picklist(
+          values[
+            "AmazonopensearchserviceDestinationConfiguration.S3BackupMode"
+          ],
+        ),
+      ),
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "AmazonopensearchserviceDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      VpcConfiguration: v.optional(
+        v.object({
+          /**
+           * The IDs of the subnets that you want Firehose to use to create ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 16 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SubnetIds: v.array(v.string()),
+          /**
+           * The ARN of the IAM role that you want the Firehose stream to use to create endpoints in the destination VPC.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.string(),
+          /**
+           * The IDs of the security groups that you want Firehose to use when it creates ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SecurityGroupIds: v.array(v.string()),
+        }),
+      ),
+      /** Indicates the method for setting up document ID. */
+      DocumentIdOptions: v.optional(
+        v.object({
+          /** When the FIREHOSE_DEFAULT option is chosen, Firehose generates a unique document ID for each record based on a unique internal identifier. */
+          DefaultDocumentIdFormat: v.picklist(
+            values[
+              "AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions.DefaultDocumentIdFormat"
+            ],
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: SplunkDestinationConfiguration.HECEndpoint: check: 0 to 2048
+  //   characters, matching .*.
+  // TODO: SplunkDestinationConfiguration.HECToken: check: 0 to 2048 characters,
+  //   matching .*.
+  // TODO: SplunkDestinationConfiguration.HECAcknowledgmentTimeoutInSeconds:
+  //   check: 180 to 600.
+  // TODO: SplunkDestinationConfiguration.RetryOptions.DurationInSeconds: check:
+  //   0 to 7200.
+  // TODO: SplunkDestinationConfiguration.S3Configuration.RoleARN: check: 1 to
+  //   512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: SplunkDestinationConfiguration.S3Configuration.BucketARN: check: 1 to
+  //   2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: SplunkDestinationConfiguration.S3Configuration.Prefix: check: 0 to
+  //   1024 characters, matching .*.
+  // TODO: SplunkDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   SplunkDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   SplunkDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   SplunkDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   SplunkDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   SplunkDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: SplunkDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   SplunkDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: SplunkDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 60.
+  // TODO: SplunkDestinationConfiguration.BufferingHints.SizeInMBs: check: 1 to
+  //   5.
+  // TODO: SplunkDestinationConfiguration.SecretsManagerConfiguration.SecretARN:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$.
+  // TODO: SplunkDestinationConfiguration.SecretsManagerConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in Splunk. */
+  SplunkDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The HTTP Event Collector (HEC) endpoint to which Firehose sends your data.
+       *
+       * Constraint: 0 to 2048 characters, matching .*
+       */
+      HECEndpoint: v.string(),
+      /** This type can be either "Raw" or "Event." */
+      HECEndpointType: v.picklist(
+        values["SplunkDestinationConfiguration.HECEndpointType"],
+      ),
+      /**
+       * This is a GUID that you obtain from your Splunk cluster when you create a new HEC endpoint.
+       *
+       * Constraint: 0 to 2048 characters, matching .*
+       */
+      HECToken: v.optional(v.string()),
+      /**
+       * The amount of time that Firehose waits to receive an acknowledgment from Splunk after it sends it data.
+       *
+       * Constraint: 180 to 600
+       */
+      HECAcknowledgmentTimeoutInSeconds: v.optional(
+        v.pipe(v.number(), v.integer()),
+      ),
+      /** The retry behavior in case Firehose is unable to deliver data to Splunk, or if it doesn't receive an acknowledgment of receipt from Splunk. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * The total amount of time that Firehose spends on retries.
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Defines how documents should be delivered to Amazon S3. */
+      S3BackupMode: v.optional(
+        v.picklist(values["SplunkDestinationConfiguration.S3BackupMode"]),
+      ),
+      /** The configuration for the backup Amazon S3 location. */
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "SplunkDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      /** The data processing configuration. */
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "SplunkDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "SplunkDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The Amazon CloudWatch logging options for your Firehose stream. */
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      /** The buffering options. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 60
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 5
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The configuration that defines how you access secrets for Splunk. */
+      SecretsManagerConfiguration: v.optional(
+        v.object({
+          /**
+           * The ARN of the secret that stores your credentials.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$
+           */
+          SecretARN: v.optional(v.string()),
+          /**
+           * Specifies the role that Firehose assumes when calling the Secrets Manager API operation.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.optional(v.string()),
+          /** Specifies whether you want to use the secrets manager feature. */
+          Enabled: v.boolean(),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: HttpEndpointDestinationConfiguration.EndpointConfiguration.Url:
+  //   check: 1 to 1000 characters, matching ^https://.
+  // TODO: HttpEndpointDestinationConfiguration.EndpointConfiguration.Name:
+  //   check: 1 to 256 characters, matching ^(?!\s*$).+$.
+  // TODO: HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey:
+  //   check: 0 to 4096 characters, matching .*.
+  // TODO: HttpEndpointDestinationConfiguration.BufferingHints.SizeInMBs: check:
+  //   1 to 64.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.RequestConfiguration.CommonAttributes:
+  //   check: 0 to 50 entries.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.RequestConfiguration.CommonAttributes[].AttributeName:
+  //   check: 1 to 256 characters, matching ^(?!\s*$).+$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.RequestConfiguration.CommonAttributes[].AttributeValue:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: HttpEndpointDestinationConfiguration.RoleARN: check: 1 to 512
+  //   characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: HttpEndpointDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: HttpEndpointDestinationConfiguration.S3Configuration.RoleARN: check:
+  //   1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: HttpEndpointDestinationConfiguration.S3Configuration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: HttpEndpointDestinationConfiguration.S3Configuration.Prefix: check: 0
+  //   to 1024 characters, matching .*.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.SecretsManagerConfiguration.SecretARN:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$.
+  // TODO:
+  //   HttpEndpointDestinationConfiguration.SecretsManagerConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** Enables configuring Kinesis Firehose to deliver data to any HTTP endpoint destination. */
+  HttpEndpointDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The configuration of the HTTP endpoint selected as the destination. */
+      EndpointConfiguration: v.object({
+        /**
+         * The URL of the HTTP endpoint selected as the destination.
+         *
+         * Constraint: 1 to 1000 characters, matching ^https://
+         */
+        Url: v.string(),
+        /**
+         * The name of the HTTP endpoint selected as the destination.
+         *
+         * Constraint: 1 to 256 characters, matching ^(?!\s*$).+$
+         */
+        Name: v.optional(v.string()),
+        /**
+         * The access key required for Kinesis Firehose to authenticate with the HTTP endpoint selected as the destination.
+         *
+         * Constraint: 0 to 4096 characters, matching .*
+         */
+        AccessKey: v.optional(v.string()),
+      }),
+      /** The buffering options that can be used before data is delivered to the specified destination. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 64
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      /** The configuration of the request sent to the HTTP endpoint that is specified as the destination. */
+      RequestConfiguration: v.optional(
+        v.object({
+          /** Firehose uses the content encoding to compress the body of a request before sending the request to the destination. */
+          ContentEncoding: v.optional(
+            v.picklist(
+              values[
+                "HttpEndpointDestinationConfiguration.RequestConfiguration.ContentEncoding"
+              ],
+            ),
+          ),
+          /**
+           * Describes the metadata sent to the HTTP endpoint destination.
+           *
+           * Constraint: 0 to 50 entries
+           */
+          CommonAttributes: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the HTTP endpoint common attribute.
+                 *
+                 * Constraint: 1 to 256 characters, matching ^(?!\s*$).+$
+                 */
+                AttributeName: v.string(),
+                /**
+                 * The value of the HTTP endpoint common attribute.
+                 *
+                 * Constraint: 0 to 1024 characters, matching .*
+                 */
+                AttributeValue: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /**
+       * Firehose uses this IAM role for all the permissions that the delivery stream needs.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.optional(v.string()),
+      /** Describes the retry behavior in case Firehose is unable to deliver data to the specified HTTP endpoint destination, or if it doesn't receive a valid acknowledgment of receipt from the specified HTTP endpoint destination. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * The total amount of time that Firehose spends on retries.
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Describes the S3 bucket backup options for the data that Firehose delivers to the HTTP endpoint destination. */
+      S3BackupMode: v.optional(
+        v.picklist(values["HttpEndpointDestinationConfiguration.S3BackupMode"]),
+      ),
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "HttpEndpointDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      /** The configuration that defines how you access secrets for HTTP Endpoint destination. */
+      SecretsManagerConfiguration: v.optional(
+        v.object({
+          /**
+           * The ARN of the secret that stores your credentials.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$
+           */
+          SecretARN: v.optional(v.string()),
+          /**
+           * Specifies the role that Firehose assumes when calling the Secrets Manager API operation.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.optional(v.string()),
+          /** Specifies whether you want to use the secrets manager feature. */
+          Enabled: v.boolean(),
+        }),
+      ),
+    }),
+  },
+  // TODO: required, since TagDeliveryStream refuses a request without it,
+  //   though CreateDeliveryStream accepts one.
+  // TODO: check: 1 to 50 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Send the keys to remove in UntagDeliveryStream. Firehose ignores keys
+  //   that are already absent.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^(?!aws:)[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /**
+   * A set of tags to assign to the Firehose stream.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * A unique identifier for the tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^(?!aws:)[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$
+         */
+        Key: v.string(),
+        /**
+         * An optional string, which you can use to describe or define the tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:\/=+\-@%]*$
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: AmazonOpenSearchServerlessDestinationConfiguration.RoleARN: check: 1
+  //   to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.CollectionEndpoint:
+  //   check: 1 to 512 characters, matching ^https:.
+  // TODO: AmazonOpenSearchServerlessDestinationConfiguration.IndexName: check:
+  //   1 to 80 characters, matching .*.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.BufferingHints.SizeInMBs:
+  //   check: 1 to 100.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.Prefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration:
+  //   The selected subnets need free IP addresses for Firehose network
+  //   interfaces. Delivery can degrade or fail when Firehose cannot allocate an
+  //   address.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration.SubnetIds:
+  //   check: 1 to 16 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^\S+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration.SecurityGroupIds:
+  //   check: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching
+  //   ^\S+$.
+  // TODO:
+  //   AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration.VpcId:
+  //   an output inside an input value, left out.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** The destination in the Serverless offering for Amazon OpenSearch Service. */
+  AmazonOpenSearchServerlessDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the IAM role to be assumed by Firehose for calling the Serverless offering for Amazon OpenSearch Service Configuration API and for indexing documents.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /**
+       * The endpoint to use when communicating with the collection in the Serverless offering for Amazon OpenSearch Service.
+       *
+       * Constraint: 1 to 512 characters, matching ^https:
+       */
+      CollectionEndpoint: v.optional(v.string()),
+      /**
+       * The Serverless offering for Amazon OpenSearch Service index name.
+       *
+       * Constraint: 1 to 80 characters, matching .*
+       */
+      IndexName: v.string(),
+      /** The buffering options. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 100
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The retry behavior in case Firehose is unable to deliver documents to the Serverless offering for Amazon OpenSearch Service. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * After an initial failure to deliver to the Serverless offering for Amazon OpenSearch Service, the total amount of time during which Firehose retries delivery (including the first attempt).
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Defines how documents should be delivered to Amazon S3. */
+      S3BackupMode: v.optional(
+        v.picklist(
+          values[
+            "AmazonOpenSearchServerlessDestinationConfiguration.S3BackupMode"
+          ],
+        ),
+      ),
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      VpcConfiguration: v.optional(
+        v.object({
+          /**
+           * The IDs of the subnets that you want Firehose to use to create ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 16 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SubnetIds: v.array(v.string()),
+          /**
+           * The ARN of the IAM role that you want the Firehose stream to use to create endpoints in the destination VPC.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.string(),
+          /**
+           * The IDs of the security groups that you want Firehose to use when it creates ENIs in the VPC of the Amazon OpenSearch Service destination.
+           *
+           * Constraint: 1 to 5 entries, each entry 1 to 1024 characters, each entry matching ^\S+$
+           */
+          SecurityGroupIds: v.array(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: accepted only when DeliveryStreamType is MSKAsSource.
+  // TODO: MSKSourceConfiguration.MSKClusterARN: check: 1 to 512 characters,
+  //   matching ^arn:.
+  // TODO: MSKSourceConfiguration.TopicName: check: 1 to 255 characters,
+  //   matching ^[a-zA-Z0-9\\._\\-]+$.
+  // TODO: MSKSourceConfiguration.AuthenticationConfiguration.RoleARN: check: 1
+  //   to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: MSKSourceConfiguration.DeliveryStartTimestamp: an output inside an
+  //   input value, left out.
+  MSKSourceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The ARN of the Amazon MSK cluster.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:
+       */
+      MSKClusterARN: v.string(),
+      /**
+       * The topic name within the Amazon MSK cluster.
+       *
+       * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9\\._\\-]+$
+       */
+      TopicName: v.string(),
+      /** The authentication configuration of the Amazon MSK cluster. */
+      AuthenticationConfiguration: v.object({
+        /**
+         * The ARN of the role used to access the Amazon MSK cluster.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /** The type of connectivity used to access the Amazon MSK cluster. */
+        Connectivity: v.picklist(
+          values[
+            "MSKSourceConfiguration.AuthenticationConfiguration.Connectivity"
+          ],
+        ),
+      }),
+      /** The start date and time in UTC for the offset position within your MSK topic from where Firehose begins to read. */
+      ReadFromTimestamp: v.optional(v.date()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO: SnowflakeDestinationConfiguration.AccountUrl: check: 24 to 2048
+  //   characters, matching ^.+?\.snowflakecomputing\.com$.
+  // TODO: SnowflakeDestinationConfiguration.PrivateKey: check: 256 to 4096
+  //   characters, matching
+  //   ^(?:[A-Za-z0-9+\/]{4})*(?:[A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?$.
+  // TODO: SnowflakeDestinationConfiguration.KeyPassphrase: check: 7 to 255
+  //   characters.
+  // TODO: SnowflakeDestinationConfiguration.User: check: 1 to 255 characters.
+  // TODO: SnowflakeDestinationConfiguration.Database: check: 1 to 255
+  //   characters.
+  // TODO: SnowflakeDestinationConfiguration.Schema: check: 1 to 255 characters.
+  // TODO: SnowflakeDestinationConfiguration.Table: check: 1 to 255 characters.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.SnowflakeRoleConfiguration.SnowflakeRole:
+  //   check: 1 to 255 characters.
+  // TODO: SnowflakeDestinationConfiguration.MetaDataColumnName: check: 1 to 255
+  //   characters.
+  // TODO: SnowflakeDestinationConfiguration.ContentColumnName: check: 1 to 255
+  //   characters.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration.PrivateLinkVpceId:
+  //   check: 47 to 255 characters, matching
+  //   ^([a-zA-Z0-9\-\_]+\.){2,3}vpce\.[a-zA-Z0-9\-]*\.vpce-svc\-[a-zA-Z0-9\-]{17}$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: SnowflakeDestinationConfiguration.RoleARN: check: 1 to 512
+  //   characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: SnowflakeDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: SnowflakeDestinationConfiguration.S3Configuration.RoleARN: check: 1
+  //   to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: SnowflakeDestinationConfiguration.S3Configuration.BucketARN: check: 1
+  //   to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: SnowflakeDestinationConfiguration.S3Configuration.Prefix: check: 0 to
+  //   1024 characters, matching .*.
+  // TODO: SnowflakeDestinationConfiguration.S3Configuration.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.S3Configuration.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.S3Configuration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.SecretsManagerConfiguration.SecretARN:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$.
+  // TODO:
+  //   SnowflakeDestinationConfiguration.SecretsManagerConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: SnowflakeDestinationConfiguration.BufferingHints.SizeInMBs: check: 1
+  //   to 128.
+  // TODO: SnowflakeDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO: DescribeDeliveryStream doesn't return it.
+  /** Configure Snowflake destination */
+  SnowflakeDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * URL for accessing your Snowflake account.
+       *
+       * Constraint: 24 to 2048 characters, matching ^.+?\.snowflakecomputing\.com$
+       */
+      AccountUrl: v.string(),
+      /**
+       * The private key used to encrypt your Snowflake client.
+       *
+       * Constraint: 256 to 4096 characters, matching ^(?:[A-Za-z0-9+\/]{4})*(?:[A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?$
+       */
+      PrivateKey: v.optional(v.string()),
+      /**
+       * Passphrase to decrypt the private key when the key is encrypted.
+       *
+       * Constraint: 7 to 255 characters
+       */
+      KeyPassphrase: v.optional(v.string()),
+      /**
+       * User login name for the Snowflake account.
+       *
+       * Constraint: 1 to 255 characters
+       */
+      User: v.optional(v.string()),
+      /**
+       * All data in Snowflake is maintained in databases.
+       *
+       * Constraint: 1 to 255 characters
+       */
+      Database: v.string(),
+      /**
+       * Each database consists of one or more schemas, which are logical groupings of database objects, such as tables and views
+       *
+       * Constraint: 1 to 255 characters
+       */
+      Schema: v.string(),
+      /**
+       * All data in Snowflake is stored in database tables, logically structured as collections of columns and rows.
+       *
+       * Constraint: 1 to 255 characters
+       */
+      Table: v.string(),
+      /** Optionally configure a Snowflake role. */
+      SnowflakeRoleConfiguration: v.optional(
+        v.object({
+          /** Enable Snowflake role */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The Snowflake role you wish to configure
+           *
+           * Constraint: 1 to 255 characters
+           */
+          SnowflakeRole: v.optional(v.string()),
+        }),
+      ),
+      /** Choose to load JSON keys mapped to table column names or choose to split the JSON payload where content is mapped to a record content column and source metadata is mapped to a record metadata column. */
+      DataLoadingOption: v.optional(
+        v.picklist(
+          values["SnowflakeDestinationConfiguration.DataLoadingOption"],
+        ),
+      ),
+      /**
+       * Specify a column name in the table, where the metadata information has to be loaded.
+       *
+       * Constraint: 1 to 255 characters
+       */
+      MetaDataColumnName: v.optional(v.string()),
+      /**
+       * The name of the record content column.
+       *
+       * Constraint: 1 to 255 characters
+       */
+      ContentColumnName: v.optional(v.string()),
+      /** The VPCE ID for Firehose to privately connect with Snowflake. */
+      SnowflakeVpcConfiguration: v.optional(
+        v.object({
+          /**
+           * The VPCE ID for Firehose to privately connect with Snowflake.
+           *
+           * Constraint: 47 to 255 characters, matching ^([a-zA-Z0-9\-\_]+\.){2,3}vpce\.[a-zA-Z0-9\-]*\.vpce-svc\-[a-zA-Z0-9\-]{17}$
+           */
+          PrivateLinkVpceId: v.string(),
+        }),
+      ),
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /**
+       * The Amazon Resource Name (ARN) of the Snowflake role
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /** The time period where Firehose will retry sending data to the chosen HTTP endpoint. */
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * the time period where Firehose will retry sending data to the chosen HTTP endpoint.
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Choose an S3 backup mode */
+      S3BackupMode: v.optional(
+        v.picklist(values["SnowflakeDestinationConfiguration.S3BackupMode"]),
+      ),
+      S3Configuration: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "SnowflakeDestinationConfiguration.S3Configuration.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+      /** The configuration that defines how you access secrets for Snowflake. */
+      SecretsManagerConfiguration: v.optional(
+        v.object({
+          /**
+           * The ARN of the secret that stores your credentials.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$
+           */
+          SecretARN: v.optional(v.string()),
+          /**
+           * Specifies the role that Firehose assumes when calling the Secrets Manager API operation.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.optional(v.string()),
+          /** Specifies whether you want to use the secrets manager feature. */
+          Enabled: v.boolean(),
+        }),
+      ),
+      /** Describes the buffering to perform before delivering data to the Snowflake destination. */
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data to the specified size, in MBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 128
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDestination, which the update
+  //   doesn't make.
+  // TODO:
+  //   IcebergDestinationConfiguration.DestinationTableConfigurationList[].DestinationTableName:
+  //   check: 1 to 255 characters, matching ^[a-zA-Z0-9\.\_]+$.
+  // TODO:
+  //   IcebergDestinationConfiguration.DestinationTableConfigurationList[].DestinationDatabaseName:
+  //   check: 1 to 255 characters, matching ^[a-zA-Z0-9\.\_]+$.
+  // TODO:
+  //   IcebergDestinationConfiguration.DestinationTableConfigurationList[].UniqueKeys:
+  //   check: each entry 1 to 1024 characters, each entry matching ^\S+$.
+  // TODO:
+  //   IcebergDestinationConfiguration.DestinationTableConfigurationList[].PartitionSpec.Identity[].SourceName:
+  //   check: 1 to 1024 characters, matching ^\S+$.
+  // TODO:
+  //   IcebergDestinationConfiguration.DestinationTableConfigurationList[].S3ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO: IcebergDestinationConfiguration.BufferingHints.SizeInMBs: check: 1 to
+  //   128.
+  // TODO: IcebergDestinationConfiguration.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   IcebergDestinationConfiguration.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   IcebergDestinationConfiguration.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO:
+  //   IcebergDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue:
+  //   check: 1 to 5120 characters, matching ^(?!\s*$).+$.
+  // TODO: IcebergDestinationConfiguration.RetryOptions.DurationInSeconds:
+  //   check: 0 to 7200.
+  // TODO: IcebergDestinationConfiguration.RoleARN: check: 1 to 512 characters,
+  //   matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: IcebergDestinationConfiguration.CatalogConfiguration.CatalogARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:glue:.*:\d{12}:catalog(?:(/[a-z0-9_-]+){1,2})?$.
+  // TODO:
+  //   IcebergDestinationConfiguration.CatalogConfiguration.WarehouseLocation:
+  //   check: 1 to 2048 characters, matching ^s3:\/\/.
+  // TODO: IcebergDestinationConfiguration.S3DestinationDescription.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: IcebergDestinationConfiguration.S3DestinationDescription.BucketARN:
+  //   check: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$.
+  // TODO: IcebergDestinationConfiguration.S3DestinationDescription.Prefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.ErrorOutputPrefix:
+  //   check: 0 to 1024 characters, matching .*.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.BufferingHints.SizeInMBs:
+  //   check: 1 to 128.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.BufferingHints.IntervalInSeconds:
+  //   check: 0 to 900.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.CloudWatchLoggingOptions.LogGroupName:
+  //   check: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$.
+  // TODO:
+  //   IcebergDestinationConfiguration.S3DestinationDescription.CloudWatchLoggingOptions.LogStreamName:
+  //   check: 0 to 512 characters, matching ^[^:*]*$.
+  // TODO: DescribeDeliveryStream returns it in the entries of a list.
+  /** Configure Apache Iceberg Tables destination. */
+  IcebergDestinationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Provides a list of DestinationTableConfigurations which Firehose uses to deliver data to Apache Iceberg Tables. */
+      DestinationTableConfigurationList: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Specifies the name of the Apache Iceberg Table.
+             *
+             * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9\.\_]+$
+             */
+            DestinationTableName: v.string(),
+            /**
+             * The name of the Apache Iceberg database.
+             *
+             * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9\.\_]+$
+             */
+            DestinationDatabaseName: v.string(),
+            /**
+             * A list of unique keys for a given Apache Iceberg table.
+             *
+             * Constraint: each entry 1 to 1024 characters, each entry matching ^\S+$
+             */
+            UniqueKeys: v.optional(v.array(v.string())),
+            /** The partition spec configuration for a table that is used by automatic table creation. */
+            PartitionSpec: v.optional(
+              v.object({
+                /** List of identity transforms that performs an identity transformation. */
+                Identity: v.optional(
+                  v.array(
+                    v.object({
+                      /**
+                       * The column name to be configured in partition spec.
+                       *
+                       * Constraint: 1 to 1024 characters, matching ^\S+$
+                       */
+                      SourceName: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+            /**
+             * The table specific S3 error output prefix.
+             *
+             * Constraint: 0 to 1024 characters, matching .*
+             */
+            S3ErrorOutputPrefix: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The configuration to enable automatic schema evolution. */
+      SchemaEvolutionConfiguration: v.optional(
+        v.object({
+          /** Specify whether you want to enable schema evolution. */
+          Enabled: v.boolean(),
+        }),
+      ),
+      /** The configuration to enable automatic table creation. */
+      TableCreationConfiguration: v.optional(
+        v.object({
+          /** Specify whether you want to enable automatic table creation. */
+          Enabled: v.boolean(),
+        }),
+      ),
+      BufferingHints: v.optional(
+        v.object({
+          /**
+           * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+           *
+           * Constraint: 1 to 128
+           */
+          SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+           *
+           * Constraint: 0 to 900
+           */
+          IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      CloudWatchLoggingOptions: v.optional(
+        v.object({
+          /** Enables or disables CloudWatch logging. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The CloudWatch group name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+           */
+          LogGroupName: v.optional(v.string()),
+          /**
+           * The CloudWatch log stream name for logging.
+           *
+           * Constraint: 0 to 512 characters, matching ^[^:*]*$
+           */
+          LogStreamName: v.optional(v.string()),
+        }),
+      ),
+      ProcessingConfiguration: v.optional(
+        v.object({
+          /** Enables or disables data processing. */
+          Enabled: v.optional(v.boolean()),
+          /** The data processors. */
+          Processors: v.optional(
+            v.array(
+              v.object({
+                /** The type of processor. */
+                Type: v.picklist(
+                  values[
+                    "IcebergDestinationConfiguration.ProcessingConfiguration.Processors[].Type"
+                  ],
+                ),
+                /** The processor parameters. */
+                Parameters: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the parameter. */
+                      ParameterName: v.picklist(
+                        values[
+                          "IcebergDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterName"
+                        ],
+                      ),
+                      /**
+                       * The parameter value.
+                       *
+                       * Constraint: 1 to 5120 characters, matching ^(?!\s*$).+$
+                       */
+                      ParameterValue: v.string(),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** Describes how Firehose will backup records. */
+      S3BackupMode: v.optional(
+        v.picklist(values["IcebergDestinationConfiguration.S3BackupMode"]),
+      ),
+      RetryOptions: v.optional(
+        v.object({
+          /**
+           * The period of time during which Firehose retries to deliver data to the specified destination.
+           *
+           * Constraint: 0 to 7200
+           */
+          DurationInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /**
+       * The Amazon Resource Name (ARN) of the IAM role to be assumed by Firehose for calling Apache Iceberg Tables.
+       *
+       * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      RoleARN: v.string(),
+      /** Describes whether all incoming data for this delivery stream will be append only (inserts only and not for updates and deletes) for Iceberg delivery. */
+      AppendOnly: v.optional(v.boolean()),
+      /** Configuration describing where the destination Apache Iceberg Tables are persisted. */
+      CatalogConfiguration: v.object({
+        /**
+         * Specifies the Glue catalog ARN identifier of the destination Apache Iceberg Tables.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:glue:.*:\d{12}:catalog(?:(/[a-z0-9_-]+){1,2})?$
+         */
+        CatalogARN: v.optional(v.string()),
+        /**
+         * The warehouse location for Apache Iceberg tables.
+         *
+         * Constraint: 1 to 2048 characters, matching ^s3:\/\/
+         */
+        WarehouseLocation: v.optional(v.string()),
+      }),
+      S3DestinationDescription: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon Web Services credentials.
+         *
+         * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+         */
+        RoleARN: v.string(),
+        /**
+         * The ARN of the S3 bucket.
+         *
+         * Constraint: 1 to 2048 characters, matching ^arn:.*:s3:::[\w\.\-]{1,255}$
+         */
+        BucketARN: v.string(),
+        /**
+         * The "YYYY/MM/DD/HH" time format prefix is automatically used for delivered Amazon S3 files.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        Prefix: v.optional(v.string()),
+        /**
+         * A prefix that Firehose evaluates and adds to failed records before writing them to S3.
+         *
+         * Constraint: 0 to 1024 characters, matching .*
+         */
+        ErrorOutputPrefix: v.optional(v.string()),
+        /** The buffering option. */
+        BufferingHints: v.optional(
+          v.object({
+            /**
+             * Buffer incoming data to the specified size, in MiBs, before delivering it to the destination.
+             *
+             * Constraint: 1 to 128
+             */
+            SizeInMBs: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Buffer incoming data for the specified period of time, in seconds, before delivering it to the destination.
+             *
+             * Constraint: 0 to 900
+             */
+            IntervalInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The compression format. */
+        CompressionFormat: v.optional(
+          v.picklist(
+            values[
+              "IcebergDestinationConfiguration.S3DestinationDescription.CompressionFormat"
+            ],
+          ),
+        ),
+        /** The encryption configuration. */
+        EncryptionConfiguration: v.optional(
+          v.object({
+            /** Specifically override existing encryption information to ensure that no encryption is used. */
+            NoEncryptionConfig: v.optional(
+              v.picklist(
+                values[
+                  "IcebergDestinationConfiguration.S3DestinationDescription.EncryptionConfiguration.NoEncryptionConfig"
+                ],
+              ),
+            ),
+            /** The encryption key. */
+            KMSEncryptionConfig: v.optional(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the encryption key.
+                 *
+                 * Constraint: 1 to 512 characters, matching ^arn:.*:kms:[a-zA-Z0-9\-]+:\d{12}:(key|alias)/[a-zA-Z_0-9+=,.@\-_/]+$
+                 */
+                AWSKMSKeyARN: v.string(),
+              }),
+            ),
+          }),
+        ),
+        /** The CloudWatch logging options for your Firehose stream. */
+        CloudWatchLoggingOptions: v.optional(
+          v.object({
+            /** Enables or disables CloudWatch logging. */
+            Enabled: v.optional(v.boolean()),
+            /**
+             * The CloudWatch group name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[\.\-_/#A-Za-z0-9]*$
+             */
+            LogGroupName: v.optional(v.string()),
+            /**
+             * The CloudWatch log stream name for logging.
+             *
+             * Constraint: 0 to 512 characters, matching ^[^:*]*$
+             */
+            LogStreamName: v.optional(v.string()),
+          }),
+        ),
+      }),
+    }),
+  },
+  // TODO: accepted only when DeliveryStreamType is DatabaseAsSource.
+  // TODO: DatabaseSourceConfiguration.Endpoint: check: 1 to 255 characters,
+  //   matching ^(?!\s*$).+$.
+  // TODO: DatabaseSourceConfiguration.Port: check: 0 to 65535.
+  // TODO: DatabaseSourceConfiguration.Databases.Include: check: each entry 1 to
+  //   64 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.Databases.Exclude: check: each entry 1 to
+  //   64 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.Tables.Include: check: each entry 1 to
+  //   129 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.Tables.Exclude: check: each entry 1 to
+  //   129 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.Columns.Include: check: each entry 1 to
+  //   194 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.Columns.Exclude: check: each entry 1 to
+  //   194 characters, each entry matching ^[\u0001-\uFFFF]*$.
+  // TODO: DatabaseSourceConfiguration.SurrogateKeys: check: each entry 1 to
+  //   1024 characters, each entry matching ^\S+$.
+  // TODO: DatabaseSourceConfiguration.SnapshotWatermarkTable: check: 1 to 129
+  //   characters, matching ^[\u0001-\uFFFF]*$.
+  // TODO:
+  //   DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration.SecretARN:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$.
+  // TODO:
+  //   DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration.RoleARN:
+  //   check: 1 to 512 characters, matching
+  //   ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DatabaseSourceConfiguration.DatabaseSourceVPCConfiguration.VpcEndpointServiceName:
+  //   check: 47 to 255 characters, matching
+  //   ^([a-zA-Z0-9\-\_]+\.){2,3}vpce\.[a-zA-Z0-9\-]*\.vpce-svc\-[a-zA-Z0-9\-]{17}$.
+  // TODO: DatabaseSourceConfiguration.SnapshotInfo: an output inside an input
+  //   value, left out.
+  /** The top level object for configuring streams with database as a source. */
+  DatabaseSourceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The type of database engine. */
+      Type: v.picklist(values["DatabaseSourceConfiguration.Type"]),
+      /**
+       * The endpoint of the database server.
+       *
+       * Constraint: 1 to 255 characters, matching ^(?!\s*$).+$
+       */
+      Endpoint: v.string(),
+      /**
+       * The port of the database.
+       *
+       * Constraint: 0 to 65535
+       */
+      Port: v.pipe(v.number(), v.integer()),
+      /** The mode to enable or disable SSL when Firehose connects to the database endpoint. */
+      SSLMode: v.optional(
+        v.picklist(values["DatabaseSourceConfiguration.SSLMode"]),
+      ),
+      /** The list of database patterns in source database endpoint for Firehose to read from. */
+      Databases: v.object({
+        /**
+         * The list of database patterns in source database endpoint to be included for Firehose to read from.
+         *
+         * Constraint: each entry 1 to 64 characters, each entry matching ^[\u0001-\uFFFF]*$
+         */
+        Include: v.optional(v.array(v.string())),
+        /**
+         * The list of database patterns in source database endpoint to be excluded for Firehose to read from.
+         *
+         * Constraint: each entry 1 to 64 characters, each entry matching ^[\u0001-\uFFFF]*$
+         */
+        Exclude: v.optional(v.array(v.string())),
+      }),
+      /** The list of table patterns in source database endpoint for Firehose to read from. */
+      Tables: v.object({
+        /**
+         * The list of table patterns in source database endpoint to be included for Firehose to read from.
+         *
+         * Constraint: each entry 1 to 129 characters, each entry matching ^[\u0001-\uFFFF]*$
+         */
+        Include: v.optional(v.array(v.string())),
+        /**
+         * The list of table patterns in source database endpoint to be excluded for Firehose to read from.
+         *
+         * Constraint: each entry 1 to 129 characters, each entry matching ^[\u0001-\uFFFF]*$
+         */
+        Exclude: v.optional(v.array(v.string())),
+      }),
+      /** The list of column patterns in source database endpoint for Firehose to read from. */
+      Columns: v.optional(
+        v.object({
+          /**
+           * The list of column patterns in source database to be included for Firehose to read from.
+           *
+           * Constraint: each entry 1 to 194 characters, each entry matching ^[\u0001-\uFFFF]*$
+           */
+          Include: v.optional(v.array(v.string())),
+          /**
+           * The list of column patterns in source database to be excluded for Firehose to read from.
+           *
+           * Constraint: each entry 1 to 194 characters, each entry matching ^[\u0001-\uFFFF]*$
+           */
+          Exclude: v.optional(v.array(v.string())),
+        }),
+      ),
+      /**
+       * The optional list of table and column names used as unique key columns when taking snapshot if the tables don’t have primary keys configured.
+       *
+       * Constraint: each entry 1 to 1024 characters, each entry matching ^\S+$
+       */
+      SurrogateKeys: v.optional(v.array(v.string())),
+      /**
+       * The fully qualified name of the table in source database endpoint that Firehose uses to track snapshot progress.
+       *
+       * Constraint: 1 to 129 characters, matching ^[\u0001-\uFFFF]*$
+       */
+      SnapshotWatermarkTable: v.string(),
+      /** The structure to configure the authentication methods for Firehose to connect to source database endpoint. */
+      DatabaseSourceAuthenticationConfiguration: v.object({
+        SecretsManagerConfiguration: v.object({
+          /**
+           * The ARN of the secret that stores your credentials.
+           *
+           * Constraint: 1 to 2048 characters, matching ^arn:.*:secretsmanager:[a-zA-Z0-9\-]+:\d{12}:secret:[a-zA-Z0-9\-/_+=.@!]+$
+           */
+          SecretARN: v.optional(v.string()),
+          /**
+           * Specifies the role that Firehose assumes when calling the Secrets Manager API operation.
+           *
+           * Constraint: 1 to 512 characters, matching ^arn:.*:iam::\d{12}:role/[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          RoleARN: v.optional(v.string()),
+          /** Specifies whether you want to use the secrets manager feature. */
+          Enabled: v.boolean(),
+        }),
+      }),
+      /** The details of the VPC Endpoint Service which Firehose uses to create a PrivateLink to the database. */
+      DatabaseSourceVPCConfiguration: v.object({
+        /**
+         * The VPC endpoint service name which Firehose uses to create a PrivateLink to the database.
+         *
+         * Constraint: 47 to 255 characters, matching ^([a-zA-Z0-9\-\_]+\.){2,3}vpce\.[a-zA-Z0-9\-]*\.vpce-svc\-[a-zA-Z0-9\-]{17}$
+         */
+        VpcEndpointServiceName: v.string(),
+      }),
+    }),
+  },
+  // TODO: check: 1 to 50 characters, matching ^[0-9]+$.
+  // TODO: a precondition of UpdateDestination.
+  /**
+   * Obtain this value from the VersionId result of DeliveryStreamDescription.
+   *
+   * Constraint: 1 to 50 characters, matching ^[0-9]+$
+   */
+  VersionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the Firehose stream. */
+  DeliveryStreamARN: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: while CREATING, blocks DeleteDeliveryStream.
+  /** The status of the Firehose stream. */
+  DeliveryStreamStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.DeliveryStreamStatus),
+  },
+  /** Provides details in case one of the following operations fails due to an error related to KMS: CreateDeliveryStream, DeleteDeliveryStream, StartDeliveryStreamEncryption, StopDeliveryStreamEncryption. */
+  FailureDescription: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The type of error that caused the failure. */
+      Type: v.optional(v.picklist(values["FailureDescription.Type"])),
+      /** A message providing details about the error that caused the failure. */
+      Details: v.optional(v.string()),
+    }),
+  },
+  // TODO: CreateTimestamp is not immutable, though the blueprint says that only
+  //   a replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  /** The date and time that the Firehose stream was created. */
+  CreateTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time that the Firehose stream was last updated. */
+  LastUpdateTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: DescribeDeliveryStream returns it in the entries of a list.
+  /** The ID of the destination. */
+  DestinationId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AmazonDataFirehoseDeliveryStreamCreateParams,
+): CreateDeliveryStreamInput => ({
+  DeliveryStreamName: params.DeliveryStreamName,
+  DeliveryStreamType: params.DeliveryStreamType,
+  DirectPutSourceConfiguration: params.DirectPutSourceConfiguration,
+  KinesisStreamSourceConfiguration: params.KinesisStreamSourceConfiguration,
+  DeliveryStreamEncryptionConfigurationInput:
+    params.DeliveryStreamEncryptionConfigurationInput,
+  S3DestinationConfiguration: params.S3DestinationConfiguration,
+  ExtendedS3DestinationConfiguration: params.ExtendedS3DestinationConfiguration,
+  RedshiftDestinationConfiguration: params.RedshiftDestinationConfiguration,
+  ElasticsearchDestinationConfiguration:
+    params.ElasticsearchDestinationConfiguration,
+  AmazonopensearchserviceDestinationConfiguration:
+    params.AmazonopensearchserviceDestinationConfiguration,
+  SplunkDestinationConfiguration: params.SplunkDestinationConfiguration,
+  HttpEndpointDestinationConfiguration:
+    params.HttpEndpointDestinationConfiguration,
+  Tags: params.Tags,
+  AmazonOpenSearchServerlessDestinationConfiguration:
+    params.AmazonOpenSearchServerlessDestinationConfiguration,
+  MSKSourceConfiguration: params.MSKSourceConfiguration,
+  SnowflakeDestinationConfiguration: params.SnowflakeDestinationConfiguration,
+  DatabaseSourceConfiguration: params.DatabaseSourceConfiguration,
+  IcebergDestinationConfiguration: params.IcebergDestinationConfiguration && {
+    DestinationTableConfigurationList:
+      params.IcebergDestinationConfiguration.DestinationTableConfigurationList,
+    SchemaEvolutionConfiguration:
+      params.IcebergDestinationConfiguration.SchemaEvolutionConfiguration,
+    TableCreationConfiguration:
+      params.IcebergDestinationConfiguration.TableCreationConfiguration,
+    BufferingHints: params.IcebergDestinationConfiguration.BufferingHints,
+    CloudWatchLoggingOptions:
+      params.IcebergDestinationConfiguration.CloudWatchLoggingOptions,
+    ProcessingConfiguration:
+      params.IcebergDestinationConfiguration.ProcessingConfiguration,
+    S3BackupMode: params.IcebergDestinationConfiguration.S3BackupMode,
+    RetryOptions: params.IcebergDestinationConfiguration.RetryOptions,
+    RoleARN: params.IcebergDestinationConfiguration.RoleARN,
+    AppendOnly: params.IcebergDestinationConfiguration.AppendOnly,
+    CatalogConfiguration:
+      params.IcebergDestinationConfiguration.CatalogConfiguration,
+    S3Configuration:
+      params.IcebergDestinationConfiguration.S3DestinationDescription,
+  },
+});
+
+const updateRequest = (
+  key: AmazonDataFirehoseDeliveryStreamKey,
+  params: AmazonDataFirehoseDeliveryStreamUpdateParams,
+): TagDeliveryStreamInput => ({
+  DeliveryStreamName: key.DeliveryStreamName,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: AmazonDataFirehoseDeliveryStreamKey) => ({
+  DeliveryStreamName: key.DeliveryStreamName,
+});
+
+const readParams = (output: DescribeDeliveryStreamOutput) => ({
+  DeliveryStreamType: output.DeliveryStreamDescription?.DeliveryStreamType,
+  DirectPutSourceConfiguration:
+    output.DeliveryStreamDescription?.Source?.DirectPutSourceDescription,
+  KinesisStreamSourceConfiguration:
+    output.DeliveryStreamDescription?.Source?.KinesisStreamSourceDescription,
+  DeliveryStreamEncryptionConfigurationInput:
+    output.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration,
+  MSKSourceConfiguration:
+    output.DeliveryStreamDescription?.Source?.MSKSourceDescription,
+  DatabaseSourceConfiguration:
+    output.DeliveryStreamDescription?.Source?.DatabaseSourceDescription,
+  VersionId: output.DeliveryStreamDescription?.VersionId,
+  DeliveryStreamARN: output.DeliveryStreamDescription?.DeliveryStreamARN,
+  DeliveryStreamStatus: output.DeliveryStreamDescription?.DeliveryStreamStatus,
+  FailureDescription: output.DeliveryStreamDescription?.FailureDescription,
+  CreateTimestamp: output.DeliveryStreamDescription?.CreateTimestamp,
+  LastUpdateTimestamp: output.DeliveryStreamDescription?.LastUpdateTimestamp,
+});
+
+/**
+ * Delivers records from Direct PUT, Kinesis Data Streams, Amazon MSK, or a
+ * database to a configured destination.
+ *
+ * Follows the blueprint `aws/firehose/delivery-stream` at version 1.0.0.
+ */
+export const AmazonDataFirehoseDeliveryStream = amazonDataFirehoseDeliveryStream
+  .defineSchema(amazonDataFirehoseDeliveryStreamItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused".
+    // TODO: For a KMS-related failure, read FailureDescription to diagnose the
+    //   failure.
+    create: async (params) => {
+      const amazonDataFirehose = amazonDataFirehoseClient();
+      try {
+        await amazonDataFirehose.createDeliveryStream(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDeliveryStream, make ListTagsForDeliveryStream.
+    // TODO: the request of DescribeDeliveryStream leaves out Limit, which no
+    //   field maps. The limit on the number of destinations to return.
+    // TODO: the request of DescribeDeliveryStream leaves out
+    //   ExclusiveStartDestinationId, which no field maps. The ID of the
+    //   destination to start returning the destination information.
+    read: async (key) => {
+      let output: DescribeDeliveryStreamOutput | undefined;
+      const amazonDataFirehose = amazonDataFirehoseClient();
+      try {
+        output = await amazonDataFirehose.describeDeliveryStream(
+          keyRequest(key),
+        );
+      } catch (error) {
+        const known = matchError(
+          error,
+          amazonDataFirehose.describeDeliveryStream,
+        );
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AmazonDataFirehoseDeliveryStream was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make TagDeliveryStream only when tags are added or their values
+    //   change.
+    // TODO: before TagDeliveryStream, make UpdateDestination when the
+    //   destination configuration changes.
+    // TODO: after TagDeliveryStream, make UntagDeliveryStream when tag keys are
+    //   removed.
+    // TODO: after TagDeliveryStream, make StartDeliveryStreamEncryption when
+    //   Direct PUT stream encryption is enabled or its key changes.
+    // TODO: after TagDeliveryStream, make StopDeliveryStreamEncryption when
+    //   stream encryption is disabled.
+    // TODO: A stream stays active during a destination update. It can take a
+    //   few minutes for the new configuration to take effect. Read the stream and
+    //   check for a new VersionId before using the new configuration as the basis
+    //   for another update.
+    update: async (key, _patch, params) => {
+      const amazonDataFirehose = amazonDataFirehoseClient();
+      try {
+        await amazonDataFirehose.tagDeliveryStream(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: If deletion failed because Firehose could not retire the KMS grant,
+    //   retry with AllowForceDelete set to true and revoke the remaining grant in
+    //   KMS. Firehose retries grant retirement failures caused by a KMS service
+    //   issue.
+    // TODO: A stream can remain DELETING for several minutes. Firehose may
+    //   still accept records then, but delivery is no longer guaranteed.
+    // TODO: the request of DeleteDeliveryStream leaves out AllowForceDelete,
+    //   which no field maps. Set this to true if you want to delete the Firehose
+    //   stream even if Firehose is unable to retire the grant for the CMK.
+    delete: async (key) => {
+      const amazonDataFirehose = amazonDataFirehoseClient();
+      try {
+        await amazonDataFirehose.deleteDeliveryStream(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          amazonDataFirehose.deleteDeliveryStream,
+        );
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AmazonDataFirehoseDeliveryStreamDependencies>()
+  .deriveParams(async () => ({}));
+
+export type AmazonDataFirehoseDeliveryStreamInstance = InstanceType<
+  typeof AmazonDataFirehoseDeliveryStream
+>;
