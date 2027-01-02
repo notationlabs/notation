@@ -942,7 +942,8 @@ function generatedParams(
         field,
         name: paramName(blueprint, path),
         propertyType: "param",
-        required: false,
+        // Deploy can restore only the tags that it knows.
+        required: tags.restore,
         immutable: false,
         tags,
         todos: [],

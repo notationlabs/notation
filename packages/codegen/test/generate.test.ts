@@ -495,6 +495,9 @@ it("sets the tags again after an update that might remove them", () => {
     update.indexOf("await readTags(target)"),
   );
   expect(code).not.toContain(returnsEarly);
+  // Without tags in the config, the update would remove the tags of others.
+  const tagsParam = (text: string) => /\bTags: \{[^]+?\n    \}/.exec(text)![0];
+  expect(tagsParam(code)).toContain('presence: "required"');
   // Deploy can't restore tags that it doesn't manage.
   expect(() => generate(b, { ...spec, tags: false }, related)).toThrow(
     "Cannot tell whether an update without Tags clears it",
