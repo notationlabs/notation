@@ -7806,7 +7806,7 @@ function operationBodies(
       context.blueprint.errors.some(
         ({ kind, status, calls }) =>
           status === 404 &&
-          kind !== "not found" &&
+          kind === "unknown" &&
           (!calls || namesCall(calls, operation.call.name)),
       );
     return [
