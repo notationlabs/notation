@@ -8,6 +8,7 @@ const field = z.strictObject({
   writeOnly: z.literal(true).optional(),
   required: z.literal(true).optional(),
   text: z.literal(true).optional(),
+  sensitive: z.boolean().optional(),
   external: z.literal(true).optional(),
   default: z.json().optional(),
   clear: z.json().optional(),

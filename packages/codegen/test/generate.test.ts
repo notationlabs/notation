@@ -1274,6 +1274,59 @@ describe("what an AWS service does without a word", () => {
     ).toThrow("AddZone and RemoveZone can change it");
   });
 
+  it("asks whether an input is a secret if its name looks like one", () => {
+    const withName = (name: string, field: object = {}) => {
+      const b = withField(field, false);
+      named(b, "Config").name = name;
+      for (const call of b.calls) {
+        for (const entry of [...call.sends, ...call.returns]) {
+          if ("field" in entry && entry.field === "Config") entry.field = name;
+        }
+      }
+      return b;
+    };
+    const choice = (name: string, sensitive: boolean) => ({
+      fields: { [name]: { sensitive } },
+    });
+    for (const name of ["AdminPassword", "clientSecret", "auth_token"]) {
+      const b = withName(name);
+      expect(() => choose(b)).toThrow(`${name} might be a secret`);
+      expect(choose(b, choice(name, true))).toContain("sensitive: true");
+      expect(choose(b, choice(name, false))).not.toContain("sensitive: true");
+    }
+    expect(choose(withName("Password", { sensitive: true }))).toContain(
+      "sensitive: true",
+    );
+    const arn = { description: "The ARN of the secret." };
+    for (const b of [withName("Color"), withName("Secret", arn)]) {
+      expect(choose(b)).not.toContain("sensitive: true");
+    }
+    expect(() => choose(withName("Color"), choice("Color", false))).toThrow(
+      "Leave out sensitive for Color",
+    );
+    expect(choose(withName("Color"), choice("Color", true))).toContain(
+      "sensitive: true",
+    );
+
+    // Deploy can't protect a secret inside an object.
+    const nested = withName("Login", {
+      type: "object",
+      fields: [{ ...named(scheduleGroup, "Name"), name: "Password" }],
+    });
+    expect(() => choose(nested)).toThrow(
+      "Login.Password might be a secret, but the blueprint doesn't mark it as sensitive. In fields.Login,",
+    );
+    const login = named(nested, "Login");
+    login.fields!.push({ ...login.fields![0]!, name: "User" });
+    for (const member of login.fields!) delete member.requiredBy;
+    expect(() => choose(nested, choice("Login", true))).toThrow(
+      "can't protect Login.Password, a secret inside an object. To leave out what the resource can't manage, add Login.Password to omitFields",
+    );
+    const code = choose(nested, { omitFields: ["Login.Password"] });
+    expect(code).toMatch(/Login: \{[^]+User: v\./);
+    expect(code).not.toMatch(/Password: v\./);
+  });
+
   it("repeats a fixed field that the update requires", () => {
     const b = withField({});
     const kind = {

@@ -424,7 +424,8 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withoutFields(source, spec.omitFields);
+  const marked = withSecrets(source, spec);
+  const blueprint = withoutFields(marked, spec.omitFields);
   const context = draftContext(blueprint, optional);
   const { index, paths, keys } = context;
   const name = spec.name ?? context.name;
@@ -566,7 +567,7 @@ export function generate(
       : [];
   const remove = operation("delete", spec.deleteCall);
   checkOmittedFields(
-    new FieldIndex(source),
+    new FieldIndex(marked),
     spec.omitFields,
     create.call,
     updates.map((op) => op.call),
@@ -1172,15 +1173,77 @@ function refusedMember(
       return `${call.name} does not accept ${member}`;
     }
   }
+  if (sensitive) {
+    return `Deploy can't protect ${member}, a secret inside an object`;
+  }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
     return `${update.name} does not change ${member}`;
   }
   // Deploy compares the whole object, so it would update it every time.
-  if (neverReturned && !sensitive) {
+  if (neverReturned) {
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;
+}
+
+/**
+ * Returns the inputs that look like a secret, but that the blueprint doesn't
+ * mark as sensitive. Deploy would write their values to the state as text.
+ */
+function unmarkedSecrets(index: FieldIndex): string[] {
+  return index.paths().filter((path) => {
+    const { description, name, references, role, sensitive, type } =
+      index.get(path);
+    return (
+      role === "input" &&
+      !references &&
+      ![path, ...index.ancestors(path)].some(
+        (part) => index.get(part).sensitive,
+      ) &&
+      !sensitive &&
+      /^(string|binary)$/.test(parseType(type).item) &&
+      /(password|passphrase|secret|(private|api|secret|shared|access)_?key|(access|auth|bearer|refresh|api)_?token|credentials?)$/i.test(
+        name,
+      ) &&
+      !/\b(ARN|Amazon Resource Name)\b/i.test(description ?? "")
+    );
+  });
+}
+
+/** Returns the blueprint with the secrets that the decisions mark. */
+function withSecrets(blueprint: Blueprint, spec: Decisions): Blueprint {
+  const copy = structuredClone(blueprint);
+  const index = new FieldIndex(copy);
+  const unmarked = unmarkedSecrets(index);
+  const refuse = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${reason}.`);
+  };
+  for (const path of unmarked) {
+    const top = topField(index, path);
+    const isLeftOut = [path, ...index.ancestors(path)].some((part) =>
+      spec.omitFields.includes(part),
+    );
+    const isSecret = isLeftOut || spec.fields[top]?.sensitive;
+    if (isSecret === undefined) {
+      refuse(
+        `${path} might be a secret, but the blueprint doesn't mark it as sensitive. In fields.${top}, set sensitive to true, or to false if no value in it is a secret`,
+      );
+    }
+    if (isSecret) index.get(path).sensitive = true;
+  }
+  for (const [path, { sensitive }] of Object.entries(spec.fields)) {
+    if (sensitive === undefined || !index.has(path)) continue;
+    if (sensitive) {
+      // A secret inside an object is marked above, if its name shows it.
+      if (!unmarked.some((other) => topField(index, other) === path)) {
+        index.get(path).sensitive = true;
+      }
+    } else if (!unmarked.some((other) => topField(index, other) === path)) {
+      refuse(`Leave out sensitive for ${path}`);
+    }
+  }
+  return copy;
 }
 
 /**
