@@ -20,7 +20,7 @@ const initial: Params = {
   env: { token: "secret" },
 };
 
-function fixture(crashAfterStep?: string) {
+function fixture(crashAfterStep?: string, crashInRun?: string) {
   const remote = { ...initial };
   const read = vi.fn(async () => ({ ...remote }));
   const update = vi.fn(async (_key: unknown, _patch: unknown) => undefined);
@@ -74,6 +74,7 @@ function fixture(crashAfterStep?: string) {
   const runtime = createRuntime(resources, "read-lag", {
     driftDetection: true,
     crashAfterStep,
+    crashInRun,
     emit: reporter.emit,
   });
   const now = Date.now();
@@ -198,7 +199,10 @@ it("applies the same rule when finishing a failed read after an update", async (
   onTestFinished(test.close);
   await test.run("create");
   test.configure({ timeout: 10 });
-  test.read.mockRejectedValueOnce(new Error("read interrupted"));
+  // The read before the update works, and the one after it fails.
+  test.read
+    .mockResolvedValueOnce({ ...test.remote })
+    .mockRejectedValueOnce(new Error("read interrupted"));
   await expect(test.run("update")).rejects.toThrow("read interrupted");
   expect(await test.state.get("item")).toMatchObject({
     needsRead: true,
@@ -215,7 +219,7 @@ it("applies the same rule when finishing a failed read after an update", async (
 it("reuses the time of the drift read when a deploy resumes after expiry", async ({
   onTestFinished,
 }) => {
-  const test = fixture("notation:deploy:item:drift-read:read:time");
+  const test = fixture("notation:deploy:item:drift-read:read:time", "check");
   onTestFinished(test.close);
   await test.run("create");
   test.configure({ timeout: 10 });

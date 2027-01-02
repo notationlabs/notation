@@ -56,7 +56,7 @@ Unchanged resources remain `noop` and keep their persisted state and physical na
 
 ## Drift detection
 
-When your declarations match state, Deploy reads live resources by default to detect manual console edits or out-of-band deletions:
+Deploy reads live resources by default to detect manual console edits or out-of-band deletions:
 
 ```txt [Output]
 Planning orders:dev
@@ -78,9 +78,24 @@ Plan for orders:dev
 
 When a provider still reports an old value just after an update, Notation lists the affected fields and ignores that value during the provider’s read delay. Deploy restores declared values and ignores provider-applied defaults on unset optional fields. If a deleted queue is recreated, its previous messages cannot be recovered.
 
-Deploy normally skips drift checks for a resource with a definite update. It still checks placeholders in dependency cycles. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
+Deploy also reads a resource before it updates it. If you change one setting in your code, and someone changed another one outside Notation, the plan shows both. The update sets the other one back to the value in your code:
 
-Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
+```txt [Output]
+~ aws:sqs-queue:orders
+  Drift: changed outside Notation
+  ········································
+  - DelaySeconds: 0
+  + DelaySeconds: 10
+  ········································
+  - VisibilityTimeout: 5  # in AWS
+  + VisibilityTimeout: 60  # in your code
+```
+
+- **The read fails** – Deploy stops before it changes the resource, and the plan fails too. If an earlier update stopped halfway, deploy updates the resource anyway, because that may be the only way to repair it. The plan then can't show what someone changed outside Notation.
+- **Your change is meant to fix the failing read** – Deploy with `--no-drift-detection`. Check the resource yourself first, because the plan doesn't show what the update sets back.
+- **Someone changed a setting that only a replace can change** – The update doesn't touch it. The next plan after the update shows it.
+
+Skip live reads for faster runs with `--no-drift-detection`. The plan then doesn't show what an update sets back:
 
 ```sh [Terminal]
 notation deploy --stage dev --live --no-drift-detection

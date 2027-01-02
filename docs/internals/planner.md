@@ -147,7 +147,7 @@ So such a deploy can still fail at that resource, after it has changed others.
 
 ### Drift Detection
 
-When `decideAction` returns `noop` and `!replaceOverride`, `createPlan` runs `applyDriftDetection` (`packages/reconciler/src/operations/operation.read.ts`). Drift detection is enabled by default unless `driftDetection === false` or `!resource.read`.
+When `decideAction` returns `noop`, `createPlan` runs `applyDriftDetection` (`packages/reconciler/src/operations/operation.read.ts`). Drift detection is enabled by default unless `driftDetection === false` or `!resource.read`.
 
 If the read throws `ResourceNotFoundError`, `readDriftOperation` returns `{ kind: "absent" }` and `decideDriftAction` (`packages/reconciler/src/plan.ts`) returns `drift-recreate`. Otherwise, `decideDriftAction` intersects fields with `pick(values, other)` before calling `diffParams`:
 
@@ -170,7 +170,23 @@ Intersecting with `pick` prevents false drift when `read` omits a param or retur
 
 **A resource that is gone gets new outputs.** The planner also uses `outputsAfterRecreate` for a record with `pendingDelete` because even its provider-assigned key may change. Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
 
-**A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder with a known update does not show, as deploy repairs it in a later deploy.
+**A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder shows like that of any resource with an update (see below).
+
+**Plan and deploy read a resource before an update.** An update sends the values in code, so it sets back params that someone changed outside deploy. `withUndoneDrift` adds them to the update, with the live values, and returns a `drift-update`:
+
+| Param | Result |
+| :--- | :--- |
+| Changed in code only | Shown with the recorded value |
+| Changed outside only | Shown with the live value, and set back |
+| Changed in code and outside | Shown with the live value |
+| In `pendingUpdate`, so an unfinished update may have changed it | Shown as by the plain update |
+| Only a replace can change it | Left to the next deploy, because the update does not touch it |
+
+The read uses the recorded params, not the new ones. Otherwise a credential that changed in code would look like one that the provider already has. If the read finds the resource gone, the result is `drift-recreate`.
+
+If the read fails, plan and deploy fail, unless the record has a `pendingUpdate` (`mayUpdateUnread`). An update that stopped halfway can leave a resource whose `read` always throws, such as a Bedrock guardrail in the `FAILED` state, and only another update repairs it.
+
+After a deploy that stopped before the read after an update (`needsRead`), deploy uses the result of `finishRead` for this comparison instead of reading again. Plan reads the resource, but does not record the outputs.
 
 **Plan also reads a resource that may turn out not to change.** An `update` can depend only on params that are unknown until apply. If they get the values in the record, deploy finds no change, and then reads the resource for drift. `paramsWithoutChange` returns the params for that case, or `undefined` if a known difference makes the update certain. With those params, plan runs the same drift detection, and `withPossibleDrift` combines the result with the update:
 
@@ -221,7 +237,7 @@ At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws 
 For a cycle in which another member is not a `noop`, `createPlan` plans the placeholder again at its `full-decide` node, before the resources outside the cycle that need it:
 
 - **Replaced output invalidation** – When `planResource` plans a replaced resource, it resets `resource.setOutput(null as any)`. It also replaces `physicalName` params with `unknownNames(resource)`.
-- **Placeholder re-evaluation** – For a placeholder with `noop`, `update` or `drift-update`, the planner evaluates the new outputs without repeating the drift read. It keeps the earlier drift if the update might disappear and combines the planned rotations from both passes.
+- **Placeholder re-evaluation** – For a placeholder with `noop`, `update` or `drift-update`, the planner evaluates the new outputs without repeating the drift read. It keeps the earlier drift and combines the planned rotations from both passes.
 
 ## Delete Cascades
 

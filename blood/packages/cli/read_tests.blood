@@ -21,7 +21,9 @@ test "an incomplete read keeps the write and blocks only its readers" (seed: u64
             }
             app.push(part("reader", .Given, [Use { id: "a", taken: .Revision }]))
             let world = Lab.world()
-            if t.pick(2) == 0 { world.omitted = "Revision" } else { world.unreadable = "a" }
+            // Deploy reads a resource before an update too. Only an omitted
+            // output lets that read pass and stops the one after the update.
+            if operation == 1 || t.pick(2) == 0 { world.omitted = "Revision" } else { world.unreadable = "a" }
             Lab.put(world)
             let failure = run_deploy(app)
             t.show("operation", operation)
@@ -76,5 +78,88 @@ test "an incomplete read cannot hide a change of an immutable output" {
         assert Lab.world().records[0].output.get_cloned("Serial") == .Some(notation.value("a#9"))
         assert run_deploy(app) == ""
         assert Lab.world().calls.is_empty()
+    }
+}
+
+/// Changes the size of `b` in the cloud.
+priv fn resize_outside(id: str) needs { Lab } {
+    let world = Lab.world()
+    for thing in mut world.things {
+        if thing.owner == id { thing.params.insert("Size", notation.value(9u64)) }
+    }
+    Lab.put(world)
+    arm(.None)
+}
+
+test "plan shows a change from outside that an update sets back, also after an unfinished read" {
+    provide { Simulation } {
+        for interrupted in [false, true] {
+            Lab.put(World { plain: true })
+            let app: Vec<Part> = [part("a", .Given, []), part("b", .Given, [])]
+            assert settle(app) == ""
+            if interrupted {
+                let world = Lab.world()
+                world.omitted = "Revision"
+                Lab.put(world)
+                app[1].size = 2
+                assert run_deploy(app).contains("Revision")
+                world = Lab.world()
+                assert world.records.any({ r => r.id == "b" && r.needs_read })
+                world.omitted = ""
+                Lab.put(world)
+            }
+            resize_outside("b")
+            let .Ok(same) = plan_code(code_of(app)) else { assert false; return }
+            assert same.nodes.any({ n => n.id == "b" && n.decision == .DriftUpdate })
+
+            // The code changes another param.
+            app[1].uses.push(Use { id: "a", taken: .Link })
+            let .Ok(plan) = plan_code(code_of(app)) else { assert false; return }
+            let node = plan.nodes.find({ n => n.id == "b" }).unwrap_or(plan.nodes[0].clone())
+            assert node.decision == .DriftUpdate
+            let shown = notation.value(node.diff.clone() ?? Diff {}).encode()
+            assert shown.contains("Links") && shown.contains("Size")
+            assert node.changes.any({ c => c.field == "Size" && c.before_from == "cloud" })
+            assert run_deploy(app) == ""
+            assert Lab.world().calls == ["update b"]
+            assert differences(Lab.world(), app).is_empty()
+        }
+    }
+}
+
+test "a deploy whose read before an update fails doesn't change the resource" {
+    provide { Simulation } {
+        Lab.put(World { plain: true })
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.unreadable = "a"
+        Lab.put(world)
+        arm(.None)
+        app[0].size = 2
+        assert run_deploy(app).contains("cannot read a")
+        assert Lab.world().calls.is_empty()
+        // Without drift detection deploy doesn't read before the update.
+        assert !deploy_code(code_of(app), DeployOptions { detect_drift: false }).is_empty()
+        assert Lab.world().calls == ["update a"]
+    }
+}
+
+test "an update after one that stopped halfway goes ahead when the resource can't be read" {
+    provide { Simulation } {
+        Lab.put(World { plain: true })
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        app[0].size = 2
+        arm(.Some((0, .StopAfter)))
+        assert !run_deploy(app).is_empty()
+        let world = Lab.world()
+        assert world.records[0].pending_update.is_some()
+        world.unreadable = "a"
+        Lab.put(world)
+        arm(.None)
+        // The read after the update fails too.
+        assert run_deploy(app).contains("cannot read a")
+        assert Lab.world().calls == ["update a"]
     }
 }

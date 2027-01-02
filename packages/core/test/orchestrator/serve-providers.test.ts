@@ -136,28 +136,37 @@ it("doesn't check it in the first pass of a deploy, which leaves out params", as
   ).resolves.toMatchObject({ decision: "update" });
 });
 
-it.each([
-  {
-    rooms: ["b"],
-    expected: { decision: "update", diff: { updated: { Rooms: { 0: "b" } } } },
-  },
-  {
-    // Deploy repairs the drift if the rooms turn out to stay the same.
-    rooms: UNKNOWN_AFTER_APPLY,
-    expected: {
-      decision: "drift-update",
-      diff: { updated: { Rooms: UNKNOWN_AFTER_APPLY, Floors: 1 } },
+it.each(
+  [
+    {
+      rooms: ["b"],
+      expected: {
+        decision: "drift-update",
+        diff: { updated: { Rooms: { 0: "b" }, Floors: 1 } },
+      },
     },
-  },
-])(
-  "shows drift of a cycle's placeholder only if deploy may repair it: $expected.decision",
-  async ({ rooms, expected }) => {
+    {
+      // Deploy may find that the rooms stay the same.
+      rooms: UNKNOWN_AFTER_APPLY,
+      expected: {
+        decision: "drift-update",
+        diff: { updated: { Rooms: UNKNOWN_AFTER_APPLY, Floors: 1 } },
+      },
+    },
+  ].flatMap((each) => [
+    { ...each, partial: true },
+    { ...each, partial: false },
+  ]),
+)(
+  "shows drift next to a change of the rooms to $rooms, partial: $partial",
+  async ({ rooms, expected, partial }) => {
     const { previous } = change;
     const planned = await session()({
       ...change,
       previous: { ...previous, params: { ...previous.params, Floors: 1 } },
       params: { Name: "host", Rooms: rooms, Floors: 1 },
       mayKeep: true,
+      partial,
       drift: true,
     } as unknown as ProviderRequest);
     expect(planned).toMatchObject(expected);

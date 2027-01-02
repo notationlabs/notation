@@ -45,7 +45,7 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 | `--yes` | Approves any delete on `deploy` and `destroy`, without a question |
 | `--verbose` | Also prints the resources that don't change, on `deploy` |
 | `--no-compile` | Skips compilation and deploys existing `dist/` output |
-| `--no-drift-detection` | Skips live `read` drift checks on unchanged resources |
+| `--no-drift-detection` | Skips the live `read` calls that look for changes made outside Notation |
 | `--replace <target>` | Forces replacement of a recorded resource matching state |
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |

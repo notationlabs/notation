@@ -79,10 +79,12 @@ import {
   getDependencyIds,
   hasSameEdges,
   keepsResource,
+  mayUpdateUnread,
   possibleEdges,
   recordedEdges,
   retiredEdges,
   updatableParams,
+  withUndoneDrift,
   type DriftRead,
   type ResourceAction,
 } from "../plan";
@@ -415,7 +417,37 @@ export async function* decideResource(
     }
   } else {
     const { driftRead } = options;
-    if (driftRead?.kind === "absent") {
+    if (
+      action.decision === "update" &&
+      session.node &&
+      !creating &&
+      resource.read &&
+      // A later decision on a resource that this deploy already handled.
+      !options.repeat &&
+      !options.pinned &&
+      (driftRead || (opts.driftDetection ?? true))
+    ) {
+      let read = driftRead;
+      try {
+        read ??= yield* readDriftOperation(driftStep, {
+          resource,
+          resourceParams: session.node.params,
+          persistedOutput: session.node.output,
+          emit: durableEmitter(driftStep, opts.emit),
+          maxOperationAttempts: opts.maxOperationAttempts,
+        });
+      } catch (error) {
+        if (!mayUpdateUnread(session.node)) throw error;
+      }
+      if (read) {
+        action = withUndoneDrift(action, {
+          resource,
+          stateNode: session.node,
+          params,
+          driftRead: read,
+        });
+      }
+    } else if (driftRead?.kind === "absent") {
       action = { decision: "drift-recreate" };
     } else if (driftRead) {
       if (action.decision === "noop") {

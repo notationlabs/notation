@@ -187,7 +187,7 @@ export const OrganizationsAccount = organizationsAccountSchema.defineOperations(
       // With CLOSE, the account can leave the code without another deploy.
       if (closing && params?.OnDelete !== "CLOSE") {
         throw new Error(
-          `Someone closed the account ${Id}, and its state is ${State}. AWS keeps it for 90 days, and then deletes it for good. If it should stay closed, set OnDelete to "CLOSE" and deploy, and then remove it from your code.`,
+          `Someone closed the account ${Id}, and its state is ${State}. AWS keeps it for 90 days, and then deletes it for good. If it should stay closed, set OnDelete to "CLOSE" and deploy with --no-drift-detection, and then remove it from your code.`,
         );
       }
       return {

@@ -50,6 +50,7 @@ import {
 import { toEmitStep, type ReconcilerEventEmitter } from "./events";
 import {
   applyDriftDetection,
+  readDriftOperation,
   canRecoverCreate,
   otherInstances,
 } from "./operations";
@@ -63,6 +64,7 @@ import {
   decideRecovery,
   getDependencyIds,
   keepsResource,
+  mayUpdateUnread,
   mergeDiffs,
   mergeChanges,
   paramsWithoutChange,
@@ -70,6 +72,7 @@ import {
   retiredEdges,
   withDrift,
   withPossibleDrift,
+  withUndoneDrift,
   type Plan,
   type PlanNode,
   type ResourceAction,
@@ -348,6 +351,23 @@ export async function planRecords(
     return { ...node, decision, ...(diff ? { diff, changes } : {}) };
   };
 
+  /** Reads a resource that deploy is sure to update, as deploy does too. */
+  const readRemote = (resource: BaseResource, stateNode: StateNode) =>
+    runOperation(
+      readDriftOperation(createStepRunner(), {
+        resource,
+        resourceParams: stateNode.params,
+        persistedOutput: stateNode.output,
+        emit: emitStep,
+        maxOperationAttempts,
+      }),
+    ).catch((error) => {
+      throw scrubFailure(
+        error,
+        messageScrubber(resource.schema, stateNode.params, stateNode.output),
+      );
+    });
+
   const lostCredentials = new Map<string, CredentialMarker[]>();
   const planResource = async (
     resource: BaseResource,
@@ -426,7 +446,21 @@ export async function planRecords(
     if (decided.decision === "update") {
       if (replacesPlaceholder) action = withDrift(decided, detected);
       else if (unchangedParams) action = withPossibleDrift(decided, detected);
-      else action = decided;
+      else if (detectDrift && resource.read) {
+        const driftRead = await readRemote(resource, stateNode!).catch(
+          (error) => {
+            if (!mayUpdateUnread(stateNode!)) throw error;
+          },
+        );
+        action = driftRead
+          ? withUndoneDrift(decided, {
+              resource,
+              stateNode: stateNode!,
+              params,
+              driftRead,
+            })
+          : decided;
+      } else action = decided;
     }
     if (action.decision === "drift-update") {
       // The update can inherit only credentials that the remote still has.
@@ -907,9 +941,7 @@ export async function planRecords(
   // state. When deploy changes a member, it updates the placeholder with the
   // new outputs, so the placeholder is planned again, before the resources
   // outside the cycle that need it. The first plan read it for drift, so the
-  // second plan doesn't, and gets the drift from the first node. As for any
-  // resource, an update that is sure to happen leaves the drift to the next
-  // deploy.
+  // second plan doesn't, and gets the drift from the first node.
   const planFullPlaceholder = async (
     placeholder: BaseResource,
     unit: DeployUnit,
@@ -936,7 +968,7 @@ export async function planRecords(
       ...(mayDisappear && first.ignoredDrift
         ? { ignoredDrift: first.ignoredDrift }
         : {}),
-      ...(drifted && mayDisappear
+      ...(drifted && keepsResource(again.decision)
         ? {
             decision: "drift-update",
             changes: mergeChanges(first.changes, again.changes),

@@ -61,7 +61,24 @@ Plan for orders:prod
 
 Notation ignores provider-applied defaults on unset optional fields.
 
-Skip live checks for faster runs with `--no-drift-detection`:
+Deploy also reads a resource before it updates it. If you change one setting in your code, and someone changed another one outside Notation, the plan shows both. The update sets the other one back to the value in your code:
+
+```txt [Terminal]
+~ aws:sqs-queue:orders
+  Drift: changed outside Notation
+  ········································
+  - DelaySeconds: 0
+  + DelaySeconds: 10
+  ········································
+  - VisibilityTimeout: 5  # in AWS
+  + VisibilityTimeout: 60  # in your code
+```
+
+- **The read fails** – Deploy stops before it changes the resource, and the plan fails too. If an earlier update stopped halfway, deploy updates the resource anyway, because that may be the only way to repair it. The plan then can't show what someone changed outside Notation.
+- **Your change is meant to fix the failing read** – Deploy with `--no-drift-detection`. Check the resource yourself first, because the plan doesn't show what the update sets back.
+- **Someone changed a setting that only a replace can change** – The update doesn't touch it. The next plan after the update shows it.
+
+Skip live checks for faster runs with `--no-drift-detection`. The plan then doesn't show what an update sets back:
 
 ```sh [Terminal]
 @pm.run("notation", "deploy --no-drift-detection")

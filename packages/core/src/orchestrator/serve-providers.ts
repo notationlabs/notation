@@ -64,6 +64,9 @@ import {
   updatableParams,
   withDrift,
   withPossibleDrift,
+  withUndoneDrift,
+  mayUpdateUnread,
+  type DriftRead,
   workflowRegistry,
   type EmitStep,
   type ResourceRegistry,
@@ -612,43 +615,54 @@ async function decide(
       action.decision === "update"
         ? paramsWithoutChange(resource, previous, params)
         : params;
-    const settled = unchanged ?? (partial ? params : undefined);
-    if (settled) {
-      const driftRead = request.observed
-        ? {
-            kind: "present" as const,
-            readAt: Date.now(),
-            ...request.observed,
-            output: hideSensitive(resource, request.observed.output),
-          }
-        : await runOperation(
-            readDriftOperation(createStepRunner(), {
-              resource,
-              resourceParams: previous.params,
-              persistedOutput: previous.output,
-              emit: events,
-            }),
-          );
-      const drift = decideDriftAction({
+    const isCertain = action.decision === "update" && !unchanged && !partial;
+    const driftRead = request.observed
+      ? {
+          kind: "present" as const,
+          readAt: Date.now(),
+          ...request.observed,
+          output: hideSensitive(resource, request.observed.output),
+        }
+      : await runOperation(
+          readDriftOperation(createStepRunner(), {
+            resource,
+            resourceParams: previous.params,
+            persistedOutput: previous.output,
+            emit: events,
+          }),
+        ).catch((error) => {
+          if (!isCertain || !mayUpdateUnread(previous)) throw error;
+        });
+    const decideDrift = (driftRead: DriftRead) =>
+      decideDriftAction({
         resource,
-        params: settled,
+        params: unchanged ?? params,
         driftRead,
         onlyPossible: action.decision === "update" && unchanged !== undefined,
         recentUpdates: previous.recentUpdates,
       });
-      if (action.decision === "update") {
-        // As in the planner of the TypeScript engine. An update that is sure
-        // to happen leaves the drift to the next deploy.
-        if (unchanged) action = withPossibleDrift(action, drift);
-        else if (!keepsResource(drift.decision)) {
-          action = withDrift(action, drift);
-        }
-      } else if (
-        action.decision === "noop" ||
-        drift.decision === "drift-recreate"
-      ) {
+    // As in the planner of the TypeScript engine.
+    if (!driftRead) {
+      // The update goes ahead without the read.
+    } else if (action.decision !== "update") {
+      const drift = decideDrift(driftRead);
+      if (action.decision === "noop" || drift.decision === "drift-recreate") {
         action = drift;
       }
+    } else if (unchanged) {
+      action = withPossibleDrift(action, decideDrift(driftRead));
+    } else {
+      // Deploy replaces a placeholder with such drift before any update.
+      const drift = partial ? decideDrift(driftRead) : undefined;
+      action =
+        drift && !keepsResource(drift.decision)
+          ? withDrift(action, drift)
+          : withUndoneDrift(action, {
+              resource,
+              stateNode: previous,
+              params,
+              driftRead,
+            });
     }
   }
   const replace = "replaceFields" in action ? action.replaceFields : undefined;

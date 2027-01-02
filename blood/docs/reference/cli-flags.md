@@ -57,7 +57,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 | `--yes` | Approves all deletions during `deploy` or `destroy`. Class restrictions still apply |
 | `--verbose` | Shows unchanged resources during `deploy` |
 | `--no-compile` | Reuses the previous build instead of recompiling |
-| `--no-drift-detection` | Skips live drift reads on unchanged resources |
+| `--no-drift-detection` | Skips the live reads that look for changes made outside Notation |
 | `--replace <target>` | Forces replacement of a recorded resource instance |
 | `--override-loss-protection <id>` | Bypasses loss-protection guards for an explicitly replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |
