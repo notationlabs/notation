@@ -18,6 +18,7 @@ const field = z.strictObject({
   keyOnlyEvidence: text.optional(),
   replace: z.literal(true).optional(),
   membersEvidence: text.optional(),
+  urlEncoded: z.union([z.literal(false), text]).optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,

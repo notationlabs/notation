@@ -1842,6 +1842,122 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
+describe("an IAM role", () => {
+  const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
+  const encoded = { urlEncoded: "GetRole returns it URL-encoded." };
+  const setBoundary = "PutRolePermissionsBoundary";
+  const removeBoundary = "DeleteRolePermissionsBoundary";
+  const updates = ["UpdateRole", "UpdateAssumeRolePolicy", setBoundary];
+  const fields = {
+    AssumeRolePolicyDocument: encoded,
+    Description: { default: "", clear: "" },
+    MaxSessionDuration: { clear: 3600 },
+    MaxSigninSessionDuration: { rejectClear: "It stays set." },
+    PermissionsBoundary: { external: true },
+  };
+  const roleSpec = {
+    blueprint: role.id,
+    deletes: false,
+    updateCalls: [...updates, removeBoundary],
+    omitRequests: ["ResetMaxSigninSessionDuration"],
+    fields,
+  };
+  const withField = (name: keyof typeof fields, choice: object) => ({
+    ...roleSpec,
+    fields: { ...fields, [name]: { ...fields[name], ...choice } },
+  });
+
+  it("decodes the policy that a read returns, and sends it as it is", () => {
+    const { code } = generate(role, roleSpec);
+    expect(code).toContain("read: async (key, _context, params) =>");
+    expect(code).toMatch(
+      /return withDecodedJson\(\{[^]+\}, params, \["AssumeRolePolicyDocument"\]\)/,
+    );
+    expect(code).toContain("PolicyDocument: params.AssumeRolePolicyDocument");
+  });
+
+  it("asks whether a policy is URL-encoded, and never assumes it", () => {
+    const { AssumeRolePolicyDocument: _, ...others } = fields;
+    expect(() => generate(role, { ...roleSpec, fields: others })).toThrow(
+      "set urlEncoded in fields.AssumeRolePolicyDocument to the evidence",
+    );
+    const answer = { urlEncoded: false };
+    expect(
+      generate(role, withField("AssumeRolePolicyDocument", answer)).code,
+    ).not.toContain("withDecodedJson");
+    expect(() =>
+      generate(role, withField("MaxSessionDuration", encoded)),
+    ).toThrow("Leave out urlEncoded for MaxSessionDuration");
+
+    // The blueprints of the other policies say it in a note of the read.
+    const policy = loadBlueprint(
+      join(repo, `${awsInstalled}iam/group-policy.json`),
+    );
+    expect(() =>
+      generate(policy, {
+        blueprint: policy.id,
+        deletes: false,
+        acceptCreateRace: { createEvidence: "x", readEvidence: "x" },
+        fields: { GroupName: { external: true } },
+      }),
+    ).toThrow("set urlEncoded in fields.PolicyDocument to the evidence");
+  });
+
+  it("removes the permissions boundary with the call for that", () => {
+    const { code } = generate(role, roleSpec);
+    expect(code).toMatch(
+      /if \("PermissionsBoundary" in patch\) \{\s+if \(params.PermissionsBoundary == null\) \{[^]+?await iam.deleteRolePermissionsBoundary\(\{\s*RoleName: key.RoleName,?\s*\}\)[^]+?if \(readParams\(output\).PermissionsBoundary !== null\) throw[^]+?\} else \{[^]+?await iam.putRolePermissionsBoundary\(/,
+    );
+    expect(code).toContain(
+      "PermissionsBoundary: params.PermissionsBoundary!.PermissionsBoundaryArn",
+    );
+    // A read must show that someone removed the boundary.
+    expect(code).toContain('["PermissionsBoundaryType"]) ?? null');
+    expect(() =>
+      generate(role, withField("PermissionsBoundary", { required: true })),
+    ).toThrow("so leave out required");
+  });
+
+  it("can refuse to remove the permissions boundary instead", () => {
+    const choice = { rejectClear: "Keep the boundary." };
+    const { code } = generate(role, {
+      ...withField("PermissionsBoundary", choice),
+      updateCalls: updates,
+    });
+    expect(code).not.toContain("deleteRolePermissionsBoundary");
+    expect(code).toContain(
+      "PermissionsBoundary: params.PermissionsBoundary!.PermissionsBoundaryArn",
+    );
+  });
+
+  it("refuses a removing call that could do something else", () => {
+    const changed = (change: (blueprint: typeof role) => void) => () => {
+      const blueprint = structuredClone(role);
+      change(blueprint);
+      return generate(blueprint, roleSpec);
+    };
+    const fieldOf = (b: typeof role, name: string) =>
+      b.fields.find((field) => field.name === name)!;
+    const callOf = (b: typeof role) =>
+      b.calls.find(({ name }) => name === removeBoundary)!;
+    const problem =
+      "must take only the key and change only PermissionsBoundary";
+    expect(
+      changed((b) => callOf(b).sends.push({ path: "Force", type: "boolean" })),
+    ).toThrow(problem);
+    expect(
+      changed((b) => {
+        fieldOf(b, "Description").clearedBy = [removeBoundary];
+      }),
+    ).toThrow(problem);
+    expect(
+      changed((b) => {
+        delete fieldOf(b, "PermissionsBoundary").readWhenNeverSet;
+      }),
+    ).toThrow("doesn't say that a read leaves out PermissionsBoundary");
+  });
+});
+
 describe("an AWS resource whose calls need more than its key", () => {
   /** Gives the group an assigned ID as its key. */
   function byArn() {
