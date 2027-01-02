@@ -305,7 +305,7 @@ If an AWS update removes the field, or might do so, use `sendBack` instead. Each
 "sendBack": { "environmentVariables": "AWS documents that GetProject returns the name and the value of each variable." }
 ```
 
-Give the evidence that the read returns the whole value. Some services return a mask in place of a secret, and the update would then replace the secret with the mask. Codegen refuses a field that the read returns in another form than the update takes, such as with other names. The value never gets into the state, and deploy hides its text in the errors of the update. Document that a change that someone makes during the update can be lost.
+Give the evidence that the read returns the whole value. Some services return a mask in place of a secret, and the update would then replace the secret with the mask. A read can also leave the field out unless the request asks for it. Codegen sets an option such as `ShowFilterExpression` for `FilterExpression` by itself. Set any other option in [`sendValues`](#fixed-values-in-a-request). Codegen refuses a field that the read returns in another form than the update takes, such as with other names. The value never gets into the state, and deploy hides its text in the errors of the update. Document that a change that someone makes during the update can be lost.
 
 An update can send a field inside a value that only the create sends, such as `description` at `metadata.description`, where the create sends the field `metadata`. Codegen refuses it, because the update might overwrite the rest of the value.
 
