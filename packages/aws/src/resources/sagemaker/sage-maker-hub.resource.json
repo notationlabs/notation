@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/sagemaker/hub",
+  "level": "untested",
+  "deletes": false,
+  "deletionRefused": "Delete the contents of the hub first.",
+  "fields": {
+    "HubDisplayName": {
+      "required": true
+    },
+    "HubSearchKeywords": {
+      "required": true
+    }
+  },
+  "waitForDelete": true,
+  "outputs": ["HubArn"]
+}

@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/rds/db-cluster-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DBClusterIdentifier": {
+      "external": true
+    },
+    "StaticMembers": {
+      "external": true,
+      "default": [],
+      "clear": []
+    },
+    "ExcludedMembers": {
+      "external": true,
+      "default": [],
+      "clear": []
+    },
+    "DBClusterEndpointIdentifier": {
+      "pattern": "^[^A-Z]*$"
+    }
+  }
+}
