@@ -573,6 +573,56 @@ describe("NetworkFirewallRuleGroup", () => {
     });
   });
 
+  it("keeps the variables and the source token that someone else added", async () => {
+    const SourceArn = `${prefix}:stateful-rulegroup/source`;
+    const set = (...Definition: string[]) => ({ Definition });
+    const own = (text: string): Partial<Config> => ({
+      RuleGroup: {
+        ...rules(text)!,
+        RuleVariables: { IPSets: { HOME: set("10.0.0.0/8") } },
+      },
+      SourceMetadata: { SourceArn },
+    });
+    await deploy(own(RulesString));
+    const SourceUpdateToken = "11111111-2222-3333-4444-555555555555";
+    group!.SourceMetadata.SourceUpdateToken = SourceUpdateToken;
+    group!.RuleGroup.RuleVariables.IPSets.THEIRS = set("192.0.2.0/24");
+    group!.RuleGroup.RuleVariables.PortSets = { WEB: set("443") };
+    const ReferenceSets = {
+      IPSetReferences: { LIST: { ReferenceArn: `${prefix}:list` } },
+    };
+    group!.RuleGroup.ReferenceSets = ReferenceSets;
+    const next = RulesString.replace("443", "8443");
+    await deploy(own(next));
+    expect(group!.RuleGroup).toEqual({
+      ...rules(next),
+      RuleVariables: {
+        IPSets: { HOME: set("10.0.0.0/8"), THEIRS: set("192.0.2.0/24") },
+        PortSets: { WEB: set("443") },
+      },
+      ReferenceSets,
+    });
+    expect(group!.SourceMetadata).toEqual({ SourceArn, SourceUpdateToken });
+    // The token is for the version of one source.
+    const other = { SourceArn: `${SourceArn}-2` };
+    await deploy({ ...own(next), SourceMetadata: other });
+    expect(group!.SourceMetadata).toEqual(other);
+  });
+
+  it("hides what someone else added in an error", async () => {
+    await deploy();
+    group!.RuleGroup.RuleVariables = {
+      IPSets: { THEIRS: { Definition: ["192.0.2.0/24"] } },
+    };
+    failures.UpdateRuleGroup = [
+      awsError("InvalidRequestException", "Bad value 192.0.2.0/24"),
+    ];
+    await expect(deploy({ Description: "x" })).rejects.toThrow(
+      /Bad value (?!192).*RuleGroup/,
+    );
+    expect(JSON.stringify(fake.events)).not.toContain("192.0.2.0");
+  });
+
   const stateful = (...actions: string[]) => ({
     RulesSource: {
       StatefulRules: actions.map((Action, index) => ({
@@ -627,6 +677,45 @@ describe("NetworkFirewallRuleGroup", () => {
     group!.RuleGroup = stateless(rule(1, "aws:drop"), rule(2, "aws:pass"));
     await deploy(change);
     expect(calls()).toEqual(["UpdateRuleGroup"]);
+  });
+
+  it("keeps the custom actions of a stateless group that someone added", async () => {
+    const stateless = (action: string) => ({
+      StatelessRules: [
+        {
+          Priority: 1,
+          RuleDefinition: {
+            MatchAttributes: { Protocols: [6] },
+            Actions: [action],
+          },
+        },
+      ],
+    });
+    const change = (action: string) => ({
+      Type: "STATELESS" as const,
+      RuleGroup: {
+        RulesSource: { StatelessRulesAndCustomActions: stateless(action) },
+      },
+    });
+    await deploy(change("aws:pass"));
+    const CustomActions = [
+      {
+        ActionName: "Count",
+        ActionDefinition: {
+          PublishMetricAction: { Dimensions: [{ Value: "x" }] },
+        },
+      },
+    ];
+    Object.assign(group!.RuleGroup.RulesSource.StatelessRulesAndCustomActions, {
+      CustomActions,
+    });
+    await deploy(change("aws:drop"));
+    expect(group!.RuleGroup.RulesSource).toEqual({
+      StatelessRulesAndCustomActions: {
+        ...stateless("aws:drop"),
+        CustomActions,
+      },
+    });
   });
 
   it("refuses changes whose effect AWS doesn't describe", async () => {

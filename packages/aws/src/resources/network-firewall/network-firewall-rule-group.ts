@@ -11,17 +11,23 @@ import {
   isUnknownAfterApply,
   resource,
   ResourceCreationUnknownError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { orMissing, readOrMissing } from "src/resources/utils/calls";
 import { isSet, knownValue } from "src/resources/utils/config-params";
 import { mapToStandardCreateError } from "src/resources/utils/errors";
 import { canonical, inFormOf } from "src/resources/utils/live-form";
+import {
+  settingsOfOthers,
+  withLiveMembers,
+} from "src/resources/utils/live-members";
 import { onlyConfigured } from "src/resources/utils/only-configured";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { removedMember } from "src/resources/utils/removed-member";
 import { observedSettings } from "src/resources/utils/settings";
 import { tagList, tagsOfList, type Tags } from "src/resources/utils/tags";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { networkFirewallClient } from "./client";
 import {
@@ -528,7 +534,7 @@ export const NetworkFirewallRuleGroup = refuseCredentials(
       } as NetworkFirewallRuleGroupKey & NetworkFirewallRuleGroupUpdateParams;
     },
 
-    update: async (key, patch, params, _state, context) =>
+    update: async (key, patch, params, state, context) =>
       keepContext(context, async () => {
         const { RuleGroupArn } = key;
         const live = await describe({ RuleGroupArn });
@@ -545,17 +551,35 @@ export const NetworkFirewallRuleGroup = refuseCredentials(
         );
         const changes = Object.keys(patch).some((name) => name !== "Tags");
         if (changes && !context?.updated) {
-          const kept = Object.fromEntries(
-            KEPT.map((name) => [name, params[name] ?? group[name]]),
-          );
-          await changeWithToken(nameOf(key), context, () =>
-            networkFirewallClient().updateRuleGroup({
-              RuleGroupArn,
-              UpdateToken: live.UpdateToken,
-              ...settingsRequest({ ...params, ...kept }),
-              Description: params.Description ?? "",
-            } as UpdateRuleGroupInput),
-          );
+          const settings = settingsRequest({
+            ...params,
+            ...Object.fromEntries([
+              ...KEPT.map((name) => [name, params[name] ?? group[name]]),
+              ...GROUPS.map((name) => [
+                name,
+                withOtherRules(live[name], state[name], params[name]),
+              ]),
+            ]),
+            SourceMetadata: withToken(
+              group.SourceMetadata,
+              params.SourceMetadata,
+            ),
+          });
+          try {
+            await changeWithToken(nameOf(key), context, () =>
+              networkFirewallClient().updateRuleGroup({
+                RuleGroupArn,
+                UpdateToken: live.UpdateToken,
+                ...settings,
+                Description: params.Description ?? "",
+              } as UpdateRuleGroupInput),
+            );
+          } catch (error) {
+            // An error about the token only makes deploy wait.
+            throw ResourceOperationPendingError.is(error)
+              ? error
+              : explainUnsetSettings(error, settingsOfOthers(settings, params));
+          }
           throw waiting(`Network Firewall to update ${nameOf(key)}`, context, {
             updated: true,
           });
@@ -676,6 +700,64 @@ const settingsRequest = (params: NetworkFirewallRuleGroupUpdateParams) =>
     SourceMetadata: params.SourceMetadata,
     SummaryConfiguration: params.SummaryConfiguration,
   }) as Partial<CreateRuleGroupInput>;
+
+type Rules = {
+  RulesSource?: object;
+  RuleVariables?: object;
+  ReferenceSets?: object;
+};
+
+/**
+ * Returns the rules of config with the variables, references and custom actions
+ * that someone else added. The read doesn't show them, and AWS doesn't say what
+ * an update that leaves them out does.
+ */
+function withOtherRules(
+  live: Rules | undefined,
+  previous: Rules | undefined,
+  wanted: Rules | undefined,
+): Rules | undefined {
+  if (!wanted || !live) return wanted;
+  const added = (part: "RuleVariables" | "ReferenceSets") => {
+    const members = withLiveMembers(live[part], previous?.[part], wanted[part]);
+    return members && Object.keys(members).length > 0
+      ? { [part]: members }
+      : {};
+  };
+  const statelessOf = (rules: Rules | undefined) =>
+    (
+      rules?.RulesSource as
+        | { StatelessRulesAndCustomActions?: { CustomActions?: unknown } }
+        | undefined
+    )?.StatelessRulesAndCustomActions;
+  const stateless = statelessOf(wanted);
+  const CustomActions = withLiveMembers(
+    statelessOf(live)?.CustomActions,
+    statelessOf(previous)?.CustomActions,
+    stateless?.CustomActions,
+  );
+  return {
+    ...wanted,
+    ...added("RuleVariables"),
+    ...added("ReferenceSets"),
+    ...(stateless &&
+      Array.isArray(CustomActions) &&
+      CustomActions.length > 0 && {
+        RulesSource: {
+          ...wanted.RulesSource,
+          StatelessRulesAndCustomActions: { ...stateless, CustomActions },
+        },
+      }),
+  };
+}
+
+type Source = NetworkFirewallRuleGroupUpdateParams["SourceMetadata"];
+
+/** Adds the live token, which belongs to one version of the same source. */
+const withToken = (live: Source, wanted: Source): Source =>
+  wanted && live?.SourceUpdateToken && live.SourceArn === wanted.SourceArn
+    ? { SourceUpdateToken: live.SourceUpdateToken, ...wanted }
+    : (wanted ?? live);
 
 /** The lists whose order changes what the rules do. */
 const ORDERED = new Set([

@@ -18,6 +18,7 @@ import {
 } from "src/resources/ec2/shared";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { isSet } from "src/resources/utils/is-set";
+import { settingsOfOthers } from "src/resources/utils/live-members";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { removedMember } from "src/resources/utils/removed-member";
 import { observedSettings } from "src/resources/utils/settings";
@@ -26,6 +27,7 @@ import {
   tagsOfList,
   type Tags,
 } from "src/resources/utils/tags";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 import { checkState } from "src/resources/utils/wait";
 
 const values = (
@@ -343,7 +345,14 @@ export const EC2ClientVpnEndpoint = ec2ClientVpnEndpointSchema.defineOperations(
         try {
           await ec2Client().modifyClientVpnEndpoint({ ...key, ...request });
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(
+            mapToStandardError(error),
+            settingsOfOthers(
+              request.ConnectionLogOptions ?? {},
+              params.ConnectionLogOptions,
+              "ConnectionLogOptions",
+            ),
+          );
         }
       }
       if ("Tags" in patch) {
@@ -435,6 +444,12 @@ function changes(
   for (const name of SENT_AS_IS) {
     if (name in patch) request[name] = wanted(name);
   }
+  if ("ConnectionLogOptions" in patch) {
+    request.ConnectionLogOptions = withLiveLog(
+      endpoint.ConnectionLogOptions,
+      params.ConnectionLogOptions,
+    );
+  }
   const servers = params.DnsServers ?? [];
   // Another attempt must not disconnect the clients again.
   if ("DnsServers" in patch && !sameList(servers, endpoint.DnsServers ?? [])) {
@@ -450,6 +465,28 @@ function changes(
     }
   }
   return request;
+}
+
+/**
+ * Adds the live settings of a log that config doesn't set, because AWS doesn't
+ * say what an update does to them. The stream is in the live log group, so it
+ * doesn't go with another one.
+ */
+function withLiveLog(
+  live: Endpoint["ConnectionLogOptions"],
+  log: Params["ConnectionLogOptions"],
+): Params["ConnectionLogOptions"] {
+  if (!log.Enabled || !live?.Enabled) return log;
+  return {
+    ...(live.IncludeAuthorizationPolicyContext && {
+      IncludeAuthorizationPolicyContext: true,
+    }),
+    ...(live.CloudwatchLogStream &&
+      live.CloudwatchLogGroup === log.CloudwatchLogGroup && {
+        CloudwatchLogStream: live.CloudwatchLogStream,
+      }),
+    ...log,
+  };
 }
 
 const sameList = (one: readonly string[], other: readonly string[]) =>

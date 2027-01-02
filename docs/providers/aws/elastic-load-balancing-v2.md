@@ -9,8 +9,11 @@ An Application, Network or Gateway Load Balancer spreads traffic over your serve
 | [`ElasticLoadBalancingV2Listener`](#listener) | A port of a load balancer and its default actions | **Untested** |
 | [`ElasticLoadBalancingV2ListenerRule`](#listener-rule) | A rule that sends some requests elsewhere | **Untested** |
 | [`ElasticLoadBalancingV2ListenerCertificate`](#further-certificates) | A further certificate of a listener | **Untested** |
+| [`ElasticLoadBalancingV2TargetRegistration`](#targets) | A server, IP address or function in a target group | **Untested** |
+| [`ElasticLoadBalancingV2TrustStore`](#trust-store) | The CA certificates that a listener checks clients with | **Untested** |
+| [`ElasticLoadBalancingV2TrustStoreRevocation`](#revoked-certificates) | A list of client certificates that are no longer valid | **Untested** |
 
-> **All of them but the target group are Untested.** They only follow AWS's documentation, because a test would need a load balancer, which costs money. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an untested resource, even with `--override-loss-protection`. You can still update and destroy it.
+> **All of them but the target group are Untested.** They only follow AWS's documentation, because a test of most of them would need a load balancer, which costs money. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an untested resource, even with `--override-loss-protection`. You can still update and destroy it.
 
 Elastic Load Balancing is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -20,7 +23,7 @@ Elastic Load Balancing is an [optional service](./overview.md#optional-services)
 
 Import the classes from the path of the service, `@notation/aws/resources/elastic-load-balancing-v2`.
 
-Notation doesn't manage the targets of a group, trust stores or capacity reservations yet, so create those with another tool. For the previous generation, see [Classic Load Balancer](./elastic-load-balancing.md).
+Notation doesn't manage capacity reservations, or the sharing of a trust store with other accounts. For the previous generation, see [Classic Load Balancer](./elastic-load-balancing.md).
 
 ## Load balancer
 
@@ -118,7 +121,7 @@ export const web = new ElasticLoadBalancingV2TargetGroup("web", {
 });
 ```
 
-**A new group has no targets.** Register them with another tool, and give `web.outputRef("TargetGroupArn")` to other resources that need the group.
+**A new group has no targets.** [Register them](#targets), or let an Auto Scaling group or an ECS service do it. Give `web.outputRef("TargetGroupArn")` to the resources that need the group.
 
 These parameters are fixed when AWS creates the group:
 
@@ -198,7 +201,7 @@ export const http = new ElasticLoadBalancingV2Listener("http", {
 | `Certificates` | The default certificate of an HTTPS or TLS listener, as one `CertificateArn` |
 | `SslPolicy` | The TLS versions and ciphers of an HTTPS or TLS listener |
 | `AlpnPolicy` | The ALPN policy of a TLS listener |
-| `MutualAuthentication` | How the listener checks client certificates |
+| `MutualAuthentication` | How the listener checks client certificates, such as with a [trust store](#trust-store) |
 | `OidcClientSecret` | The secret of an [OpenID Connect action](#sign-users-in), as a credential |
 | `Attributes` | See [Attributes](#attributes) |
 | `Tags` | Tags as an object. Deploy removes a tag that isn't in your code |
@@ -317,13 +320,123 @@ export const admin = new ElasticLoadBalancingV2ListenerCertificate("admin", {
 
 Neither parameter can change. To renew a certificate under another ARN, declare the new one with another ID, deploy, then remove the old one. Deploy refuses a certificate that the listener already has as a further one, and never removes the default certificate.
 
+## Targets
+
+This sends the traffic of the target group `web` to one IP address:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2TargetRegistration } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+export const webServer = new ElasticLoadBalancingV2TargetRegistration("web-server", {
+  config: {
+    TargetGroupArn: web.outputRef("TargetGroupArn"),
+    Id: "10.0.1.15",
+    Port: 8080,
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `TargetGroupArn` | Required. The target group |
+| `Id` | Required. An instance ID, an IP address, or the ARN of a Lambda function or an Application Load Balancer, as the `TargetType` of the group says |
+| `Port` | The port of the target. Defaults to the port of the group. Leave it out for a Lambda function |
+| `AvailabilityZone` | The zone of an IP address outside the VPC of the group, or `"all"` |
+| `QuicServerId` | The server ID of a target for the protocols `"QUIC"` and `"TCP_QUIC"` |
+
+No parameter can change. To swap a target, declare the new one with another ID, deploy, then remove the old one.
+
+- **Before you register** – An EC2 instance must be running. For a Lambda function, first allow Elastic Load Balancing to invoke it.
+- **Health** – Deploy doesn't wait until the target passes its health check. Check that the new target is healthy before you remove the old one.
+- **Destroy** – AWS sends no new requests to the target. Deploy then waits until the target has finished its open requests, which the `deregistration_delay.timeout_seconds` of the group allows for up to an hour. The server or function itself stays.
+- **Registered targets** – Deploy refuses a target that is already registered, such as by an Auto Scaling group or an ECS service, or by a deploy that stopped halfway. If nothing else manages it, deregister it and deploy again. If someone else registers it at the same moment, deploy takes the registration over.
+- **Changes outside Notation** – Deploy can't see whether the zone or the QUIC server ID differs from your code.
+
+## Trust store
+
+With mutual TLS, a client proves who it is with a certificate of its own. A trust store holds the CA certificates that a listener of an Application Load Balancer checks those client certificates with. AWS copies them from a PEM file in S3, so upload the file first:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2TrustStore } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+export const partners = new ElasticLoadBalancingV2TrustStore("partners", {
+  config: {
+    Name: "shop-partners",
+    CaCertificatesBundleS3Bucket: "shop-certificates",
+    CaCertificatesBundleS3Key: "partners-2027-01.pem",
+  },
+});
+```
+
+**The listener has to name the trust store.** Its `MutualAuthentication` makes the association, which has no resource of its own:
+
+```ts [infra/load-balancer.ts]
+export const partnerApi = new ElasticLoadBalancingV2Listener("partner-api", {
+  config: {
+    LoadBalancerArn: shop.outputRef("LoadBalancerArn"),
+    Protocol: "HTTPS",
+    Port: 8443,
+    Certificates: [
+      {
+        CertificateArn:
+          "arn:aws:acm:eu-west-1:123456789012:certificate/12345678-1234-1234-1234-123456789012",
+      },
+    ],
+    DefaultActions: [
+      { Type: "forward", TargetGroupArn: web.outputRef("TargetGroupArn") },
+    ],
+    MutualAuthentication: {
+      Mode: "verify",
+      TrustStoreArn: partners.outputRef("TrustStoreArn"), // [!code highlight]
+    },
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. Up to 32 letters, digits and hyphens. Can't change |
+| `CaCertificatesBundleS3Bucket`, `CaCertificatesBundleS3Key` | Required. The PEM file with the CA certificates |
+| `CaCertificatesBundleS3ObjectVersion` | The version of the file. Without it, AWS takes the current one |
+| `Tags` | Tags as an object. Deploy removes a tag that isn't in your code |
+
+- **New CA certificates** – Upload them under another key or version, and change the parameter. Deploy replaces the whole set in the trust store. **If you overwrite the file and change no parameter, deploy doesn't notice it**, and the trust store keeps the old certificates. Clients whose CA is missing from the new file can no longer connect.
+- **Changes outside Notation** – Deploy can't see which file AWS copied, or whether someone replaced the certificates.
+- **Destroy** – This deletes the CA certificates and the revocation lists in the trust store, but not the files in S3. AWS refuses it while a listener uses the trust store, also a listener of another account.
+- **Existing names** – Deploy refuses a name that the account already has. If a deploy stops while AWS creates the trust store, the next one can refuse the one that it finds. Delete it if it is yours, then deploy again. If someone else creates it at the same moment, deploy could take it over.
+
+### Revoked certificates
+
+A revocation list names client certificates that their CA has withdrawn. This one is a PEM file in S3 too:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2TrustStoreRevocation } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+export const revoked = new ElasticLoadBalancingV2TrustStoreRevocation("revoked-2027-01", {
+  config: {
+    TrustStoreArn: partners.outputRef("TrustStoreArn"),
+    S3Bucket: "shop-certificates",
+    S3Key: "partners-revoked-2027-01.crl",
+  },
+});
+```
+
+`S3ObjectVersion` and `RevocationType`, which is `"CRL"`, are optional.
+
+- **New lists** – No parameter can change. Declare the new list with another ID and deploy, then remove the old one. If you overwrite the file, AWS keeps the old list.
+- **Destroy** – **The listener accepts the certificates of the list again**, unless another list has them.
+- **Interrupted deploys** – AWS gives each list a new ID. If a deploy stops while AWS adds the list, the trust store can have a list that Notation doesn't know. Find it with `aws elbv2 describe-trust-store-revocations` and remove it.
+
 ## Permissions
 
 Deploy needs these permissions of `elasticloadbalancing`.
 
-- **All but the certificate** – `DescribeTags`, `AddTags` and `RemoveTags`.
+- **All but the certificate, the target and the revocation list** – `DescribeTags`, `AddTags` and `RemoveTags`.
 - **Load balancer** – `CreateLoadBalancer`, `DescribeLoadBalancers`, `DescribeLoadBalancerAttributes`, `ModifyLoadBalancerAttributes`, `SetSubnets`, `SetSecurityGroups`, `SetIpAddressType`, `ModifyIpPools` and `DeleteLoadBalancer`.
 - **Target group** – `CreateTargetGroup`, `DescribeTargetGroups`, `DescribeTargetGroupAttributes`, `ModifyTargetGroup`, `ModifyTargetGroupAttributes` and `DeleteTargetGroup`.
 - **Listener** – `CreateListener`, `DescribeListeners`, `DescribeListenerAttributes`, `ModifyListener`, `ModifyListenerAttributes` and `DeleteListener`.
 - **Rule** – `CreateRule`, `DescribeRules`, `ModifyRule`, `SetRulePriorities` and `DeleteRule`.
 - **Certificate** – `AddListenerCertificates`, `DescribeListenerCertificates` and `RemoveListenerCertificates`.
+- **Target** – `RegisterTargets`, `DescribeTargetHealth` and `DeregisterTargets`.
+- **Trust store** – `CreateTrustStore`, `DescribeTrustStores`, `ModifyTrustStore` and `DeleteTrustStore`.
+- **Revocation list** – `AddTrustStoreRevocations`, `DescribeTrustStoreRevocations` and `RemoveTrustStoreRevocations`.

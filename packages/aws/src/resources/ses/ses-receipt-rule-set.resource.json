@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/ses/receipt-rule-set",
+  "level": "untested",
+  "deletes": "receipt rules, also those added outside Notation",
+  "createCall": "CreateReceiptRuleSet",
+  "deletionRefused": "AWS doesn't delete the active receipt rule set. Make another rule set active, or turn off receiving, and then try again.",
+  "updateCalls": [],
+  "fields": {
+    "Name": {
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$"
+    }
+  }
+}

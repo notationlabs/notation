@@ -237,6 +237,8 @@ export const DatabaseMigrationServiceReplicationConfig =
             TargetEndpointArn: settings.TargetEndpointArn,
             ReplicationType: settings.ReplicationType,
             TableMappings: settings.TableMappings,
+            // The live ones aren't sent back. They name the log group and stream,
+            // which AWS refuses in an update.
             ReplicationSettings: settings.ReplicationSettings,
             ComputeConfig: wholeCompute(live, settings.ComputeConfig),
           });

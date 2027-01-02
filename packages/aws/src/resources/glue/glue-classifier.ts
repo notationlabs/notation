@@ -7,10 +7,11 @@ import type {
   UpdateClassifierInput,
 } from "@notation/blueprints-aws-glue";
 import { change, readOrMissing, remove } from "src/resources/utils/calls";
+import { withLiveMembers } from "src/resources/utils/live-members";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { removedMember } from "src/resources/utils/removed-member";
 import { glueClient } from "./client";
-import { createNew, observed, withLiveMembers } from "./shared";
+import { createNew, observed } from "./shared";
 
 const values = (
   await optionalPackage(

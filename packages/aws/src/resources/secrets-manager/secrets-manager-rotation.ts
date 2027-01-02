@@ -5,6 +5,7 @@ import {
   resource,
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
+  sameValue,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
@@ -12,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { remove } from "src/resources/utils/calls";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 import { secretsManagerClient } from "./client";
 import { SecretsManagerSecret } from "./secrets-manager-secret";
 import {
@@ -161,10 +163,15 @@ export const SecretsManagerRotation =
       const secret = await findSecret(key.SecretARN);
       if (!secret) throw missingSecret(key.SecretARN);
       refusePendingRotation(secret);
+      const unset = unsetDuration(secret.RotationRules, params.RotationRules);
       try {
-        await rotate({ ...params, ...key });
+        await rotate({
+          ...params,
+          ...key,
+          RotationRules: { ...params.RotationRules, ...unset },
+        });
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
@@ -201,6 +208,22 @@ const rotate = (params: SecretsManagerRotationSchema["CreateParams"]) =>
     RotationRules: params.RotationRules,
     RotateImmediately: false,
   });
+
+/**
+ * Returns the live duration if config sets none, because AWS doesn't say what an
+ * update that leaves it out does. With another schedule, the window could run
+ * into the next one, which AWS refuses.
+ */
+function unsetDuration(
+  live: RotationRules | undefined,
+  wanted: RotationRules,
+): { Duration?: string } {
+  return live?.Duration &&
+    wanted.Duration === undefined &&
+    sameValue(rulesOf(live, wanted), wanted)
+    ? { Duration: live.Duration }
+    : {};
+}
 
 /**
  * Leaves out the days that AWS calculates from an expression, and a duration

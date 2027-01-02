@@ -574,6 +574,24 @@ describe("RedshiftLogging", () => {
     expect(live().logging.LogDestinationType).toBe("cloudwatch");
   });
 
+  it("keeps the prefix and the logs that someone else chose", async () => {
+    await deploy(s3);
+    Object.assign(live().logging, {
+      S3KeyPrefix: "theirs/",
+      LogExports: ["userlog"],
+    });
+    await deploy({ ...s3, BucketName: "other" });
+    expect(live().logging).toEqual({
+      ...s3,
+      BucketName: "other",
+      S3KeyPrefix: "theirs/",
+      LogExports: ["userlog"],
+    });
+    // CloudWatch takes no prefix.
+    await deploy(cloudwatch);
+    expect(live().logging).toEqual(cloudwatch);
+  });
+
   it("refuses settings that don't fit the destination", async () => {
     for (const [config, message] of [
       [{ LogDestinationType: "s3" }, "needs a BucketName"],
