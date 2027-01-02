@@ -29,7 +29,12 @@
     }
   },
   "omitFields": ["lease_ttl", "skip_service_registration", "image_pins"],
-  "omitRequests": ["version", "include_leases", "current_version"],
+  "omitRequests": [
+    "version",
+    "include_leases",
+    "current_version",
+    "image_pins"
+  ],
   "secrets": {
     "incomplete_config.containers[].env_from[].env_var": false,
     "incomplete_config.containers[].files[].secret_name": false,
