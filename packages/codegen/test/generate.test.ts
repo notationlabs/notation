@@ -793,6 +793,95 @@ it("reads the state inside an object that the read returns whole", () => {
   ).not.toContain("DELETED");
 });
 
+describe("a create that answers with a list", () => {
+  const trustStore = loadBlueprint(
+    join(repo, `${awsInstalled}elastic-load-balancing-v2/trust-store.json`),
+  );
+  const spec = {
+    blueprint: trustStore.id,
+    deletes: false,
+    tags: false,
+    omitRequests: ["Names"],
+    fields: {
+      CaCertificatesBundleS3Bucket: { external: true, writeOnly: true },
+      CaCertificatesBundleS3Key: { writeOnly: true },
+      CaCertificatesBundleS3ObjectVersion: { required: true, writeOnly: true },
+    },
+  };
+  const newKeyEvidence = "A second create with the name is refused.";
+
+  it("takes the key only from an answer with one entry", () => {
+    const { code } = generate(trustStore, { ...spec, newKeyEvidence });
+    const body = /const created = [^]+?return \{ TrustStoreArn: [^}]+\};/;
+    const create = new Function("output", body.exec(code)![0]);
+    const answer = (...arns: unknown[]) => ({
+      TrustStores: arns.map((TrustStoreArn) => ({ TrustStoreArn })),
+    });
+    expect(create(answer("a"))).toEqual({ TrustStoreArn: "a" });
+    expect(() => create(answer("a", "b"))).toThrow(
+      "Create returned [a, b] instead of one TrustStoreArn",
+    );
+    for (const empty of [{}, answer(), answer(undefined), answer("")]) {
+      expect(() => create(empty)).toThrow("Create returned [] instead of one");
+    }
+  });
+
+  it("asks for evidence that the create makes one resource", () => {
+    const b = structuredClone(trustStore);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists!.sameInput = "refused";
+    expect(() => generate(b, spec)).toThrow(
+      "Set newKeyEvidence to the evidence that each request makes exactly one new resource, and that the answer lists only that resource",
+    );
+    expect(generate(b, { ...spec, newKeyEvidence }).code).toContain(
+      "const created =",
+    );
+  });
+
+  it("asks about the list in the other questions about the new key", () => {
+    const one =
+      ", that each request makes exactly one, and that the answer lists only that resource";
+    const change = (edit: (b: typeof trustStore) => void) => {
+      const b = structuredClone(trustStore);
+      const create = b.operations.find((op) => op.name === "create")!;
+      delete create.onCreateIfExists;
+      create.notes = [];
+      edit(b);
+      return () => generate(b, spec);
+    };
+    expect(
+      change((b) => {
+        b.calls.find((call) => call.name === "CreateTrustStore")!.name =
+          "AuthorizeTrustStore";
+        b.operations.find((op) => op.name === "create")!.steps[0]!.oneOfCalls =
+          ["AuthorizeTrustStore"];
+      }),
+    ).toThrow(`makes a new resource and changes no other one${one}`);
+    expect(change(() => {})).toThrow(`returns a fresh key${one}`);
+    expect(change((b) => delete b.identity.lookups)).toThrow(
+      `it fails or returns a new key${one}`,
+    );
+
+    const b = structuredClone(trustStore);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const copy = b.calls.find((call) => call.name === "CreateTrustStore")!;
+    b.calls.push({ ...structuredClone(copy), name: "CopyTrustStore" });
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    create.steps = [
+      { oneOfCalls: ["CreateTrustStore"], when: "the store is empty" },
+      { oneOfCalls: ["CopyTrustStore"], when: "the store is a copy" },
+    ];
+    expect(() =>
+      generate(b, { ...spec, createCall: "CreateTrustStore" }),
+    ).toThrow(
+      `in several ways. Set newKeyEvidence to the evidence that CreateTrustStore always makes a new resource and changes no other one${one}`,
+    );
+  });
+});
+
 it("finds an AWS resource by a key that the request and the list share", () => {
   const b = structuredClone(scheduleGroup);
   const call = (name: string) => b.calls.find((call) => call.name === name)!;
@@ -847,6 +936,105 @@ it("sends a new idempotency token if an AWS call requires one", () => {
   expect(code.match(/randomUUID\(\)/g)).toHaveLength(1);
 });
 
+describe("a create that can return the resource with the same unique name", () => {
+  const activity = loadBlueprint(
+    join(repo, `${awsInstalled}sfn/activity.json`),
+  );
+  const spec = {
+    blueprint: activity.id,
+    deletes: false,
+    tags: false,
+    acceptCreateRace: {
+      createEvidence: "CreateActivity is idempotent for the name.",
+      readEvidence: "Names have a single form.",
+    },
+    fields: {
+      name: { name: "Title" },
+      encryptionConfiguration: { external: true as const },
+    },
+  };
+  const { lookups } = activity.identity;
+
+  it("refuses the create if a list has the name", () => {
+    const { acceptCreateRace: _, ...undecided } = spec;
+    expect(() => generate(activity, undecided)).toThrow(
+      "affects only the resource with the same name, and readEvidence",
+    );
+    const { code } = generate(activity, spec);
+    expect(code).toMatch(
+      /listActivities\(\{ nextToken: token \}\)[^]+\(entry\) => \[entry\.name\], \[params\.Title\]/,
+    );
+    expect(code).toMatch(
+      /if \(await findExisting\(params\)\) \{\s+throw new Error\("Refusing to take over an existing \w+ with the same Title\."\);[^]+createActivity\(/,
+    );
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the search and the create, deploy takes it over",
+    );
+  });
+
+  it("matches every value of a part that the config leaves out", () => {
+    const b = structuredClone(activity);
+    const list = b.calls.find((call) => call.name === "ListActivities")!;
+    b.fields.push({
+      ...structuredClone(b.fields.find((field) => field.name === "name")!),
+      name: "stage",
+      requiredBy: undefined,
+    });
+    b.calls
+      .find((call) => call.name === "CreateActivity")!
+      .sends.push({ path: "stage", field: "stage" });
+    list.returns.push({ path: "activities[].stage", field: "stage" });
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
+    expect(generate(b, spec).code).toContain(
+      "[entry.name, params.Stage === undefined ? undefined : entry.stage], [params.Title, params.Stage]",
+    );
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["stage"] }];
+    expect(() => generate(b, spec)).toThrow("The service can choose stage");
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
+    expect(() => generate(b, { ...spec, omitRequests: ["stage"] })).toThrow(
+      "can't look for an existing resource without stage",
+    );
+  });
+
+  it("refuses a create if no search finds what it could return", () => {
+    const b = structuredClone(activity);
+    b.identity.lookups = [lookups![0]!, { ...lookups![0]!, fields: ["id"] }];
+    expect(() => generate(b, spec)).toThrow("a single unique lookup");
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["creationDate"] }];
+    expect(() => generate(b, spec)).toThrow("which the config can't rule out");
+    b.identity.lookups = lookups;
+    const list = b.calls.find((call) => call.name === "ListActivities")!;
+    list.returns = list.returns.filter(({ path }) => path !== "nextToken");
+    expect(() => generate(b, spec)).toThrow("No call lists the resources");
+  });
+
+  it("refuses a search that could miss a resource or print a secret", () => {
+    const failing = structuredClone(activity);
+    failing.calls
+      .find((call) => call.name === "ListActivities")!
+      .returns.push({ path: "errors[].code" } as never);
+    expect(() => generate(failing, spec)).toThrow(
+      "No call lists the resources",
+    );
+    const secret = structuredClone(activity);
+    secret.fields.find((field) => field.name === "name")!.sensitive = true;
+    expect(() => generate(secret, spec)).toThrow(
+      "can't look for an existing resource by name, because it is sensitive",
+    );
+  });
+
+  it("says that the search can miss a new resource", () => {
+    const code = (choice: object) =>
+      generate(activity, { ...spec, ...choice }).code.replace(
+        /\s+\*?\s*/g,
+        " ",
+      );
+    expect(code({ readLagsCreate: true, readLagSeconds: 30 })).toContain(
+      "The search can also miss a resource that was created in the last 30 seconds.",
+    );
+  });
+});
+
 it("leaves out of a read what only AWS sets inside an input", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;
@@ -876,6 +1064,92 @@ it("leaves out of a read what only AWS sets inside an input", () => {
   const { code } = generate(b, groupSpec);
   expect(code).toContain('withoutOutputs(output.Window, ["NextRun"])');
   expect(code).not.toContain("NextRun:");
+});
+
+describe("an AWS resource that the calls take in a list", () => {
+  const certificate = loadBlueprint(
+    join(
+      repo,
+      `${awsInstalled}elastic-load-balancing-v2/listener-certificate.json`,
+    ),
+  );
+  const spec = {
+    blueprint: certificate.id,
+    deletes: false,
+    acceptCreateRace: {
+      createEvidence: "The listener and certificate are the whole key.",
+      readEvidence: "Both calls accept only ARNs.",
+    },
+    fields: {
+      ListenerArn: { external: true },
+      CertificateArn: { external: true },
+    },
+  };
+
+  it("sends a list with only this resource", () => {
+    // The default certificate of the listener is in the list too.
+    const deletedStates = { IsDefault: ["true"] };
+    const { code } = generate(certificate, { ...spec, deletedStates });
+    expect(code).toContain('!["true"].includes(String(entry.IsDefault))');
+    const list = (source: string) =>
+      `Certificates: [{ CertificateArn: ${source}.CertificateArn, }]`;
+    expect(code).toContain(list("params"));
+    expect(code).toContain(list("key"));
+  });
+
+  it("asks whether a call keeps the other entries", () => {
+    const b = structuredClone(certificate);
+    const name = "AddListenerCertificates";
+    b.calls.find((call) => call.name === name)!.name = "SetCertificates";
+    b.operations.find((op) => op.name === "create")!.steps[0]!.oneOfCalls = [
+      "SetCertificates",
+    ];
+    expect(() => generate(b, spec)).toThrow(
+      "SetCertificates sends the resource as an entry of Certificates. Set listEvidence",
+    );
+    const listEvidence = "The reference says that it adds certificates.";
+    expect(generate(b, { ...spec, listEvidence }).code).toContain(
+      "setCertificates(createRequest(params))",
+    );
+  });
+
+  it("refuses evidence that no call needs", () => {
+    expect(() =>
+      generate(certificate, { ...spec, listEvidence: "It adds." }),
+    ).toThrow("No call needs listEvidence");
+  });
+
+  it("fails a read that lists another failure than a missing resource", () => {
+    const b = structuredClone(certificate);
+    b.calls
+      .find((call) => call.name === "DescribeListenerCertificates")!
+      .returns.push(
+        { path: "errors[].code" } as never,
+        { path: "unprocessed[].Arn" } as never,
+      );
+    expect(() => generate(b, spec)).toThrow(
+      "lists what it can't read in errors and unprocessed. Set missingReasons",
+    );
+    const code = (missingReasons: Record<string, string[]>) =>
+      generate(b, { ...spec, missingReasons }).code;
+    expect(code({ "errors[].code": ["NotFound"] })).toContain(
+      'failures: [...(page.errors ?? []).filter((entry) => !["NotFound"].includes(String(entry.code))), ...(page.unprocessed ?? [])]',
+    );
+    expect(code({})).toContain("failures: [...(page.errors ?? []), ...");
+    // The failures of the read aren't about the delete.
+    b.calls
+      .find((call) => call.name === "RemoveListenerCertificates")!
+      .returns.push({ path: "errors[].code" } as never);
+    expect(code({})).toContain(
+      'checkFailures("RemoveListenerCertificates", output.errors);',
+    );
+    expect(() => code({ "errors[].reason": ["NotFound"] })).toThrow(
+      "missingReasons needs one member of the entries in errors",
+    );
+    expect(() =>
+      generate(certificate, { ...spec, missingReasons: {} }),
+    ).toThrow("lists no failures for missingReasons");
+  });
 });
 
 it("refuses an AWS update that only adds to a value", () => {
@@ -1333,10 +1607,6 @@ describe("what an AWS service does without a word", () => {
     expect(choose(b, required)).not.toContain(check);
     b.fields.push({ ...named(b, "Arn"), name: "Failures" });
     remove.returns = [{ path: "Failures", field: "Failures" }];
-    expect(choose(b, required)).toContain(check);
-    // The failures of the read aren't about the delete.
-    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
-    remove.returns = [{ path: "Failures" } as never];
     expect(choose(b, required)).toContain(check);
     // Some blueprints have only the members of the list's entries. One of them
     // can be the key, which the read returns too.
