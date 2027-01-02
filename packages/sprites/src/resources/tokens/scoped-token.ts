@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 
 import * as v from "valibot";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
@@ -227,9 +227,10 @@ export const ScopedToken = scopedTokenSchema.defineOperations({
         token_id: TokenId,
       });
     } catch (error) {
-      // The blueprint doesn't explain a 404. It means that the organization has
-      // no such token: the call names nothing else that could be missing, and
-      // revoking a root token also revokes the tokens made with it.
+      // Sprites answers 204 for a token that is expired or already revoked, and
+      // 404 only if it doesn't know the root token. Revoking a root token also
+      // revokes the tokens made with it. But Sprites might answer the same for a
+      // root token of another organization, which the docs page warns about.
       if (errorMetadata(error)?.status === 404) return;
       throw mapToStandardError(error, {
         known: matchError(error, tokens.deleteToken),

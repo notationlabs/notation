@@ -2,7 +2,7 @@
 
 `@notation/sprites` makes API tokens for [Fly.io Sprites](https://docs.fly.io/sprites/quickstart.md), which are sandboxes with their own disk and URL. Each token allows only the actions and Sprites that you choose, and deploy renews it.
 
-> **`ScopedToken` is Untested.** It only follows the documentation of Sprites, so try it on a stage without production traffic first.
+Making, renewing and revoking a `ScopedToken` is tested against Sprites. That Sprites keeps to each limit of a token isn't, so try the limits that you rely on.
 
 ## Credentials
 
