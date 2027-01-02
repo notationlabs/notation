@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/securityhub/insight",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that the create call returns the ARN of the insight. It doesn't list Name as unique, records no idempotency token, and lists ResourceConflictException with status 409 as a refusal."
+}

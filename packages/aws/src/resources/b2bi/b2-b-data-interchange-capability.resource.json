@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/b2bi/capability",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The service assigns capabilityId, and the blueprint lists no lookup by name. It records that clientToken is reserved for future use, so the service doesn't link a create to an earlier one.",
+  "fields": {
+    "configuration": {
+      "external": true
+    },
+    "instructionsDocuments": {
+      "external": true,
+      "rejectClear": "AWS keeps documents that an update leaves out, and it isn't known how to remove them. Set another value instead."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

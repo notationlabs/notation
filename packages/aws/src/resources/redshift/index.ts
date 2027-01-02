@@ -12,3 +12,4 @@ export * from "./redshift-scheduled-action";
 export * from "./redshift-snapshot-copy-grant";
 export * from "./redshift-snapshot-schedule";
 export * from "./redshift-usage-limit";
+export * from "./redshift-cluster";

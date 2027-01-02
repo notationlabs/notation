@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 const values = (
@@ -170,6 +171,7 @@ export type CognitoIdentityProviderUserPoolSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type CognitoIdentityProviderUserPoolDependencies = {
+  kMSKey: KMSKeyInstance;
   iAMRole: IAMRoleInstance;
 };
 
@@ -187,7 +189,6 @@ export type CognitoIdentityProviderUserPoolDependencies = {
 //   it. It is set by SetUserPoolMfaConfig.
 // TODO: depend on aws/lambda/function, which has no resource in the package
 //   yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/ses/email-identity, which has no resource in the package
 //   yet.
 // TODO: depend on aws/cognito-identity-provider/user-pool-domain, which has no

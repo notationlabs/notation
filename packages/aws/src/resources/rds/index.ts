@@ -1,4 +1,5 @@
 export * from "./rds-blue-green-deployment";
+export * from "./rds-event-subscription";
 export * from "./rds-global-cluster";
 export * from "./rds-option-group";
 export * from "./rdsdb-cluster";
@@ -10,3 +11,4 @@ export * from "./rdsdb-proxy-endpoint";
 export * from "./rdsdb-proxy";
 export * from "./rdsdb-shard-group";
 export * from "./rdsdb-subnet-group";
+export * from "./rds-branch";

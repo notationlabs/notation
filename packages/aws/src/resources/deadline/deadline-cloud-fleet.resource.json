@@ -1,0 +1,27 @@
+{
+  "name": "DeadlineCloudFleet",
+  "blueprint": "aws/deadline/fleet",
+  "level": "untested",
+  "deletes": "workers and member access",
+  "tags": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns fleetId, and the blueprint lists no lookup by name. It records that the server uses clientToken to recognize retries of the same request, and the resource doesn't send one.",
+  "fields": {
+    "farmId": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "configuration": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "Set an empty description instead."
+    },
+    "minWorkerCount": {
+      "clear": 0
+    }
+  },
+  "omitFields": ["hostConfiguration"]
+}

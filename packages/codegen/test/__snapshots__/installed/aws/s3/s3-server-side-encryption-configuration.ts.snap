@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type S3ServerSideEncryptionConfigurationKey = {
   Bucket: string;
@@ -38,10 +39,14 @@ export type S3ServerSideEncryptionConfigurationSchema = {
   ReadResult: S3ServerSideEncryptionConfigurationReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type S3ServerSideEncryptionConfigurationDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: Directory buckets share these calls. They take SSE-S3 or SSE-KMS with
 //   one customer managed key, have no DSSE-KMS or SSE-C default, and need the
 //   Regional endpoint.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/s3/bucket, which has no resource in the package yet.
 const s3ServerSideEncryptionConfiguration =
   resource<S3ServerSideEncryptionConfigurationSchema>({
@@ -287,7 +292,9 @@ export const S3ServerSideEncryptionConfiguration =
           throw mapToStandardError(error, { known });
         }
       },
-    });
+    })
+    .requireDependencies<S3ServerSideEncryptionConfigurationDependencies>()
+    .deriveParams(async () => ({}));
 
 export type S3ServerSideEncryptionConfigurationInstance = InstanceType<
   typeof S3ServerSideEncryptionConfiguration

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/browser-profile",
+  "level": "untested",
+  "deletes": "saved browser sessions",
+  "newKeyEvidence": "The blueprint records profileId as the unique identifier that CreateBrowserProfile returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "profileArn"
+  }
+}
