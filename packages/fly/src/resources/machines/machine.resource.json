@@ -28,16 +28,8 @@
       "writeOnly": true
     }
   },
-  "omitFields": [
-    "lease_ttl",
-    "skip_service_registration",
-    "image_pins"
-  ],
-  "omitRequests": [
-    "version",
-    "include_leases",
-    "current_version"
-  ],
+  "omitFields": ["lease_ttl", "skip_service_registration", "image_pins"],
+  "omitRequests": ["version", "include_leases", "current_version"],
   "secrets": {
     "incomplete_config.containers[].env_from[].env_var": false,
     "incomplete_config.containers[].files[].secret_name": false,
@@ -60,9 +52,7 @@
     }
   ],
   "deletedStates": {
-    "state": [
-      "destroyed"
-    ]
+    "state": ["destroyed"]
   },
   "waitStates": {
     "state": [
@@ -78,10 +68,7 @@
     ]
   },
   "failedStates": {
-    "state": [
-      "failed",
-      "launch_failed"
-    ]
+    "state": ["failed", "launch_failed"]
   },
   "waitForDelete": true,
   "notFoundEvidence": false,
