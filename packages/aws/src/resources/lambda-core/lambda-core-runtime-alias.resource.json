@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/lambda-core/runtime-alias",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "deletedStates": {
+    "State": ["PENDING_DELETION", "DELETING"]
+  },
+  "omitRequests": ["RecoveryWindowInDays"],
+  "fields": {
+    "RuntimeName": {
+      "external": true,
+      "pattern": "^[a-z0-9]([a-z0-9_.-]{0,126}[a-z0-9])?$"
+    },
+    "RuntimeVersion": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

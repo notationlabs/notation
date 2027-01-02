@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/sagemaker/inference-gateway",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AddInferenceGateway names the global gateway, the cluster, the namespace and the name, which are the whole identity in the blueprint. For an existing association it returns the current status, and it refuses a gateway that belongs to another global gateway.",
+    "readEvidence": "ListInferenceGateways takes the same Identifier as AddInferenceGateway, so every form of it reaches the same global gateway. It returns the cluster ARN, the namespace and the name of each member."
+  },
+  "fields": {
+    "Identifier": {
+      "external": true
+    },
+    "ClusterArn": {
+      "external": true
+    }
+  },
+  "waitForDelete": true
+}

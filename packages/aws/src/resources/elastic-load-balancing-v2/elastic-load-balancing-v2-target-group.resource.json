@@ -1,0 +1,49 @@
+{
+  "blueprint": "aws/elastic-load-balancing-v2/target-group",
+  "name": "ElasticLoadBalancingV2TargetGroup",
+  "level": "standard",
+  "deletes": "target registrations and attributes",
+  "newKeyEvidence": "The blueprint says that CreateTargetGroup takes one Name, and that names are unique per account and Region. A repeated create with the same settings keeps the existing group, and one with other settings is refused. So a request for a name that isn't taken makes one group. Create fails if the answer doesn't list exactly one.",
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that names are unique per account and Region, that a repeated create with the same settings keeps the existing group, and that AWS refuses one with other settings. The request names no other target group.",
+    "readEvidence": "DescribeTargetGroups returns the TargetGroupName of each target group of the account and Region. The search sends no name, ARN or load balancer, so nothing filters the list, and it goes through every page."
+  },
+  "readCall": "DescribeTargetGroups",
+  "updateCalls": ["ModifyTargetGroup"],
+  "omitRequests": ["LoadBalancerArn", "Names"],
+  "fields": {
+    "TargetGroupName": {
+      "pattern": "^(?!-)[A-Za-z0-9-]{1,32}(?<!-)$"
+    },
+    "VpcId": {
+      "external": true
+    },
+    "HealthCheckProtocol": {
+      "rejectClear": "Notation can't reset HealthCheckProtocol of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthCheckPort": {
+      "rejectClear": "Notation can't reset HealthCheckPort of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthCheckEnabled": {
+      "rejectClear": "Notation can't reset HealthCheckEnabled of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthCheckPath": {
+      "rejectClear": "Notation can't reset HealthCheckPath of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthCheckIntervalSeconds": {
+      "rejectClear": "Notation can't reset HealthCheckIntervalSeconds of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthCheckTimeoutSeconds": {
+      "rejectClear": "Notation can't reset HealthCheckTimeoutSeconds of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "HealthyThresholdCount": {
+      "rejectClear": "Notation can't reset HealthyThresholdCount of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "UnhealthyThresholdCount": {
+      "rejectClear": "Notation can't reset UnhealthyThresholdCount of a target group to its default. Set the value that you want instead of removing it."
+    },
+    "Matcher": {
+      "rejectClear": "Notation can't reset Matcher of a target group to its default. Set the value that you want instead of removing it."
+    }
+  }
+}

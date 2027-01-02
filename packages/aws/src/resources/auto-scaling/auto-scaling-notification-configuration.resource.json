@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/auto-scaling/notification-configuration",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutNotificationConfiguration updates the existing one with the same AutoScalingGroupName and TopicARN. The request names no other resource that it changes.",
+    "readEvidence": "DescribeNotificationConfigurations takes the same AutoScalingGroupName and TopicARN as PutNotificationConfiguration, and returns them in each entry."
+  },
+  "fields": {
+    "AutoScalingGroupName": {
+      "external": true
+    },
+    "TopicARN": {
+      "external": true
+    },
+    "NotificationTypes": {
+      "writeOnly": true
+    }
+  },
+  "omitRequests": ["AutoScalingGroupNames"],
+  "sendValues": [
+    {
+      "call": "DescribeNotificationConfigurations",
+      "path": "IncludeManagedResources",
+      "value": true,
+      "evidence": "It only makes the answer include the resources that an AWS service manages. A create then refuses one of these instead of overwriting it."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/cleanrooms/intermediate-table-analysis-rule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "intermediateTableId": {
+      "external": true
+    },
+    "policy": {
+      "external": true
+    }
+  }
+}

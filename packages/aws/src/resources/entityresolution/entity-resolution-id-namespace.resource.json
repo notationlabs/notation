@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/entityresolution/id-namespace",
+  "level": "untested",
+  "outputs": ["idNamespaceArn"],
+  "deletes": false,
+  "tags": false,
+  "omitFields": [
+    "idMappingWorkflowProperties[].providerProperties.providerConfiguration"
+  ],
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "inputSourceConfig": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the input sources. Set it to the value that you want instead."
+    },
+    "idMappingWorkflowProperties": {
+      "rejectClear": "AWS does not document how to remove the workflow properties. Set it to the value that you want instead."
+    },
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the role. Set it to the value that you want instead."
+    }
+  }
+}

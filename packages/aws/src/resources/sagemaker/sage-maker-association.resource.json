@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/sagemaker/association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AddAssociation names only the source and the destination, which are the whole identity in the blueprint. It can't change another association.",
+    "readEvidence": "ListAssociations takes the same SourceArn and DestinationArn as AddAssociation, and returns both in each entry. Both must be ARNs, so a key has one form."
+  },
+  "omitRequests": [
+    "SourceType",
+    "DestinationType",
+    "AssociationType",
+    "CreatedAfter",
+    "CreatedBefore",
+    "SortBy",
+    "SortOrder"
+  ]
+}

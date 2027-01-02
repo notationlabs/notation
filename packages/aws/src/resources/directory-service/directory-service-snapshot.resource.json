@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/directory-service/snapshot",
+  "level": "untested",
+  "deletes": "backup of the directory",
+  "newKeyEvidence": "Each CreateSnapshot starts a manual snapshot and returns the SnapshotId that AWS assigns to it. The request has no idempotency token, and the blueprint calls Name descriptive and doesn't list it as unique.",
+  "omitRequests": ["DirectoryId"],
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "blueprint": "aws/gamelift/scaling-policy",
+  "level": "untested",
+  "deletedStates": {
+    "Status": [
+      "DELETED"
+    ]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "PutScalingPolicy updates only the policy of the same fleet and name.",
+    "readEvidence": "DescribeScalingPolicies takes the same fleet ID and returns the name of each of its policies. The pattern allows only an ID, because the read returns no fleet ARN as the FleetId. The resource sends no status or location filter, which could hide a policy."
+  },
+  "omitRequests": [
+    "StatusFilter",
+    "Location"
+  ],
+  "deletes": false,
+  "fields": {
+    "FleetId": {
+      "external": true,
+      "pattern": "^[a-z]*fleet-[a-zA-Z0-9\\-]+$"
+    },
+    "ScalingAdjustment": {
+      "rejectClear": "GameLift might keep the old adjustment. Declare a policy with another name instead."
+    },
+    "ScalingAdjustmentType": {
+      "rejectClear": "GameLift might keep the old adjustment type. Declare a policy with another name instead."
+    },
+    "Threshold": {
+      "rejectClear": "GameLift might keep the old threshold. Declare a policy with another name instead."
+    },
+    "ComparisonOperator": {
+      "rejectClear": "GameLift might keep the old operator. Declare a policy with another name instead."
+    },
+    "EvaluationPeriods": {
+      "rejectClear": "GameLift might keep the old evaluation periods. Declare a policy with another name instead."
+    },
+    "PolicyType": {
+      "rejectClear": "GameLift might keep the old policy type. Declare a policy with another name instead."
+    },
+    "TargetConfiguration": {
+      "rejectClear": "GameLift might keep the old target. Declare a policy with another name instead."
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/route53-recovery-readiness/recovery-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Cells": {
+      "external": true
+    }
+  }
+}

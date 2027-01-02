@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/appstream/entitlement",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "StackName": {
+      "external": true
+    },
+    "Description": {
+      "clear": ""
+    }
+  }
+}
