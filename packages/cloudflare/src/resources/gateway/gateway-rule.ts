@@ -426,6 +426,10 @@ const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
  * a header can be a secret. An update reads them and sends them back. It loses
  * a change that someone else makes to them between the two calls.
  *
+ * An update keeps what someone set outside deploy and the config leaves out. But
+ * if the config has `RuleSettings`, the update removes the settings that
+ * `RuleSettings` leaves out.
+ *
  * Follows the blueprint `cloudflare/gateway/rule` at version 1.0.0.
  */
 export const GatewayRule = gatewayRuleSchema.defineOperations({

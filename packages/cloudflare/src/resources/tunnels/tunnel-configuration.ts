@@ -281,7 +281,9 @@ async function checkUnused(key: TunnelConfigurationKey): Promise<void> {
  * An update keeps the `OriginRequest` settings that someone added outside
  * deploy, if the config leaves out `OriginRequest`, and those that this resource
  * doesn't have, such as `bastionMode`. It removes such a setting from the
- * `originRequest` of a rule, because it replaces all rules.
+ * `originRequest` of a rule, because it replaces all rules. If the config has
+ * `OriginRequest`, the update also removes the settings that `OriginRequest`
+ * leaves out, such as `access`.
  *
  * Create fails if the tunnel already has a configuration. If someone else makes
  * one between that check and the create, deploy replaces it.

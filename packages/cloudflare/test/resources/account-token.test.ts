@@ -742,7 +742,13 @@ describe("AccountToken", () => {
         NotBefore: undefined,
       };
 
-      await token.update!(key, removed as any, params, {} as any);
+      const last = {
+        Condition: { requestIp: { in: RANGES } },
+        ExpiresOn: "2031-01-01T00:00:00Z",
+        NotBefore: "2026-01-01T00:00:00Z",
+      };
+
+      await token.update!(key, removed as any, params, last as any);
 
       expect(calls.at(-1)!.body).toMatchObject({
         condition: {},
@@ -752,15 +758,19 @@ describe("AccountToken", () => {
     });
 
     // Cloudflare keeps what a PUT leaves out.
-    it("doesn't touch limits that the config never had", async () => {
+    it("sends neither the policies nor the limits if only the name changes", async () => {
       route({});
 
       await token.update!(key, { Name: "new" } as any, params, {} as any);
 
       const body = calls.at(-1)!.body as object;
-      expect(body).toHaveProperty("policies");
-      for (const limit of ["condition", "expires_on", "not_before"]) {
-        expect(body).not.toHaveProperty(limit);
+      for (const name of [
+        "policies",
+        "condition",
+        "expires_on",
+        "not_before",
+      ]) {
+        expect(body).not.toHaveProperty(name);
       }
     });
   });

@@ -261,19 +261,25 @@ const keyRequest = (key: AccessIdentityProviderKey) => ({
   account_id: key.AccountId,
 });
 
-/** Leaves out the members that only Cloudflare sets, and the secrets. */
+/**
+ * Leaves out the members that only Cloudflare sets, and the secrets. Also leaves
+ * out a param that `desired` doesn't have, so that the state shows which ones an
+ * update can remove.
+ */
 const readParams = (
   output: NonNullable<GetIdentityProviderOutput>,
   desired?: AccessIdentityProviderUpdateParams,
 ) => ({
   Config: readSettings(configSchema, output.config, desired?.Config) ?? {},
   IdentityProviderName: output.name,
-  SamlCertificateSetId: output.saml_certificate_set_id || undefined,
-  ScimConfig: readSettings(
-    scimConfigSchema,
-    output.scim_config,
-    desired?.ScimConfig,
-  ),
+  SamlCertificateSetId:
+    desired && desired.SamlCertificateSetId === undefined
+      ? undefined
+      : output.saml_certificate_set_id || undefined,
+  ScimConfig:
+    desired && desired.ScimConfig === undefined
+      ? undefined
+      : readSettings(scimConfigSchema, output.scim_config, desired?.ScimConfig),
   Type: output.type,
 });
 
@@ -327,6 +333,46 @@ function unknownSettings(
   return Object.fromEntries(scim);
 }
 
+/** The settings with a text or a list that can limit who can log in. */
+const limits = ["apps_domain", "idp_public_certs", "metadata_url", "prompt"];
+
+/**
+ * Throws if the provider has a setting that limits a login or removes access,
+ * and the config leaves it out of an object that it does have. An update would
+ * turn it off. Deploy can't tell if someone else has set it, or if the config
+ * has just removed it.
+ */
+function checkLimits(
+  live: NonNullable<GetIdentityProviderOutput>,
+  params: AccessIdentityProviderUpdateParams,
+): void {
+  const missing = (
+    path: "Config" | "ScimConfig",
+    settings: Record<string, unknown> = {},
+  ) =>
+    Object.entries(settings)
+      .filter(
+        ([name, value]) =>
+          (params[path] as Record<string, unknown>)[name] === undefined &&
+          (value === true ||
+            (limits.includes(name) && value && String(value) !== "") ||
+            (name === "identity_update_behavior" && value !== "no_action")),
+      )
+      .map(([name]) => `${path}.${name}`);
+  const scim = readSettings(scimConfigSchema, live.scim_config);
+  const names = [
+    // The settings of another type don't apply.
+    ...(live.type === params.Type
+      ? missing("Config", readSettings(configSchema, live.config))
+      : []),
+    ...(params.ScimConfig ? missing("ScimConfig", scim) : []),
+  ];
+  if (names.length === 0) return;
+  throw new Error(
+    `The identity provider ${live.name} has settings that your code leaves out: ${names.join(", ")}. An update would turn them off, which could let more users log in or keep their access. Add them to your code. To turn one off, set it to false, or remove it in the Cloudflare dashboard.`,
+  );
+}
+
 /** Stands in for the client secret, which Cloudflare doesn't return. */
 const NOT_RETURNED = "(not returned)";
 
@@ -352,6 +398,12 @@ function refusePlainSecret(config: object): void {
  * Untested. Replacement is disabled. A login method that Access offers to
  * users, such as Microsoft Entra ID, Okta, a generic SAML or OIDC provider, or
  * a one-time PIN.
+ *
+ * An update keeps the `ScimConfig` and the `SamlCertificateSetId` that someone
+ * set outside deploy, if the config leaves them out. It fails if the provider
+ * has a setting that limits a login, such as `restrict_to_account_members`, and
+ * `Config` or `ScimConfig` leaves it out. It removes the other settings that
+ * `Config` leaves out, such as `claims`.
  *
  * Follows the blueprint `cloudflare/access/identity-provider` at version 1.0.0.
  */
@@ -408,7 +460,7 @@ export const AccessIdentityProvider = accessIdentityProvider
 
     // The PUT turns off SCIM, and with it the removal of deprovisioned users, if
     // the request leaves out `scim_config`.
-    update: async (key, patch, params) => {
+    update: async (key, _patch, params, state) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
@@ -416,15 +468,25 @@ export const AccessIdentityProvider = accessIdentityProvider
       let unset: Partial<AccessIdentityProviderUpdateParams> = {};
       try {
         const live = await access.getIdentityProvider(keyRequest(key));
+        if (!live) throw new Error("Cloudflare didn't return the provider.");
+        // After an update that failed, the patch can name a param that the
+        // config never had. The state has only those that it had.
+        const last = state as Partial<AccessIdentityProviderUpdateParams>;
+        const removed = Object.fromEntries(
+          (["SamlCertificateSetId", "ScimConfig"] as const)
+            .filter((name) => last[name] !== undefined && !params[name])
+            .map((name) => [name, undefined]),
+        );
+        checkLimits(live, params);
         if (needsSecret) {
           // After a refused update, going back to the old config changes nothing.
-          if (live && !changes(readParams(live, params), params)) return;
+          const isSame = !changes(readParams(live, params), params);
+          if (isSame && Object.keys(removed).length === 0) return;
           throw new Error(NEEDS_SECRET);
         }
-        if (!live) throw new Error("Cloudflare didn't return the provider.");
         const keptScim = unknownSettings(live);
         unset = unsetSettings<AccessIdentityProviderUpdateParams>(
-          patch,
+          removed,
           params,
           readParams(live),
           ["SamlCertificateSetId", "ScimConfig"],

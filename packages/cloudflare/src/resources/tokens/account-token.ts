@@ -251,7 +251,9 @@ export const AccountToken = accountTokenSchema.defineOperations({
     },
   },
 
-  read: async (key) => {
+  // Leaves out a limit that the config doesn't have, so that the state shows
+  // which limits an update can remove.
+  read: async (key, _context, params) => {
     let token: GetAccountTokenOutput;
     try {
       token = await tokens.getAccountToken(keyRequest(key));
@@ -274,31 +276,47 @@ export const AccountToken = accountTokenSchema.defineOperations({
           resources: v.parse(resourcesSchema, policy.resources),
         })),
       ),
-      ...(token.expires_on && { ExpiresOn: token.expires_on }),
-      ...(token.not_before && { NotBefore: token.not_before }),
+      ...(token.expires_on &&
+        (!params || params.ExpiresOn) && { ExpiresOn: token.expires_on }),
+      ...(token.not_before &&
+        (!params || params.NotBefore) && { NotBefore: token.not_before }),
       // `{}` and not undefined, so that drift is seen when the IP ranges
       // are removed in the dashboard. A config without a condition is not
       // compared.
-      Condition: sortedCondition(readCondition(token)) ?? {},
+      Condition: sortedCondition(readCondition(token, params)) ?? {},
     };
   },
 
-  // A PUT keeps what it leaves out. An empty condition and null times remove
-  // them from the token (blueprint 2.3.0, `unsetRequest` of `condition`,
-  // `expires_on` and `not_before`). So the update sends those only for a param
-  // that the config has removed. Otherwise a token could lose a limit that
-  // someone set outside deploy.
-  update: async (key, patch, params) => {
+  // A PUT keeps what it leaves out, so the update sends only what changes.
+  // Otherwise it could undo a limit that someone else has made tighter. An empty
+  // condition and null times remove them from the token (blueprint 2.3.0,
+  // `unsetRequest` of `condition`, `expires_on` and `not_before`). After an
+  // update that failed, `patch` can name a limit that the config never had. So
+  // the update removes only a limit that is in the state.
+  update: async (key, patch, params, state) => {
     checkResources(params.Policies);
+    const last = state as Partial<AccountTokenParams>;
+    const time = (name: "ExpiresOn" | "NotBefore") =>
+      name in patch
+        ? (params[name] ?? (last[name] ? null : undefined))
+        : undefined;
+    const { name, policies } = tokenRequest(params);
     try {
+      const condition =
+        "Condition" in patch
+          ? nextCondition(
+              readCondition(await tokens.getAccountToken(keyRequest(key))),
+              last.Condition,
+              params.Condition,
+            )
+          : undefined;
       await tokens.updateAccountToken({
         ...keyRequest(key),
-        ...tokenRequest(params),
-        ...("Condition" in patch && {
-          condition: conditionRequest(params.Condition) ?? {},
-        }),
-        ...("ExpiresOn" in patch && { expires_on: params.ExpiresOn ?? null }),
-        ...("NotBefore" in patch && { not_before: params.NotBefore ?? null }),
+        name,
+        policies: "Policies" in patch ? policies : undefined,
+        condition,
+        expires_on: time("ExpiresOn"),
+        not_before: time("NotBefore"),
       });
     } catch (error) {
       const known = matchError(error, tokens.updateAccountToken);
@@ -371,14 +389,38 @@ const conditionRequest = (
     },
   };
 
-const readCondition = (
+/** Returns the IP ranges, without a list that `params` don't have. */
+function readCondition(
   token: GetAccountTokenOutput,
-): AccountTokenCondition => ({
-  requestIp: {
-    in: token.condition?.request_ip?.in,
-    notIn: token.condition?.request_ip?.not_in,
-  },
-});
+  params?: Partial<AccountTokenParams>,
+): AccountTokenCondition {
+  const has = (list: "in" | "notIn") =>
+    !params || params.Condition?.requestIp?.[list];
+  const ranges = token.condition?.request_ip;
+  return {
+    requestIp: {
+      in: has("in") ? ranges?.in : undefined,
+      notIn: has("notIn") ? ranges?.not_in : undefined,
+    },
+  };
+}
+
+/**
+ * Returns the condition for an update, which replaces the whole condition. Keeps
+ * a list of IP ranges that neither the config nor the last deploy had, because
+ * someone else has added it.
+ */
+function nextCondition(
+  live: AccountTokenCondition,
+  last: AccountTokenCondition | undefined,
+  next: AccountTokenCondition | undefined,
+): ConditionRequest {
+  const ranges = (list: "in" | "notIn") =>
+    next?.requestIp?.[list] ??
+    (last?.requestIp?.[list] ? undefined : live.requestIp?.[list]);
+  const condition = { requestIp: { in: ranges("in"), notIn: ranges("notIn") } };
+  return conditionRequest(sortedCondition(condition)) ?? {};
+}
 
 /**
  * Throws for an `ExpiresOn` that has passed. Cloudflare creates such a token

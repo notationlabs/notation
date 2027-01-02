@@ -355,11 +355,17 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       });
     },
 
-    read: async (key) => {
+    // Leaves out a prefix that the config doesn't have, so that the state shows
+    // if an update can remove it.
+    read: async (key, _context, params) => {
       try {
         const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
         const rule = rules.find((rule) => rule.id === key.RuleId);
-        if (rule) return { ...key, ...fromApiRule(rule) };
+        if (rule) {
+          const { Prefix, ...rest } = fromApiRule(rule);
+          const isOurs = !params || params.Prefix !== undefined;
+          return { ...key, ...rest, Prefix: isOurs ? Prefix : undefined };
+        }
       } catch (error) {
         const known = matchError(error, r2.getBucketLifecycle);
         if (known?.kind !== "not found") {
@@ -371,7 +377,7 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
 
     // A not found of the bucket, from the GET or the PUT, wrote nothing, so
     // the attempt after it reads the rules again.
-    update: async (key, patch, params) => {
+    update: async (key, patch, params, state) => {
       checkHasTransition(key, params);
       await inBucketQueue(key, async () => {
         let unset: Partial<R2LifecycleRuleParams> = {};
@@ -380,8 +386,13 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           const live = rules.find((rule) => rule.id === key.RuleId);
           // The PUT replaces the rule, and would remove what the config leaves
           // out. Without the prefix, the rule would delete more objects.
+          // After an update that failed, the patch can name a prefix that the
+          // config never had.
+          const { Prefix, ...rest } = patch;
+          const hadPrefix =
+            (state as Partial<R2LifecycleRuleParams>).Prefix !== undefined;
           unset = unsetSettings<R2LifecycleRuleParams>(
-            patch,
+            hadPrefix ? patch : rest,
             params,
             live ? fromApiRule(live) : {},
             [
@@ -391,6 +402,14 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
               "StorageClassTransitions",
             ],
           );
+          const { Prefix: _, ...transitions } = unset;
+          const names = Object.keys(transitions);
+          const next = { ...params, ...unset }.Prefix ?? "";
+          if (names.length && next !== (live?.conditions.prefix ?? "")) {
+            throw new Error(
+              `The lifecycle rule ${JSON.stringify(key.RuleId)} has settings that your code leaves out: ${names.join(", ")}. With the new Prefix, they would apply to other objects, and could delete them. Add them to your code, or remove them in the Cloudflare dashboard.`,
+            );
+          }
           await putBucketSetting(
             key,
             "lifecycle",

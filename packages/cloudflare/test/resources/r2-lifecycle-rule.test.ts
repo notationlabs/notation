@@ -417,6 +417,31 @@ describe("R2LifecycleRule", () => {
     }
   });
 
+  it("keeps a prefix that the config never had after an update that failed", async () => {
+    const own = { ...apiRule, conditions: { prefix: "tmp/" } };
+    const { Prefix: _, ...rest } = params as typeof params & {
+      Prefix?: string;
+    };
+    mockResponses([ok({ rules: [own] }), ok()]);
+    await rule.update!(key, { Prefix: undefined } as any, rest, rest as any);
+    expect(calls.at(-1)!.body).toEqual({ rules: [own] });
+  });
+
+  it("doesn't apply a transition that the config leaves out to another prefix", async () => {
+    const transition = { condition: { type: "Age" as const, maxAge: 60 } };
+    const own = { ...apiRule, abortMultipartUploadsTransition: transition };
+    const { AbortMultipartUploadsTransition: _, ...rest } = params as any;
+    mockResponses([ok({ rules: [own] })]);
+    await expect(
+      rule.update!(
+        key,
+        { Prefix: "b/" } as any,
+        { ...rest, Prefix: "b/" },
+        rest,
+      ),
+    ).rejects.toThrow("leaves out: AbortMultipartUploadsTransition");
+  });
+
   it("deletes a rule whose bucket is deleted after the read", async () => {
     mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
 

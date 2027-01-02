@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
 import { collectResourceGraph } from "@notation/resource";
+import { sources } from "@notation/std/resources";
 import { AccessIdentityProvider } from "src/resources/access";
 import { GatewayList, GatewayRule } from "src/resources/gateway";
 import { Queue } from "src/resources/queues";
@@ -18,6 +19,7 @@ let runtime: NodeDurableRuntime;
 let live: any;
 let refusal: string | undefined;
 let executions: number;
+let puts: number;
 
 beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
@@ -29,6 +31,7 @@ beforeEach(() => {
   live = undefined;
   refusal = undefined;
   executions = 0;
+  puts = 0;
   mockFetch(({ method, url, body }) => {
     const { pathname } = new URL(url);
     if (pathname.endsWith("/permission_groups")) {
@@ -45,6 +48,7 @@ beforeEach(() => {
     if (/\/cfd_tunnel\/\w+$/.test(pathname)) {
       return ok({ id: "t1", remote_config: true, deleted_at: null });
     }
+    if (method === "PUT") puts++;
     if (method === "PUT" && refusal) return fail(400, 1, refusal);
     if (method === "POST" || method === "PUT") {
       const keeps = pathname.includes("/tokens");
@@ -70,17 +74,26 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function deploy(Resource: any, config: object) {
+async function deploy(
+  Resource: any,
+  config: object,
+  ClientSecret?: () => unknown,
+) {
   const { resources } = await collectResourceGraph(
     () => {
-      new Resource("thing", { config });
+      new Resource("thing", {
+        config: {
+          ...config,
+          ...(ClientSecret && { ClientSecret: ClientSecret() }),
+        },
+      });
     },
     { scope },
   );
   await runHoldingDeployment({
     runtime,
     resources,
-    registry: createResourceRegistry([Resource]),
+    registry: createResourceRegistry([Resource, sources.Env]),
     emit: () => {},
     executionId: `deploy-${++executions}`,
     workflowId: "deploy",
@@ -228,3 +241,104 @@ it("names a refused setting, and hides its value", async () => {
     deploy(GatewayRule, { ...rule, RuleName: "Block 2" }),
   ).rejects.toThrow(/^(?!.*private words).*current value of Identity/s);
 });
+
+const isRefused = (deployed: Promise<void>) =>
+  deployed.then(
+    () => expect.fail("The deploy should fail"),
+    (error: Error) => error.message,
+  );
+
+const secret = () => {
+  vi.stubEnv("IDP_SECRET", "s3cret");
+  return new sources.Env("secret", {
+    config: { key: "IDP_SECRET", version: "1" },
+  }).credentials.value;
+};
+
+it.each([
+  ["Config", { force_authn: true }, { force_authn: false }],
+  ["ScimConfig", { user_deprovision: true }, { user_deprovision: false }],
+] as const)(
+  "doesn't turn off a limit of a login method that %s leaves out",
+  async (name, theirs, ours) => {
+    const config = { ...provider, ScimConfig: { enabled: true } };
+    await deploy(AccessIdentityProvider, config);
+    Object.assign(name === "Config" ? live.config : live.scim_config, theirs);
+    const renamed = { ...config, IdentityProviderName: "Okta 2" };
+    const [limit] = Object.keys(theirs);
+    expect(await isRefused(deploy(AccessIdentityProvider, renamed))).toContain(
+      `${name}.${limit}`,
+    );
+    expect(live.name).toBe("Okta");
+
+    await deploy(AccessIdentityProvider, {
+      ...renamed,
+      [name]: { ...config[name], ...ours },
+    });
+    expect(live.name).toBe("Okta 2");
+  },
+);
+
+it("doesn't update a login method again and again because of SCIM settings that the config leaves out", async () => {
+  await deploy(AccessIdentityProvider, provider, secret);
+  live.scim_config = scim;
+  puts = 0;
+  await deploy(AccessIdentityProvider, provider, secret);
+  await deploy(AccessIdentityProvider, provider, secret);
+  expect(puts).toBe(0);
+  expect(live.scim_config).toEqual(scim);
+});
+
+it("doesn't undo a limit of a token that someone else has made tighter", async () => {
+  const config = {
+    Policies: policies,
+    Condition: { requestIp: { in: ["192.0.2.0/24"] } },
+    ExpiresOn: limits.expires_on,
+  };
+  await deploy(AccountToken, config);
+  const condition = {
+    request_ip: { in: ["192.0.2.0/24"], not_in: ["192.0.2.7/32"] },
+  };
+  const tighter = { condition, expires_on: "2027-06-01T00:00:00Z" };
+  Object.assign(live, tighter);
+  const Policies = [{ ...policies[0], effect: "deny" }];
+  await deploy(AccountToken, { ...config, Policies });
+  expect(live).toMatchObject(tighter);
+  expect(live.policies[0].effect).toBe("deny");
+
+  // The config changes its own list, and keeps the other one.
+  const Condition = { requestIp: { in: ["198.51.100.0/24"] } };
+  await deploy(AccountToken, { ...config, Policies, Condition });
+  expect(live.condition.request_ip).toEqual({
+    in: ["198.51.100.0/24"],
+    not_in: ["192.0.2.7/32"],
+  });
+});
+
+it.each([
+  [
+    "a token",
+    AccountToken,
+    { Policies: policies },
+    { ExpiresOn: limits.expires_on },
+    { expires_on: "2027-06-01T00:00:00Z" },
+  ],
+  [
+    "a login method",
+    AccessIdentityProvider,
+    provider,
+    { ScimConfig: { enabled: false } },
+    { scim_config: scim },
+  ],
+])(
+  "keeps a limit of %s after an update that failed and a return to the old config",
+  async (_, R: any, config, added, theirs) => {
+    await deploy(R, config);
+    Object.assign(live, theirs);
+    refusal = "refused";
+    await isRefused(deploy(R, { ...config, ...added }));
+    refusal = undefined;
+    await deploy(R, config);
+    expect(live).toMatchObject(theirs);
+  },
+);

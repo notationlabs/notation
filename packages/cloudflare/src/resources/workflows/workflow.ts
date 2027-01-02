@@ -356,7 +356,8 @@ function sameCrons(a: { cron: string }[], b: { cron: string }[]): boolean {
  * notation. An update keeps them if your code leaves them out, with these
  * exceptions. It resets a limit of 1,024 or 10,000 steps, which are the defaults
  * of the plans. If your code has only one of the two durations of
- * `DefaultRetention`, it resets the other one.
+ * `DefaultRetention`, it resets the other one. If the default retention of the
+ * account has changed since the last update, a workflow can keep the old one.
  *
  * Deploy doesn't compare the jurisdiction either.
  *
