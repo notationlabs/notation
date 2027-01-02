@@ -25,6 +25,10 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { LambdaFunctionInstance } from "../lambda";
 import {
   EventBus,
@@ -406,14 +410,28 @@ export const EventBridgeRule = eventBridgeRuleSchema
 
     update: async (key, patch, params) => {
       // PutRule replaces the rule's settings, and removes those that the
-      // request leaves out, so it is sent the whole rule, not just the
-      // changed fields.
+      // request leaves out. So it is sent the whole rule, with the settings
+      // that someone else has made and that the config leaves out.
       const { Targets, ...ruleConfig } = params;
+      const live = await describeRule(key);
+      if (!live) {
+        throw new ResourceNotFoundError("EventBridge rule was not found");
+      }
+      const unset = unsetSettings(patch, params, live, [
+        "ScheduleExpression",
+        "EventPattern",
+      ]);
       const eventBridge = eventBridgeClient();
       try {
-        await eventBridge.putRule(ruleConfig);
+        await eventBridge.putRule({
+          // The config can't have these two.
+          Description: live.Description,
+          RoleArn: live.RoleArn,
+          ...ruleConfig,
+          ...unset,
+        });
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
 
       // PutTargets only adds or replaces targets, so any target no longer in

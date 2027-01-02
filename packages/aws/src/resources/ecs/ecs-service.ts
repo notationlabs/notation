@@ -20,6 +20,10 @@ import { ecsClient } from "src/resources/ecs/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -140,6 +144,14 @@ const kept = {
 } satisfies Partial<Record<keyof ECSServiceUpdateParams, string>>;
 
 const keptNames = Object.keys(kept) as (keyof typeof kept)[];
+
+/** The params that `updateRequest` resets when they have no value. */
+const resetNames: (keyof ECSServiceUpdateParams)[] = [
+  "HealthCheckGracePeriodSeconds",
+  "EnableECSManagedTags",
+  "PropagateTags",
+  "EnableExecuteCommand",
+];
 
 type ServiceOutput = NonNullable<DescribeServicesOutput["services"]>[number];
 
@@ -994,10 +1006,20 @@ export const ECSService = ecsService
       }
       const ecs = ecsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = readParams(await readOutput(key));
+        // The grace period goes with the load balancers.
+        const losesBalancers =
+          "LoadBalancers" in patch && !params.LoadBalancers?.length;
+        const names = resetNames.filter(
+          (name) => !losesBalancers || name !== "HealthCheckGracePeriodSeconds",
+        );
+        const unset = unsetSettings(patch, params, current, names);
         try {
-          await ecs.updateService(updateRequest(key, patch, params));
+          await ecs.updateService(
+            updateRequest(key, patch, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

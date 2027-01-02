@@ -216,6 +216,18 @@ describe("update", () => {
     ]);
   });
 
+  it("keeps the key that someone else has added to the artifact store", async () => {
+    const encryptionKey = { id: "alias/theirs", type: "KMS" };
+    reads({ artifactStore: { ...config.ArtifactStore, encryptionKey } });
+    const params = { ...config, ExecutionMode: "QUEUED" as const };
+    const patch = { ExecutionMode: "QUEUED" } as any;
+    await pipeline.update!(key, patch, params, none);
+    expect(inputs("updatePipeline")[0].pipeline.artifactStore).toEqual({
+      ...config.ArtifactStore,
+      encryptionKey,
+    });
+  });
+
   it("removes triggers that were removed from the config", async () => {
     reads({ triggers: [{ providerType: "CodeStarSourceConnection" }] });
     await pipeline.update!(key, { Triggers: undefined } as any, config, none);

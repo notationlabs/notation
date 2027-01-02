@@ -1184,7 +1184,7 @@ describe("API Gateway route", () => {
     });
   });
 
-  it("sends an empty list of scopes, and removes the target and the request parameters that config no longer sets", async () => {
+  it("removes the scopes, the target and the request parameters that config no longer sets", async () => {
     const calls = mockClient({
       getRoute: () => ({
         RequestParameters: { "route.request.header.a": { Required: true } },
@@ -1194,7 +1194,11 @@ describe("API Gateway route", () => {
 
     await route.update!(
       key,
-      { Target: undefined, RequestParameters: undefined } as any,
+      {
+        AuthorizationScopes: undefined,
+        Target: undefined,
+        RequestParameters: undefined,
+      } as any,
       withoutTarget,
       {} as any,
     );
@@ -1224,6 +1228,23 @@ describe("API Gateway route", () => {
 
     expect(calls[0]!.input).not.toHaveProperty("OperationName", "");
     expect(calls[0]!.input.OperationName).toBeUndefined();
+  });
+
+  it("removes the scopes from a route that no longer uses a JWT", async () => {
+    const calls = mockClient();
+    const open = { ...params, AuthorizationType: "NONE" as const };
+    const patch = { AuthorizationType: "NONE" } as any;
+    await route.update!(key, patch, open, {} as any);
+    expect(calls[0]!.input.AuthorizationScopes).toEqual([]);
+  });
+
+  it("keeps the scopes that someone else has added", async () => {
+    const calls = mockClient();
+    const jwt = { ...params, AuthorizationType: "JWT" as const };
+
+    await route.update!(key, { OperationName: "a" } as any, jwt, {} as any);
+
+    expect(calls[0]!.input.AuthorizationScopes).toBeUndefined();
   });
 });
 

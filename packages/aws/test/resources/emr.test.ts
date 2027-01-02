@@ -387,6 +387,20 @@ it("sets a scaling policy, and repairs it", async () => {
   expect(last().policy).toBeUndefined();
 });
 
+it("keeps the scaling strategy that someone else has set", async () => {
+  await deployPolicy();
+  const theirs = {
+    ScalingStrategy: "ADVANCED",
+    UtilizationPerformanceIndex: 9,
+  };
+  Object.assign(last().policy, theirs);
+  const ComputeLimits = { ...limits, MaximumCapacityUnits: 20 };
+  await deployPolicy({ ComputeLimits });
+  expect(last().policy).toMatchObject(theirs);
+  await deployPolicy({ ComputeLimits, ScalingStrategy: "DEFAULT" });
+  expect(last().policy.UtilizationPerformanceIndex).toBeUndefined();
+});
+
 it("doesn't replace a scaling policy that someone else set", async () => {
   await deploy(base);
   last().policy = { ComputeLimits: { ...limits, MaximumCapacityUnits: 3 } };
