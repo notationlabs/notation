@@ -12,10 +12,11 @@ import {
 import { athenaClient } from "./client";
 
 /**
- * Whether Athena says that a workgroup or a reservation doesn't exist. It has no
- * code of its own for that, and answers "WorkGroup is not found." or
- * "Reservation with name shop not found". If Athena changes the message, a
- * missing resource is an error, and never the other way round.
+ * Whether Athena says that a workgroup, a reservation or a data catalog doesn't
+ * exist. It has no code of its own for that, and answers "WorkGroup is not
+ * found.", "Reservation with name shop not found" or "DataCatalog shop was not
+ * found.". If Athena changes the message, a missing resource is an error, and
+ * never the other way round.
  */
 export const isMissing = (error: unknown): boolean =>
   errorMetadata(error)?.code === "InvalidRequestException" &&
@@ -48,7 +49,7 @@ export async function change<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-type Kind = "workgroup" | "capacity-reservation";
+type Kind = "workgroup" | "capacity-reservation" | "datacatalog";
 
 const arnOf = (kind: Kind, Name: string) =>
   resourceArn(`arn:{partition}:athena:{region}:{account}:${kind}/{Name}`, {

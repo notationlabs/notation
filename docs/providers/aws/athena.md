@@ -11,6 +11,7 @@ Amazon Athena runs SQL queries on data in Amazon S3. These resources set what ea
 | [`AthenaNamedQuery`](#named-query) | A query that people can open and run | **Untested** |
 | [`AthenaWorkGroup`](#workgroup) | The settings of a group of users | **Untested** |
 | [`AthenaCapacityReservation`](#capacity-reservation) | Query capacity that only your queries use | **Untested** |
+| [`AthenaDataCatalog`](#data-catalog) | A source of tables outside the Glue Data Catalog of your account | **Untested** |
 
 Athena is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -150,6 +151,44 @@ Deploy fails if the account and region already have a reservation with this name
 **Athena can't bring back a cancelled reservation.** If someone cancels it outside Notation, deploy stops with an error. Delete it in Athena, and deploy again to create a new one.
 
 Deploy needs the permissions `CreateCapacityReservation`, `GetCapacityReservation`, `UpdateCapacityReservation`, `CancelCapacityReservation`, `DeleteCapacityReservation`, `ListTagsForResource`, `TagResource` and `UntagResource` of `athena`.
+
+## Data catalog
+
+A data catalog gives queries the tables of another source. A query then names the catalog, as in `SELECT * FROM "shop-dynamodb".default.orders`. This one uses a connector, which is a Lambda function that reads the source:
+
+```ts [infra/analytics.ts]
+import { AthenaDataCatalog } from "@notation/aws/resources/athena";
+
+export const dynamodb = new AthenaDataCatalog("shop-dynamodb", {
+  config: {
+    Name: "shop-dynamodb",
+    Type: "LAMBDA",
+    Description: "The DynamoDB tables of the shop",
+    Parameters: {
+      function:
+        "arn:aws:lambda:eu-west-1:123456789012:function:athena-dynamodb",
+    },
+  },
+});
+```
+
+`Type` decides which `Parameters` you need:
+
+| `Type` | Source | `Parameters` |
+| :--- | :--- | :--- |
+| `"LAMBDA"` | A connector | `function`, or both `metadata-function` and `record-function` |
+| `"HIVE"` | A Hive metastore | `metadata-function`, and optionally `sdk-version` |
+| `"GLUE"` | The Glue Data Catalog of an account | `catalog-id`, the ID of the account |
+
+`Description` and `Tags` are optional. `Name` and `Type` can't change, and `Name` has only lowercase letters, digits and `_@-`, because Athena ignores the letter case.
+
+Deploy fails if the account and region already have a catalog with this name. A delete only removes the catalog from Athena. The data and the Lambda function stay. If someone replaced the catalog with one of another type, deploy and destroy stop with an error.
+
+**Notation leaves out the type `FEDERATED`**, because its parameters can hold the password of the source, and state would store it as plain text. For the same reason, `Parameters` refuses names that aren't in the table.
+
+Athena has no error code of its own for a missing catalog, so Notation recognizes the message that ends with "was not found". If AWS changes the message, deploy fails after someone deletes the catalog outside Notation.
+
+Deploy needs the permissions `CreateDataCatalog`, `GetDataCatalog`, `UpdateDataCatalog`, `DeleteDataCatalog`, `ListTagsForResource`, `TagResource` and `UntagResource` of `athena`.
 
 ## System table configuration
 
