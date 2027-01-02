@@ -1178,8 +1178,14 @@ function refusedMember(
   create: Call,
   update: Call | undefined,
 ): string | undefined {
-  const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
-    index.get(member);
+  const {
+    acceptedBy,
+    cannotClear,
+    createOnly,
+    neverReturned,
+    sensitive,
+    updatedBy,
+  } = index.get(member);
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
@@ -1188,6 +1194,13 @@ function refusedMember(
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
     return `${update.name} does not change ${member}`;
+  }
+  // The config could remove the member, and the service would keep it.
+  const isAlwaysSent = [create, update].some((call) =>
+    isRequiredBy(index.get(member), call.name),
+  );
+  if (cannotClear && !isAlwaysSent) {
+    return `No call removes ${member} once it is set`;
   }
   // Deploy compares the whole object, so it would update it every time.
   if (neverReturned && !sensitive) {
@@ -4497,6 +4510,19 @@ ${failed ? checkState(failed) : ""}        throw waiting("the service to delete 
 `;
   }
 
+  // `rejectChange` compares the config with the params of the last finished
+  // deploy. They lack a value that an interrupted update might have set, but
+  // the next patch contains its field.
+  function refusedRemovals(): string {
+    return params
+      .filter((param) => spec?.fields[param.path]?.rejectClear)
+      .map(
+        ({ path, name }) =>
+          `      if (${JSON.stringify(name)} in patch && params.${name} === undefined) throw new Error(${JSON.stringify(spec!.fields[path]!.rejectClear)});`,
+      )
+      .join("\n");
+  }
+
   function updateOperation(): string {
     if (operations.laterUpdates?.length) return updateOperations();
     const wait = update && waits?.updates[0];
@@ -4517,11 +4543,13 @@ ${sent}
       }`
       : sent;
     const last = wait ? ", _state, context" : "";
+    const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => ${body(wait)}\n${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(main
         ? [
@@ -4540,6 +4568,7 @@ ${sent}
   function updateOperations(): string {
     const updates = updatesOf(operations);
     const waiting = updates.some((_, i) => waits?.updates[i]);
+    const refused = refusedRemovals();
     const steps = updates.map((op, i) => {
       const names = params
         .filter((param) => param.update?.call.name === op.call.name)
@@ -4568,6 +4597,7 @@ ${checkState(wait)}        }`
     });
     return [
       `    update: async (key, patch, params${waiting ? ", _state, context" : ""}) => ${body(waiting)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(waiting
         ? [

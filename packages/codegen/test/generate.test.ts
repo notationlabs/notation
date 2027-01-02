@@ -1233,6 +1233,18 @@ describe("what an AWS service does without a word", () => {
     expect(change({ Config: "a" }, unknown)).toBeUndefined();
     expect(change({ Config: "a" }, {}, true)).toContain("would delete its");
 
+    // After an interrupted update, the recorded params can lack a value that
+    // the service has.
+    const refusal = /if \("Config" in patch[^;]+;/;
+    const update = code.slice(code.indexOf("update: async (key, patch"));
+    expect(update.search(refusal)).toBeGreaterThan(0);
+    expect(update.search(refusal)).toBeLessThan(update.indexOf("await"));
+    const refuse = new Function("patch", "params", refusal.exec(update)![0]);
+    const unset = { Config: undefined };
+    expect(() => refuse(unset, {})).toThrow("Set another value.");
+    expect(() => refuse({ Config: "a" }, { Config: "a" })).not.toThrow();
+    expect(() => refuse({}, {})).not.toThrow();
+
     // The update is made only when Config changes, so it always has a value.
     const requires = structuredClone(b);
     named(requires, "Config").requiredBy = [{ call: "UpdateGroup" }] as never;
@@ -1406,6 +1418,18 @@ describe("what an AWS service does without a word", () => {
         expect(accepts({ Path: "/" })).toBe(true);
         expect(accepts({ Port: "80" })).toBe(false);
       }
+    });
+
+    it("refuses a member that can't be removed once it is set", () => {
+      const b = config({ cannotClear: {} });
+      expect(() => choose(b, required)).toThrow(
+        "No call removes Config.Port once it is set. To leave out what the resource can't manage, add Config.Port to omitFields",
+      );
+      expect(choose(b, omit("Config.Port"))).not.toMatch(/Port: v\./);
+      const requiredBy = [{ call: "CreateScheduleGroup" }];
+      expect(choose(config({ cannotClear: {}, requiredBy }), required)).toMatch(
+        /Port: v\./,
+      );
     });
 
     it("leaves out nothing else", () => {
