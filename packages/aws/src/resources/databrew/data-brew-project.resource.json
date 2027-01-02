@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/databrew/project",
+  "level": "untested",
+  "deletedStates": {},
+  "waitStates": {},
+  "waitForDelete": false,
+  "tags": {
+    "resource": "ResourceArn"
+  },
+  "deletes": false,
+  "fields": {
+    "DatasetName": {
+      "external": true,
+      "rejectReplace": "DataBrew has no documented call that changes the dataset of a project"
+    },
+    "RecipeName": {
+      "external": true,
+      "rejectReplace": "DataBrew has no documented call that changes the recipe of a project"
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "Sample": {
+      "required": true
+    }
+  }
+}

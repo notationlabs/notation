@@ -1,0 +1,61 @@
+{
+  "blueprint": "aws/imagebuilder/image-pipeline",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "imagePipelineArn"
+  },
+  "deletedStates": {},
+  "waitStates": {},
+  "fields": {
+    "imageTestsConfiguration": {
+      "required": true
+    },
+    "infrastructureConfigurationArn": {
+      "external": true
+    },
+    "imageRecipeArn": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "containerRecipeArn": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "distributionConfigurationArn": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "imageScanningConfiguration": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "workflows": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "executionRole": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "description": {
+      "clearByOmission": true
+    },
+    "enhancedImageMetadataEnabled": {
+      "clearByOmission": true
+    },
+    "status": {
+      "clearByOmission": true
+    },
+    "schedule": {
+      "clearByOmission": true
+    },
+    "imageTags": {
+      "clearByOmission": true
+    },
+    "loggingConfiguration": {
+      "clearByOmission": true
+    }
+  },
+  "name": "ImageBuilderImagePipeline"
+}

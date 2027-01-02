@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/registration",
+  "level": "untested",
+  "deletes": "form, versions and review status",
+  "deletedStates": {
+    "RegistrationStatus": ["DELETED"]
+  },
+  "omitRequests": ["ClientToken", "RegistrationIds"],
+  "name": "EndUserMessagingRegistration"
+}

@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/neptune/db-cluster-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DBClusterIdentifier"],
+  "fields": {
+    "DBClusterIdentifier": {
+      "external": true
+    },
+    "StaticMembers": {
+      "external": true,
+      "clear": [],
+      "default": []
+    },
+    "ExcludedMembers": {
+      "external": true,
+      "clear": [],
+      "default": []
+    },
+    "DBClusterEndpointIdentifier": {
+      "pattern": "^[a-z0-9-]+$"
+    }
+  }
+}

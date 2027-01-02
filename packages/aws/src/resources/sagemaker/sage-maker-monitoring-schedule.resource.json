@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/sagemaker/monitoring-schedule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MonitoringScheduleConfig": {
+      "external": true
+    }
+  }
+}

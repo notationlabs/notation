@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/kafkaconnect/custom-plugin",
+  "level": "untested",
+  "name": "KafkaConnectCustomPlugin",
+  "deletes": "copy of the plugin file",
+  "fields": {
+    "location": {
+      "external": true
+    }
+  },
+  "outputs": ["revision"]
+}
