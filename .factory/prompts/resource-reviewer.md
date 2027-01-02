@@ -21,4 +21,4 @@ pok build
 
 Do not reply with `fix` because of style or wording.
 
-Do not call the APIs of Cloudflare or AWS. Do not put an account's ID or the names of its other resources in your summary.
+Do not call the APIs of Cloudflare or AWS. Do not put an account's ID or the names of its other resources in your summary. It is public, so do not name or link a private repository either.
