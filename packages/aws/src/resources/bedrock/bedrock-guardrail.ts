@@ -212,6 +212,8 @@ const bedrockGuardrail = resource<BedrockGuardrailSchema>({
   provider: "@notation/aws/resources/bedrock",
   deletes: "guardrail and all its versions",
   untested: true,
+  // The blueprint doesn't say how soon a read finds a new guardrail.
+  readLagsCreate: true,
 });
 
 const optionalSetting = <Value>(value: v.GenericSchema<Value>) =>

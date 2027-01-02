@@ -57,6 +57,8 @@ const bedrockCustomModelDeployment =
     provider: "@notation/aws/resources/bedrock",
     deletes: false,
     untested: true,
+    // The blueprint doesn't say how soon a read finds a new deployment.
+    readLagsCreate: true,
     // AWS asks for the delete of a model's deployments before that of the model.
     blocksDeleteOf: [BedrockCustomModel.type],
   });

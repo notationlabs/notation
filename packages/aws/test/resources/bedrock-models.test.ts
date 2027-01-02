@@ -76,7 +76,10 @@ beforeEach(() => {
         fail("CreateProvisionedModelThroughput");
         return { provisionedModelArn: `${account}:provisioned-model/p1` };
       },
-      GetProvisionedModelThroughput: () => live(throughput),
+      GetProvisionedModelThroughput() {
+        fail("GetProvisionedModelThroughput");
+        return live(throughput);
+      },
       UpdateProvisionedModelThroughput(input) {
         fail("UpdateProvisionedModelThroughput");
         throughput!.status = "InService";
@@ -102,7 +105,10 @@ beforeEach(() => {
           customModelDeploymentArn: `${account}:custom-model-deployment/d1`,
         };
       },
-      GetCustomModelDeployment: () => live(deployment),
+      GetCustomModelDeployment() {
+        fail("GetCustomModelDeployment");
+        return live(deployment);
+      },
       UpdateCustomModelDeployment({ modelArn }) {
         Object.assign(deployment!, {
           modelArn,
@@ -213,6 +219,13 @@ describe("BedrockProvisionedModelThroughput", () => {
     expect(calls()).toEqual([]);
   });
 
+  it("waits for a purchase that isn't visible yet", async () => {
+    failures.GetProvisionedModelThroughput = [missing(), missing()];
+    await deploy(custom);
+    await deploy(custom);
+    expect(calls()).toEqual(["CreateProvisionedModelThroughput"]);
+  });
+
   it("doesn't buy again after a lost answer", async () => {
     failures.CreateProvisionedModelThroughput = [lost()];
     await expect(deploy(custom)).rejects.toThrow("Try again");
@@ -318,6 +331,13 @@ describe("BedrockCustomModelDeployment", () => {
   // AWS documents both spellings.
   it.each(["Creating", "CREATING"])("waits while it is %s", async (status) => {
     reads = [{ status }, { status }];
+    await deploy();
+    await deploy();
+    expect(calls()).toEqual(["CreateCustomModelDeployment"]);
+  });
+
+  it("waits for a deployment that isn't visible yet", async () => {
+    failures.GetCustomModelDeployment = [missing(), missing()];
     await deploy();
     await deploy();
     expect(calls()).toEqual(["CreateCustomModelDeployment"]);
@@ -500,5 +520,24 @@ describe("BedrockImportedModel", () => {
     await fake.destroy();
     expect(calls()).toEqual(["DeleteImportedModel"]);
     expect(imported).toBeUndefined();
+  });
+
+  it("deletes a model that isn't visible right after the import", async () => {
+    await interruptedDeploy();
+    calls();
+    reads = [running];
+    failures.GetImportedModel = [missing(), missing()];
+    await fake.destroy();
+    expect(calls()).toEqual(["DeleteImportedModel"]);
+    expect(imported).toBeUndefined();
+  });
+
+  it("stops looking for a model that someone deleted", async () => {
+    await interruptedDeploy();
+    calls();
+    imported = undefined;
+    reads = [running];
+    await fake.destroy();
+    expect(calls()).toEqual([]);
   });
 });

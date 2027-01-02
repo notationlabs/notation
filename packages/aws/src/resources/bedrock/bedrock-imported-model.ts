@@ -231,7 +231,12 @@ export const BedrockImportedModel = bedrockImportedModelSchema.defineOperations(
       deleteAndWait(`the imported model ${key.ImportedModelName}`, context, {
         read: async () => {
           const { job, model } = await findImport(key);
-          return model || job?.status === "InProgress" ? { model } : undefined;
+          if (model || job?.status === "InProgress") return { model };
+          // Bedrock keeps the job of a deleted model. The model is only late if
+          // this delete saw the import run.
+          const sawImport = context?.waits !== undefined && !context.deleted;
+          if (sawImport) waitForNewModel(key, job, context);
+          return undefined;
         },
         busy: ({ model }) =>
           model
@@ -297,6 +302,21 @@ async function findImport(key: BedrockImportedModelKey): Promise<{
   return { job, model: model?.jobArn === key.JobArn ? model : undefined };
 }
 
+/** Waits a few reads for the model of a job that has just finished. */
+function waitForNewModel(
+  key: BedrockImportedModelKey,
+  job: GetModelImportJobOutput | undefined,
+  context: Context,
+): void {
+  const missing = Number(context?.missing ?? 0);
+  if (job?.status !== "Completed" || missing >= MISSING_READS) return;
+  throw waiting(
+    `Bedrock to show the new model ${key.ImportedModelName}`,
+    context,
+    { missing: missing + 1 },
+  );
+}
+
 async function readModel(
   key: BedrockImportedModelKey,
   context: Context,
@@ -307,12 +327,7 @@ async function readModel(
   if (job?.status === "InProgress") {
     throw waiting(`Bedrock to import ${name}`, context);
   }
-  const missing = Number(context?.missing ?? 0);
-  if (job?.status === "Completed" && context && missing < MISSING_READS) {
-    throw waiting(`Bedrock to show the new model ${name}`, context, {
-      missing: missing + 1,
-    });
-  }
+  if (context) waitForNewModel(key, job, context);
   // A failed job made no model, so the next deploy can import it again.
   throw new ResourceNotFoundError(
     job?.status === "Failed"

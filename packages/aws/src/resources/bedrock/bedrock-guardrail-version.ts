@@ -39,6 +39,8 @@ const bedrockGuardrailVersion = resource<BedrockGuardrailVersionSchema>({
   provider: "@notation/aws/resources/bedrock",
   deletes: "version of the guardrail",
   untested: true,
+  // The blueprint doesn't say how soon a read finds a new version.
+  readLagsCreate: true,
   // The delete of a guardrail deletes its versions.
   blocksDeleteOf: [BedrockGuardrail.type],
 });

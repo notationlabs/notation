@@ -74,6 +74,8 @@ const bedrockProvisionedModelThroughput =
     provider: "@notation/aws/resources/bedrock",
     deletes: "purchased model units",
     untested: true,
+    // The blueprint doesn't say how soon a read finds a new throughput.
+    readLagsCreate: true,
     // AWS asks for the delete of a model's throughput before that of the model.
     blocksDeleteOf: [BedrockCustomModel.type],
   });

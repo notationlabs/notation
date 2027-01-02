@@ -110,6 +110,7 @@ beforeEach(() => {
       },
       GetGuardrail({ guardrailVersion }) {
         fail("GetGuardrail");
+        fail(guardrailVersion ? "GetGuardrailVersion" : "GetGuardrailDraft");
         const found = guardrailVersion ? versions[guardrailVersion] : draft;
         if (!found) throw missing();
         return {
@@ -244,6 +245,13 @@ describe("BedrockGuardrail", () => {
     expect(calls()).toEqual(["CreateGuardrail"]);
     await deploy(c);
     expect(calls()).toEqual([]);
+  });
+
+  it("waits for a guardrail that isn't visible yet", async () => {
+    failures.GetGuardrailDraft = [missing(), missing()];
+    await deploy(base);
+    await deploy(base);
+    expect(calls()).toEqual(["CreateGuardrail"]);
   });
 
   it("refuses a name that is taken, also on a later page", async () => {
@@ -424,6 +432,13 @@ describe("BedrockGuardrailVersion", () => {
       { guardrailIdentifier: arn, guardrailVersion: "1" },
       { guardrailIdentifier: arn },
     ]);
+  });
+
+  it("waits for a version that isn't visible yet", async () => {
+    failures.GetGuardrailVersion = [missing(), missing()];
+    await fake.deploy(declare());
+    await fake.deploy(declare());
+    expect(calls()).toEqual(["CreateGuardrail", "CreateGuardrailVersion"]);
   });
 
   it("waits while Bedrock makes another version", async () => {
