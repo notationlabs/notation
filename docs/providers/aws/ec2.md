@@ -328,16 +328,15 @@ export const peering = new EC2VpcPeeringConnection("shop-to-billing", {
   config: {
     VpcId,
     PeerVpcId: "vpc-0a1b2c3d4e5f67890",
-    RequesterPeeringConnectionOptions: {},
   },
 });
 ```
 
-**Deploy only sends the request.** The owner of the other VPC has to accept it within 7 days, also if both VPCs are in your account. Deploy doesn't wait for this, and doesn't report a request that failed, was rejected or has expired. Check the status in AWS, and then add routes on both sides.
+**Deploy only sends the request.** The owner of the other VPC has to accept it within 7 days, also if both VPCs are in your account. Deploy doesn't wait for this, and doesn't report why a request failed, was rejected or has expired. Check the status in AWS, and then add routes on both sides.
 
-A connection that AWS lists as `deleted` counts as missing, but a request that failed, was rejected or has expired still counts as existing. Destroy waits until the connection is gone.
+A connection that AWS lists as `deleted` counts as missing, and so does a request that failed, was rejected or has expired. **The next deploy then sends a new request**, also if the other owner has rejected the last one. Destroy waits until the connection is gone.
 
-Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. `RequesterPeeringConnectionOptions` is required, but can be empty. It takes `AllowMultipathResilience` and `MultipathResilienceMode`, and AWS only accepts a change of it once the connection is active. Notation doesn't manage DNS resolution between the VPCs or the options of the other side.
+Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. Notation doesn't manage the options of either side, such as DNS resolution between the VPCs or multipath resilience, because AWS accepts them only once the connection is active.
 
 ### Gateways
 
@@ -675,7 +674,6 @@ For the classes that aren't in the second table, deploy needs the permissions of
 | `EC2RouteServer` | `ModifyRouteServer` |
 | `EC2VpcBlockPublicAccessExclusion` | `ModifyVpcBlockPublicAccessExclusion` |
 | `EC2VpcEndpointConnectionNotification` | `ModifyVpcEndpointConnectionNotification`, and `DeleteVpcEndpointConnectionNotifications` to delete |
-| `EC2VpcPeeringConnection` | `ModifyVpcPeeringConnectionOptions` |
 
 These classes need exactly the permissions in this table, and `CreateTags` and `DeleteTags` for tags:
 

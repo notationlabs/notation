@@ -11,6 +11,12 @@ Network Manager describes a company's network in one place. A global network hol
 | [`NetworkManagerLink`](#devices-and-links)                                   | An internet connection of a site                       | **Untested** |
 | [`NetworkManagerDevice`](#devices-and-links)                                 | A router or another appliance                          | **Untested** |
 | [`NetworkManagerConnection`](#devices-and-links)                             | A connection between two devices                       | **Untested** |
+| [`NetworkManagerLinkAssociation`](#link-association) | A link that a device uses | **Untested** |
+| [`NetworkManagerTransitGatewayRegistration`](#transit-gateway-registration) | A transit gateway in a global network | **Untested** |
+| [`NetworkManagerCustomerGatewayAssociation`](#gateway-and-peer-associations) | The device of a customer gateway | **Untested** |
+| [`NetworkManagerTransitGatewayConnectPeerAssociation`](#gateway-and-peer-associations) | The device of a transit gateway Connect peer | **Untested** |
+| [`NetworkManagerConnectPeerAssociation`](#gateway-and-peer-associations) | The device of a core network Connect peer | **Untested** |
+| [`NetworkManagerAttachmentRoutingPolicyLabel`](#routing-policy-label) | The routing policy label of an attachment | **Untested** |
 | [`NetworkManagerCoreNetwork`](#core-network)                                 | A Cloud WAN core network                               | **Untested** |
 | [`NetworkManagerCoreNetworkPrefixListAssociation`](#prefix-list-association) | A prefix list that a core network's policy can use     | **Untested** |
 | [`NetworkManagerTransitGatewayPeering`](#transit-gateway-peering)            | A peering between a core network and a transit gateway | **Untested** |
@@ -31,7 +37,8 @@ Import the classes from the path of the service, `@notation/aws/resources/networ
 
 - **Parents are fixed.** Deploy refuses a change of the global network, core network, site or transit gateway that a resource belongs to. The exception is the site of a device. To move another resource, declare a new one with another ID and remove the old one.
 - **Deploy waits** until AWS has finished creating, changing or deleting a resource.
-- **`Tags` is an object**, such as `{ team: "network" }`. Deploy removes a tag that isn't in your code. Transit gateway peerings, Connect peers and prefix list associations have no tags in Notation.
+- **`Tags` is an object**, such as `{ team: "network" }`. Deploy removes a tag that isn't in your code. Transit gateway peerings, Connect peers, registrations, labels and associations have no tags in Notation.
+- **Associations, registrations and labels aren't taken over.** Deploy reads first and refuses one that already exists. If someone else creates the same one between the read and the create, deploy takes it over or overwrites it.
 
 ## Global network and sites
 
@@ -126,7 +133,96 @@ Speeds are in Mbps. `Location` and `AWSLocation` of a device are required and ca
 
 The two devices of a connection can't change. Its `LinkId` and `ConnectedLinkId` can.
 
-Notation doesn't associate links or customer gateways with devices. If you did so outside Notation, remove the association before you delete the link or the device.
+## Link association
+
+A link association says which device uses a link. The two must be in the same site:
+
+```ts [infra/network.ts]
+import { NetworkManagerLinkAssociation } from "@notation/aws/resources/networkmanager";
+
+export const londonUplink = new NetworkManagerLinkAssociation(
+  "network:london-uplink",
+  {
+    config: {
+      GlobalNetworkId,
+      DeviceId: londonRouter.outputRef("DeviceId"),
+      LinkId: fibre.outputRef("LinkId"),
+    },
+  },
+);
+```
+
+A device can have many links, and a link many devices. Nothing of an association can change. Remove the association before you delete the link or the device, and first remove the customer gateway associations that use the link.
+
+## Transit gateway registration
+
+Registering a transit gateway shows it and its attachments in the global network:
+
+```ts [infra/network.ts]
+import { NetworkManagerTransitGatewayRegistration } from "@notation/aws/resources/networkmanager";
+
+export const hub = new NetworkManagerTransitGatewayRegistration("network:hub", {
+  config: {
+    GlobalNetworkId,
+    TransitGatewayArn:
+      "arn:aws:ec2:eu-west-1:123456789012:transit-gateway/tgw-0123456789abcdef0",
+  },
+});
+```
+
+The account of the global network must own the transit gateway, which can be registered in only one global network. **Destroying a registration also removes the customer gateway associations of the transit gateway.** The transit gateway and its attachments stay.
+
+## Gateway and peer associations
+
+These three say which of your devices is at the other end of a VPN or a Connect peer:
+
+```ts [infra/network.ts]
+import {
+  NetworkManagerConnectPeerAssociation,
+  NetworkManagerCustomerGatewayAssociation,
+  NetworkManagerTransitGatewayConnectPeerAssociation,
+} from "@notation/aws/resources/networkmanager";
+
+const device = {
+  GlobalNetworkId,
+  DeviceId: londonRouter.outputRef("DeviceId"),
+};
+
+export const vpnDevice = new NetworkManagerCustomerGatewayAssociation(
+  "network:vpn-device",
+  {
+    dependencies: { hub }, // register the transit gateway first
+    config: {
+      ...device,
+      CustomerGatewayArn:
+        "arn:aws:ec2:eu-west-1:123456789012:customer-gateway/cgw-0123456789abcdef0",
+    },
+  },
+);
+
+export const hubPeerDevice =
+  new NetworkManagerTransitGatewayConnectPeerAssociation(
+    "network:hub-peer-device",
+    {
+      dependencies: { hub },
+      config: {
+        ...device,
+        TransitGatewayConnectPeerArn:
+          "arn:aws:ec2:eu-west-1:123456789012:transit-gateway-connect-peer/tgw-connect-peer-0123456789abcdef0",
+      },
+    },
+  );
+
+export const corePeerDevice = new NetworkManagerConnectPeerAssociation(
+  "network:core-peer-device",
+  { config: { ...device, ConnectPeerId: "connect-peer-0123456789abcdef0" } },
+);
+```
+
+- A customer gateway or transit gateway Connect peer has one association. Its transit gateway must be [registered](#transit-gateway-registration) in the global network first. A customer gateway can also belong to a registered core network.
+- If you add a `LinkId`, [associate the link](#link-association) with the device first.
+- Nothing of an association can change. Deploy only checks that it exists, and doesn't detect another device or link.
+- Name the registration and the link association in `dependencies`, as above. Deploy can't see this order from the IDs.
 
 ## Core network
 
@@ -217,6 +313,27 @@ export const appliance = new NetworkManagerConnectPeer("network:appliance", {
 
 `CoreNetworkAddress` and `BgpOptions` are only for GRE. `SubnetArn` is only for a peer without a tunnel. Nothing of a peer can change.
 
+## Routing policy label
+
+A label puts an attachment in reach of the routing policies that the core network's policy has for that label:
+
+```ts [infra/network.ts]
+import { NetworkManagerAttachmentRoutingPolicyLabel } from "@notation/aws/resources/networkmanager";
+
+export const label = new NetworkManagerAttachmentRoutingPolicyLabel(
+  "network:label",
+  {
+    config: {
+      CoreNetworkId: core.outputRef("CoreNetworkId"),
+      AttachmentId: "attachment-0123456789abcdef0",
+      RoutingPolicyLabel: "offices",
+    },
+  },
+);
+```
+
+Deploy can change the label. **A change or a destroy can change the routes of the attachment**, because other routing policies apply, or none.
+
 ## Context store
 
 A global network can have one context store:
@@ -281,4 +398,10 @@ Deploy needs the `networkmanager` permissions to create, read, update and delete
 | Prefix list association              | `ListCoreNetworkPrefixListAssociations` to read, and no update permission                                                                                                                 |
 | Transit gateway peering              | `DeletePeering` to delete, and no update permission. Also `ec2:CreateTransitGatewayPolicyTable`, `ec2:AcceptTransitGatewayPeeringAttachment` and `ec2:AssociateTransitGatewayPolicyTable` |
 | Connect peer, SSE connect attachment | No update permission                                                                                                                                                                      |
+| Link association | `AssociateLink`, `GetLinkAssociations` and `DisassociateLink` |
+| Transit gateway registration | `RegisterTransitGateway`, `GetTransitGatewayRegistrations` and `DeregisterTransitGateway` |
+| Customer gateway association | `AssociateCustomerGateway`, `GetCustomerGatewayAssociations` and `DisassociateCustomerGateway` |
+| Transit gateway Connect peer association | `AssociateTransitGatewayConnectPeer`, `GetTransitGatewayConnectPeerAssociations` and `DisassociateTransitGatewayConnectPeer` |
+| Connect peer association | `AssociateConnectPeer`, `GetConnectPeerAssociations` and `DisassociateConnectPeer` |
+| Routing policy label | `PutAttachmentRoutingPolicyLabel`, `ListAttachmentRoutingPolicyAssociations` and `RemoveAttachmentRoutingPolicyLabel` |
 | Every resource with `Tags`           | `TagResource`, `UntagResource` and `ListTagsForResource`                                                                                                                                  |

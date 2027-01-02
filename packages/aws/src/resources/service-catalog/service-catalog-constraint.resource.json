@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/service-catalog/constraint",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "PortfolioId": {
+      "external": true
+    },
+    "ProductId": {
+      "external": true
+    },
+    "Description": {
+      "clear": ""
+    }
+  },
+  "omitRequests": ["AcceptLanguage", "IdempotencyToken"]
+}
