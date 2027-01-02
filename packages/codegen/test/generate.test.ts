@@ -655,14 +655,59 @@ it("gives AWS JSON inside an object a type that the client accepts", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;
   const { requiredBy: _, ...rest } = structuredClone(name);
-  const details = { ...rest, name: "Details", type: "json" };
-  const hook = { ...rest, name: "Hook", type: "object", fields: [details] };
-  b.fields.push(hook as typeof name);
+  const member = (name: string, type: string) => ({ ...rest, name, type });
+  const fields = [
+    member("Details", "json"),
+    member("Steps", "list<json>"),
+    member("Hours", "map<string, json>"),
+    member("Color", "string"),
+  ];
+  b.fields.push({ ...member("Hook", "object"), fields } as typeof name);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
   create.sends.push({ path: "Hook", field: "Hook" });
-  const { code } = generate(b, groupSpec);
+  const evidence = "The guide says that it can be any JSON.";
+  const choose = (documents: object, omitFields: string[] = []) =>
+    generate(b, { ...groupSpec, documents, omitFields }).code;
+
+  // The client would drop a mistyped member of a shape that it knows.
+  expect(() => choose({})).toThrow(
+    "doesn't give the shape of Hook.Details. To leave out what the resource can't manage, add Hook.Details, Hook.Steps, Hook.Hours to omitFields. If the service accepts any JSON in Hook.Details, Hook.Steps, Hook.Hours, set documents",
+  );
+  const all = {
+    "Hook.Details": evidence,
+    "Hook.Steps": evidence,
+    "Hook.Hours": evidence,
+  };
+  const code = choose(all);
   expect(code).toContain("Details: v.optional(v.any())");
+  expect(code).toContain("Steps: v.optional(v.array(v.any()))");
+  expect(code).toContain("Hours: v.optional(v.record(v.string(), v.any()))");
   expect(code).not.toContain("v.unknown()");
+  const some = choose({ "Hook.Details": evidence }, [
+    "Hook.Steps",
+    "Hook.Hours",
+  ]);
+  expect(some).toContain("doesn't support Steps");
+  expect(some).not.toContain("Steps: v.optional");
+
+  expect(() => choose(all, ["Hook.Steps"])).toThrow("Remove Hook.Steps");
+  expect(() => choose({ ...all, "Hook.Color": evidence })).toThrow(
+    "Remove Hook.Color from documents",
+  );
+});
+
+it("asks about a top-level AWS field whose JSON has no known shape", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  b.fields.push({ ...rest, name: "Filters", type: "map<string, json>" });
+  const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
+  create.sends.push({ path: "Filters", field: "Filters" });
+  expect(() => generate(b, groupSpec)).toThrow("any JSON in Filters");
+  const documents = { Filters: "The guide says that it can be any JSON." };
+  expect(generate(b, { ...groupSpec, documents }).code).toContain(
+    "Filters?: Record<string, any>;",
+  );
 });
 
 it("takes an AWS resource in a deleted state for missing", () => {
@@ -1575,8 +1620,13 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(nested, omitted)).toThrow(
       "Login.Steps might be a secret",
     );
+    const documents = { "Login.Steps": "It can be any JSON." };
     expect(
-      choose(nested, { ...omitted, ...choice("Login.Steps", false) }),
+      choose(nested, {
+        ...omitted,
+        ...choice("Login.Steps", false),
+        documents,
+      }),
     ).toContain("Steps:");
   });
 

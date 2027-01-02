@@ -568,11 +568,22 @@ export function generate(
   const remove = operation("delete", spec.deleteCall);
   checkOmittedFields(
     new FieldIndex(marked),
-    spec.omitFields,
+    spec,
     create.call,
     updates.map((op) => op.call),
     unsupported,
   );
+  for (const path of Object.keys(spec.documents)) {
+    if (
+      blueprint.provider !== "AWS" ||
+      !index.has(path) ||
+      !isInputDocument(index, path)
+    ) {
+      unsupported(
+        `Remove ${path} from documents, which needs an AWS input of the type json`,
+      );
+    }
+  }
   const operations: Operations = {
     create,
     read,
@@ -1064,7 +1075,7 @@ function generatedParams(
     }
     const member =
       blueprint.provider === "AWS" &&
-      memberProblem(index, path, create.call, changes[0]?.call);
+      memberProblem(index, path, create.call, changes[0]?.call, spec.documents);
     if (member) unsupported(member);
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
@@ -1120,7 +1131,17 @@ function memberProblem(
   path: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
+  const unknown = [path, ...inputsInside(index, path)].filter(
+    (member) => isInputDocument(index, member) && !documents[member],
+  );
+  const advice = unknown.length
+    ? `. If the service accepts any JSON in ${unknown.join(", ")}, set documents to the evidence for each path`
+    : "";
+  if (unknown.includes(path)) {
+    return `The blueprint doesn't give the shape of ${path}${advice}`;
+  }
   const calls = update ? [create, update] : [create];
   const requiring = (path: string) =>
     calls.find((call) => isRequiredBy(index.get(path), call.name));
@@ -1131,12 +1152,12 @@ function memberProblem(
   };
   let first: string | undefined;
   for (const member of inputsInside(index, path)) {
-    const problem = refusedMember(index, member, create, update);
+    const problem = refusedMember(index, member, create, update, documents);
     const inside = [member, ...index.ancestors(member)];
     if (!problem || inside.some((path) => omit.includes(path))) continue;
     const optional = inside.find((path) => !requiring(path));
     if (!optional)
-      return `${problem}, but ${requiring(member)!.name} requires it`;
+      return `${problem}, but ${requiring(member)!.name} requires it${advice}`;
     first ??= problem;
     leaveOut(optional);
   }
@@ -1148,12 +1169,12 @@ function memberProblem(
       (path) => !requiring(path),
     );
     if (!optional)
-      return `${first}, but ${requiring(empty)!.name} requires ${empty}`;
+      return `${first}, but ${requiring(empty)!.name} requires ${empty}${advice}`;
     leaveOut(optional);
   }
   return (
     first &&
-    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields`
+    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields${advice}`
   );
 }
 
@@ -1173,6 +1194,15 @@ function emptiedObject(
     );
 }
 
+/**
+ * Whether a field is JSON that a request sends. Most of these have a shape in
+ * the AWS client, which drops a mistyped member without an error.
+ */
+function isInputDocument(index: FieldIndex, path: string): boolean {
+  const { role, type } = index.get(path);
+  return role === "input" && parseType(type).item === "json";
+}
+
 function inputsInside(index: FieldIndex, path: string): string[] {
   return index
     .paths()
@@ -1189,6 +1219,7 @@ function refusedMember(
   member: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
   const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
     index.get(member);
@@ -1199,6 +1230,9 @@ function refusedMember(
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
     }
+  }
+  if (isInputDocument(index, member) && !documents[member]) {
+    return `The blueprint doesn't give the shape of ${member}`;
   }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
@@ -1337,7 +1371,7 @@ function withoutFields(blueprint: Blueprint, omitted: string[]): Blueprint {
 function checkOmittedFields(
   /** Of the blueprint with these fields. */
   index: FieldIndex,
-  omitted: string[],
+  { documents, omitFields: omitted }: Decisions,
   create: Call,
   updates: Call[],
   unsupported: (reason: string) => never,
@@ -1350,7 +1384,7 @@ function checkOmittedFields(
       ![path, ...inputsInside(index, path)].some(
         (member) =>
           index.ancestors(member).length > 0 &&
-          refusedMember(index, member, create, update),
+          refusedMember(index, member, create, update, documents),
       )
     ) {
       unsupported(

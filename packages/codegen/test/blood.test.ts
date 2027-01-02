@@ -148,6 +148,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     deletes: false,
     omitRequests: [],
     omitFields: [],
+    documents: {},
     secrets: {},
     outputs: [],
     fields,

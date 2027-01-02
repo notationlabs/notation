@@ -30,6 +30,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
+| `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -104,6 +105,20 @@ If an update or a delete requires an output of the resource, such as `LockToken`
 Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
 
 Deploy protects only a field that is a secret as a whole. Codegen refuses an object with a secret inside. For AWS, leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if it is a Cloudflare resource with a secret inside an object.
+
+## JSON without a known shape
+
+A blueprint gives an AWS input the type `json` in two cases. Some services accept any JSON there, such as the `hookDetails` of an ECS service. More often, the value has a shape that the blueprint doesn't describe, such as the `ShiftCoverages` of an on-call rotation. The AWS client drops a mistyped member of such a shape without an error, and the generated type can't warn about it.
+
+So codegen asks about each of these inputs. If the service accepts any JSON, say in `documents` how you know that:
+
+```json
+"documents": {
+  "deploymentConfiguration.lifecycleHooks[].hookDetails": "The ECS API reference says that it can be any JSON object."
+}
+```
+
+Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
 ## Objects with a member that the resource can't manage
 

@@ -40,6 +40,7 @@ export const decisions = z.strictObject({
   omitRequests: z.array(text).default([]),
   omitFields: z.array(text).default([]),
   secrets: z.record(text, z.boolean()).default({}),
+  documents: z.record(text, text).default({}),
   applyImmediately: z.boolean().optional(),
   createCall: text.optional(),
   readCall: text.optional(),
