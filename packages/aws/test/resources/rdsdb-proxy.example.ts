@@ -45,7 +45,7 @@ export function example(prefix: string) {
     },
     drift: {
       ...fixed,
-      VpcSecurityGroupIds: [one.outputRef("GroupId")],
+      VpcSecurityGroupIds: [one.outputRef("GroupId"), two.outputRef("GroupId")],
       RequireTLS: true,
       DebugLogging: false,
       IdleClientTimeout: 300,

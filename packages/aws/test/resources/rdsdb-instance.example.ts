@@ -46,7 +46,7 @@ export function example(prefix: string) {
       ...fixed,
       MasterUserPassword: newPassword.credentials.value,
       BackupRetentionPeriod: 2,
-      VpcSecurityGroupIds: [one.outputRef("GroupId")],
+      VpcSecurityGroupIds: [one.outputRef("GroupId"), two.outputRef("GroupId")],
       PreferredMaintenanceWindow: "tue:03:00-tue:04:00",
       CopyTagsToSnapshot: false,
       Tags: { Name: prefix, added: "outside" },

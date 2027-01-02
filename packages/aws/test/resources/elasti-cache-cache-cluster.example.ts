@@ -40,7 +40,7 @@ export function example(prefix: string) {
     drift: {
       ...fixed,
       NumCacheNodes: 2,
-      SecurityGroupIds: [one.outputRef("GroupId")],
+      SecurityGroupIds: [one.outputRef("GroupId"), two.outputRef("GroupId")],
       PreferredMaintenanceWindow: "tue:03:00-tue:04:00",
       Tags: { Name: prefix, added: "outside" },
     },

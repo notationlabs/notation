@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/docdb/db-cluster",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": "database and its automated backups",
   "name": "DocDBCluster",
   "createCall": "CreateDBCluster",

@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/memorydb/cluster",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": "data and automatic snapshots",
   "omitRequests": [
     "ShowShardDetails",
@@ -19,32 +20,32 @@
     },
     "ParameterGroupName": {
       "external": true,
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove ParameterGroupName. Set it to another value instead."
     },
     "SnsTopicArn": {
       "external": true,
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove SnsTopicArn. Set it to another value instead."
     },
     "Description": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
     },
     "NumShards": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove NumShards. Set it to another value instead."
     },
     "NumReplicasPerShard": {
-      "required": true,
-      "writeOnly": true
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove NumReplicasPerShard. Set it to another value instead."
     },
     "SubnetGroupName": {
       "external": true
     },
     "SecurityGroupIds": {
       "external": true,
-      "required": true,
-      "writeOnly": true
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove SecurityGroupIds. Set it to another value instead."
     },
     "MaintenanceWindow": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove MaintenanceWindow. Set it to another value instead."
     },
     "KmsKeyId": {
       "external": true
@@ -56,22 +57,22 @@
       "external": true
     },
     "SnapshotRetentionLimit": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove SnapshotRetentionLimit. Set it to another value instead."
     },
     "SnapshotWindow": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove SnapshotWindow. Set it to another value instead."
     },
     "ACLName": {
       "external": true
     },
     "Engine": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove Engine. Set it to another value instead."
     },
     "EngineVersion": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove EngineVersion. Set it to another value instead."
     },
     "IpDiscovery": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove IpDiscovery. Set it to another value instead."
     }
   }
 }

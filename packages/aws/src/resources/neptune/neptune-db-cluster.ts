@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -152,7 +152,6 @@ const neptuneDBCluster = resource<NeptuneDBClusterSchema>({
   deletes: (params) => lostData(params, true),
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const neptuneDBClusterSchema = neptuneDBCluster.defineSchema({
@@ -350,8 +349,8 @@ const neptuneDBClusterSchema = neptuneDBCluster.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A graph database, which keeps the data for
- * the instances that you declare in it.
+ * A graph database, which keeps the data for the instances that you declare in
+ * it.
  *
  * Create fails when a cluster has the name, and deploy doesn't take it over. A
  * delete takes the final snapshot that the config names. It is refused while

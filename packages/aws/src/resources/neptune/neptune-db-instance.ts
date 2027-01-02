@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type {
@@ -111,7 +111,6 @@ const neptuneDBInstance = resource<NeptuneDBInstanceSchema>({
   deletes: "a server of the cluster, but not the data",
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const neptuneDBInstanceSchema = neptuneDBInstance.defineSchema({
@@ -233,8 +232,8 @@ const neptuneDBInstanceSchema = neptuneDBInstance.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A server of a Neptune cluster. The cluster
- * keeps the data, and decides the network, the backups and the version.
+ * A server of a Neptune cluster. The cluster keeps the data, and decides the
+ * network, the backups and the version.
  *
  * Create fails when an instance has the name, and deploy doesn't take it over.
  * A delete leaves the data in the cluster, but nothing can read it without an

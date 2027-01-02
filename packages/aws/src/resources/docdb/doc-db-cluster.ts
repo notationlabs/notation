@@ -106,7 +106,6 @@ const docDBCluster = resource<DocDBClusterSchema>({
   provider: "@notation/aws/resources/docdb",
   deletes: "database and its automated backups",
   requireCreateResult: true,
-  untested: true,
 });
 
 const docDBClusterItems = {
@@ -468,8 +467,8 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A regional Amazon DocumentDB storage
- * volume and the configuration shared by its database instances.
+ * A regional Amazon DocumentDB storage volume and the configuration shared by
+ * its database instances.
  *
  * Follows the blueprint `aws/docdb/db-cluster` at version 1.0.0.
  */
