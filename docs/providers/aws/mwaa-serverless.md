@@ -38,11 +38,11 @@ export const dailyReport = new MWAAServerlessWorkflow("daily-report", {
 
 **AWS copies the file when you deploy.** If you overwrite the file, the workflow keeps the old copy. Turn on versions for the bucket and change `VersionId`, so that deploy sees that there is a new file. Each change makes a new version of the workflow.
 
-**Don't set environment variables outside Notation.** They can hold secrets, and AWS returns them as plain text, so this resource doesn't support them. If someone sets them in AWS anyway, each update reads them and sends them back, because AWS would otherwise remove them. A change that is made during the update can be lost. Let the tasks read secrets from AWS Secrets Manager instead.
+**Don't set environment variables outside Notation.** They can hold secrets, and AWS returns them as plain text, so this resource doesn't support them. If someone sets them in AWS anyway, each update reads them and sends them back, because AWS would otherwise remove them. The same applies to other settings that aren't in your code, such as a network. A change that is made during the update can be lost. Let the tasks read secrets from AWS Secrets Manager instead.
 
 - The role must trust `airflow-serverless.amazonaws.com`.
 - `Name` and `EncryptionConfiguration` can't change. You can change the other settings, but not remove an optional one that you have set.
-- Deploy can't see it if someone changes `OnBehalfOf` in AWS. To undo that setting, set it to `"EXECUTION_ROLE"`.
+- Deploy can't see it if someone changes `OnBehalfOf` in AWS. If your code doesn't set it, each update resets it to `"EXECUTION_ROLE"`. To undo that setting, set it to `"EXECUTION_ROLE"`.
 - `Tags` is an object. Deploy removes a tag that isn't in your code.
 
 **Destroying the workflow deletes all its versions and its run history.**

@@ -267,6 +267,9 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.
+aws/mwaa-serverless/workflow read: GetWorkflow leaves out WorkflowVersion, which no field maps. Optional.
+aws/mwaa-serverless/workflow delete: DeleteWorkflow leaves out WorkflowVersion, which no field maps. Version to delete. Omit to delete the entire workflow and its versions.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. Not supported yet.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it

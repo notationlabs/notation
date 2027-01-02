@@ -277,14 +277,20 @@ const updateRequest = (
   current: GetWorkflowOutput,
 ): UpdateWorkflowInput => ({
   WorkflowArn: key.WorkflowArn,
+  // An update makes a new version from the request, and might lose a setting
+  // that the request leaves out. Send back what someone else has set.
   DefinitionS3Location: params.DefinitionS3Location,
-  Code: params.Code,
+  Code:
+    params.Code ??
+    (current.Code?.S3Location && { S3Location: current.Code.S3Location }),
   RoleArn: params.RoleArn,
-  Description: params.Description,
-  LoggingConfiguration: params.LoggingConfiguration,
-  EngineVersion: params.EngineVersion,
-  NetworkConfiguration: params.NetworkConfiguration,
-  TriggerMode: params.TriggerMode,
+  Description: params.Description ?? current.Description,
+  LoggingConfiguration:
+    params.LoggingConfiguration ?? current.LoggingConfiguration,
+  EngineVersion: params.EngineVersion ?? current.EngineVersion,
+  NetworkConfiguration:
+    params.NetworkConfiguration ?? current.NetworkConfiguration,
+  TriggerMode: params.TriggerMode ?? current.TriggerMode,
   OnBehalfOf: params.OnBehalfOf,
   // AWS removes the variables if an update leaves them out. They aren't in the
   // config, so only someone else can have set them.

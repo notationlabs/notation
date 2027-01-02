@@ -23,12 +23,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function serve() {
+function serve(settings: object = { Environment }) {
   const client = mwaaServerlessClient() as any;
   vi.spyOn(client, "getWorkflow").mockResolvedValue({
     ...key,
     WorkflowStatus: "READY",
-    Environment,
+    ...settings,
   });
   vi.spyOn(client, "listTagsForResource").mockResolvedValue({ Tags: {} });
   return vi.spyOn(client, "updateWorkflow").mockResolvedValue({});
@@ -56,4 +56,15 @@ it("hides the variables in an error", async () => {
   const error = await describe().catch((reason: unknown) => reason);
   expect(error).toBeInstanceOf(Error);
   expect(inspect(error, { depth: null })).not.toContain("s3cret");
+});
+
+it("sends back settings that aren't in the config", async () => {
+  const NetworkConfiguration = { SubnetIds: ["a"], SecurityGroupIds: ["b"] };
+  const update = serve({ NetworkConfiguration, Description: "a" });
+  await describe();
+  expect(update.mock.calls[0]![0]).toMatchObject({
+    Description: "b",
+    NetworkConfiguration,
+    Environment: undefined,
+  });
 });
