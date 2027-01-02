@@ -406,6 +406,12 @@ aws/iam/role update: UpdateRole leaves out ResetMaxSigninSessionDuration, which 
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemovePrivateKey, which no field maps. The Key ID of the private key to remove.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveContextProvider, which no field maps. Specifies whether to remove the existing trusted identity propagation context provider configuration from the SAML provider.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveIdentityCenterInstance, which no field maps. Specifies whether to disassociate the IAM Identity Center instance from the SAML provider.
+aws/identitystore/user read: DescribeUser leaves out Extensions, which no field maps. Extension names to retrieve with the core attributes. Request aws:identitystore:enterprise to retrieve the enterprise extension.
+aws/identitystore/user delete: DeleteUser leaves out Revision, since the request is built from the key
+aws/identitystore/user update: UpdateUser leaves out Operations, which no field maps, though UpdateUser requires it. A list of AttributeOperation objects to apply to the requested user.
+aws/identitystore/user update: UpdateUser leaves out Operations[].AttributePath, which no field maps, though UpdateUser requires it. Path of a stored attribute or subattribute. AWS documents JMESPath support within the allowed path syntax.
+aws/identitystore/user update: UpdateUser leaves out Operations[].AttributeValue, which no field maps. JSON document value for the named attribute or subattribute.
+aws/identitystore/user update: UpdateUser leaves out Revision, since Revision is an output, which the params don't have
 aws/kafka/cluster-policy create: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster-policy update: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster delete: DeleteCluster leaves out CurrentVersion, since the request is built from the key
@@ -529,6 +535,11 @@ aws/opensearch/domain update: UpdateDomainConfig leaves out DryRunMode, which no
 aws/opensearch/domain update: UpdateDomainConfig leaves out AcceptedWarnings, which no field maps. A list of advisory warning codes to accept for this configuration change.
 aws/opensearch/domain update: UpdateDomainConfig leaves out EngineMode, since the param is immutable, and UpdateDomainConfig doesn't change it
 aws/opensearch/vpc-endpoint read: DescribeVpcEndpoints leaves out VpcEndpointIds, which no field maps, though DescribeVpcEndpoints requires it. The unique identifiers of the endpoints to get information about.
+aws/organizations/delegated-administrator read: ListDelegatedServicesForAccount leaves out NextToken, which no field maps. The parameter for receiving additional results if you receive a NextToken response in a previous request.
+aws/organizations/delegated-administrator read: ListDelegatedServicesForAccount leaves out MaxResults, which no field maps. The maximum number of items to return in the response.
+aws/organizations/policy-attachment read: ListPoliciesForTarget leaves out Filter, which no field maps, though ListPoliciesForTarget requires it. The type of policy that you want to include in the returned list.
+aws/organizations/policy-attachment read: ListPoliciesForTarget leaves out NextToken, which no field maps. The parameter for receiving additional results if you receive a NextToken response in a previous request.
+aws/organizations/policy-attachment read: ListPoliciesForTarget leaves out MaxResults, which no field maps. The maximum number of items to return in the response.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. Not supported yet.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it
@@ -722,6 +733,7 @@ aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Replace, w
 aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Enabled, since the create doesn't send Enabled
 aws/ssm/patch-baseline create: CreatePatchBaseline leaves out ClientToken, which no field maps. User-provided idempotency token.
 aws/ssm/patch-baseline update: UpdatePatchBaseline leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
+aws/sso-admin/trusted-token-issuer create: CreateTrustedTokenIssuer leaves out ClientToken, which no field maps. Specifies a unique, case-sensitive ID that you provide to ensure the idempotency of the request.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.script_name, which no field maps. The Worker that hosts the namespace. Sent with `class_name` in place of `namespace_id`.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.class_name, which no field maps. The namespace's Durable Object class. Sent with `script_name` in place of `namespace_id`.
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.authorized_keys, since the param is immutable

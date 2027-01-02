@@ -1,0 +1,252 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutPermissionsBoundaryToPermissionSetInput,
+  GetPermissionsBoundaryForPermissionSetOutput,
+} from "@notation/blueprints-aws-sso-admin";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamIdentityCenterClient } from "src/resources/sso-admin/client";
+import type { IAMIdentityCenterPermissionSetInstance } from "src/resources/sso-admin/iam-identity-center-permission-set";
+import type { IAMPolicyInstance } from "src/resources/iam/iam-policy";
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryKey = {
+  InstanceArn: string;
+  PermissionSetArn: string;
+};
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryCreateParams = {
+  InstanceArn: string;
+  PermissionSetArn: string;
+  PermissionsBoundary: v.InferOutput<
+    (typeof iamIdentityCenterPermissionSetPermissionsBoundaryItems)["PermissionsBoundary"]["value"]
+  >;
+};
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryUpdateParams = {
+  PermissionsBoundary: v.InferOutput<
+    (typeof iamIdentityCenterPermissionSetPermissionsBoundaryItems)["PermissionsBoundary"]["value"]
+  >;
+};
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryReadResult = {};
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundarySchema = {
+  Key: IAMIdentityCenterPermissionSetPermissionsBoundaryKey;
+  CreateParams: IAMIdentityCenterPermissionSetPermissionsBoundaryCreateParams;
+  UpdateParams: IAMIdentityCenterPermissionSetPermissionsBoundaryUpdateParams;
+  ReadResult: IAMIdentityCenterPermissionSetPermissionsBoundaryReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryDependencies = {
+  permissionSet: IAMIdentityCenterPermissionSetInstance;
+  iAMManagedPolicy: IAMPolicyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const iamIdentityCenterPermissionSetPermissionsBoundary =
+  resource<IAMIdentityCenterPermissionSetPermissionsBoundarySchema>({
+    type: "aws/sso-admin/IAMIdentityCenterPermissionSetPermissionsBoundary",
+    provider: "@notation/aws/resources/sso-admin",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const iamIdentityCenterPermissionSetPermissionsBoundaryItems = {
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$.
+  /**
+   * The ARN of the IAM Identity Center instance under which the operation will be executed.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$
+   */
+  InstanceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:sso:::permissionSet/(sso)?ins-[a-zA-Z0-9-.]{16}/ps-[a-zA-Z0-9-./]{16}$.
+  /**
+   * The ARN of the PermissionSet.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:sso:::permissionSet/(sso)?ins-[a-zA-Z0-9-.]{16}/ps-[a-zA-Z0-9-./]{16}$
+   */
+  PermissionSetArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: PermissionsBoundary.CustomerManagedPolicyReference: Each AWS account
+  //   where the permission set is deployed must have an IAM policy with the
+  //   specified name and path.
+  // TODO: PermissionsBoundary.CustomerManagedPolicyReference.Name: check: 1 to
+  //   128 characters, matching ^[\w+=,.@-]+$.
+  // TODO: PermissionsBoundary.CustomerManagedPolicyReference.Path: check: 1 to
+  //   512 characters, matching ^((/[A-Za-z0-9\.,\+@=_-]+)*)/$.
+  // TODO: PermissionsBoundary.CustomerManagedPolicyReference.Path: The default
+  //   customer managed policy path is /. .
+  // TODO: PermissionsBoundary.ManagedPolicyArn: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:iam::aws:policy((/[A-Za-z0-9\.,\+@=_-]+)*)/([A-Za-z0-9\.,\+=@_-]+)$.
+  /** The permissions boundary that you want to attach to a PermissionSet. */
+  PermissionsBoundary: {
+    propertyType: "param",
+    presence: "required",
+    value: v.union([
+      v.strictObject({
+        /** Specifies the name and path of a customer managed policy. */
+        CustomerManagedPolicyReference: v.object({
+          /**
+           * The name of the IAM policy that you have configured in each account where you want to deploy your permission set.
+           *
+           * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+           */
+          Name: v.string(),
+          /**
+           * The path to the IAM policy that you have configured in each account where you want to deploy your permission set.
+           *
+           * Constraint: 1 to 512 characters, matching ^((/[A-Za-z0-9\.,\+@=_-]+)*)/$
+           */
+          Path: v.optional(v.string()),
+        }),
+      }),
+      v.strictObject({
+        /**
+         * The Amazon Web Services managed policy ARN that you want to attach to a permission set as a permissions boundary.
+         *
+         * Constraint: 20 to 2048 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:iam::aws:policy((/[A-Za-z0-9\.,\+@=_-]+)*)/([A-Za-z0-9\.,\+=@_-]+)$
+         */
+        ManagedPolicyArn: v.string(),
+      }),
+    ]),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMIdentityCenterPermissionSetPermissionsBoundaryCreateParams,
+): PutPermissionsBoundaryToPermissionSetInput => ({
+  InstanceArn: params.InstanceArn,
+  PermissionSetArn: params.PermissionSetArn,
+  PermissionsBoundary: params.PermissionsBoundary,
+});
+
+const updateRequest = (
+  key: IAMIdentityCenterPermissionSetPermissionsBoundaryKey,
+  params: IAMIdentityCenterPermissionSetPermissionsBoundaryUpdateParams,
+): PutPermissionsBoundaryToPermissionSetInput => ({
+  InstanceArn: key.InstanceArn,
+  PermissionSetArn: key.PermissionSetArn,
+  PermissionsBoundary: params.PermissionsBoundary,
+});
+
+const keyRequest = (
+  key: IAMIdentityCenterPermissionSetPermissionsBoundaryKey,
+) => ({ InstanceArn: key.InstanceArn, PermissionSetArn: key.PermissionSetArn });
+
+const readParams = (output: GetPermissionsBoundaryForPermissionSetOutput) => ({
+  PermissionsBoundary: output.PermissionsBoundary,
+});
+
+/**
+ * Attaches an Amazon Web Services managed or customer managed policy to the
+ * specified PermissionSet as a permissions boundary.
+ *
+ * Follows the blueprint `aws/sso-admin/permission-set-permissions-boundary` at version 1.0.0.
+ */
+export const IAMIdentityCenterPermissionSetPermissionsBoundary =
+  iamIdentityCenterPermissionSetPermissionsBoundary
+    .defineSchema(iamIdentityCenterPermissionSetPermissionsBoundaryItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "unknown" and one with other input with "changed".
+      // TODO: If the permission set already has account assignments, use
+      //   ProvisionPermissionSet to apply the policy change to the corresponding
+      //   IAM roles.
+      create: async (params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.putPermissionsBoundaryToPermissionSet(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetPermissionsBoundaryForPermissionSetOutput | undefined;
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          output =
+            await iamIdentityCenter.getPermissionsBoundaryForPermissionSet(
+              keyRequest(key),
+            );
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.getPermissionsBoundaryForPermissionSet,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "IAMIdentityCenterPermissionSetPermissionsBoundary was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: Set the boundary with PutPermissionsBoundaryToPermissionSet. The
+      //   boundary caps the permissions the role can receive from its policies.
+      update: async (key, _patch, params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.putPermissionsBoundaryToPermissionSet(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: After removing the policy configuration, provision the permission
+      //   set again to apply its changed IAM role configuration to previously
+      //   assigned accounts.
+      delete: async (key) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.deletePermissionsBoundaryFromPermissionSet(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.deletePermissionsBoundaryFromPermissionSet,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<IAMIdentityCenterPermissionSetPermissionsBoundaryDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      InstanceArn: deps.permissionSet.output.InstanceArn,
+      PermissionSetArn: deps.permissionSet.output.PermissionSetArn,
+    }));
+
+export type IAMIdentityCenterPermissionSetPermissionsBoundaryInstance =
+  InstanceType<typeof IAMIdentityCenterPermissionSetPermissionsBoundary>;

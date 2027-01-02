@@ -124,6 +124,10 @@ const refused: Record<string, string> = {
     "UpdateLifecyclePolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateLifecyclePolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateLifecyclePolicy would",
   "aws/opensearchserverless/security-policy":
     "UpdateSecurityPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateSecurityPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateSecurityPolicy would",
+  "aws/organizations/account":
+    "MoveAccount sends ParentId, which the request can't set",
+  "aws/organizations/resource-policy":
+    "PutResourcePolicy sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/rds/db-proxy-target":
     "RegisterDBProxyTargets returns RdsResourceId at DBProxyTargets[].RdsResourceId, in a list, so the draft can't tell which entry is the resource's",
   "aws/rds/db-proxy-target-group": "The blueprint has no create operation",
@@ -152,6 +156,8 @@ const refused: Record<string, string> = {
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/sns/topic-permission": "The blueprint has no read operation",
+  "aws/sso-admin/account-assignment":
+    "DeleteAccountAssignment sends TargetType, which the request can't set",
   "aws/ssm/association":
     "UpdateAssociation sends AssociationVersion, which the create doesn't send, and removes the value when the request leaves it out",
   "aws/ssm/parameter":
@@ -306,6 +312,12 @@ const typeErrors: Record<string, string[]> = {
   "aws/route53/health-check": [
     "TS2440 Import declaration conflicts",
     "TS2322 Type '{ IPAddress: ",
+  ],
+  // The draft calls UpdateUser without the list of operations.
+  "aws/identitystore/user": ["TS2741 Property 'Operations' is missing"],
+  // The draft calls ListPoliciesForTarget without the type of the policy.
+  "aws/organizations/policy-attachment": [
+    "TS2769 No overload matches this call.",
   ],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [

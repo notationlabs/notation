@@ -1,0 +1,205 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AttachPolicyInput,
+  ListPoliciesForTargetOutput,
+} from "@notation/blueprints-aws-organizations";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { organizationsClient } from "src/resources/organizations/client";
+import type { OrganizationsPolicyInstance } from "src/resources/organizations/organizations-policy";
+import type { OrganizationsAccountInstance } from "src/resources/organizations/organizations-account";
+
+const values = (
+  await optionalPackage(
+    "organizations",
+    () => import("@notation/blueprints-aws-organizations/policy-attachment"),
+  )
+).values;
+
+export type OrganizationsPolicyAttachmentKey = {
+  PolicyId: string;
+  TargetId: string;
+};
+
+export type OrganizationsPolicyAttachmentCreateParams = {
+  PolicyId: string;
+  TargetId: string;
+};
+
+export type OrganizationsPolicyAttachmentUpdateParams = {};
+
+export type OrganizationsPolicyAttachmentReadResult = {
+  TargetType?: (typeof values)["TargetType"][number];
+};
+
+export type OrganizationsPolicyAttachmentSchema = {
+  Key: OrganizationsPolicyAttachmentKey;
+  CreateParams: OrganizationsPolicyAttachmentCreateParams;
+  UpdateParams: OrganizationsPolicyAttachmentUpdateParams;
+  ReadResult: OrganizationsPolicyAttachmentReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type OrganizationsPolicyAttachmentDependencies = {
+  organizationPolicy: OrganizationsPolicyInstance;
+  organizationAccount: OrganizationsAccountInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Inherited policies do not count toward the direct attachment limits.
+const organizationsPolicyAttachment =
+  resource<OrganizationsPolicyAttachmentSchema>({
+    type: "aws/organizations/OrganizationsPolicyAttachment",
+    provider: "@notation/aws/resources/organizations",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const organizationsPolicyAttachmentItems = {
+  // TODO: check: 0 to 130 characters, matching ^p-[0-9a-zA-Z_]{8,128}$.
+  /**
+   * ID for the policy that you want to attach to the target.
+   *
+   * Constraint: 0 to 130 characters, matching ^p-[0-9a-zA-Z_]{8,128}$
+   */
+  PolicyId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 100 characters, matching
+  //   ^(r-[0-9a-z]{4,32})|(\d{12})|(ou-[0-9a-z]{4,32}-[a-z0-9]{8,32})$.
+  /**
+   * ID for the root, OU, or account that you want to attach the policy to.
+   *
+   * Constraint: 0 to 100 characters, matching ^(r-[0-9a-z]{4,32})|(\d{12})|(ou-[0-9a-z]{4,32}-[a-z0-9]{8,32})$
+   */
+  TargetId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: ListPoliciesForTarget doesn't return it.
+  /** Whether the target is a root, OU, or account. */
+  TargetType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.TargetType),
+  },
+} as const;
+
+const createRequest = (
+  params: OrganizationsPolicyAttachmentCreateParams,
+): AttachPolicyInput => ({
+  PolicyId: params.PolicyId,
+  TargetId: params.TargetId,
+});
+
+const readRequest = (key: OrganizationsPolicyAttachmentKey) => ({
+  TargetId: key.TargetId,
+});
+
+const deleteRequest = (key: OrganizationsPolicyAttachmentKey) => ({
+  PolicyId: key.PolicyId,
+  TargetId: key.TargetId,
+});
+
+const readParams = (
+  output: NonNullable<ListPoliciesForTargetOutput["Policies"]>[number],
+) => ({});
+
+/**
+ * A direct association between a policy and an organization root, OU, or
+ * account.
+ *
+ * Follows the blueprint `aws/organizations/policy-attachment` at version 1.0.0.
+ */
+export const OrganizationsPolicyAttachment = organizationsPolicyAttachment
+  .defineSchema(organizationsPolicyAttachmentItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "unknown", with
+    //   DuplicatePolicyAttachmentException already exists.
+    // TODO: The policy type must be enabled in the root. A target may be a
+    //   root, an OU, or an account.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const organizations = organizationsClient();
+      try {
+        await organizations.attachPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: ListTargetsForPolicy can make the step instead of
+    //   ListPoliciesForTarget.
+    // TODO: With the policy ID, look for the target ID in ListTargetsForPolicy.
+    //   With the target ID and policy type, look for the policy ID in
+    //   ListPoliciesForTarget. Both list direct attachments.
+    // TODO: the request of ListPoliciesForTarget leaves out Filter, which no
+    //   field maps, though ListPoliciesForTarget requires it. The type of policy
+    //   that you want to include in the returned list.
+    // TODO: the request of ListPoliciesForTarget leaves out NextToken, which no
+    //   field maps. The parameter for receiving additional results if you receive
+    //   a NextToken response in a previous request.
+    // TODO: the request of ListPoliciesForTarget leaves out MaxResults, which
+    //   no field maps. The maximum number of items to return in the response.
+    // TODO: ListPoliciesForTarget returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: ListPoliciesForTargetOutput | undefined;
+      const organizations = organizationsClient();
+      try {
+        output = await organizations.listPoliciesForTarget(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, organizations.listPoliciesForTarget);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Policies?.find(
+        (entry) => entry.Id === key.PolicyId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "OrganizationsPolicyAttachment was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Every entity must retain at least one SCP while SCPs are enabled.
+    //   The RCPFullAWSAccess policy cannot be detached.
+    delete: async (key) => {
+      const organizations = organizationsClient();
+      try {
+        await organizations.detachPolicy(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, organizations.detachPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<OrganizationsPolicyAttachmentDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    PolicyId: deps.organizationPolicy.output.Id,
+    TargetId: deps.organizationAccount.output.Id,
+  }));
+
+export type OrganizationsPolicyAttachmentInstance = InstanceType<
+  typeof OrganizationsPolicyAttachment
+>;
