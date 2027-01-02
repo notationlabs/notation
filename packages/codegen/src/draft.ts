@@ -1095,10 +1095,17 @@ function generatedParams(
     // takes the value, such as a call that only adds entries. The decisions say
     // what a change does instead.
     const unsent =
-      blueprint.provider === "AWS" &&
+      (blueprint.provider === "AWS" || isSharedLayout(context.layout)) &&
       field !== tagsField(blueprint) &&
       field.updatedBy?.some(isOwnCall) &&
-      !updateCalls.some((call) => sentFields(index, call).includes(path));
+      !(
+        // The decisions can leave out an update call that sends the field.
+        (
+          isSharedLayout(context.layout)
+            ? updates.map(({ call }) => call)
+            : updateCalls
+        ).some((call) => sentFields(index, call).includes(path))
+      );
     // A call that the resource makes for other fields might clear this one.
     const unsure = unsent
       ? changes.filter(({ call }) => call.onOmittedFields !== "kept")
@@ -3325,7 +3332,7 @@ function resourceModule(
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
       : "",
     `${todoLines([...input.resourceTodos, ...(spec ? [] : schema.todos)], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies, input.operations.create.call).join("\n")}\n});`,
-    `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
+    `const ${itemsName} = {\n${[...schema.items, ...createdSecrets(context, input.operations.create.call).map(({ item }) => item)].join("\n")}\n} as const;`,
     binaryHelpers([...requests.code, read.code].join("\n"), Boolean(spec)),
     ...requests.code,
     read.code,
@@ -5127,7 +5134,8 @@ function createdKey(
   const assigned = params.filter(
     (param) => param.role && param.propertyType === "computed",
   );
-  if (assigned.length === 0) return undefined;
+  const secrets = createdSecrets(context, create.call);
+  if (assigned.length === 0 && secrets.length === 0) return undefined;
 
   // A create that sends one entry of a list body answers with a list too. The
   // blueprint doesn't record that the answer has an entry for each entry of
@@ -5140,7 +5148,7 @@ function createdKey(
     shared ? `mapToCreatedError(${error})` : error;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
-  const members = assigned.map((param) => {
+  const members = [...assigned, ...secrets].map((param) => {
     const returned = create.call.returns
       .filter(isMapped)
       .find((entry) => entry.field === param.path);
@@ -5182,6 +5190,36 @@ function createdKey(
     ...guards,
     value,
   ];
+}
+
+/**
+ * Returns the secrets that the create call returns, such as the value of an API
+ * key. Deploy passes them on as credentials, because state can't hold them and
+ * no read returns them later.
+ */
+function createdSecrets(
+  { blueprint, index, layout, spec }: CallContext,
+  create: Call,
+): { path: string; name: string; field: Field; item: string }[] {
+  if (!spec || !isSharedLayout(layout)) return [];
+  return index.children("").flatMap((path) => {
+    const field = index.get(path);
+    if (
+      field.role !== "output" ||
+      !field.sensitive ||
+      !create.returns.some((entry) => isMapped(entry) && entry.field === path)
+    ) {
+      return [];
+    }
+    if (field.type !== "string") {
+      throw new Error(
+        `${blueprint.id}: ${path} needs custom handling, because it's a secret of the type ${field.type}.`,
+      );
+    }
+    const name = paramName(blueprint, path);
+    const item = `${jsDocOf(field, "  ")}  ${name}: { propertyType: "credential", value: v.string() },`;
+    return [{ path, name, field, item }];
+  });
 }
 
 // A resource with dependencies derives its params from them.

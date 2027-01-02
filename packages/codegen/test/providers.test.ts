@@ -446,6 +446,57 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain('if ("State" in patch)');
   });
 
+  it("passes on a secret that only the create returns", () => {
+    const source = withCall(milestone, calls.create, {
+      returns: [map("number"), map("title"), map("token")],
+    });
+    source.fields.push(
+      field("token", "output", "string", { sensitive: true }) as never,
+    );
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+    });
+    expect(code).toContain(
+      'Token: { propertyType: "credential", value: v.string() }',
+    );
+    expect(code).toContain("Create did not return Token");
+    expect(code).toContain("Number: output.number, Token: output.token");
+    expect(code).not.toContain("Token: string");
+  });
+
+  it("can replace a resource whose field only an unused call changes", () => {
+    const moved = structuredClone(milestone);
+    moved.fields.push(
+      field("color", "input", "string", {
+        updatedBy: ["POST /move"],
+      }) as never,
+    );
+    moved.calls[0]!.sends.push(map("color") as never);
+    moved.calls[1]!.returns.push(map("color") as never);
+    moved.calls.push({
+      name: "POST /move",
+      sends: [...repo, map("number"), map("color")],
+      returns: [],
+    } as never);
+    moved.operations
+      .find(({ name }) => name === "update")!
+      .steps.push({ oneOfCalls: ["POST /move"] } as never);
+    const decisions = {
+      blueprint: moved.id,
+      deletes: false as const,
+      updateCalls: [calls.update],
+    };
+    expect(() => generate(moved, decisions)).toThrow(
+      "Only POST /move can change color",
+    );
+    const { code } = generate(moved, {
+      ...decisions,
+      fields: { color: { replace: true } },
+    });
+    expect(code).toMatch(/Color: \{[^}]*immutable: true/);
+  });
+
   describe("when a call returns before the service has finished", () => {
     const states = ["provisioning", "ready", "error", "deleting"];
     const poll = {
