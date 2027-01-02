@@ -1575,6 +1575,21 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() =>
       generate(b, { ...spec, updateCalls: ["UpdateColor"] }),
     ).toThrow("how to update Size. UpdateSize can change it");
+    expect(() => generate(b, { ...spec, updateCalls: [] })).toThrow(
+      "how to update Color. UpdateColor can change it",
+    );
+    const idle = structuredClone(b);
+    idle.fields = idle.fields.filter(
+      ({ name }) => name !== "Color" && name !== "Size",
+    );
+    for (const call of idle.calls) {
+      const isOther = ({ path }: { path: string }) =>
+        path !== "Color" && path !== "Size";
+      call.sends = call.sends.filter(isOther);
+      call.returns = call.returns.filter(isOther);
+    }
+    const none = { ...groupSpec, updateCalls: [] };
+    expect(generate(idle, none).code).not.toContain("updateColor");
     b.fields.at(-1)!.updatedBy = ["UpdateColor", "UpdateSize"];
     b.calls
       .find((c) => c.name === "UpdateColor")!
