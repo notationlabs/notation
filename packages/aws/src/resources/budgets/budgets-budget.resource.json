@@ -1,9 +1,13 @@
 {
   "blueprint": "aws/budgets/budget",
   "level": "untested",
-  "deletes": false,
+  "deletes": "notifications and their subscribers",
   "tags": false,
-  "omitRequests": ["Budget.CostFilters", "NewBudget.CostFilters"],
+  "omitRequests": [
+    "Budget.CostFilters",
+    "NewBudget.CostFilters",
+    "ShowFilterExpression"
+  ],
   "fields": {
     "BillingViewArn": {
       "external": true,
@@ -24,9 +28,6 @@
     "AutoAdjustData": {
       "rejectClear": "AWS doesn't document how an update removes the automatic adjustment. Set another value instead."
     },
-    "FilterExpression": {
-      "rejectClear": "AWS doesn't document how an update removes the filter. Set another value instead."
-    },
     "Metrics": {
       "rejectClear": "AWS doesn't document how an update removes the metrics. Set another value instead."
     },
@@ -38,7 +39,7 @@
     }
   },
   "omitFields": [
-    "FilterExpression.IdentityCenterAttributes",
+    "FilterExpression",
     "NotificationsWithSubscribers"
   ]
 }

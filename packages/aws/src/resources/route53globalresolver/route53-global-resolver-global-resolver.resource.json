@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/route53globalresolver/global-resolver",
+  "level": "untested",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique string that identifies the request and ensures idempotency.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "tags": {
+    "resource": "arn"
+  },
+  "deletes": "DNS views, access sources, access tokens and firewall rules",
+  "outputs": ["arn", "dnsName", "ipv4Addresses", "ipv6Addresses"],
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "publicIpStatus": {
+      "rejectClear": "AWS doesn't say how an update removes PublicIpStatus. Set it to another value instead."
+    },
+    "observabilityRegion": {
+      "rejectClear": "AWS doesn't say how an update removes ObservabilityRegion. Set it to another value instead."
+    },
+    "ipAddressType": {
+      "clear": "IPV4"
+    }
+  },
+  "updateCalls": ["UpdateGlobalResolver"]
+}

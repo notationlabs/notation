@@ -10,3 +10,5 @@ export * from "./lambda-alias";
 export * from "./lambda-capacity-provider";
 export * from "./lambda-code-signing-config";
 export * from "./lambda-function-url";
+export * from "./lambda-layer-version";
+export * from "./lambda-version";

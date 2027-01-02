@@ -36,12 +36,13 @@ export const monthly = new BudgetsBudget("monthly-budget", {
 
 **The budget doesn't send alerts by itself.** Notation doesn't manage its notifications or their subscribers. Add them in the AWS console. Deploy neither shows nor changes them, **but destroying the budget deletes them too**.
 
-To limit only a part of the costs, set `FilterExpression` together with `Metrics`. `CostTypes` is the older choice, and AWS doesn't accept it together with these two.
+**A budget can't have a filter here**, so it always covers the whole account or billing view. Deploy refuses `FilterExpression`, because it can hold values that AWS treats as sensitive, and Notation would store them as plain text. Don't add a filter in AWS either. Deploy can't see it, and an update might remove it, so the budget would then count all costs.
+
+To choose which kinds of costs count, such as taxes or refunds, set `CostTypes`. AWS describes `Metrics` only together with a filter, so it might refuse `Metrics` here. It doesn't accept both settings in the same budget.
 
 - `AccountId` and `BudgetName` can't change. The other settings can, but deploy refuses to remove an optional one that you have set.
 - If you set `CostTypes`, set every member of it. If you set `TimePeriod`, set both `Start` and `End`. AWS fills in the rest, and deploy would then see a change each time.
 - After an update, AWS shows no calculated spend until it has new data.
-- **Leave `IdentityCenterAttributes` out of `FilterExpression`**, also inside `And`, `Or` and `Not`. AWS treats these values as sensitive, and Notation would store them as plain text. Deploy refuses them only at the top level.
 - Notation doesn't manage the tags of a budget.
 
 ## Permissions

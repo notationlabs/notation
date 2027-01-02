@@ -64,9 +64,14 @@ const refused: Record<string, string> = {
     "DescribeLoadBalancers sends LoadBalancerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/target-group":
     "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elasticache/cache-parameter-group":
+    "ModifyCacheParameterGroup sends Parameters, which the request can't set",
+  "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
+  "aws/lambda/version": "The blueprint has no read operation",
   "aws/rds/option-group":
     "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
@@ -76,10 +81,14 @@ const refused: Record<string, string> = {
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/secrets-manager/resource-policy":
+    "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
+  "aws/wafv2/web-acl":
+    "DeleteWebACL sends LockToken, which the request can't set",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
@@ -124,6 +133,17 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The draft takes each ID of a list from one other resource.
+  "aws/elasticache/cache-cluster": [
+    "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
+  ],
+  "aws/elasticache/replication-group": [
+    "TS2741 Property 'ApplyImmediately' is missing",
+    "TS2322 Type 'Promise<{ PrimaryClusterId: string; ",
+  ],
+  // The draft returns the output of RequestCertificate, where the client types
+  // `CertificateArn` as optional.
+  "aws/acm/certificate": ["TS2322 Type '(params: { readonly DomainName: "],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [

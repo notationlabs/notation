@@ -108,7 +108,7 @@ export const shopUser = new MemoryDBUser("memorydb:shop-app", {
 
 `AccessString` and `Tags` can change. Deploy can't see it if someone changes `AuthenticationMode` in AWS.
 
-**Destroying a user also removes it from every access control list**, so applications that use it can no longer connect.
+**Destroying a user also removes it from every access control list**, so applications that use it can no longer connect. If you create the user again, deploy can't add it back to those lists.
 
 ## Access control list
 

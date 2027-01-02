@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/memorydb/user",
   "level": "untested",
-  "deletes": false,
+  "deletes": "memberships of access control lists",
   "omitFields": ["AuthenticationMode.Passwords"],
   "fields": {
     "UserName": {

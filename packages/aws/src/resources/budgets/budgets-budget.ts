@@ -53,9 +53,6 @@ export type BudgetsBudgetCreateParams = {
   AutoAdjustData?: v.InferOutput<
     (typeof budgetsBudgetItems)["AutoAdjustData"]["value"]
   >;
-  FilterExpression?: v.InferOutput<
-    (typeof budgetsBudgetItems)["FilterExpression"]["value"]
-  >;
   Metrics?: Array<(typeof values)["Metrics"][number]>;
   BillingViewArn?: string;
 };
@@ -80,9 +77,6 @@ export type BudgetsBudgetUpdateParams = {
   AutoAdjustData?: v.InferOutput<
     (typeof budgetsBudgetItems)["AutoAdjustData"]["value"]
   >;
-  FilterExpression?: v.InferOutput<
-    (typeof budgetsBudgetItems)["FilterExpression"]["value"]
-  >;
   Metrics?: Array<(typeof values)["Metrics"][number]>;
   BillingViewArn?: string;
 };
@@ -99,7 +93,7 @@ export type BudgetsBudgetSchema = {
 const budgetsBudget = resource<BudgetsBudgetSchema>({
   type: "aws/budgets/BudgetsBudget",
   provider: "@notation/aws/resources/budgets",
-  deletes: false,
+  deletes: "notifications and their subscribers",
   requireCreateResult: true,
   untested: true,
 });
@@ -273,112 +267,6 @@ const budgetsBudgetItems = {
       ),
     }),
   },
-  /** The filtering dimensions for the budget and their corresponding values. */
-  FilterExpression: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.pipe(
-      v.any(),
-      v.check(
-        (value) => value?.["IdentityCenterAttributes"] === undefined,
-        "This resource doesn't support IdentityCenterAttributes",
-      ),
-      v.object({
-        /** Return results that match either Dimension object. */
-        Or: v.optional(v.array(v.object({}))),
-        /** Return results that match both Dimension objects. */
-        And: v.optional(v.array(v.object({}))),
-        /** Return results that don't match a Dimension object. */
-        Not: v.optional(v.object({})),
-        /** The specific Dimension to use for Expression. */
-        Dimensions: v.optional(
-          v.object({
-            /** The name of the dimension that you want to filter on. */
-            Key: v.picklist(values["FilterExpression.Dimensions.Key"]),
-            /**
-             * The metadata values you can specify to filter upon, so that the results all match at least one of the specified values.
-             *
-             * Constraint: at least 1 entries, each entry 0 to 1024 characters, each entry matching ^[\S\s]*$
-             */
-            Values: v.array(v.string()),
-            /** The match options that you can use to filter your results. */
-            MatchOptions: v.optional(
-              v.array(
-                v.picklist(values["FilterExpression.Dimensions.MatchOptions"]),
-              ),
-            ),
-          }),
-        ),
-        /** The specific Tag to use for Expression. */
-        Tags: v.optional(
-          v.object({
-            /**
-             * The key for the tag.
-             *
-             * Constraint: 0 to 1024 characters, matching ^[\S\s]*$
-             */
-            Key: v.optional(v.string()),
-            /**
-             * The specific value of the tag.
-             *
-             * Constraint: at least 1 entries, each entry 0 to 1024 characters, each entry matching ^[\S\s]*$
-             */
-            Values: v.optional(v.array(v.string())),
-            /** The match options that you can use to filter your results. */
-            MatchOptions: v.optional(
-              v.array(v.picklist(values["FilterExpression.Tags.MatchOptions"])),
-            ),
-          }),
-        ),
-        /** The filter that's based on CostCategoryValues. */
-        CostCategories: v.optional(
-          v.object({
-            /** The unique name of the cost category. */
-            Key: v.optional(v.string()),
-            /**
-             * The specific value of the cost category.
-             *
-             * Constraint: at least 1 entries, each entry 0 to 1024 characters, each entry matching ^[\S\s]*$
-             */
-            Values: v.optional(v.array(v.string())),
-            /** The match options that you can use to filter your results. */
-            MatchOptions: v.optional(
-              v.array(
-                v.picklist(
-                  values["FilterExpression.CostCategories.MatchOptions"],
-                ),
-              ),
-            ),
-          }),
-        ),
-        /** The filter that limits results based on the values of specific product attributes. */
-        ProductAttributes: v.optional(
-          v.object({
-            /**
-             * The name of the product attribute to filter on.
-             *
-             * Constraint: 0 to 1024 characters, matching ^[\S\s]*$
-             */
-            Key: v.string(),
-            /**
-             * The specific values of the product attribute, such as Claude Sonnet 5 for the model key.
-             *
-             * Constraint: at least 1 entries, each entry 0 to 1024 characters, each entry matching ^[\S\s]*$
-             */
-            Values: v.optional(v.array(v.string())),
-            /** The match options for the ProductAttributes filter. */
-            MatchOptions: v.optional(
-              v.array(
-                v.picklist(
-                  values["FilterExpression.ProductAttributes.MatchOptions"],
-                ),
-              ),
-            ),
-          }),
-        ),
-      }),
-    ),
-  },
   /**
    * The definition for how the budget data is aggregated.
    *
@@ -416,7 +304,6 @@ const createRequest = (
     TimePeriod: params.TimePeriod,
     BudgetType: params.BudgetType,
     AutoAdjustData: params.AutoAdjustData,
-    FilterExpression: params.FilterExpression,
     Metrics: params.Metrics,
     BillingViewArn: params.BillingViewArn,
   },
@@ -438,19 +325,12 @@ const updateRequest = (
     TimePeriod: params.TimePeriod,
     BudgetType: params.BudgetType,
     AutoAdjustData: params.AutoAdjustData,
-    FilterExpression: params.FilterExpression,
     Metrics: params.Metrics,
     BillingViewArn: params.BillingViewArn,
   },
 });
 
-const readRequest = (key: BudgetsBudgetKey) => ({
-  AccountId: key.AccountId,
-  BudgetName: key.BudgetName,
-  ShowFilterExpression: true,
-});
-
-const deleteRequest = (key: BudgetsBudgetKey) => ({
+const keyRequest = (key: BudgetsBudgetKey) => ({
   AccountId: key.AccountId,
   BudgetName: key.BudgetName,
 });
@@ -468,9 +348,6 @@ const readParams = (output: NonNullable<DescribeBudgetOutput>) => ({
     "HistoricalOptions.LookBackAvailablePeriods",
     "LastAutoAdjustTime",
   ]),
-  FilterExpression: withoutOutputs(output.Budget?.FilterExpression, [
-    "IdentityCenterAttributes",
-  ]),
   Metrics: output.Budget?.Metrics,
   BillingViewArn: output.Budget?.BillingViewArn,
 });
@@ -487,7 +364,7 @@ export const BudgetsBudget = budgetsBudget
     create: async (params) => {
       const budgets = budgetsClient();
       try {
-        await budgets.describeBudget(readRequest(params));
+        await budgets.describeBudget(keyRequest(params));
         throw new Error("Refusing to take over an existing BudgetsBudget.");
       } catch (error) {
         const known = matchError(error, budgets.describeBudget);
@@ -508,7 +385,7 @@ export const BudgetsBudget = budgetsBudget
       let output: DescribeBudgetOutput | undefined;
       const budgets = budgetsClient();
       try {
-        output = await budgets.describeBudget(readRequest(key));
+        output = await budgets.describeBudget(keyRequest(key));
       } catch (error) {
         const known = matchError(error, budgets.describeBudget);
         if (known?.kind !== "not found") {
@@ -559,10 +436,6 @@ export const BudgetsBudget = budgetsBudget
         throw new Error(
           "AWS doesn't document how an update removes the automatic adjustment. Set another value instead.",
         );
-      if ("FilterExpression" in patch && params.FilterExpression === undefined)
-        throw new Error(
-          "AWS doesn't document how an update removes the filter. Set another value instead.",
-        );
       if ("Metrics" in patch && params.Metrics === undefined)
         throw new Error(
           "AWS doesn't document how an update removes the metrics. Set another value instead.",
@@ -582,7 +455,7 @@ export const BudgetsBudget = budgetsBudget
     delete: async (key) => {
       const budgets = budgetsClient();
       try {
-        await budgets.deleteBudget(deleteRequest(key));
+        await budgets.deleteBudget(keyRequest(key));
       } catch (error) {
         const known = matchError(error, budgets.deleteBudget);
         if (known?.kind === "not found") return;
@@ -591,7 +464,8 @@ export const BudgetsBudget = budgetsBudget
     },
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace) return undefined;
+      if (replace)
+        return "Replacing this BudgetsBudget would delete its notifications and their subscribers.";
       if (!desired || isUnknownAfterApply(desired)) return undefined;
       if (
         previous.BudgetLimit !== undefined &&
@@ -622,11 +496,6 @@ export const BudgetsBudget = budgetsBudget
         desired.AutoAdjustData === undefined
       )
         return "AWS doesn't document how an update removes the automatic adjustment. Set another value instead.";
-      if (
-        previous.FilterExpression !== undefined &&
-        desired.FilterExpression === undefined
-      )
-        return "AWS doesn't document how an update removes the filter. Set another value instead.";
       if (previous.Metrics !== undefined && desired.Metrics === undefined)
         return "AWS doesn't document how an update removes the metrics. Set another value instead.";
       if (

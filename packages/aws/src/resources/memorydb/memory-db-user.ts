@@ -62,7 +62,7 @@ export type MemoryDBUserSchema = {
 const memoryDBUser = resource<MemoryDBUserSchema>({
   type: "aws/memorydb/MemoryDBUser",
   provider: "@notation/aws/resources/memorydb",
-  deletes: false,
+  deletes: "memberships of access control lists",
   requireCreateResult: true,
   untested: true,
 });
@@ -290,6 +290,11 @@ export const MemoryDBUser = memoryDBUser
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this MemoryDBUser would delete its memberships of access control lists."
+        : undefined,
   });
 
 export type MemoryDBUserInstance = InstanceType<typeof MemoryDBUser>;
