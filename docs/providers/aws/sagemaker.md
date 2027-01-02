@@ -1,6 +1,6 @@
 # Amazon SageMaker AI
 
-Amazon SageMaker AI builds, trains and hosts machine learning models. These resources manage tuning and processing jobs, model monitoring, experiments, inference routing, human review and other parts of that work.
+Amazon SageMaker AI builds, trains and hosts machine learning models. These resources manage endpoints, Studio domains, notebook instances, features, tuning and processing jobs, model monitoring, experiments, human review and other parts of that work.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -15,18 +15,29 @@ Amazon SageMaker AI builds, trains and hosts machine learning models. These reso
 | [`SageMakerAiWorkloadConfig`](#ai-workload-config)                         | Datasets and benchmark settings for performance tests   | **Untested** |
 | [`SageMakerHyperParameterTuningJob`](#hyperparameter-tuning-job)           | A job that searches for the best hyperparameters        | **Untested** |
 | [`SageMakerProcessingJob`](#processing-job)                                | A job that prepares data or evaluates a model           | **Untested** |
+| [`SageMakerFeatureGroup`](#feature-group)                                  | A table of features for training and inference          | **Untested** |
+| [`SageMakerModelPackageGroup`](#model-package-group)                       | A group of the versions of a model                      | **Untested** |
 | [`SageMakerImage`](#image)                                                 | A custom image for SageMaker Studio                     | **Untested** |
+| [`SageMakerAppImageConfig`](#app-image-config)                             | How a custom image runs in Studio                       | **Untested** |
+| [`SageMakerDomain`](#domain)                                               | A Studio domain, where people work on models            | **Untested** |
 | [`SageMakerUserProfile`](#user-profile)                                    | A person's access and settings in a Studio domain       | **Untested** |
+| [`SageMakerSpace`](#space)                                                 | A workspace in a Studio domain, with its storage        | **Untested** |
+| [`SageMakerApp`](#app)                                                     | A running app in a Studio domain                        | **Untested** |
 | [`SageMakerStudioLifecycleConfig`](#studio-lifecycle-config)               | A script that runs when a Studio app starts             | **Untested** |
+| [`SageMakerCodeRepository`](#code-repository)                              | A Git repository for notebook instances                 | **Untested** |
+| [`SageMakerNotebookInstance`](#notebook-instance)                          | A managed instance that runs Jupyter                    | **Untested** |
 | [`SageMakerHub`](#hub)                                                     | A private collection of models and other content        | **Untested** |
 | [`SageMakerHumanTaskUi`](#human-review)                                    | The web page that a human reviewer works on             | **Untested** |
 | [`SageMakerFlowDefinition`](#human-review)                                 | When people review predictions, and who does            | **Untested** |
+| [`SageMakerWorkteam`](#work-team)                                          | The people who label data or review predictions         | **Untested** |
 | [`SageMakerDataQualityJobDefinition`](#monitoring-job-definitions)         | A job that checks the data that a model gets            | **Untested** |
 | [`SageMakerModelBiasJobDefinition`](#monitoring-job-definitions)           | A job that checks a model for bias                      | **Untested** |
 | [`SageMakerModelQualityJobDefinition`](#monitoring-job-definitions)        | A job that checks the predictions of a model            | **Untested** |
 | [`SageMakerModelExplainabilityJobDefinition`](#monitoring-job-definitions) | A job that checks how features affect predictions       | **Untested** |
 | [`SageMakerMonitoringSchedule`](#monitoring-schedule)                      | When a monitoring job runs                              | **Untested** |
 | [`SageMakerModelMonitorConfig`](#model-monitor-config)                     | Scheduled evaluations of an endpoint or a Bedrock model | **Untested** |
+| [`SageMakerEndpointConfig`](#endpoint-and-endpoint-config)                 | The models and instances of an endpoint                 | **Untested** |
+| [`SageMakerEndpoint`](#endpoint-and-endpoint-config)                       | An HTTPS endpoint that answers with a model             | **Untested** |
 | [`SageMakerInferenceExperiment`](#inference-experiment)                    | A test of a new model on the traffic of an endpoint     | **Untested** |
 | [`SageMakerInferenceRouter`](#inference-router)                            | Where requests for inference go                         | **Untested** |
 | [`SageMakerInferenceGateway`](#inference-gateway)                          | A cluster's gateway in a global inference gateway       | **Untested** |
@@ -226,6 +237,63 @@ export const prepare = new SageMakerProcessingJob("sagemaker:prepare", {
 
 AWS only deletes a job that has ended, so stop a running job before you destroy it. A destroy removes the record of the job from SageMaker AI.
 
+## Feature group
+
+A feature group stores the features of your models. The online store answers with the latest record, and the offline store keeps the history in Amazon S3 for training:
+
+```ts [infra/features.ts]
+import { SageMakerFeatureGroup } from "@notation/aws/resources/sagemaker";
+
+export const orders = new SageMakerFeatureGroup("sagemaker:orders", {
+  config: {
+    FeatureGroupName: `${app}-${stage}-orders`,
+    RecordIdentifierFeatureName: "customer_id",
+    EventTimeFeatureName: "event_time",
+    FeatureDefinitions: [
+      { FeatureName: "customer_id", FeatureType: "String" },
+      { FeatureName: "event_time", FeatureType: "String" },
+      { FeatureName: "order_total", FeatureType: "Fractional" },
+    ],
+    OnlineStoreConfig: {
+      EnableOnlineStore: true,
+      TtlDuration: { Unit: "Days", Value: 30 },
+    },
+    OfflineStoreConfig: {
+      S3StorageConfig: { S3Uri: "s3://features/orders" },
+    },
+    RoleArn: "arn:aws:iam::123456789012:role/sagemaker-features",
+  },
+});
+```
+
+These can change:
+
+- **`FeatureDefinitions`** can only grow. AWS can't remove a feature or change its type, so deploy refuses both. Deploy ignores a feature that someone else adds.
+- **`OnlineStoreConfig.TtlDuration`** can change, but deploy can't remove it.
+- **`OnlineStoreConfig.StorageType`** can go from `Standard` to `Standard_V2`, and not back.
+- **`ThroughputConfig`** and **`Tags`** can change.
+
+**A destroy deletes the records in the online store.** The offline store in S3 and its table in AWS Glue stay, so delete them yourself when you no longer need them.
+
+## Model package group
+
+A model package group holds the versions of one model in the model registry:
+
+```ts [infra/registry.ts]
+import { SageMakerModelPackageGroup } from "@notation/aws/resources/sagemaker";
+
+export const churn = new SageMakerModelPackageGroup("sagemaker:registry", {
+  config: {
+    ModelPackageGroupName: `${app}-${stage}-churn`,
+    ModelPackageGroupDescription: "Models that predict churn",
+  },
+});
+```
+
+Only `Tags` can change. Register the versions outside Notation, for example from a training pipeline.
+
+**Delete the model versions yourself before you destroy the group.** AWS's documentation doesn't say whether AWS refuses to delete a group with versions, or deletes the versions with it. Deploy counts the versions as data that a destroy could delete.
+
 ## Image
 
 An image is a name for the versions of a container image that you use in SageMaker Studio:
@@ -246,6 +314,72 @@ export const notebooks = new SageMakerImage("sagemaker:image", {
 `DisplayName`, `Description`, `RoleArn` and `Tags` can change. Create the versions of the image outside Notation.
 
 **A destroy also deletes every version of the image.** The container images in Amazon ECR stay.
+
+## App image config
+
+An app image config says how SageMaker Studio runs a custom image:
+
+```ts [infra/studio.ts]
+import { SageMakerAppImageConfig } from "@notation/aws/resources/sagemaker";
+
+export const lab = new SageMakerAppImageConfig("sagemaker:lab", {
+  config: {
+    AppImageConfigName: `${app}-${stage}-lab`,
+    JupyterLabAppImageConfig: {
+      FileSystemConfig: {
+        MountPath: "/home/sagemaker-user",
+        DefaultUid: 1000,
+        DefaultGid: 100,
+      },
+    },
+  },
+});
+```
+
+Use `KernelGatewayImageConfig` or `CodeEditorAppImageConfig` for the other kinds of apps. All three and `Tags` can change. Deploy refuses to remove one of the three, because AWS doesn't document whether an update that leaves it out removes it.
+
+**You can't set `ContainerEnvironmentVariables` here**, because they can hold secrets, and the state would store them as plain text. Set the variables in the image instead. Don't add them to the config outside deploy either, because the next update could remove them.
+
+## Domain
+
+A domain is the place in SageMaker Studio where a team works. It has an Amazon EFS file system for the files of its users, and the default settings of their apps:
+
+```ts [infra/studio.ts]
+import { SageMakerDomain } from "@notation/aws/resources/sagemaker";
+
+export const studio = new SageMakerDomain("sagemaker:studio", {
+  config: {
+    DomainName: `${app}-${stage}-studio`,
+    AuthMode: "IAM",
+    DefaultUserSettings: {
+      ExecutionRole: "arn:aws:iam::123456789012:role/sagemaker-studio",
+      JupyterLabAppSettings: {
+        AppLifecycleManagement: {
+          IdleSettings: {
+            LifecycleManagement: "ENABLED",
+            IdleTimeoutInMinutes: 120,
+          },
+        },
+      },
+    },
+    VpcId: "vpc-0a1b2c3d4e5f67890",
+    SubnetIds: ["subnet-0a1b2c3d4e5f67890"],
+  },
+});
+```
+
+`DomainName`, `AuthMode` and `KmsKeyId` are fixed. The other settings can change, with these limits:
+
+- **Deploy refuses to remove a setting.** AWS doesn't document whether it keeps a setting that an update leaves out. Set the value that you want instead.
+- **A VPC can be added, but not changed.** The file system can't be turned off either.
+- **AWS refuses some changes while apps run**, such as a change of `AppNetworkAccessType`. Delete the running apps first.
+- **URLs of repositories can't contain a user name, a password or a query**, because the state would store them as plain text.
+
+If a deploy stops while it creates a domain, the next deploy can refuse to create it because the name exists. Check in SageMaker AI that nobody uses that domain, delete it, and deploy again.
+
+**A destroy keeps the file system with the files of the users, and AWS keeps billing it.** The users lose access through Studio. The output `HomeEfsFileSystemId` has the ID of the file system, so note it before you destroy the domain. Delete the file system in Amazon EFS when you no longer need the files.
+
+AWS only deletes a domain without apps, spaces and user profiles. A destroy first deletes those that you declare. Delete the others yourself.
 
 ## User profile
 
@@ -269,6 +403,56 @@ export const ada = new SageMakerUserProfile("sagemaker:ada", {
 
 Delete the apps of the profile before you destroy it. Deploy doesn't do this. The person then loses access, but their files stay on the Amazon EFS volume of the domain.
 
+## Space
+
+A space is a workspace in a domain, with a storage volume of its own. One person can use it, or a team can share it:
+
+```ts [infra/studio.ts]
+import { SageMakerSpace } from "@notation/aws/resources/sagemaker";
+
+export const forecasts = new SageMakerSpace("sagemaker:forecasts", {
+  config: {
+    DomainId: studio.outputRef("DomainId"),
+    SpaceName: `${app}-${stage}-forecasts`,
+    SpaceDisplayName: "Forecasts",
+    OwnershipSettings: { OwnerUserProfileName: "ada" },
+    SpaceSharingSettings: { SharingType: "Private" },
+    SpaceSettings: {
+      AppType: "JupyterLab",
+      SpaceStorageSettings: { EbsStorageSettings: { EbsVolumeSizeInGb: 20 } },
+    },
+  },
+});
+```
+
+`SpaceSettings`, `SpaceDisplayName` and `Tags` can change, except for `AppType`. The volume can only grow, and deploy refuses to remove a setting. If someone made the volume larger in Studio, set `EbsVolumeSizeInGb` to the new size.
+
+**A destroy deletes the files on the volume of the space.** Copy what you need first. Delete the apps in the space before, unless you declare them.
+
+## App
+
+An app is a running program in a domain, such as JupyterLab. AWS bills its instance until the app is deleted. People usually start their apps in Studio, so declare only an app that should always run:
+
+```ts [infra/studio.ts]
+import { SageMakerApp } from "@notation/aws/resources/sagemaker";
+
+export const jupyter = new SageMakerApp("sagemaker:jupyter", {
+  config: {
+    DomainId: studio.outputRef("DomainId"),
+    SpaceName: forecasts.outputRef("SpaceName"),
+    AppType: "JupyterLab",
+    AppName: "default",
+    ResourceSpec: { InstanceType: "ml.t3.medium" },
+  },
+});
+```
+
+Set `SpaceName` or `UserProfileName`, but not both. Only `Tags` can change. For another instance type, remove the app and deploy, then declare it again.
+
+Studio can delete an app that is idle. The next deploy that checks the live resources then starts it again. Remove the app from your code if you don't want this.
+
+**A destroy stops the app, so its users lose running kernels and unsaved work.** The saved files stay in the space.
+
 ## Studio lifecycle config
 
 A lifecycle config is a shell script that runs when a Studio app starts. AWS takes it as Base64:
@@ -290,6 +474,59 @@ export const setup = new SageMakerStudioLifecycleConfig("sagemaker:setup", {
 ```
 
 Use the output `StudioLifecycleConfigArn` in the settings of a user profile. Only `Tags` can change. For a new script, declare a config with a new resource ID and name.
+
+## Code repository
+
+A code repository tells SageMaker AI where a Git repository is, and which secret has its credentials:
+
+```ts [infra/notebooks.ts]
+import { SageMakerCodeRepository } from "@notation/aws/resources/sagemaker";
+
+export const code = new SageMakerCodeRepository("sagemaker:code", {
+  config: {
+    CodeRepositoryName: `${app}-${stage}-code`,
+    GitConfig: {
+      RepositoryUrl: "https://github.com/example/churn.git",
+      Branch: "main",
+      SecretArn:
+        "arn:aws:secretsmanager:eu-west-1:123456789012:secret:AmazonSageMaker-git-AbCdEf",
+    },
+  },
+});
+```
+
+Only `GitConfig.SecretArn` and `Tags` can change, and deploy refuses to remove `SecretArn`. Deploy also refuses a `RepositoryUrl` with a user name, a password or a query. Put the credentials in AWS Secrets Manager.
+
+A destroy removes the entry in SageMaker AI, and keeps the Git repository and the secret.
+
+## Notebook instance
+
+A notebook instance is an instance that runs Jupyter, with a storage volume. AWS bills it while it runs:
+
+```ts [infra/notebooks.ts]
+import { SageMakerNotebookInstance } from "@notation/aws/resources/sagemaker";
+
+export const analysis = new SageMakerNotebookInstance("sagemaker:analysis", {
+  config: {
+    NotebookInstanceName: `${app}-${stage}-analysis`,
+    InstanceType: "ml.t3.medium",
+    RoleArn: "arn:aws:iam::123456789012:role/sagemaker-notebooks",
+    VolumeSizeInGB: 20,
+    RootAccess: "Disabled",
+    DefaultCodeRepository: code.outputRef("CodeRepositoryName"),
+  },
+});
+```
+
+`NotebookInstanceName`, `SubnetId`, `SecurityGroupIds`, `KmsKeyId` and `DirectInternetAccess` are fixed.
+
+**Stop the instance before you deploy another change.** Deploy refuses to change a running instance, because a stop ends its kernels. It leaves the instance stopped after the update, so start it again yourself. Changes of `Tags` don't need this.
+
+- `VolumeSizeInGB` can only grow.
+- You can remove `LifecycleConfigName`, `DefaultCodeRepository` and `AdditionalCodeRepositories`. Deploy refuses to remove the other settings.
+- `AcceleratorTypes` isn't available, because AWS no longer supports it.
+
+**A destroy stops the instance, and deletes it with the files on its volume.** Copy what you need first.
 
 ## Hub
 
@@ -347,6 +584,35 @@ export const review = new SageMakerFlowDefinition("sagemaker:review", {
 ```
 
 Only the `Tags` of the two resources can change. For other changes, declare a new resource with a new ID and name.
+
+## Work team
+
+A work team is a group of people who label data, or review predictions for a [flow definition](#human-review). This team has the members of a group in an Amazon Cognito user pool:
+
+```ts [infra/review.ts]
+import { SageMakerWorkteam } from "@notation/aws/resources/sagemaker";
+
+export const reviewers = new SageMakerWorkteam("sagemaker:reviewers", {
+  config: {
+    WorkteamName: `${app}-${stage}-reviewers`,
+    WorkforceName: "default",
+    Description: "People who review churn predictions",
+    MemberDefinitions: [
+      {
+        CognitoMemberDefinition: {
+          UserPool: "eu-west-1_AbCdEfGhI",
+          UserGroup: "reviewers",
+          ClientId: "1h57kf5cpq17m0eml12EXAMPLE",
+        },
+      },
+    ],
+  },
+});
+```
+
+`WorkteamName` and `WorkforceName` are fixed. The other settings can change, but deploy refuses to remove `NotificationConfiguration` or `WorkerAccessConfiguration`. Create the workforce outside Notation.
+
+Use the output `WorkteamArn` in a flow definition. A destroy removes the team, and keeps the workforce and the people in the user pool.
 
 ## Monitoring job definitions
 
@@ -451,6 +717,62 @@ export const answers = new SageMakerModelMonitorConfig("sagemaker:answers", {
 ```
 
 `EvaluationConfig`, `ScheduleConfig`, `RoleArn` and `Tags` can change. `MonitoringSource` is fixed. Deploy doesn't turn a config on or off.
+
+## Endpoint and endpoint config
+
+An endpoint answers requests with a model. Its endpoint config says which models it runs, and on which instances:
+
+```ts [infra/endpoint.ts]
+import {
+  SageMakerEndpoint,
+  SageMakerEndpointConfig,
+} from "@notation/aws/resources/sagemaker";
+
+export const config1 = new SageMakerEndpointConfig("sagemaker:config-1", {
+  config: {
+    EndpointConfigName: `${app}-${stage}-churn-1`,
+    ProductionVariants: [
+      {
+        VariantName: "main",
+        ModelName: "churn-1",
+        InstanceType: "ml.m5.large",
+        InitialInstanceCount: 2,
+      },
+    ],
+  },
+});
+
+export const endpoint = new SageMakerEndpoint("sagemaker:endpoint", {
+  config: {
+    EndpointName: `${app}-${stage}-churn`,
+    EndpointConfigName: config1.outputRef("EndpointConfigName"),
+  },
+});
+```
+
+Create the model outside Notation. AWS bills the instances until the endpoint is deleted.
+
+**An endpoint config can't change, except for its `Tags`.** To change the model or the instances, declare another config and move the endpoint to it:
+
+1. Replace `config1` with a config that has a new resource ID and a new name, such as `sagemaker:config-2` and `churn-2`.
+2. Refer to the new config in the endpoint, and deploy.
+
+Deploy then creates the new config, updates the endpoint without downtime, and deletes the old config. If the update fails or AWS rolls it back, the deploy fails and keeps the old config.
+
+Always refer to the config with `outputRef`, as above. With a plain name, deploy doesn't know the order. AWS also lets you delete a config that an endpoint still uses, and you can then lose the details of the instances that you pay for.
+
+These settings affect an update of the endpoint:
+
+| Setting                      | What it does                                                                                                                                   |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DeploymentConfig`           | How the update moves the traffic, and the alarms that roll it back. A change takes effect when `EndpointConfigName` next changes.              |
+| `RetainAllVariantProperties` | `true` keeps the live instance counts and weights, such as those of auto scaling. Otherwise, an update resets them to those of the new config. |
+
+If the endpoint is `Failed` or `UpdateRollbackFailed`, deploy stops with the reason from AWS. Repair or delete the endpoint in SageMaker AI first.
+
+**Captured data can be personal data.** `DataCaptureConfig` stores requests and answers in S3. `AcceleratorType` isn't available, because AWS no longer supports it.
+
+**A destroy deletes the endpoint, so its requests fail.** The models and the captured data stay.
 
 ## Inference experiment
 
@@ -607,8 +929,11 @@ export const ranking = new SageMakerLeaderboard("sagemaker:leaderboard", {
 
 Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`. To read a leaderboard, it needs `sagemaker:GetLeaderboard`. An association needs `sagemaker:AddAssociation`, `sagemaker:ListAssociations` and `sagemaker:DeleteAssociation`. An inference gateway needs `sagemaker:AddInferenceGateway`, `sagemaker:ListInferenceGateways` and `sagemaker:RemoveInferenceGateway`.
 
-| Resource                                                                                                                                                                                 | Permissions                                                          |
-| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| Action, context, experiment, trial, trial component, image, user profile, hub, monitoring schedule, model monitor config, inference experiment, inference router, MLflow tracking server | The update permission, such as `sagemaker:UpdateHub`                 |
-| Every resource with `Tags`                                                                                                                                                               | `sagemaker:ListTags`, `sagemaker:AddTags` and `sagemaker:DeleteTags` |
-| Tuning job, processing job, image, user profile, flow definition, monitoring job definitions, monitoring schedule, model monitor config, inference experiment, MLflow tracking server    | `iam:PassRole` for the role                                          |
+| Resource                                                                                                                                                                                                                                                                                          | Permissions                                                                                                                                              |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Action, context, experiment, trial, trial component, image, app image config, user profile, domain, space, code repository, notebook instance, feature group, work team, endpoint, hub, monitoring schedule, model monitor config, inference experiment, inference router, MLflow tracking server | The update permission, such as `sagemaker:UpdateHub`                                                                                                     |
+| Every resource with `Tags`                                                                                                                                                                                                                                                                        | `sagemaker:ListTags`, `sagemaker:AddTags` and `sagemaker:DeleteTags`                                                                                     |
+| Tuning job, processing job, feature group, image, user profile, domain, notebook instance, flow definition, monitoring job definitions, monitoring schedule, model monitor config, inference experiment, MLflow tracking server                                                                   | `iam:PassRole` for the role                                                                                                                              |
+| Domain, code repository, notebook instance, model package group, work team, endpoint, endpoint config                                                                                                                                                                                             | The list permission, such as `sagemaker:ListEndpoints`. Deploy uses it to tell a missing resource from an error, and to find a domain with the same name |
+| Notebook instance                                                                                                                                                                                                                                                                                 | `sagemaker:StopNotebookInstance`, which a destroy needs                                                                                                  |
+| Endpoint                                                                                                                                                                                                                                                                                          | `sagemaker:DescribeEndpointConfig` and `sagemaker:ListEndpointConfigs`                                                                                   |

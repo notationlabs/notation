@@ -365,6 +365,18 @@ function retyped(blueprint: Blueprint, types: Record<string, string>) {
   return copy;
 }
 
+describe("a constraint with a line break in its pattern", () => {
+  it("stays in the comment", async () => {
+    const copy: Blueprint = structuredClone(customDomain);
+    copy.fields.find(({ name }) => name === "domain")!.constraints =
+      "matching ^[\t\n\r -~]+$";
+    const { code } = draft(copy, options());
+
+    expect(code).toContain("matching ^[\\t\\n\\r -~]+$");
+    await expect(formatted(code)).resolves.toBeDefined();
+  });
+});
+
 describe("a timestamp field", () => {
   it("is a Date in an AWS draft, as the AWS SDK returns it", () => {
     const { code } = draft(

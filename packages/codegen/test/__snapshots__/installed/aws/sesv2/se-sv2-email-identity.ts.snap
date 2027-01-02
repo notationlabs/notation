@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { seSv2Client } from "src/resources/sesv2/client";
+import type { SESv2ConfigurationSetInstance } from "src/resources/sesv2/se-sv2-configuration-set";
 
 const values = (
   await optionalPackage(
@@ -54,6 +55,11 @@ export type SESv2EmailIdentitySchema = {
   ReadResult: SESv2EmailIdentityReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type SESv2EmailIdentityDependencies = {
+  configurationSet: SESv2ConfigurationSetInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: FeedbackForwardingStatus is not a param, since CreateEmailIdentity
@@ -63,8 +69,6 @@ export type SESv2EmailIdentitySchema = {
 //   PutEmailIdentityDkimSigningAttributes.
 // TODO: MailFromAttributes is not a param, since CreateEmailIdentity doesn't
 //   send it. It is set by PutEmailIdentityMailFromAttributes.
-// TODO: depend on aws/sesv2/configuration-set, which has no resource in the
-//   package yet.
 const seSv2EmailIdentity = resource<SESv2EmailIdentitySchema>({
   type: "aws/sesv2/SESv2EmailIdentity",
   provider: "@notation/aws/resources/sesv2",
@@ -308,7 +312,11 @@ export const SESv2EmailIdentity = seSv2EmailIdentity
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<SESv2EmailIdentityDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ConfigurationSetName: deps.configurationSet.output.ConfigurationSetName,
+  }));
 
 export type SESv2EmailIdentityInstance = InstanceType<
   typeof SESv2EmailIdentity

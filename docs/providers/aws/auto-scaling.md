@@ -1,6 +1,6 @@
 # Amazon EC2 Auto Scaling
 
-An Auto Scaling group keeps a number of EC2 instances running. Notation manages the group, and the resources that decide when it changes its size and what happens when it does.
+An Auto Scaling group keeps a number of EC2 instances running. Notation manages the group, its warm pool, the instances that you attach yourself, and the resources that decide when the group changes its size and what happens when it does.
 
 > **All of these resources except `AutoScalingGroup` are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -11,6 +11,8 @@ An Auto Scaling group keeps a number of EC2 instances running. Notation manages 
 | [`AutoScalingScheduledAction`](#scheduled-action)        | A change of size at a set time                        | **Untested** |
 | [`AutoScalingLifecycleHook`](#lifecycle-hook)            | A pause while an instance starts or stops             | **Untested** |
 | [`AutoScalingNotificationConfiguration`](#notifications) | Messages to an SNS topic when instances start or stop | **Untested** |
+| [`AutoScalingWarmPool`](#warm-pool)                      | Prepared instances that join a group quickly          | **Untested** |
+| [`AutoScalingInstanceAttachment`](#instance-attachment)  | An existing instance that joins a group               | **Untested** |
 
 EC2 Auto Scaling is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -57,7 +59,7 @@ A lower `MaxSize` or `DesiredCapacity` can terminate running instances, and the 
 
 - has `DeletionProtection` `"prevent-all-deletion"`, or `"prevent-force-deletion"` and instances
 - has an instance that is protected from scale-in
-- has a warm pool
+- has a warm pool that isn't in your code. Deploy deletes an [`AutoScalingWarmPool`](#warm-pool) before the group
 - was deleted, and someone else made one with the same name
 
 Deploy never takes over a group that has the name. It refuses these changes, because they can terminate running instances:
@@ -86,7 +88,7 @@ When `TrafficSources` changes, deploy attaches the new ones, waits until they ar
 
 AWS keeps some settings when an update leaves them out: the members of `MixedInstancesPolicy`, `TrafficSources`, and the last four in the table. Deploy refuses to remove them from your code, so give them another value instead.
 
-Notation doesn't support launch configurations, which AWS has replaced with launch templates. It also leaves out `AvailabilityZones`, distribution segments and the option to skip the check for zonal shift. It doesn't manage suspended processes, the metrics of the group, warm pools or instance refreshes. To attach load balancers, use `TrafficSources` instead of `TargetGroupARNs` and `LoadBalancerNames`.
+Notation doesn't support launch configurations, which AWS has replaced with launch templates. It also leaves out `AvailabilityZones`, distribution segments and the option to skip the check for zonal shift. It doesn't manage suspended processes, the metrics of the group or instance refreshes. To attach load balancers, use `TrafficSources` instead of `TargetGroupARNs` and `LoadBalancerNames`.
 
 The output is `AutoScalingGroupARN`.
 
@@ -201,12 +203,70 @@ export const failures = new AutoScalingNotificationConfiguration(
 
 A group has one configuration for each topic, so put all the types for a topic in one resource. Only `NotificationTypes` can change. **Deploy doesn't notice if someone changes the types in AWS.** It only checks that the group still sends something to the topic.
 
+## Warm pool
+
+An instance that has to install software can take minutes before it helps. A warm pool has instances that are already prepared, so that the group can start them quickly:
+
+```ts [infra/web.ts]
+import { AutoScalingWarmPool } from "@notation/aws/resources/auto-scaling";
+
+export const pool = new AutoScalingWarmPool("web:pool", {
+  config: {
+    AutoScalingGroupName: "shop-web",
+    MinSize: 2,
+    PoolState: "Stopped",
+    InstanceReusePolicy: { ReuseOnScaleIn: true },
+  },
+});
+```
+
+| Parameter                  | Description                                                                                                                                    |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AutoScalingGroupName`     | Required. Can't change                                                                                                                         |
+| `MinSize`                  | How many instances the pool always keeps. Default `0`                                                                                          |
+| `MaxGroupPreparedCapacity` | How many instances the group and the pool have together. Without it, AWS uses the `MaxSize` of the group                                       |
+| `PoolState`                | `"Stopped"` (default), `"Running"` or `"Hibernated"`. You pay for running instances, and for the disks of the others                           |
+| `InstanceReusePolicy`      | Whether an instance goes back to the pool when the group gets smaller. Deploy refuses to remove it, so set `ReuseOnScaleIn` to `false` instead |
+
+**Deleting the pool terminates its instances.** Deploy and destroy ask you to approve this loss first. Deploy doesn't force the delete, so lifecycle hooks can still run, and it waits until the pool is gone. Deploy doesn't wait until the instances of a new pool are ready.
+
+Deploy refuses to take over a pool that already exists. But AWS creates and changes a pool with the same call, so deploy overwrites a pool that someone else makes at the same moment.
+
+## Instance attachment
+
+A group normally starts its own instances. This adds an instance that is already running:
+
+```ts [infra/web.ts]
+import { AutoScalingInstanceAttachment } from "@notation/aws/resources/auto-scaling";
+
+export const first = new AutoScalingInstanceAttachment("web:first", {
+  config: {
+    AutoScalingGroupName: "shop-web",
+    InstanceId: "i-0123456789abcdef0",
+    ProtectedFromScaleIn: true,
+  },
+});
+```
+
+**From then on, the group can terminate the instance**, for example when the instance fails a health check. `ProtectedFromScaleIn` is required, and only stops the group from terminating the instance when it gets smaller.
+
+- Create raises the desired capacity of the group by 1, so `MaxSize` needs room for that. Deploy waits until the instance is in service, and then sets the protection.
+- **Deploy refuses an instance that is already in a group**, also in this one.
+- If the instance leaves the group outside your code, the next deploy that looks for drift attaches it again.
+- Delete detaches the instance, leaves it running, and lowers the desired capacity by 1. Load balancers of the group then stop sending it traffic. Deploy and destroy ask you to approve this loss first.
+- AWS refuses the detach if the group would have fewer than `MinSize` instances. Lower `MinSize` first.
+- Deploy refuses to detach an instance that is on standby or in the warm pool. Put it in service first.
+
+Only `ProtectedFromScaleIn` can change.
+
 ## Permissions
 
-| Resource         | Permissions                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Group            | `autoscaling:CreateAutoScalingGroup`, `autoscaling:DescribeAutoScalingGroups`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags`, `autoscaling:AttachTrafficSources`, `autoscaling:DetachTrafficSources`, `autoscaling:DescribeTrafficSources`, and the permissions to start an instance from the template, such as `ec2:RunInstances` and `iam:PassRole` |
-| Scaling policy   | `autoscaling:PutScalingPolicy`, `autoscaling:DescribePolicies`, `autoscaling:DeletePolicy`                                                                                                                                                                                                                                                                                                                                                     |
-| Scheduled action | `autoscaling:PutScheduledUpdateGroupAction`, `autoscaling:DescribeScheduledActions`, `autoscaling:DeleteScheduledAction`                                                                                                                                                                                                                                                                                                                       |
-| Lifecycle hook   | `autoscaling:PutLifecycleHook`, `autoscaling:DescribeLifecycleHooks`, `autoscaling:DeleteLifecycleHook`, and `iam:PassRole` for the role                                                                                                                                                                                                                                                                                                       |
-| Notifications    | `autoscaling:PutNotificationConfiguration`, `autoscaling:DescribeNotificationConfigurations`, `autoscaling:DeleteNotificationConfiguration`                                                                                                                                                                                                                                                                                                    |
+| Resource            | Permissions                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group               | `autoscaling:CreateAutoScalingGroup`, `autoscaling:DescribeAutoScalingGroups`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags`, `autoscaling:AttachTrafficSources`, `autoscaling:DetachTrafficSources`, `autoscaling:DescribeTrafficSources`, and the permissions to start an instance from the template, such as `ec2:RunInstances` and `iam:PassRole` |
+| Scaling policy      | `autoscaling:PutScalingPolicy`, `autoscaling:DescribePolicies`, `autoscaling:DeletePolicy`                                                                                                                                                                                                                                                                                                                                                     |
+| Scheduled action    | `autoscaling:PutScheduledUpdateGroupAction`, `autoscaling:DescribeScheduledActions`, `autoscaling:DeleteScheduledAction`                                                                                                                                                                                                                                                                                                                       |
+| Lifecycle hook      | `autoscaling:PutLifecycleHook`, `autoscaling:DescribeLifecycleHooks`, `autoscaling:DeleteLifecycleHook`, and `iam:PassRole` for the role                                                                                                                                                                                                                                                                                                       |
+| Notifications       | `autoscaling:PutNotificationConfiguration`, `autoscaling:DescribeNotificationConfigurations`, `autoscaling:DeleteNotificationConfiguration`                                                                                                                                                                                                                                                                                                    |
+| Warm pool           | `autoscaling:PutWarmPool`, `autoscaling:DescribeWarmPool`, `autoscaling:DeleteWarmPool`, `autoscaling:DescribeAutoScalingGroups`                                                                                                                                                                                                                                                                                                               |
+| Instance attachment | `autoscaling:AttachInstances`, `autoscaling:DescribeAutoScalingInstances`, `autoscaling:SetInstanceProtection`, `autoscaling:DetachInstances`                                                                                                                                                                                                                                                                                                  |

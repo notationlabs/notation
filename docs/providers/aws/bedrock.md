@@ -1,6 +1,6 @@
 # Amazon Bedrock
 
-Amazon Bedrock runs foundation models from several companies behind one API. Notation manages agents, knowledge bases, prompts and flows, models that you bring or deploy yourself, policies that check answers, and profiles that track what an app spends on a model.
+Amazon Bedrock runs foundation models from several companies behind one API. Notation manages agents, knowledge bases, prompts and flows, models that you bring or deploy yourself, guardrails that check prompts and answers, and profiles that track what an app spends on a model.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
@@ -9,7 +9,14 @@ Amazon Bedrock runs foundation models from several companies behind one API. Not
 | [`BedrockInferenceProfile`](#inference-profile)                  | A name for a model, to track its usage and cost            | **Untested** |
 | [`BedrockCustomModel`](#custom-model)                            | A model that you import                                    | **Untested** |
 | [`BedrockMarketplaceModelEndpoint`](#marketplace-model-endpoint) | A model of Bedrock Marketplace on your own instances       | **Untested** |
+| [`BedrockImportedModel`](#imported-model)                        | A model whose files Bedrock imports from S3                | **Untested** |
+| [`BedrockCustomModelDeployment`](#custom-model-deployment)       | Serves a custom model on demand                            | **Untested** |
+| [`BedrockProvisionedModelThroughput`](#provisioned-throughput)   | Capacity that you buy for a model                          | **Untested** |
+| [`BedrockPromptRouter`](#prompt-router)                          | Sends each prompt to one of two models                     | **Untested** |
+| [`BedrockGuardrail`](#guardrail)                                 | Filters for prompts and answers                            | **Untested** |
+| [`BedrockGuardrailVersion`](#guardrail-version)                  | A numbered copy of a guardrail                             | **Untested** |
 | [`BedrockAutomatedReasoningPolicy`](#automated-reasoning-policy) | Rules that the answers of a model must follow              | **Untested** |
+| [`BedrockResourcePolicy`](#resource-policy)                      | Who else can use a guardrail, model or knowledge base      | **Untested** |
 | [`BedrockAgentAgent`](#agent)                                    | An agent that answers users and calls your functions       | **Untested** |
 | [`BedrockAgentAgentActionGroup`](#action-group)                  | The functions that an agent can call                       | **Untested** |
 | [`BedrockAgentAgentAlias`](#agent-alias)                         | A fixed name for one version of an agent                   | **Untested** |
@@ -80,7 +87,188 @@ Set exactly one source: `ModelSourceConfig` for files in S3, or `CustomModelData
 
 **Only `Tags` can change.** For a new version of the model, declare another resource with a new ID and name. Deploy doesn't compare the other parameters with the live model.
 
-**Destroying the resource deletes the model from Bedrock.** The source stays. Notation has no resource for the deployment that serves the model, so create it outside Notation.
+**Destroying the resource deletes the model from Bedrock.** The source stays. To use the model, give it a [deployment](#custom-model-deployment) or a [provisioned throughput](#provisioned-throughput).
+
+## Imported model
+
+An imported model has an open architecture, such as Llama or Mistral, and its files are in your S3 bucket:
+
+```ts [infra/summaries.ts]
+import { BedrockImportedModel } from "@notation/aws/resources/bedrock";
+
+export const llama = new BedrockImportedModel("summaries:llama", {
+  config: {
+    ImportedModelName: "shop-summaries",
+    RoleArn: "arn:aws:iam::111122223333:role/bedrock-import",
+    ModelDataSource: {
+      s3DataSource: { s3Uri: "s3://shop-models/llama/" },
+    },
+  },
+});
+```
+
+Deploy starts an import job and waits for it. If the import takes longer than about 25 minutes, deploy stops waiting, and the next deploy continues with the same job. An account can run one import at a time, so a second model waits for the first. Use the output `ModelArn` as the model ID in your code.
+
+`RoleArn` lets Bedrock read the files. `ImportedModelKmsKeyId` encrypts the model, and `VpcConfig` runs the job in your VPC.
+
+**Only `Tags` can change.** For new files, declare another model with a new ID and name, move your app to it, then remove the old one. Deploy doesn't compare the other parameters with the live model.
+
+**Destroying the resource deletes the model from Bedrock.** The files in S3 stay, and so does the record of the job. Bedrock can't stop a running import, so destroy waits for its end.
+
+## Custom model deployment
+
+A deployment serves a [custom model](#custom-model) on demand, and you pay for what you use:
+
+```ts [infra/summaries.ts]
+import { BedrockCustomModelDeployment } from "@notation/aws/resources/bedrock";
+
+export const live = new BedrockCustomModelDeployment("summaries:live", {
+  config: {
+    ModelDeploymentName: "shop-summaries",
+    ModelArn: ownModel.outputRef("ModelArn"),
+  },
+});
+```
+
+Use the output `CustomModelDeploymentArn` as the model ID in your code. It stays the same when you change `ModelArn`, so your app doesn't need a change for a new version of the model. Deploy waits until the new model is in use.
+
+`ModelDeploymentName` and `Description` can't change. Bedrock doesn't serve every model on demand. If it refuses yours, buy a [provisioned throughput](#provisioned-throughput).
+
+**After you destroy the deployment, its ARN stops working.** The model stays.
+
+## Provisioned throughput
+
+A provisioned throughput is capacity that only you use. **AWS bills it by the hour until you destroy it, even if nobody uses the model.**
+
+```ts [infra/summaries.ts]
+import { BedrockProvisionedModelThroughput } from "@notation/aws/resources/bedrock";
+
+export const capacity = new BedrockProvisionedModelThroughput(
+  "summaries:capacity",
+  {
+    config: {
+      ProvisionedModelName: "shop-summaries",
+      ModelId: ownModel.outputRef("ModelArn"),
+      ModelUnits: 1,
+      CommitmentDuration: "NoCommitment", // <- you can delete it at any time
+    },
+  },
+);
+```
+
+`CommitmentDuration` is required, so that nobody buys a commitment by accident:
+
+| Value            | What you buy                                        |
+| :--------------- | :-------------------------------------------------- |
+| `"NoCommitment"` | You pay by the hour, and can destroy it at any time |
+| `"OneMonth"`     | You pay for a month, and **can't end it early**     |
+| `"SixMonths"`    | You pay for six months, and **can't end it early**  |
+
+**Every stage buys its own throughput.** If you commit in production, use `"NoCommitment"` in the other stages, or don't declare the resource there.
+
+The output `CommitmentExpirationTime` is the end of the commitment. Destroy fails before then, and so does a deploy after you remove the resource from your code. Keep it in your code until that day.
+
+- **What can change** – `ProvisionedModelName` and `Tags`. `ModelId` can change only if it is a custom model. `ModelUnits` and `CommitmentDuration` can't change, because a replacement would buy the capacity again. Deploy doesn't compare those two with AWS.
+- **`ModelId`** – The ID or ARN of a foundation model, or the ARN of a custom model. The name of a custom model doesn't work here.
+- **Quotas** – A new account can have a quota of zero model units. Ask AWS Support for more first.
+- **Interrupted deploys** – If deploy loses the answer of AWS, you could already be paying. The next deploy finds the name and refuses to buy again, but it can't take over the first purchase. Without a commitment, delete it in Bedrock and deploy again. With one, remove the resource from your code, and use the ARN that Bedrock shows.
+
+Use the output `ProvisionedModelArn` as the model ID in your code.
+
+## Prompt router
+
+A prompt router sends each prompt to the cheaper of two models, unless the other one would give a much better answer:
+
+```ts [infra/summaries.ts]
+import { BedrockPromptRouter } from "@notation/aws/resources/bedrock";
+
+const model = (id: string) => ({
+  modelArn: `arn:aws:bedrock:eu-west-1::foundation-model/${id}`,
+});
+
+export const router = new BedrockPromptRouter("summaries:router", {
+  config: {
+    PromptRouterName: "shop-summaries",
+    Models: [model("amazon.nova-lite-v1:0"), model("amazon.nova-pro-v1:0")],
+    FallbackModel: model("amazon.nova-lite-v1:0"),
+    RoutingCriteria: { responseQualityDifference: 10 },
+  },
+});
+```
+
+`Models` needs exactly two models of the same family, and `FallbackModel` is one of them. Bedrock uses the fallback unless the other model is better by more than `responseQualityDifference`. Use the output `PromptRouterArn` as the model ID in your code.
+
+**Only `Tags` can change.** For other models, declare a router with a new ID and name, move your app to it, then remove the old one. Deploy doesn't notice if the live router differs from your code.
+
+## Guardrail
+
+A guardrail checks prompts and answers, and blocks or masks what you don't want:
+
+```ts [infra/support.ts]
+import { BedrockGuardrail } from "@notation/aws/resources/bedrock";
+
+export const safety = new BedrockGuardrail("safety", {
+  config: {
+    Name: "shop-support",
+    BlockedInputMessaging: "Sorry, I can't help with that.",
+    BlockedOutputsMessaging: "Sorry, I can't answer that.",
+    ContentPolicyConfig: {
+      filtersConfig: [
+        { type: "HATE", inputStrength: "HIGH", outputStrength: "HIGH" },
+        {
+          type: "PROMPT_ATTACK",
+          inputStrength: "HIGH",
+          outputStrength: "NONE",
+        },
+      ],
+    },
+    SensitiveInformationPolicyConfig: {
+      piiEntitiesConfig: [{ type: "EMAIL", action: "ANONYMIZE" }],
+    },
+  },
+});
+```
+
+These are the policies. Set at least one:
+
+| Parameter                          | What it checks                                                                         |
+| :--------------------------------- | :------------------------------------------------------------------------------------- |
+| `ContentPolicyConfig`              | Harmful content, and attacks on the prompt                                             |
+| `TopicPolicyConfig`                | Topics that you describe in words                                                      |
+| `WordPolicyConfig`                 | Words that you list, and profanity                                                     |
+| `SensitiveInformationPolicyConfig` | Personal data, and your own regular expressions                                        |
+| `ContextualGroundingPolicyConfig`  | Whether an answer follows from its source and fits the question                        |
+| `AutomatedReasoningPolicyConfig`   | Whether an answer follows an [Automated Reasoning policy](#automated-reasoning-policy) |
+
+**Deploy changes the working draft, whose version is `"DRAFT"`.** An app that uses the draft gets every change at once. Give production a [version](#guardrail-version) instead.
+
+- **Changes outside deploy** – Deploy restores a policy of your code that someone changed or turned off. It keeps a policy that only exists in Bedrock, but the plan doesn't show it.
+- **Removing a policy** – Deploy updates the guardrail without it, then checks that it is gone. AWS doesn't document this case, so deploy fails if Bedrock kept the policy.
+- **Encryption** – `KmsKeyId` must be the ARN of a key. Its ID or an alias doesn't work here.
+- **Secrets** – State keeps the whole configuration. Never list a real password or key in `WordPolicyConfig`, in a topic or in a regular expression.
+
+**Destroying a guardrail deletes all its versions**, also those that Notation didn't make. Remove it from your agents and apps first.
+
+## Guardrail version
+
+A version is a copy of the draft that never changes:
+
+```ts [infra/support.ts]
+import { BedrockGuardrailVersion } from "@notation/aws/resources/bedrock";
+
+export const safetyV1 = new BedrockGuardrailVersion("safety:1", {
+  config: {
+    GuardrailId: safety.outputRef("GuardrailId"),
+    Description: "First release",
+  },
+});
+```
+
+The output `Version` is the number that Bedrock assigns. Your app sends it with `GuardrailId`.
+
+**Deploy doesn't make another version when the guardrail changes.** After a change, declare a second version with a new resource ID, such as `"safety:2"`, and move your app to it. A guardrail can have 20 versions. If you remove a version from your code, deploy deletes it, and apps that still use it lose their guardrail.
+
+If deploy loses the answer of AWS, the next deploy makes another version. Delete the extra one in Bedrock.
 
 ## Marketplace model endpoint
 
@@ -154,6 +342,38 @@ export const returns = new BedrockAutomatedReasoningPolicy("returns", {
 **Deploy doesn't read the definition back.** If someone changes the policy in the console, deploy doesn't notice, and the next change of the resource overwrites their rules.
 
 A guardrail uses a numbered version of the policy. AWS's documentation disagrees on whether a change of the policy makes a new version or only changes the draft. Create the versions and tests outside Notation. AWS refuses to delete a policy that still has any, so delete them first. A destroy deletes the definition.
+
+## Resource policy
+
+A resource policy lets other AWS accounts use a guardrail, a guardrail profile, a custom model or a knowledge base:
+
+```ts [infra/support.ts]
+import { BedrockResourcePolicy } from "@notation/aws/resources/bedrock";
+
+const guardrailArn =
+  "arn:aws:bedrock:eu-west-1:111122223333:guardrail/abc123def456";
+
+export const sharing = new BedrockResourcePolicy("safety:sharing", {
+  config: {
+    ResourceArn: guardrailArn,
+    ResourcePolicy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::444455556666:root" },
+          Action: "bedrock:ApplyGuardrail",
+          Resource: guardrailArn,
+        },
+      ],
+    },
+  },
+});
+```
+
+**Name the accounts in `Principal`.** With `"*"`, the policy is for everyone, unless a `Condition` limits it.
+
+Bedrock keeps one policy for each resource, and `ResourcePolicy` is all of it. Deploy removes statements that someone else added. It refuses to create a policy where one exists, but it overwrites one that someone writes at the same moment. After a destroy, other accounts lose their access.
 
 ## Agent
 
@@ -429,21 +649,28 @@ To release another version, change `flowVersion`.
 
 ## Permissions
 
-| Resource                   | Permissions                                                                                                                                                                                                         |
-| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Inference profile          | `CreateInferenceProfile`, `GetInferenceProfile`, `DeleteInferenceProfile`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                    |
-| Custom model               | `CreateCustomModel`, `GetCustomModel`, `DeleteCustomModel`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`, and `iam:PassRole` for `RoleArn`                                                 |
-| Marketplace model endpoint | `CreateMarketplaceModelEndpoint`, `GetMarketplaceModelEndpoint`, `UpdateMarketplaceModelEndpoint` and `DeleteMarketplaceModelEndpoint` of `bedrock`, and `iam:PassRole` for `executionRole`                         |
-| Automated Reasoning policy | `CreateAutomatedReasoningPolicy`, `GetAutomatedReasoningPolicy`, `UpdateAutomatedReasoningPolicy`, `DeleteAutomatedReasoningPolicy`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`          |
-| Agent                      | `CreateAgent`, `GetAgent`, `UpdateAgent` and `DeleteAgent` of `bedrock`, and `iam:PassRole` for its role                                                                                                            |
-| Action group               | `CreateAgentActionGroup`, `GetAgentActionGroup`, `UpdateAgentActionGroup` and `DeleteAgentActionGroup` of `bedrock`                                                                                                 |
-| Agent alias                | `CreateAgentAlias`, `GetAgentAlias`, `UpdateAgentAlias` and `DeleteAgentAlias` of `bedrock`                                                                                                                         |
-| Knowledge base             | `CreateKnowledgeBase`, `GetKnowledgeBase`, `UpdateKnowledgeBase` and `DeleteKnowledgeBase` of `bedrock`, and `iam:PassRole` for its role. A store outside AWS also needs `bedrock:AssociateThirdPartyKnowledgeBase` |
-| Data source                | `CreateDataSource`, `GetDataSource`, `UpdateDataSource` and `DeleteDataSource` of `bedrock`                                                                                                                         |
-| Retrieval instruction      | `CreateRetrievalInstruction`, `GetRetrievalInstruction`, `UpdateRetrievalInstruction` and `DeleteRetrievalInstruction` of `bedrock`                                                                                 |
-| Prompt                     | `CreatePrompt`, `GetPrompt`, `UpdatePrompt` and `DeletePrompt` of `bedrock`                                                                                                                                         |
-| Flow                       | `CreateFlow`, `GetFlow`, `UpdateFlow` and `DeleteFlow` of `bedrock`, and `iam:PassRole` for its role                                                                                                                |
-| Flow version               | `CreateFlowVersion`, `GetFlowVersion` and `DeleteFlowVersion` of `bedrock`                                                                                                                                          |
-| Flow alias                 | `CreateFlowAlias`, `GetFlowAlias`, `UpdateFlowAlias` and `DeleteFlowAlias` of `bedrock`                                                                                                                             |
+| Resource                   | Permissions                                                                                                                                                                                                                                           |
+| :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inference profile          | `CreateInferenceProfile`, `GetInferenceProfile`, `DeleteInferenceProfile`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                                                      |
+| Custom model               | `CreateCustomModel`, `GetCustomModel`, `DeleteCustomModel`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`, and `iam:PassRole` for `RoleArn`                                                                                   |
+| Marketplace model endpoint | `CreateMarketplaceModelEndpoint`, `GetMarketplaceModelEndpoint`, `UpdateMarketplaceModelEndpoint` and `DeleteMarketplaceModelEndpoint` of `bedrock`, and `iam:PassRole` for `executionRole`                                                           |
+| Imported model             | `CreateModelImportJob`, `GetModelImportJob`, `ListModelImportJobs`, `GetImportedModel`, `ListImportedModels`, `DeleteImportedModel`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`, and `iam:PassRole` for `RoleArn`          |
+| Custom model deployment    | `CreateCustomModelDeployment`, `GetCustomModelDeployment`, `ListCustomModelDeployments`, `UpdateCustomModelDeployment`, `DeleteCustomModelDeployment`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                          |
+| Provisioned throughput     | `CreateProvisionedModelThroughput`, `GetProvisionedModelThroughput`, `ListProvisionedModelThroughputs`, `UpdateProvisionedModelThroughput`, `DeleteProvisionedModelThroughput`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock` |
+| Prompt router              | `CreatePromptRouter`, `GetPromptRouter`, `DeletePromptRouter`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                                                                  |
+| Guardrail                  | `CreateGuardrail`, `GetGuardrail`, `ListGuardrails`, `UpdateGuardrail`, `DeleteGuardrail`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                                      |
+| Guardrail version          | `CreateGuardrailVersion`, `GetGuardrail` and `DeleteGuardrail` of `bedrock`                                                                                                                                                                           |
+| Automated Reasoning policy | `CreateAutomatedReasoningPolicy`, `GetAutomatedReasoningPolicy`, `UpdateAutomatedReasoningPolicy`, `DeleteAutomatedReasoningPolicy`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                            |
+| Resource policy            | `PutResourcePolicy`, `GetResourcePolicy` and `DeleteResourcePolicy` of `bedrock`                                                                                                                                                                      |
+| Agent                      | `CreateAgent`, `GetAgent`, `UpdateAgent` and `DeleteAgent` of `bedrock`, and `iam:PassRole` for its role                                                                                                                                              |
+| Action group               | `CreateAgentActionGroup`, `GetAgentActionGroup`, `UpdateAgentActionGroup` and `DeleteAgentActionGroup` of `bedrock`                                                                                                                                   |
+| Agent alias                | `CreateAgentAlias`, `GetAgentAlias`, `UpdateAgentAlias` and `DeleteAgentAlias` of `bedrock`                                                                                                                                                           |
+| Knowledge base             | `CreateKnowledgeBase`, `GetKnowledgeBase`, `UpdateKnowledgeBase` and `DeleteKnowledgeBase` of `bedrock`, and `iam:PassRole` for its role. A store outside AWS also needs `bedrock:AssociateThirdPartyKnowledgeBase`                                   |
+| Data source                | `CreateDataSource`, `GetDataSource`, `UpdateDataSource` and `DeleteDataSource` of `bedrock`                                                                                                                                                           |
+| Retrieval instruction      | `CreateRetrievalInstruction`, `GetRetrievalInstruction`, `UpdateRetrievalInstruction` and `DeleteRetrievalInstruction` of `bedrock`                                                                                                                   |
+| Prompt                     | `CreatePrompt`, `GetPrompt`, `UpdatePrompt` and `DeletePrompt` of `bedrock`                                                                                                                                                                           |
+| Flow                       | `CreateFlow`, `GetFlow`, `UpdateFlow` and `DeleteFlow` of `bedrock`, and `iam:PassRole` for its role                                                                                                                                                  |
+| Flow version               | `CreateFlowVersion`, `GetFlowVersion` and `DeleteFlowVersion` of `bedrock`                                                                                                                                                                            |
+| Flow alias                 | `CreateFlowAlias`, `GetFlowAlias`, `UpdateFlowAlias` and `DeleteFlowAlias` of `bedrock`                                                                                                                                                               |
 
-Resources with `Tags` also need `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`. Action groups, data sources and flow versions have no tags.
+Resources with `Tags` also need `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`. Action groups, data sources, resource policies and the versions of flows and guardrails have no tags.

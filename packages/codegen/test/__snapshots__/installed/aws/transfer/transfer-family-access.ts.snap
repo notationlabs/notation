@@ -1,0 +1,321 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAccessInput,
+  UpdateAccessInput,
+  DescribeAccessOutput,
+} from "@notation/blueprints-aws-transfer";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { transferFamilyClient } from "src/resources/transfer/client";
+import type { TransferFamilyServerInstance } from "src/resources/transfer/transfer-family-server";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "transfer",
+    () => import("@notation/blueprints-aws-transfer/access"),
+  )
+).values;
+
+export type TransferFamilyAccessKey = {
+  ServerId: string;
+  ExternalId: string;
+};
+
+export type TransferFamilyAccessCreateParams = {
+  ServerId: string;
+  ExternalId: string;
+  HomeDirectory?: string;
+  HomeDirectoryType?: (typeof values)["HomeDirectoryType"][number];
+  HomeDirectoryMappings?: v.InferOutput<
+    (typeof transferFamilyAccessItems)["HomeDirectoryMappings"]["value"]
+  >;
+  Policy?: string;
+  PosixProfile?: v.InferOutput<
+    (typeof transferFamilyAccessItems)["PosixProfile"]["value"]
+  >;
+  Role: string;
+};
+
+export type TransferFamilyAccessUpdateParams = {
+  HomeDirectory?: string;
+  HomeDirectoryType?: (typeof values)["HomeDirectoryType"][number];
+  HomeDirectoryMappings?: v.InferOutput<
+    (typeof transferFamilyAccessItems)["HomeDirectoryMappings"]["value"]
+  >;
+  Policy?: string;
+  PosixProfile?: v.InferOutput<
+    (typeof transferFamilyAccessItems)["PosixProfile"]["value"]
+  >;
+  Role: string;
+};
+
+export type TransferFamilyAccessReadResult = {};
+
+export type TransferFamilyAccessSchema = {
+  Key: TransferFamilyAccessKey;
+  CreateParams: TransferFamilyAccessCreateParams;
+  UpdateParams: TransferFamilyAccessUpdateParams;
+  ReadResult: TransferFamilyAccessReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type TransferFamilyAccessDependencies = {
+  transferServer: TransferFamilyServerInstance;
+  iAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const transferFamilyAccess = resource<TransferFamilyAccessSchema>({
+  type: "aws/transfer/TransferFamilyAccess",
+  provider: "@notation/aws/resources/transfer",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const transferFamilyAccessItems = {
+  // TODO: check: 19 characters, matching ^s-([0-9a-f]{17})$.
+  /**
+   * A system-assigned unique identifier for a server instance.
+   *
+   * Constraint: 19 characters, matching ^s-([0-9a-f]{17})$
+   */
+  ServerId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters, matching ^S-1-[\d-]+$.
+  /**
+   * A unique identifier that is required to identify specific groups within your directory.
+   *
+   * Constraint: 1 to 256 characters, matching ^S-1-[\d-]+$
+   */
+  ExternalId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1024 characters, matching ^(|/.*)$.
+  // TODO: accepted only when HomeDirectoryType is PATH.
+  /**
+   * The landing directory (folder) for a user when they log in to the server using the client.
+   *
+   * Constraint: 0 to 1024 characters, matching ^(|/.*)$
+   */
+  HomeDirectory: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of landing directory (folder) that you want your users' home directory to be when they log in to the server. */
+  HomeDirectoryType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.HomeDirectoryType),
+  },
+  // TODO: check: 1 to 50000 entries.
+  // TODO: required when HomeDirectoryType is LOGICAL, which the schema may not
+  //   check.
+  // TODO: accepted only when HomeDirectoryType is LOGICAL.
+  // TODO: HomeDirectoryMappings[].Entry: check: 0 to 1024 characters, matching
+  //   ^/.*$.
+  // TODO: HomeDirectoryMappings[].Target: check: 0 to 1024 characters, matching
+  //   ^/.*$.
+  /**
+   * Logical directory mappings that specify what Amazon S3 or Amazon EFS paths and keys should be visible to your user and how you want to make them visible.
+   *
+   * Constraint: 1 to 50000 entries
+   */
+  HomeDirectoryMappings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Represents an entry for HomeDirectoryMappings.
+         *
+         * Constraint: 0 to 1024 characters, matching ^/.*$
+         */
+        Entry: v.string(),
+        /**
+         * Represents the map target that is used in a HomeDirectoryMapEntry.
+         *
+         * Constraint: 0 to 1024 characters, matching ^/.*$
+         */
+        Target: v.string(),
+        /** Specifies the type of mapping. */
+        Type: v.optional(v.picklist(values["HomeDirectoryMappings[].Type"])),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 2048 characters.
+  /**
+   * A session policy for your user so that you can use the same Identity and Access Management (IAM) role across multiple users.
+   *
+   * Constraint: 0 to 2048 characters
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: PosixProfile.Uid: check: 0 to 4294967295.
+  // TODO: PosixProfile.Gid: check: 0 to 4294967295.
+  // TODO: PosixProfile.SecondaryGids: check: 0 to 16 entries, each entry 0 to
+  //   4294967295.
+  PosixProfile: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The POSIX user ID used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 4294967295
+       */
+      Uid: v.pipe(v.number(), v.integer()),
+      /**
+       * The POSIX group ID used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 4294967295
+       */
+      Gid: v.pipe(v.number(), v.integer()),
+      /**
+       * The secondary POSIX group IDs used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 16 entries, each entry 0 to 4294967295
+       */
+      SecondaryGids: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+    }),
+  },
+  // TODO: check: 20 to 2048 characters, matching ^arn:.*role/\S+$.
+  /**
+   * The Amazon Resource Name (ARN) of the Identity and Access Management (IAM) role that controls your users' access to your Amazon S3 bucket or Amazon EFS file system.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+   */
+  Role: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: TransferFamilyAccessCreateParams,
+): CreateAccessInput => ({
+  HomeDirectory: params.HomeDirectory,
+  HomeDirectoryType: params.HomeDirectoryType,
+  HomeDirectoryMappings: params.HomeDirectoryMappings,
+  Policy: params.Policy,
+  PosixProfile: params.PosixProfile,
+  Role: params.Role,
+  ServerId: params.ServerId,
+  ExternalId: params.ExternalId,
+});
+
+const updateRequest = (
+  key: TransferFamilyAccessKey,
+  params: TransferFamilyAccessUpdateParams,
+): UpdateAccessInput => ({
+  HomeDirectory: params.HomeDirectory,
+  HomeDirectoryType: params.HomeDirectoryType,
+  HomeDirectoryMappings: params.HomeDirectoryMappings,
+  Policy: params.Policy,
+  PosixProfile: params.PosixProfile,
+  Role: params.Role,
+  ServerId: key.ServerId,
+  ExternalId: key.ExternalId,
+});
+
+const keyRequest = (key: TransferFamilyAccessKey) => ({
+  ServerId: key.ServerId,
+  ExternalId: key.ExternalId,
+});
+
+const readParams = (output: DescribeAccessOutput) => ({
+  HomeDirectory: output.Access?.HomeDirectory,
+  HomeDirectoryType: output.Access?.HomeDirectoryType,
+  HomeDirectoryMappings: output.Access?.HomeDirectoryMappings,
+  Policy: output.Access?.Policy,
+  PosixProfile: output.Access?.PosixProfile,
+  Role: output.Access?.Role,
+});
+
+/**
+ * Authorizes a Microsoft Active Directory group to use a Transfer Family
+ * server.
+ *
+ * Follows the blueprint `aws/transfer/access` at version 1.0.0.
+ */
+export const TransferFamilyAccess = transferFamilyAccess
+  .defineSchema(transferFamilyAccessItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.createAccess(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeAccessOutput | undefined;
+      const transferFamily = transferFamilyClient();
+      try {
+        output = await transferFamily.describeAccess(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.describeAccess);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TransferFamilyAccess was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.updateAccess(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.deleteAccess(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.deleteAccess);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<TransferFamilyAccessDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ServerId: deps.transferServer.output.ServerId,
+    Role: deps.iAMRole.output.Arn,
+  }));
+
+export type TransferFamilyAccessInstance = InstanceType<
+  typeof TransferFamilyAccess
+>;

@@ -1,0 +1,186 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutSuppressedDestinationInput,
+  GetSuppressedDestinationOutput,
+} from "@notation/blueprints-aws-sesv2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { seSv2Client } from "src/resources/sesv2/client";
+
+const values = (
+  await optionalPackage(
+    "sesv2",
+    () => import("@notation/blueprints-aws-sesv2/suppressed-destination"),
+  )
+).values;
+
+export type SESv2SuppressedDestinationKey = {
+  EmailAddress: string;
+  TenantName: string;
+};
+
+export type SESv2SuppressedDestinationCreateParams = {
+  EmailAddress: string;
+  TenantName: string;
+  Reason: (typeof values)["Reason"][number];
+};
+
+export type SESv2SuppressedDestinationUpdateParams = {};
+
+export type SESv2SuppressedDestinationReadResult = {
+  LastUpdateTime?: Date;
+  Attributes?: v.InferOutput<
+    (typeof seSv2SuppressedDestinationItems)["Attributes"]["value"]
+  >;
+};
+
+export type SESv2SuppressedDestinationSchema = {
+  Key: SESv2SuppressedDestinationKey;
+  CreateParams: SESv2SuppressedDestinationCreateParams;
+  UpdateParams: SESv2SuppressedDestinationUpdateParams;
+  ReadResult: SESv2SuppressedDestinationReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sesv2/tenant, which has no resource in the package yet.
+const seSv2SuppressedDestination = resource<SESv2SuppressedDestinationSchema>({
+  type: "aws/sesv2/SESv2SuppressedDestination",
+  provider: "@notation/aws/resources/sesv2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const seSv2SuppressedDestinationItems = {
+  // TODO: Use the exact capitalization of the suppressed address when getting
+  //   or deleting the entry. Sending matches suppressed addresses
+  //   case-insensitively.
+  // TODO: derive EmailAddress, or leave it a param that the user sets.
+  /** The email address that should be added to the suppression list for your account or for the specified tenant. */
+  EmailAddress: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 1 characters.
+  /**
+   * The name of the tenant whose suppression list you want to add the address to.
+   *
+   * Constraint: at least 1 characters
+   */
+  TenantName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The factors that should cause the email address to be added to the suppression list for your account or for the specified tenant. */
+  Reason: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Reason),
+  },
+  /** The date and time when the suppressed destination was last updated, shown in Unix time format. */
+  LastUpdateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** An optional value that can contain additional information about the reasons that the address was added to the suppression list for your account or for a specific tenant. */
+  Attributes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The unique identifier of the email message that caused the email address to be added to the suppression list for your account or for a specific tenant. */
+      MessageId: v.optional(v.string()),
+      /** A unique identifier that's generated when an email address is added to the suppression list for your account or for a specific tenant. */
+      FeedbackId: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: SESv2SuppressedDestinationCreateParams,
+): PutSuppressedDestinationInput => ({
+  EmailAddress: params.EmailAddress,
+  Reason: params.Reason,
+  TenantName: params.TenantName,
+});
+
+const keyRequest = (key: SESv2SuppressedDestinationKey) => ({
+  EmailAddress: key.EmailAddress,
+  TenantName: key.TenantName,
+});
+
+const readParams = (output: GetSuppressedDestinationOutput) => ({
+  Reason: output.SuppressedDestination?.Reason,
+  LastUpdateTime: output.SuppressedDestination?.LastUpdateTime,
+  Attributes: output.SuppressedDestination?.Attributes,
+});
+
+/**
+ * Records a blocked recipient and the suppression reason on an account or
+ * tenant list.
+ *
+ * Follows the blueprint `aws/sesv2/suppressed-destination` at version 1.0.0.
+ */
+export const SESv2SuppressedDestination = seSv2SuppressedDestination
+  .defineSchema(seSv2SuppressedDestinationItems)
+  .defineOperations({
+    // TODO: The account must have production access before
+    //   PutSuppressedDestination can add an entry.
+    create: async (params) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.putSuppressedDestination(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSuppressedDestinationOutput | undefined;
+      const seSv2 = seSv2Client();
+      try {
+        output = await seSv2.getSuppressedDestination(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.getSuppressedDestination);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SESv2SuppressedDestination was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Account-level entries remain until removed, except that SES clears
+    //   the account list after a sending pause of 90 days. Restoring sending
+    //   before 90 days preserves the list.
+    delete: async (key) => {
+      const seSv2 = seSv2Client();
+      try {
+        await seSv2.deleteSuppressedDestination(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, seSv2.deleteSuppressedDestination);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type SESv2SuppressedDestinationInstance = InstanceType<
+  typeof SESv2SuppressedDestination
+>;

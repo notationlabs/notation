@@ -12,3 +12,7 @@ export * from "./rdsdb-proxy";
 export * from "./rdsdb-shard-group";
 export * from "./rdsdb-subnet-group";
 export * from "./rds-branch";
+export * from "./rdsdb-cluster-snapshot";
+export * from "./rdsdb-proxy-target";
+export * from "./rdsdb-proxy-target-group";
+export * from "./rdsdb-snapshot";

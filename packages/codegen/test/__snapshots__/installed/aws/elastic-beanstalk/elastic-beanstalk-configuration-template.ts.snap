@@ -1,0 +1,389 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateConfigurationTemplateInput,
+  UpdateConfigurationTemplateInput,
+  DescribeConfigurationSettingsOutput,
+} from "@notation/blueprints-aws-elastic-beanstalk";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { elasticBeanstalkClient } from "src/resources/elastic-beanstalk/client";
+import type { ElasticBeanstalkApplicationInstance } from "src/resources/elastic-beanstalk/elastic-beanstalk-application";
+import type { ElasticBeanstalkEnvironmentInstance } from "src/resources/elastic-beanstalk/elastic-beanstalk-environment";
+import type { ElasticBeanstalkConfigurationTemplateInstance } from "src/resources/elastic-beanstalk/elastic-beanstalk-configuration-template";
+
+const values = (
+  await optionalPackage(
+    "elastic-beanstalk",
+    () =>
+      import("@notation/blueprints-aws-elastic-beanstalk/configuration-template"),
+  )
+).values;
+
+export type ElasticBeanstalkConfigurationTemplateKey = {
+  ApplicationName: string;
+  TemplateName: string;
+};
+
+export type ElasticBeanstalkConfigurationTemplateCreateParams = {
+  ApplicationName: string;
+  TemplateName: string;
+  SolutionStackName?: string;
+  PlatformArn?: string;
+  SourceConfiguration?: v.InferOutput<
+    (typeof elasticBeanstalkConfigurationTemplateItems)["SourceConfiguration"]["value"]
+  >;
+  EnvironmentId?: string;
+  Description?: string;
+  OptionSettings?: v.InferOutput<
+    (typeof elasticBeanstalkConfigurationTemplateItems)["OptionSettings"]["value"]
+  >;
+  Tags?: v.InferOutput<
+    (typeof elasticBeanstalkConfigurationTemplateItems)["Tags"]["value"]
+  >;
+};
+
+export type ElasticBeanstalkConfigurationTemplateUpdateParams = {
+  Description?: string;
+  OptionSettings?: v.InferOutput<
+    (typeof elasticBeanstalkConfigurationTemplateItems)["OptionSettings"]["value"]
+  >;
+};
+
+export type ElasticBeanstalkConfigurationTemplateReadResult = {
+  DeploymentStatus?: (typeof values)["DeploymentStatus"][number];
+  DateCreated?: Date;
+  DateUpdated?: Date;
+};
+
+export type ElasticBeanstalkConfigurationTemplateSchema = {
+  Key: ElasticBeanstalkConfigurationTemplateKey;
+  CreateParams: ElasticBeanstalkConfigurationTemplateCreateParams;
+  UpdateParams: ElasticBeanstalkConfigurationTemplateUpdateParams;
+  ReadResult: ElasticBeanstalkConfigurationTemplateReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ElasticBeanstalkConfigurationTemplateDependencies = {
+  application: ElasticBeanstalkApplicationInstance;
+  environment: ElasticBeanstalkEnvironmentInstance;
+  configurationTemplate: ElasticBeanstalkConfigurationTemplateInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/elastic-beanstalk/platform-version, which has no resource
+//   in the package yet.
+const elasticBeanstalkConfigurationTemplate =
+  resource<ElasticBeanstalkConfigurationTemplateSchema>({
+    type: "aws/elastic-beanstalk/ElasticBeanstalkConfigurationTemplate",
+    provider: "@notation/aws/resources/elastic-beanstalk",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const elasticBeanstalkConfigurationTemplateItems = {
+  // TODO: check: 1 to 100 characters.
+  /**
+   * The name of the Elastic Beanstalk application to associate with this configuration template.
+   *
+   * Constraint: 1 to 100 characters
+   */
+  ApplicationName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 100 characters.
+  /**
+   * The name of the configuration template.
+   *
+   * Constraint: 1 to 100 characters
+   */
+  TemplateName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of an Elastic Beanstalk solution stack (platform version) that this configuration uses. */
+  SolutionStackName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the custom platform. */
+  PlatformArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: SourceConfiguration.ApplicationName: check: 1 to 100 characters.
+  // TODO: SourceConfiguration.TemplateName: check: 1 to 100 characters.
+  // TODO: DescribeConfigurationSettings doesn't return it.
+  /** An Elastic Beanstalk configuration template to base this one on. */
+  SourceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The name of the application associated with the configuration.
+       *
+       * Constraint: 1 to 100 characters
+       */
+      ApplicationName: v.optional(v.string()),
+      /**
+       * The name of the configuration template.
+       *
+       * Constraint: 1 to 100 characters
+       */
+      TemplateName: v.optional(v.string()),
+    }),
+  },
+  // TODO: DescribeConfigurationSettings doesn't return it.
+  /** The ID of an environment whose settings you want to use to create the configuration template. */
+  EnvironmentId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 200 characters.
+  /**
+   * An optional description for this configuration.
+   *
+   * Constraint: 0 to 200 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: OptionSettings[].ResourceName: check: 1 to 256 characters.
+  /** Option values for the Elastic Beanstalk configuration, such as the instance type. */
+  OptionSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * A unique resource name for the option setting.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        ResourceName: v.optional(v.string()),
+        /** A unique namespace that identifies the option's associated Amazon Web Services resource. */
+        Namespace: v.optional(v.string()),
+        /** The name of the configuration option. */
+        OptionName: v.optional(v.string()),
+        /** The current value for the configuration option. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateTagsForResource of
+  //   aws/elastic-beanstalk/resource-tags, which the update doesn't make.
+  // TODO: Construct the saved configuration ARN from the partition, Region,
+  //   account ID, application name and template name. The ARN suffix is
+  //   configurationtemplate/<application>/<template>.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 1 to 256 characters.
+  // TODO: DescribeConfigurationSettings doesn't return it.
+  /** Specifies the tags applied to the configuration template. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key of the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.optional(v.string()),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: Deployment status is absent or null for a saved template. Pending,
+  //   deployed and failed describe configurations associated with environments.
+  /** If this configuration set is associated with an environment, the DeploymentStatus parameter indicates the deployment status of this configuration set: */
+  DeploymentStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.DeploymentStatus),
+  },
+  /** The date (in UTC time) when this configuration set was created. */
+  DateCreated: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date (in UTC time) when this configuration set was last modified. */
+  DateUpdated: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: ElasticBeanstalkConfigurationTemplateCreateParams,
+): CreateConfigurationTemplateInput => ({
+  ApplicationName: params.ApplicationName,
+  TemplateName: params.TemplateName,
+  SolutionStackName: params.SolutionStackName,
+  PlatformArn: params.PlatformArn,
+  SourceConfiguration: params.SourceConfiguration,
+  EnvironmentId: params.EnvironmentId,
+  Description: params.Description,
+  OptionSettings: params.OptionSettings,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: ElasticBeanstalkConfigurationTemplateKey,
+  params: ElasticBeanstalkConfigurationTemplateUpdateParams,
+): UpdateConfigurationTemplateInput => ({
+  ApplicationName: key.ApplicationName,
+  TemplateName: key.TemplateName,
+  Description: params.Description ?? "",
+  OptionSettings: params.OptionSettings,
+});
+
+const keyRequest = (key: ElasticBeanstalkConfigurationTemplateKey) => ({
+  ApplicationName: key.ApplicationName,
+  TemplateName: key.TemplateName,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeConfigurationSettingsOutput["ConfigurationSettings"]
+  >[number],
+) => ({
+  SolutionStackName: output.SolutionStackName,
+  PlatformArn: output.PlatformArn,
+  Description: output.Description,
+  OptionSettings: output.OptionSettings,
+  DeploymentStatus: output.DeploymentStatus,
+  DateCreated: output.DateCreated,
+  DateUpdated: output.DateUpdated,
+});
+
+/**
+ * Save reusable environment configuration for an application.
+ *
+ * Follows the blueprint `aws/elastic-beanstalk/configuration-template` at version 1.0.0.
+ */
+export const ElasticBeanstalkConfigurationTemplate =
+  elasticBeanstalkConfigurationTemplate
+    .defineSchema(elasticBeanstalkConfigurationTemplateItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "refused".
+      // TODO: Provide at least one of EnvironmentId, PlatformArn,
+      //   SolutionStackName, and SourceConfiguration. PlatformArn and
+      //   SolutionStackName cannot be combined. When specifying both
+      //   SolutionStackName and SourceConfiguration, their solution stacks must
+      //   match. Explicit option settings override the base configuration.
+      create: async (params) => {
+        const elasticBeanstalk = elasticBeanstalkClient();
+        try {
+          await elasticBeanstalk.createConfigurationTemplate(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: Send ApplicationName and TemplateName to read a saved template.
+      //   Send EnvironmentName instead of TemplateName to read a running
+      //   environment's deployed configuration and any pending or failed draft.
+      // TODO: the request of DescribeConfigurationSettings leaves out
+      //   EnvironmentName, which no field maps. The name of the environment to
+      //   describe.
+      read: async (key) => {
+        let output: DescribeConfigurationSettingsOutput | undefined;
+        const elasticBeanstalk = elasticBeanstalkClient();
+        try {
+          output = await elasticBeanstalk.describeConfigurationSettings(
+            keyRequest(key),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+        const entry = output?.ConfigurationSettings?.find(
+          (entry) =>
+            entry.ApplicationName === key.ApplicationName &&
+            entry.TemplateName === key.TemplateName,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "ElasticBeanstalkConfigurationTemplate was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: the request of UpdateConfigurationTemplate leaves out
+      //   OptionsToRemove, which no field maps. A list of configuration options to
+      //   remove from the configuration set.
+      // TODO: the request of UpdateConfigurationTemplate leaves out
+      //   OptionsToRemove[].ResourceName, which no field maps. A unique resource
+      //   name for a time-based scaling configuration option.
+      // TODO: the request of UpdateConfigurationTemplate leaves out
+      //   OptionsToRemove[].Namespace, which no field maps. A unique namespace
+      //   identifying the option's associated Amazon Web Services resource.
+      // TODO: the request of UpdateConfigurationTemplate leaves out
+      //   OptionsToRemove[].OptionName, which no field maps. The name of the
+      //   configuration option.
+      update: async (key, _patch, params) => {
+        const elasticBeanstalk = elasticBeanstalkClient();
+        try {
+          await elasticBeanstalk.updateConfigurationTemplate(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Environments launched from the template have their own copy of its
+      //   settings, so deleting the template leaves those running environments in
+      //   place.
+      delete: async (key) => {
+        const elasticBeanstalk = elasticBeanstalkClient();
+        try {
+          await elasticBeanstalk.deleteConfigurationTemplate(keyRequest(key));
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+    })
+    .requireDependencies<ElasticBeanstalkConfigurationTemplateDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      ApplicationName: deps.application.output.ApplicationName,
+      EnvironmentId: deps.environment.output.EnvironmentId,
+      TemplateName: deps.configurationTemplate.output.TemplateName,
+    }));
+
+export type ElasticBeanstalkConfigurationTemplateInstance = InstanceType<
+  typeof ElasticBeanstalkConfigurationTemplate
+>;

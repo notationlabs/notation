@@ -1,0 +1,433 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateReplicationConfigInput,
+  ModifyReplicationConfigInput,
+  DescribeReplicationConfigsOutput,
+} from "@notation/blueprints-aws-database-migration-service";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { databaseMigrationServiceClient } from "src/resources/database-migration-service/client";
+import type { DatabaseMigrationServiceEndpointInstance } from "src/resources/database-migration-service/database-migration-service-endpoint";
+import type { DatabaseMigrationServiceReplicationSubnetGroupInstance } from "src/resources/database-migration-service/database-migration-service-replication-subnet-group";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "database-migration-service",
+    () =>
+      import("@notation/blueprints-aws-database-migration-service/replication-config"),
+  )
+).values;
+
+export type DatabaseMigrationServiceReplicationConfigKey = {
+  ReplicationConfigArn: string;
+};
+
+export type DatabaseMigrationServiceReplicationConfigCreateParams = {
+  ReplicationConfigIdentifier: string;
+  SourceEndpointArn: string;
+  TargetEndpointArn: string;
+  ComputeConfig: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationConfigItems)["ComputeConfig"]["value"]
+  >;
+  ReplicationType: (typeof values)["ReplicationType"][number];
+  TableMappings: string;
+  ReplicationSettings?: string;
+  SupplementalSettings?: string;
+  ResourceIdentifier?: string;
+  Tags?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationConfigItems)["Tags"]["value"]
+  >;
+};
+
+export type DatabaseMigrationServiceReplicationConfigUpdateParams = {
+  ReplicationConfigIdentifier: string;
+  SourceEndpointArn: string;
+  TargetEndpointArn: string;
+  ComputeConfig: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationConfigItems)["ComputeConfig"]["value"]
+  >;
+  ReplicationType: (typeof values)["ReplicationType"][number];
+  TableMappings: string;
+  ReplicationSettings?: string;
+  SupplementalSettings?: string;
+};
+
+export type DatabaseMigrationServiceReplicationConfigReadResult = {
+  ReplicationConfigCreateTime?: Date;
+  ReplicationConfigUpdateTime?: Date;
+  IsReadOnly?: boolean;
+  Status?: string;
+};
+
+export type DatabaseMigrationServiceReplicationConfigSchema = {
+  Key: DatabaseMigrationServiceReplicationConfigKey;
+  CreateParams: DatabaseMigrationServiceReplicationConfigCreateParams;
+  UpdateParams: DatabaseMigrationServiceReplicationConfigUpdateParams;
+  ReadResult: DatabaseMigrationServiceReplicationConfigReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type DatabaseMigrationServiceReplicationConfigDependencies = {
+  endpoint: DatabaseMigrationServiceEndpointInstance;
+  replicationSubnetGroup: DatabaseMigrationServiceReplicationSubnetGroupInstance;
+  vPCSecurityGroup: EC2SecurityGroupInstance;
+  aWSKMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ReplicationConfigArn.
+const databaseMigrationServiceReplicationConfig =
+  resource<DatabaseMigrationServiceReplicationConfigSchema>({
+    type: "aws/database-migration-service/DatabaseMigrationServiceReplicationConfig",
+    provider: "@notation/aws/resources/database-migration-service",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const databaseMigrationServiceReplicationConfigItems = {
+  /** The Amazon Resource Name (ARN) of this DMS Serverless replication configuration. */
+  ReplicationConfigArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** A unique identifier that you want to use to create a ReplicationConfigArn that is returned as part of the output from this action. */
+  ReplicationConfigIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the source endpoint for this DMS Serverless replication configuration. */
+  SourceEndpointArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the target endpoint for this DMS serverless replication configuration. */
+  TargetEndpointArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: ComputeConfig.AvailabilityZone: accepted only when
+  //   ComputeConfig.MultiAZ is unset.
+  // TODO: ComputeConfig.DnsNameServers: check: Comma-separated addresses for up
+  //   to four DNS servers.
+  // TODO: ComputeConfig.MaxCapacityUnits: check: 1, 2, 4, 8, 16, 32, 64, 128,
+  //   192, 256 or 384 DCUs.
+  // TODO: ComputeConfig.MaxCapacityUnits: AWS describes MaxCapacityUnits as
+  //   required among the DCU settings, but the same API reference marks the
+  //   member optional.
+  // TODO: ComputeConfig.MinCapacityUnits: check: 1, 2, 4, 8, 16, 32, 64, 128,
+  //   192, 256 or 384 DCUs.
+  /** Configuration parameters for provisioning an DMS Serverless replication. */
+  ComputeConfig: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * The Availability Zone where the DMS Serverless replication using this configuration will run.
+       *
+       * Default: chosen by the provider.
+       */
+      AvailabilityZone: v.optional(v.string()),
+      /**
+       * A list of custom DNS name servers supported for the DMS Serverless replication to access your source or target database.
+       *
+       * Constraint: Comma-separated addresses for up to four DNS servers.
+       */
+      DnsNameServers: v.optional(v.string()),
+      /**
+       * An Key Management Service (KMS) key Amazon Resource Name (ARN) that is used to encrypt the data during DMS Serverless replication.
+       *
+       * Default: chosen by the provider.
+       */
+      KmsKeyId: v.optional(v.string()),
+      /**
+       * Specifies the maximum value of the DMS capacity units (DCUs) for which a given DMS Serverless replication can be provisioned.
+       *
+       * Constraint: 1, 2, 4, 8, 16, 32, 64, 128, 192, 256 or 384 DCUs.
+       */
+      MaxCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * Specifies the minimum value of the DMS capacity units (DCUs) for which a given DMS Serverless replication can be provisioned.
+       *
+       * Constraint: 1, 2, 4, 8, 16, 32, 64, 128, 192, 256 or 384 DCUs.
+       *
+       * Default: `1`.
+       */
+      MinCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies whether the DMS Serverless replication is a Multi-AZ deployment. */
+      MultiAZ: v.optional(v.boolean()),
+      /** The weekly time range during which system maintenance can occur for the DMS Serverless replication, in Universal Coordinated Time (UTC). */
+      PreferredMaintenanceWindow: v.optional(v.string()),
+      /** Specifies a subnet group identifier to associate with the DMS Serverless replication. */
+      ReplicationSubnetGroupId: v.optional(v.string()),
+      /** Specifies the virtual private cloud (VPC) security group to use with the DMS Serverless replication. */
+      VpcSecurityGroupIds: v.optional(v.array(v.string())),
+    }),
+  },
+  /** The type of DMS Serverless replication to provision using this replication configuration. */
+  ReplicationType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.ReplicationType),
+  },
+  /** JSON table mappings for DMS Serverless replications that are provisioned using this replication configuration. */
+  TableMappings: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Optional JSON settings for DMS Serverless replications that are provisioned using this replication configuration. */
+  ReplicationSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Optional JSON settings for specifying supplemental data. */
+  SupplementalSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The value can be read as the final component of the resource ARN.
+  // TODO: DescribeReplicationConfigs doesn't return it.
+  /** An optional identifier used as the final component of the resource ARN. */
+  ResourceIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/database-migration-service/resource-tags, RemoveTagsFromResource of
+  //   aws/database-migration-service/resource-tags, which the update doesn't
+  //   make.
+  // TODO: DescribeReplicationConfigs doesn't return it.
+  /** One or more optional tags associated with resources used by the DMS Serverless replication. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** A key is the required name of the tag. */
+        Key: v.string(),
+        /** A value is the optional value of the tag. */
+        Value: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) string that uniquely identifies the resource for which the tag is created. */
+        ResourceArn: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The time the serverless replication config was created. */
+  ReplicationConfigCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The time the serverless replication config was updated. */
+  ReplicationConfigUpdateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Indicates whether the replication configuration is read-only. */
+  IsReadOnly: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: DescribeReplicationConfigs doesn't return it.
+  /** The status of the serverless replication using this configuration. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: DatabaseMigrationServiceReplicationConfigCreateParams,
+): CreateReplicationConfigInput => ({
+  ReplicationConfigIdentifier: params.ReplicationConfigIdentifier,
+  SourceEndpointArn: params.SourceEndpointArn,
+  TargetEndpointArn: params.TargetEndpointArn,
+  ComputeConfig: params.ComputeConfig,
+  ReplicationType: params.ReplicationType,
+  TableMappings: params.TableMappings,
+  ReplicationSettings: params.ReplicationSettings,
+  SupplementalSettings: params.SupplementalSettings,
+  ResourceIdentifier: params.ResourceIdentifier,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: DatabaseMigrationServiceReplicationConfigKey,
+  params: DatabaseMigrationServiceReplicationConfigUpdateParams,
+): ModifyReplicationConfigInput => ({
+  ReplicationConfigArn: key.ReplicationConfigArn,
+  ReplicationConfigIdentifier: params.ReplicationConfigIdentifier,
+  ReplicationType: params.ReplicationType,
+  TableMappings: params.TableMappings,
+  ReplicationSettings: params.ReplicationSettings,
+  SupplementalSettings: params.SupplementalSettings,
+  ComputeConfig: params.ComputeConfig,
+  SourceEndpointArn: params.SourceEndpointArn,
+  TargetEndpointArn: params.TargetEndpointArn,
+});
+
+const readRequest = (key: DatabaseMigrationServiceReplicationConfigKey) => ({});
+
+const deleteRequest = (key: DatabaseMigrationServiceReplicationConfigKey) => ({
+  ReplicationConfigArn: key.ReplicationConfigArn,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeReplicationConfigsOutput["ReplicationConfigs"]
+  >[number],
+) => ({
+  ReplicationConfigIdentifier: output.ReplicationConfigIdentifier,
+  SourceEndpointArn: output.SourceEndpointArn,
+  TargetEndpointArn: output.TargetEndpointArn,
+  ComputeConfig: output.ComputeConfig,
+  ReplicationType: output.ReplicationType,
+  TableMappings: output.TableMappings,
+  ReplicationSettings: output.ReplicationSettings,
+  SupplementalSettings: output.SupplementalSettings,
+  ReplicationConfigCreateTime: output.ReplicationConfigCreateTime,
+  ReplicationConfigUpdateTime: output.ReplicationConfigUpdateTime,
+  IsReadOnly: output.IsReadOnly,
+});
+
+/**
+ * The endpoints, compute capacity and rules for a DMS Serverless replication.
+ *
+ * Follows the blueprint `aws/database-migration-service/replication-config` at version 1.0.0.
+ */
+export const DatabaseMigrationServiceReplicationConfig =
+  databaseMigrationServiceReplicationConfig
+    .defineSchema(databaseMigrationServiceReplicationConfigItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "refused", with
+      //   ResourceAlreadyExistsFault already exists.
+      // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+      //   an "already exists" error, and deploy takes the existing resource over.
+      //   Throw another error in the catch to fail instead.
+      create: async (params) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          const output = await databaseMigrationService.createReplicationConfig(
+            createRequest(params),
+          );
+          return {
+            ReplicationConfigArn: output.ReplicationConfig.ReplicationConfigArn,
+          };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: the request of DescribeReplicationConfigs leaves out Filters, which
+      //   no field maps. Filters applied to the replication configs.
+      // TODO: the request of DescribeReplicationConfigs leaves out
+      //   Filters[].Name, which no field maps, though DescribeReplicationConfigs
+      //   requires it. The name of the filter as specified for a Describe* or
+      //   similar operation.
+      // TODO: the request of DescribeReplicationConfigs leaves out
+      //   Filters[].Values, which no field maps, though DescribeReplicationConfigs
+      //   requires it. The filter value, which can specify one or more values used
+      //   to narrow the returned results.
+      // TODO: the request of DescribeReplicationConfigs leaves out MaxRecords,
+      //   which no field maps. The maximum number of records to include in the
+      //   response.
+      // TODO: the request of DescribeReplicationConfigs leaves out Marker, which
+      //   no field maps. An optional pagination token provided by a previous
+      //   request.
+      // TODO: DescribeReplicationConfigs sends no field of the key, so the
+      //   request doesn't name the resource.
+      // TODO: DescribeReplicationConfigs returns its result in pages, and the
+      //   draft reads only the first page.
+      read: async (key) => {
+        let output: DescribeReplicationConfigsOutput | undefined;
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          output = await databaseMigrationService.describeReplicationConfigs(
+            readRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            databaseMigrationService.describeReplicationConfigs,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        const entry = output?.ReplicationConfigs?.find(
+          (entry) => entry.ReplicationConfigArn === key.ReplicationConfigArn,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "DatabaseMigrationServiceReplicationConfig was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: The API reference says to modify the configuration before its first
+      //   start and also lists FAILED, CREATED and FAILED_PROVISION. The user guide
+      //   lists updates in STOPPED and FAILED for some settings. Check the
+      //   particular setting and current replication state before issuing an
+      //   update.
+      update: async (key, _patch, params) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          await databaseMigrationService.modifyReplicationConfig(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: before DeleteReplicationConfig, make StopReplication when The
+      //   serverless replication is running and needs to be stopped.
+      delete: async (key) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          await databaseMigrationService.deleteReplicationConfig(
+            deleteRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            databaseMigrationService.deleteReplicationConfig,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<DatabaseMigrationServiceReplicationConfigDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      SourceEndpointArn: deps.endpoint.output.EndpointArn,
+      TargetEndpointArn: deps.endpoint.output.EndpointArn,
+    }));
+
+export type DatabaseMigrationServiceReplicationConfigInstance = InstanceType<
+  typeof DatabaseMigrationServiceReplicationConfig
+>;
