@@ -5,6 +5,9 @@
   "deletes": false,
   "omitRequests": ["clientToken"],
   "omitFields": ["brandingConfigurationInput"],
+  "omitEvidence": {
+    "brandingConfigurationInput": "AWS documents that an update of user settings with branding can supply only the branding fields to change."
+  },
   "fields": {
     "customerManagedKey": {
       "external": true

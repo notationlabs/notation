@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/support-app/slack-workspace-configuration",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "RegisterSlackWorkspaceForOrganization takes only the Slack team ID, which identifies the configuration in the calling account.",
+    "readEvidence": "ListSlackWorkspaceConfigurations returns every workspace configuration of the calling account with its team ID. It includes a workspace that was authorized in the Support Center."
+  },
+  "deletes": false
+}

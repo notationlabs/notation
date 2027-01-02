@@ -1,0 +1,60 @@
+{
+  "blueprint": "aws/auto-scaling/scaling-policy",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutScalingPolicy updates the existing one with the same AutoScalingGroupName and PolicyName. The request names no other resource that it changes.",
+    "readEvidence": "DescribePolicies takes the same AutoScalingGroupName and PolicyName as PutScalingPolicy, and returns them in each entry."
+  },
+  "fields": {
+    "AutoScalingGroupName": {
+      "external": true
+    },
+    "PolicyType": {
+      "required": true
+    },
+    "Enabled": {
+      "clear": true
+    },
+    "AdjustmentType": {
+      "rejectClear": "AWS doesn't say how to remove AdjustmentType. Set it to another value instead."
+    },
+    "MinAdjustmentMagnitude": {
+      "rejectClear": "AWS doesn't say how to remove MinAdjustmentMagnitude. Set it to another value instead."
+    },
+    "ScalingAdjustment": {
+      "rejectClear": "AWS doesn't say how to remove ScalingAdjustment. Set it to another value instead."
+    },
+    "Cooldown": {
+      "rejectClear": "AWS doesn't say how to remove Cooldown. Set it to another value instead."
+    },
+    "MetricAggregationType": {
+      "rejectClear": "AWS doesn't say how to remove MetricAggregationType. Set it to another value instead."
+    },
+    "StepAdjustments": {
+      "rejectClear": "AWS doesn't say how to remove StepAdjustments. Set it to another value instead."
+    },
+    "EstimatedInstanceWarmup": {
+      "rejectClear": "AWS doesn't say how to remove EstimatedInstanceWarmup. Set it to another value instead."
+    },
+    "TargetTrackingConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove TargetTrackingConfiguration. Set it to another value instead."
+    },
+    "PredictiveScalingConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove PredictiveScalingConfiguration. Set it to another value instead."
+    },
+    "MinAdjustmentStep": {
+      "rejectClear": "AWS doesn't say how to remove MinAdjustmentStep. Set it to another value instead."
+    }
+  },
+  "omitRequests": ["PolicyTypes"],
+  "sendValues": [
+    {
+      "call": "DescribePolicies",
+      "path": "IncludeManagedResources",
+      "value": true,
+      "evidence": "It only makes the answer include the resources that an AWS service manages. A create then refuses one of these instead of overwriting it."
+    }
+  ],
+  "outputs": ["PolicyARN"]
+}

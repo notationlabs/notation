@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/connect/contact-flow",
+  "level": "untested",
+  "newKeyEvidence": "CreateContactFlow fails with DuplicateResourceException if the name is already in use.",
+  "deletes": "saved versions",
+  "omitRequests": [
+    "ContactFlowState"
+  ],
+  "updateCalls": [
+    "UpdateContactFlowContent",
+    "UpdateContactFlowMetadata"
+  ],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "blueprint": "aws/timestream-influxdb/db-instance",
+  "level": "untested",
+  "deletes": "data and automated backups",
+  "outputs": ["endpoint", "influxAuthParametersSecretArn"],
+  "omitRequests": ["retainAutomatedBackups"],
+  "fields": {
+    "vpcSubnetIds": {
+      "external": true
+    },
+    "vpcSecurityGroupIds": {
+      "external": true
+    },
+    "dbParameterGroupIdentifier": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the parameter group. Set another group instead."
+    },
+    "kmsKeyId": {
+      "external": true
+    },
+    "logDeliveryConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the log delivery. Set enabled to false instead."
+    },
+    "influxAuthParametersSecretArn": {
+      "external": true
+    },
+    "maintenanceSchedule": {
+      "rejectClear": "AWS doesn't document how to remove the maintenance schedule. Set another window instead."
+    },
+    "dbBackupConfigurations": {
+      "rejectClear": "AWS doesn't document how to remove the backup configurations. Set enabled to false instead."
+    },
+    "port": {
+      "clear": 8086
+    },
+    "dbStorageType": {
+      "rejectClear": "AWS doesn't document how to remove the storage type. Set another value instead."
+    },
+    "deploymentType": {
+      "rejectClear": "AWS doesn't document how to remove the deployment type. Set another value instead."
+    }
+  }
+}

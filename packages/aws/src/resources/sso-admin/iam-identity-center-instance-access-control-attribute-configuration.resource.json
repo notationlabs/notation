@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/sso-admin/instance-access-control-attribute-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "InstanceArn": {
+      "external": true
+    }
+  }
+}

@@ -4,10 +4,11 @@ AWS IoT SiteWise collects the data of industrial equipment. An asset stands for 
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                       | Manages                                        | Status       |
-| :------------------------------------------ | :--------------------------------------------- | :----------- |
-| [`IoTSiteWiseAsset`](#asset)                | A piece of equipment, made from an asset model | **Untested** |
-| [`IoTSiteWiseAccessPolicy`](#access-policy) | Who can use a portal or project                | **Untested** |
+| Class                                               | Manages                                        | Status       |
+| :-------------------------------------------------- | :--------------------------------------------- | :----------- |
+| [`IoTSiteWiseAsset`](#asset)                        | A piece of equipment, made from an asset model | **Untested** |
+| [`IoTSiteWiseAssetAssociation`](#asset-association) | A link between a parent and a child asset      | **Untested** |
+| [`IoTSiteWiseAccessPolicy`](#access-policy)         | Who can use a portal or project                | **Untested** |
 
 AWS IoT SiteWise is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -50,6 +51,26 @@ export const pump = new IoTSiteWiseAsset("pump-1", {
 
 AWS treats `AssetExternalId` and `AssetDescription` as optional. They are required here, because it doesn't say what an update does when it leaves them out. Deploy doesn't manage the values, aliases and notifications of the properties.
 
+## Asset association
+
+An association makes one asset the child of another, such as a pump in a hall. The asset model of the parent needs a hierarchy for it:
+
+```ts [infra/factory.ts]
+import { IoTSiteWiseAssetAssociation } from "@notation/aws/resources/iotsitewise";
+
+export const pumpInHall = new IoTSiteWiseAssetAssociation("hall-2-pump-1", {
+  config: {
+    AssetId: "22222222-3333-4444-5555-666666666666",
+    HierarchyId: "33333333-4444-5555-6666-777777777777",
+    ChildAssetId: pump.outputRef("AssetId"),
+  },
+});
+```
+
+Every parameter is fixed. `ChildAssetId` must be the UUID of the asset, because AWS doesn't return an external ID here. Both assets must be active.
+
+Deploy refuses an association that already exists. Destroying it keeps both assets and their data. With `outputRef`, deploy removes the association before it deletes the asset.
+
 ## Access policy
 
 ```ts [infra/monitor.ts]
@@ -76,7 +97,8 @@ export const operators = new IoTSiteWiseAccessPolicy("operators", {
 
 Deploy needs these actions of `iotsitewise` for the resources that you declare, and `TagResource`, `UntagResource` and `ListTagsForResource`:
 
-| Resource      | Actions                                                                                  |
-| :------------ | :--------------------------------------------------------------------------------------- |
-| Asset         | `CreateAsset`, `DescribeAsset`, `UpdateAsset`, `DeleteAsset`                             |
-| Access policy | `CreateAccessPolicy`, `DescribeAccessPolicy`, `UpdateAccessPolicy`, `DeleteAccessPolicy` |
+| Resource          | Actions                                                                                  |
+| :---------------- | :--------------------------------------------------------------------------------------- |
+| Asset             | `CreateAsset`, `DescribeAsset`, `UpdateAsset`, `DeleteAsset`                             |
+| Asset association | `AssociateAssets`, `ListAssociatedAssets`, `DisassociateAssets`                          |
+| Access policy     | `CreateAccessPolicy`, `DescribeAccessPolicy`, `UpdateAccessPolicy`, `DeleteAccessPolicy` |

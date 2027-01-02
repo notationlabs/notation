@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/transcribe/medical-vocabulary",
+  "level": "untested",
+  "tags": false,
+  "deletes": false,
+  "fields": {
+    "VocabularyFileUri": {
+      "external": true,
+      "writeOnly": true
+    }
+  }
+}

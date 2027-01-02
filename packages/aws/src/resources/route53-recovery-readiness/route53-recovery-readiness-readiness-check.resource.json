@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/route53-recovery-readiness/readiness-check",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResourceSetName": {
+      "external": true
+    }
+  }
+}
