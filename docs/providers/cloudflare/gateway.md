@@ -128,7 +128,9 @@ An update replaces the whole policy. Deploy removes the settings that you remove
 - **The headers in `add_headers` and `set_headers`** aren't managed, because the value of a header can be a secret, and plan refuses them in `RuleSettings`. Set them in the dashboard. Each update reads them from Cloudflare and sends them back, without saving them. Don't change them in the dashboard during a deploy, which could undo the change.
 - **A setting that Notation doesn't know** is sent back in the same way.
 
-**An update removes a limit that someone added in the dashboard**, such as `Identity`, `DevicePosture` or `Schedule`, if your code doesn't have it. Without its `Identity`, a policy that allows traffic applies to everyone. Plan doesn't show this, so add these settings to your code. An update also sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter expression that someone set.
+**Deploy refuses an update that would remove a limit that your code never had**, such as an `Identity`, a `DevicePosture` or a member of `RuleSettings` that someone added in the dashboard. Without its `Identity`, a policy that allows traffic applies to everyone. The error names the limit. Add it to your code, or remove it in the dashboard.
+
+An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter expression that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 Remove the headers in the dashboard before you change the policy to an action that can't have them.
 
@@ -153,6 +155,8 @@ export const games = new gateway.GatewayTrafficProfile("profile:games", {
   },
 });
 ```
+
+**An update can undo a stricter `Expression` that someone set in the dashboard.** Each update sends the one in your code. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
 The name must be unique in the account, and capitals don't make a difference. Cloudflare refuses a new expression that would break a policy that uses the profile. It also refuses to delete a profile that a policy uses, so remove it from your policies first.
 

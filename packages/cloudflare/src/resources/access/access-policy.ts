@@ -15,6 +15,7 @@ import {
   policyFields,
   policyRequest,
   readParams,
+  refuseLostRules,
   storedParams,
   unmanagedMembers,
   type PolicyParams,
@@ -120,13 +121,14 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
   // A PUT removes what the request leaves out. The fields that notation
   // doesn't manage, such as the MFA that the policy asks for, can protect an
   // application, so the update reads them and sends them again.
-  update: async (key, _patch, params) => {
+  update: async (key, _patch, params, state) => {
     let current: GetPolicyOutput;
     try {
       current = await access.getPolicy(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
+    refuseLostRules(current, params, state);
     try {
       await access.updatePolicy({
         ...keyRequest(key),

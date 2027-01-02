@@ -41,7 +41,9 @@ const { AccountId: _, ...config } = params;
 const rule = (rest: object = {}) =>
   new GatewayRule("rule", { config: { ...config, ...rest } });
 const update = (desired: GatewayRuleCreateParams) =>
-  rule().update(key, desired, desired, {} as any);
+  rule().update(key, desired, desired, {
+    RuleSettings: { block_reason: "Old reason" },
+  } as any);
 const sent = () =>
   JSON.parse(calls.find(({ method }) => method === "PUT")!.body as string);
 

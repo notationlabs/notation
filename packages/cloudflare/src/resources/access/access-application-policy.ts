@@ -18,6 +18,7 @@ import {
   policyFields,
   policyRequest,
   readParams,
+  refuseLostRules,
   storedParams,
   unmanagedMembers,
   type PolicyParams,
@@ -165,13 +166,14 @@ export const AccessApplicationPolicy =
 
     // A PUT removes what the request leaves out, so the update reads the
     // fields that notation doesn't manage and sends them again.
-    update: async (key, _patch, params) => {
+    update: async (key, _patch, params, state) => {
       let current: GetApplicationPolicyOutput;
       try {
         current = await access.getApplicationPolicy(keyRequest(key));
       } catch (error) {
         throw mapToStandardError(error);
       }
+      refuseLostRules(asPolicy(current), params, state);
       try {
         await access.updateApplicationPolicy({
           ...keyRequest(key),

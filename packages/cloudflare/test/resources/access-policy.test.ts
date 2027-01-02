@@ -201,7 +201,9 @@ describe("update", () => {
     mockFetch(() => ok({ ...stored, session_duration: "1h", ...unmanaged }));
 
     const params = await paramsOf({ Decision: "deny" });
-    await policy.update!(key, params, params, {} as never);
+    await policy.update!(key, params, params, {
+      SessionDuration: "1h",
+    } as never);
 
     expect(calls.map(({ method, url }) => [method, url])).toEqual([
       ["GET", POLICY_URL],

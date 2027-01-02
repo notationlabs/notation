@@ -15,7 +15,15 @@ import { values } from "@notation/blueprints-cloudflare/access/identity-provider
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
-import { readSettings } from "src/resources/utils/settings";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
+import {
+  readSettings,
+  unmanagedSettings,
+  withUnmanaged,
+} from "src/resources/utils/settings";
 
 export type AccessIdentityProviderKey = {
   AccountId: string;
@@ -291,6 +299,40 @@ const changes = (
       !isDeepStrictEqual(from[name], to[name]),
   );
 
+/** The members that only Cloudflare sets, and the secrets. */
+const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
+
+/**
+ * Throws if an update would remove a setting that the code never had. Most of
+ * them limit who can log in, and without SCIM a removed user keeps their access.
+ */
+function refuseLostLimits(
+  live: NonNullable<GetIdentityProviderOutput>,
+  params: AccessIdentityProviderUpdateParams,
+  state: object,
+): void {
+  // The code can't have these, so `state` doesn't either.
+  const unknown = (path: string, schema: v.GenericSchema, settings: unknown) =>
+    Object.entries(unmanagedSettings(schema, settings))
+      .filter(
+        ([name, value]) =>
+          value &&
+          !outputs.includes(name) &&
+          name !== "group_member_deprovision",
+      )
+      .map(([name]) => `${path}.${name}`);
+  refuseLostSettings(`The identity provider ${live.name}`, [
+    ...lostSettings<AccessIdentityProviderUpdateParams>(
+      readParams(live),
+      params,
+      state,
+      ["Config", "SamlCertificateSetId", "ScimConfig"],
+    ),
+    ...unknown("Config", configSchema, live.config),
+    ...unknown("ScimConfig", scimConfigSchema, live.scim_config),
+  ]);
+}
+
 /** Stands in for the client secret, which Cloudflare doesn't return. */
 const NOT_RETURNED = "(not returned)";
 
@@ -370,21 +412,28 @@ export const AccessIdentityProvider = accessIdentityProvider
       };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, _patch, params, state) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
         params.ClientSecret === undefined;
       try {
-        if (needsSecret) {
-          // After a refused update, going back to the old config changes nothing.
-          const live = await access.getIdentityProvider(keyRequest(key));
-          if (live && !changes(readParams(live, params), params)) return;
-          throw new Error(NEEDS_SECRET);
-        }
+        const live = await access.getIdentityProvider(keyRequest(key));
+        if (!live) throw new Error("Cloudflare didn't return the provider.");
+        // After a refused update, going back to the old config changes nothing.
+        if (needsSecret && !changes(readParams(live, params), params)) return;
+        refuseLostLimits(live, params, state);
+        if (needsSecret) throw new Error(NEEDS_SECRET);
+        const { scim_config, ...rest } = request(params);
         await access.replaceIdentityProvider({
           ...keyRequest(key),
-          ...request(params),
+          ...rest,
+          scim_config:
+            scim_config &&
+            withUnmanaged(scimConfigSchema, scim_config, {
+              group_member_deprovision: (live.scim_config as any)
+                ?.group_member_deprovision,
+            }),
         });
       } catch (error) {
         throw mapToStandardError(error);

@@ -14,6 +14,10 @@ import {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
 import { hideSentBack } from "src/resources/utils/sent-back";
 import {
   readSettings,
@@ -482,10 +486,34 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
 
   // The PUT removes what the request leaves out. So it also sends the settings
   // that only Cloudflare has, and the precedence if config has none.
-  update: async (key, _patch, params) => {
+  update: async (key, _patch, params, state) => {
     let kept: Record<string, unknown> = {};
     try {
       const rule = await gateway.getRule(keyRequest(key));
+      // Without an expression, for example, an allow rule matches everyone.
+      refuseLostSettings(
+        `The Gateway rule ${rule.name}`,
+        lostSettings<GatewayRuleUpdateParams>(
+          {
+            Traffic: rule.traffic,
+            Identity: rule.identity,
+            DevicePosture: rule.device_posture,
+            RuleSettings: readSettings(settingsSchema, rule.rule_settings),
+            Schedule: readSettings(scheduleSchema, rule.schedule),
+            Expiration: readExpiration(rule.expiration, undefined),
+          },
+          params,
+          state,
+          [
+            "Traffic",
+            "Identity",
+            "DevicePosture",
+            "RuleSettings",
+            "Schedule",
+            "Expiration",
+          ],
+        ),
+      );
       kept = unmanagedSettings(settingsSchema, rule.rule_settings);
       const settings = withUnmanaged(settingsSchema, params.RuleSettings, kept);
       await gateway.replaceRule({

@@ -372,9 +372,10 @@ describe("AccountToken", () => {
     await token.update!(key, renamed, renamed, {} as any);
 
     expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+      `GET ${TOKENS}/t1`,
       `PUT ${TOKENS}/t1`,
     ]);
-    expect(calls[0]!.body).toMatchObject({ name: "shop--prod--deploy" });
+    expect(calls[1]!.body).toMatchObject({ name: "shop--prod--deploy" });
   });
 
   it("updates a token renamed in the dashboard back to its name", async () => {
@@ -738,7 +739,13 @@ describe("AccountToken", () => {
     it("sends an empty condition and null times when the config no longer sets them", async () => {
       route({});
 
-      await token.update!(key, {} as any, params, {} as any);
+      const last = {
+        Condition: { requestIp: { in: RANGES } },
+        ExpiresOn: "2031-01-01T00:00:00Z",
+        NotBefore: "2026-01-01T00:00:00Z",
+      };
+
+      await token.update!(key, {} as any, params, last as any);
 
       expect(calls.at(-1)!.body).toMatchObject({
         condition: {},

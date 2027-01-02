@@ -12,6 +12,10 @@ import {
 import { errorsOf } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
+import {
   emailSchema,
   misplacedRule,
   readRule,
@@ -381,6 +385,33 @@ export const readParams = (policy: GetPolicyOutput) => ({
   ApprovalGroups: (policy.approval_groups ?? []) as ApprovalGroup[],
   ConnectionRules: readConnectionRules(policy.connection_rules),
 });
+
+/**
+ * Throws if an update would remove a rule or a limit that the code never had,
+ * such as a rule to exclude that someone else has added.
+ */
+export function refuseLostRules(
+  policy: GetPolicyOutput,
+  params: PolicyParams,
+  state: object,
+): void {
+  const names = lostSettings<PolicyParams>(
+    readParams(policy),
+    params,
+    state,
+    [
+      "Exclude",
+      "Require",
+      "SessionDuration",
+      "PurposeJustificationRequired",
+      "ApprovalRequired",
+      "ApprovalGroups",
+      "ConnectionRules",
+    ],
+    ["Exclude", "Require", "ApprovalGroups"],
+  );
+  refuseLostSettings(`The Access policy ${policy.name}`, names);
+}
 
 /**
  * Returns the members of a policy that notation doesn't manage, as the request

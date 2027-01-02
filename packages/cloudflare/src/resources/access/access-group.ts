@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/access/group";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
 
 export type AccessGroupKey = {
   AccountId: string;
@@ -1167,6 +1171,26 @@ const readParams = (output: NonNullable<GetGroupOutput>) => ({
   Require: output.require,
 });
 
+const readOutput = async (key: AccessGroupKey) => {
+  let output: GetGroupOutput | undefined;
+  try {
+    output = await access.getGroup(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, access.getGroup) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AccessGroup was not found");
+  }
+  return output;
+};
+
 /**
  * A named set of Access rules that policies refer to, so that the same rules
  * apply in many places. An update might remove a value that someone sets
@@ -1194,26 +1218,22 @@ export const AccessGroup = accessGroup
     },
 
     read: async (key) => {
-      let output: GetGroupOutput | undefined;
-      try {
-        output = await access.getGroup(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, access.getGroup) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AccessGroup was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, _patch, params, state) => {
+      const current = await readOutput(key);
+      refuseLostSettings(
+        "This AccessGroup",
+        lostSettings(
+          readParams(current),
+          params,
+          state,
+          ["Exclude", "Require"],
+          ["Exclude", "Require"],
+        ),
+      );
       try {
         await access.replaceGroup(updateRequest(key, params));
       } catch (error) {

@@ -19,6 +19,10 @@ import {
   explainUnsetSettings,
   unsetSettings,
 } from "src/resources/utils/unset-settings";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
 
 export type AccessMcpServerKey = {
   AccountId: string;
@@ -334,7 +338,7 @@ export const AccessMcpServer = accessMcpServer
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, patch, params) => {
+    update: async (key, patch, params, state) => {
       if ("AuthCredentials" in patch && params.AuthCredentials === undefined)
         throw new Error(
           "Cloudflare keeps the credentials of a server when an update leaves them out. Set new ones, or declare another server.",
@@ -359,6 +363,16 @@ export const AccessMcpServer = accessMcpServer
           "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
         );
       const current = await readOutput(key);
+      refuseLostSettings(
+        "This AccessMcpServer",
+        lostSettings(
+          readParams(current),
+          params,
+          state,
+          ["SecureWebGateway"],
+          ["SecureWebGateway"],
+        ),
+      );
       const unset = unsetSettings(
         patch,
         params,

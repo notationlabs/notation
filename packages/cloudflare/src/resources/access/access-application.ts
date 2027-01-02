@@ -17,6 +17,10 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import { refuseReplace } from "src/resources/refuse-replace";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
 import { storedIpRange } from "./ip-range";
 
 /** The types of an application that protects hostnames or addresses. */
@@ -833,6 +837,39 @@ function readSamlApp(saas: GetApplicationOutput["saas_app"]) {
   };
 }
 
+const DEFAULT_SESSION = "24h";
+
+/**
+ * Throws if an update would remove a limit that the code never had, such as the
+ * login methods that someone else has allowed. Without one of its destinations,
+ * everyone could reach it.
+ */
+function refuseLostLimits(
+  application: GetApplicationOutput,
+  params: AccessApplicationUpdateParams,
+  state: object,
+): void {
+  const live = readParams(application);
+  const session = (duration?: string) =>
+    duration === DEFAULT_SESSION ? undefined : duration;
+  const names = lostSettings<AccessApplicationUpdateParams>(
+    { ...live, SessionDuration: session(live.SessionDuration) },
+    { ...params, SessionDuration: session(params.SessionDuration) },
+    state,
+    [
+      "Destinations",
+      "Policies",
+      "AllowedIdps",
+      "SessionDuration",
+      "EnableBindingCookie",
+      "SameSiteCookieAttribute",
+      "PathCookieAttribute",
+    ],
+    ["Destinations", "Policies"],
+  );
+  refuseLostSettings(`The Access application ${live.AppName}`, names);
+}
+
 /**
  * Returns the members of an application that notation doesn't manage, as the
  * request of an update takes them. Without them, a PUT would remove them, and
@@ -940,13 +977,14 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     throw new ResourceNotFoundError("Access application was not found");
   },
 
-  update: async (key, _patch, params) => {
+  update: async (key, _patch, params, state) => {
     let current: GetApplicationOutput;
     try {
       current = await access.getApplication(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
+    refuseLostLimits(current, params, state);
     const request = {
       ...keyRequest(key),
       ...applicationRequest(params),

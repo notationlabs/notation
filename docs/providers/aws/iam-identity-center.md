@@ -67,7 +67,7 @@ A new permission set gives no access until it has [policies](#policies-of-a-perm
 
 **A change doesn't reach accounts that already use the permission set.** Deploy changes `Description`, `SessionDuration` and `RelayState` only in IAM Identity Center. Run `aws sso-admin provision-permission-set` afterwards to update the roles in those accounts.
 
-`InstanceArn` and `Name` can't change, and deploy refuses to remove a setting that it can change. An update sends all the settings in your code, so a shorter `SessionDuration` that someone set in the console [can be lost](../../core/reconciliation.md#changes-that-an-update-can-undo), and plan doesn't show it. Take the permission set away from every account before you destroy it.
+`InstanceArn` and `Name` can't change, and deploy refuses to remove a setting that it can change. An update of one of them sends the others too, so a shorter `SessionDuration` that someone set in the console [can be lost](../../core/reconciliation.md#changes-that-an-update-can-undo). If you also changed the code of the resource, plan doesn't show this. Take the permission set away from every account before you destroy it.
 
 If a deploy stops while it creates an application or a permission set, look for it in IAM Identity Center before you deploy again, and delete it if it is yours.
 

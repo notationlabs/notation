@@ -3526,6 +3526,13 @@ describe("what an AWS service does without a word", () => {
         );
       });
 
+      it("allows refuseLoss only for Cloudflare", () => {
+        const Size = { default: "S", clear: "S", refuseLoss: true };
+        expect(() =>
+          choose(sized(), { fields: { ...choices.fields, Size } }),
+        ).toThrow("refuseLoss of fields.Size works only for Cloudflare");
+      });
+
       it("leaves a setting with a default to the plan", () => {
         const code = choose(sized(), {
           fields: { ...choices.fields, Size: { default: "S", clear: "S" } },

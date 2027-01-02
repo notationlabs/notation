@@ -119,7 +119,9 @@ export const helpdesk = new access.AccessApplication("application:helpdesk", {
 
 ### Change or delete an application
 
-Deploy updates an application in place. It refuses to replace one, and Cloudflare can't change an application to or from `"saas"`. An update sends all the settings in your code, so a stricter setting that someone made in the dashboard [can be lost](../../core/reconciliation.md#changes-that-an-update-can-undo), and plan doesn't show it.
+Deploy updates an application in place. It refuses to replace one, and Cloudflare can't change an application to or from `"saas"`.
+
+**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a `SessionDuration`, a destination, a linked policy, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 **When you delete an application, everyone can reach its origin within seconds.** The delete also removes the application's audience tag, its own policies and its certificate authority. Deploy asks for approval first.
 
@@ -243,7 +245,9 @@ export const production = new access.AccessPolicy("policy:production", {
 
 Deploy updates a policy in place. The change reaches every application that uses the policy within seconds.
 
-**An update can undo a limit that someone set in the dashboard.** Each update sends all the rules in your code, so a person or a group that someone took out of the policy can get access again. It also removes an `Exclude` or `Require` rule that someone added and that your code doesn't have. Plan doesn't show any of this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+**Deploy refuses an update that would remove a limit that your code never had**, such as an `Exclude` or `Require` rule, an approval or a session duration that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. The same is true for an `AccessApplicationPolicy`.
+
+**An update can still undo a stricter rule.** It sends all the rules in your code, so a person or a group that someone took out of `Include` can get access again. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
 Cloudflare doesn't delete a policy while an application uses it, so deploy and `notation destroy` fail. Remove the policy from its applications, and run the command again.
 
@@ -278,6 +282,8 @@ export const wiki = new access.AccessPolicy("policy:wiki", {
 ```
 
 A group takes the same [rules](#rules) as a policy. Deploy changes the name and the rules in place, and restores them if someone changes them outside Notation. Every policy that uses the group then follows the new rules.
+
+**Deploy refuses an update that would remove an `Exclude` or `Require` rule that your code never had.** Add the rule to your code, or remove it in the dashboard. If someone takes a person out of `Include`, an update [can undo that](../../core/reconciliation.md#changes-that-an-update-can-undo). If you also changed the code of the resource, plan doesn't show this.
 
 **Write each rule in the form that Cloudflare stores.** For example, write `192.0.2.1/32` and not `192.0.2.1`, and a country code in capitals. `AccessGroup` doesn't convert them as `AccessPolicy` does, so for another form each deploy updates the group again.
 
@@ -385,7 +391,9 @@ Cloudflare doesn't return the secret, so deploy can't notice that someone change
 
 `ScimConfig` lets the identity provider update and remove users. **Cloudflare shows the SCIM secret only once, and Notation doesn't save or output it.** After the first deploy with SCIM, open the identity provider in the dashboard, select **Regenerate Secret**, and copy the endpoint and the new secret from there.
 
-An update replaces the whole identity provider. It removes the SCIM settings and the SAML certificate set if your code doesn't have them, also when someone set them in the dashboard. **Without SCIM, users that you remove from the identity provider can keep their access.** An update also removes a limit that someone added to `Config`, such as `restrict_to_account_members`. Plan doesn't show any of this, so add these settings to your code. If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
+**Deploy refuses an update that would remove a setting that your code never had**, such as the SCIM settings, or `restrict_to_account_members` in `Config`. Without SCIM, users that you remove from the identity provider can keep their access. The error names the setting. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
+
+If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
 
 **When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
 
@@ -456,6 +464,8 @@ export const tools = new access.AccessMcpPortal("portal:tools", {
 
 Cloudflare creates an Access application for each portal. Notation doesn't manage that application, so **set its policies and login methods in Cloudflare before you share the address**.
 
+**Deploy refuses an update that would turn off a `SecureWebGateway` that someone turned on in the dashboard**, if your code doesn't have it. This is also true for an `AccessMcpServer`. An update sends the lists in your code, so a tool or a server that someone turned off [can come back](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 `Servers` is the whole list. Deploy removes a server that someone added in the dashboard. A server can rename or hide its tools with `updated_tools` and `updated_prompts`. Cloudflare returns the names in another form than it takes them, so each deploy then updates the portal again. To avoid that, set them on the `AccessMcpServer`.
 
 Deploy refuses to take over a portal that already exists, and refuses a new `McpPortalId`. It also refuses to remove `Description`, `CodeMode` or `AllowCodeMode` once they are set, because Cloudflare doesn't document what that does. When you delete a portal, its clients can't connect. Deploy asks you to approve the delete.
@@ -522,7 +532,7 @@ Notation manages the population, but not its users. Deploy changes the name in p
 
 It outputs `PolicyId`.
 
-`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. This also clears a parameter that your code doesn't set, such as a session duration that was set in the dashboard.
+`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, such as a session duration, deploy [refuses the update](#change-or-delete-a-policy).
 
 `AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Deploy doesn't notice when they change outside Notation, and keeps them when it updates the policy.
 
@@ -569,7 +579,7 @@ Only `"self_hosted"`, `"ssh"`, `"vnc"` and `"rdp"` take these:
 
 It outputs `AppId` and `Aud`. A `"saas"` application also outputs `SsoEndpoint`, `IdpEntityId` and `PublicKey`.
 
-`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it. Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
+`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it, or [refuses to remove a limit](#change-or-delete-an-application). Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
 
 ### `AccessApplicationPolicy`
 
