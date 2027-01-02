@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/iot/security-profile-attachment",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AttachSecurityProfile takes one profile and one target, and its blueprint identifies the attachment by both. A target can have up to five profiles, so an attachment doesn't replace another one.",
+    "readEvidence": "ListTargetsForSecurityProfile returns the ARN of every target of the profile, page by page. The pattern accepts only the ARN of a thing group, which is the form that the list returns."
+  },
+  "fields": {
+    "securityProfileName": {
+      "external": true
+    },
+    "securityProfileTargetArn": {
+      "pattern": "^arn:[^:]+:iot:[^:]+:[0-9]{12}:thinggroup/[a-zA-Z0-9:_-]+$"
+    }
+  }
+}

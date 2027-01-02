@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/mediatailor/live-source",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SourceLocationName": {
+      "external": true
+    }
+  }
+}

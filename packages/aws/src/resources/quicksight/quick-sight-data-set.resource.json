@@ -1,0 +1,69 @@
+{
+  "blueprint": "aws/quicksight/data-set",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": "imported data and refresh schedules",
+  "readCall": "DescribeDataSet",
+  "updateCalls": ["UpdateDataSet"],
+  "omitFields": [
+    "LogicalTableMap[].DataTransforms[].ProjectOperation.Source.ColumnIdMappings",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.StringFilterCondition.ComparisonFilterCondition",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.StringFilterCondition.ListFilterCondition",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.NumericFilterCondition.ComparisonFilterCondition",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.NumericFilterCondition.RangeFilterCondition",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.DateFilterCondition.ComparisonFilterCondition",
+    "LogicalTableMap[].DataTransforms[].FilterOperation.DateFilterCondition.RangeFilterCondition",
+    "LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Source.ColumnIdMappings",
+    "LogicalTableMap[].DataTransforms[].TagColumnOperation.Tags[].ColumnDescription",
+    "RowLevelPermissionTagConfiguration.TagRuleConfigurations",
+    "DataPrepConfiguration",
+    "SemanticModelConfiguration",
+    "RowLevelPermissionTagConfiguration.TagRules[].MatchAllValue"
+  ],
+  "secrets": {
+    "RowLevelPermissionTagConfiguration.TagRules[].MatchAllValue": true
+  },
+  "fields": {
+    "UnmaterializedCalculatedColumns": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "PhysicalTableMap": {
+      "external": true
+    },
+    "LogicalTableMap": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "ColumnGroups": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "FieldFolders": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "RowLevelPermissionDataSet": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead.",
+      "external": true
+    },
+    "RowLevelPermissionTagConfiguration": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "ColumnLevelPermissionRules": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "DataSetUsageConfiguration": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "DatasetParameters": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "PerformanceConfiguration": {
+      "rejectClear": "AWS does not document whether an update removes this setting. Set the value that you want instead."
+    },
+    "FolderArns": {
+      "external": true,
+      "rejectReplace": "Add the dataset to a folder or remove it in QuickSight instead, and leave this value in the code as it is"
+    },
+    "Permissions": {
+      "rejectReplace": "Change the permissions in QuickSight instead, and leave them in the code as they are"
+    }
+  }
+}

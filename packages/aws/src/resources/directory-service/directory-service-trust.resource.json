@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/directory-service/trust",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateTrust"],
+  "newKeyEvidence": "Directory Service assigns TrustId. The documented answer for a trust that already exists is EntityAlreadyExistsException.",
+  "omitRequests": ["DirectoryId", "DeleteAssociatedConditionalForwarder"],
+  "deletedStates": {
+    "TrustState": ["Deleted"]
+  },
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    },
+    "SelectiveAuth": {
+      "required": true
+    }
+  }
+}
