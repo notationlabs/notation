@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { DescribeIdentityProviderOutput } from "@notation/blueprints-aws-cognito-identity-provider";
@@ -50,7 +50,6 @@ const cognitoIdentityProvider = resource<CognitoIdentityProviderSchema>({
   type: "aws/cognito-identity-provider/CognitoIdentityProvider",
   provider: "@notation/aws/resources/cognito-identity-provider",
   deletes: "sign-ins through the provider",
-  untested: true,
   requireCreateResult: true,
   blocksDeleteOf: [CognitoUserPool.type],
 });
@@ -118,9 +117,9 @@ const cognitoIdentityProviderSchema = cognitoIdentityProvider.defineSchema({
 const SETTINGS = ["AttributeMapping", "IdpIdentifiers", "AcrMapping"] as const;
 
 /**
- * Untested. Replacement is disabled. A service, such as Google or a company's
- * SAML login, through which users sign in to a user pool. Create fails when
- * the pool has a provider with the name, and deploy doesn't take it over.
+ * A service, such as Google or a company's SAML login, through which users sign
+ * in to a user pool. Create fails when the pool has a provider with the name,
+ * and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/cognito-identity-provider/identity-provider` at version 1.0.0.
  */
@@ -165,16 +164,20 @@ export const CognitoIdentityProvider =
     // old one.
     update: async (key, patch, params) => {
       const live = await describe(key);
+      const settings = settingsToSend<CognitoIdentityProviderSettings>(
+        SETTINGS,
+        live,
+        patch,
+        params,
+      );
       try {
         await cognitoIdentityProviderClient().updateIdentityProvider({
-          AttributeMapping: live.AttributeMapping && {},
           IdpIdentifiers: live.IdpIdentifiers && [],
           AcrMapping: live.AcrMapping && {},
-          ...settingsToSend<CognitoIdentityProviderSettings>(
-            SETTINGS,
-            live,
-            patch,
-            params,
+          ...settings,
+          AttributeMapping: withUsername(
+            settings.AttributeMapping,
+            live.AttributeMapping,
           ),
           UserPoolId: key.UserPoolId,
           ProviderName: key.ProviderName,
@@ -199,11 +202,30 @@ export const CognitoIdentityProvider =
         throw callError(error);
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CognitoIdentityProvider deletes the provider, so users can't sign in through it. Under another name they also get new accounts."
+        : undefined,
   });
 
 export type CognitoIdentityProviderInstance = InstanceType<
   typeof CognitoIdentityProvider
 >;
+
+/**
+ * Keeps the mapping of the username, which Cognito adds itself and no config
+ * needs. Cognito adds it again to a mapping with other attributes, but an empty
+ * mapping removes it.
+ */
+const withUsername = (
+  sent: Record<string, string> | undefined,
+  live: Record<string, string> | undefined,
+): Record<string, string> | undefined =>
+  (sent || live) && {
+    ...(live?.username && { username: live.username }),
+    ...sent,
+  };
 
 /** A credential that didn't change is undefined, but Cognito needs a value. */
 function withLiveSecrets(
