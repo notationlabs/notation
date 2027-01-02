@@ -18,7 +18,15 @@ import {
   tagsOfList,
   type Tags,
 } from "src/resources/utils/tags";
+import { change, readOrMissing } from "src/resources/utils/calls";
 import { waiting } from "src/resources/utils/wait";
+
+export {
+  change,
+  readOrMissing,
+  remove,
+  removedParam,
+} from "src/resources/utils/calls";
 
 /** The attributes of a load balancer, a listener or a target group, by key. */
 export type Attributes = Record<string, string>;
@@ -33,40 +41,6 @@ export const attributesValue = v.record(
   ),
   v.pipe(v.string(), v.maxLength(1024)),
 );
-
-/** Makes a read. Throws the error for a missing resource if AWS can't find it. */
-export async function readOrMissing<T>(
-  name: string,
-  call: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    const known = matchError(error);
-    if (known?.kind !== "not found") throw mapToStandardError(error, { known });
-    throw new ResourceNotFoundError(`${name} was not found`, { cause: error });
-  }
-}
-
-/** Makes a call that changes a resource. */
-export async function change<T>(call: () => Promise<T>): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
-}
-
-/** Makes a call that removes something. Succeeds when it is already gone. */
-export async function remove(call: () => Promise<unknown>): Promise<void> {
-  try {
-    await call();
-  } catch (error) {
-    const known = matchError(error);
-    if (known?.kind === "not found") return;
-    throw mapToStandardError(error, { known });
-  }
-}
 
 export const readTags = (name: string, arn: string): Promise<Tags> =>
   readOrMissing(name, async () => {
@@ -152,16 +126,6 @@ export function rejectAttributeRemoval(
     `AWS keeps the attribute ${removed} when an update leaves it out. Set the value that you want instead of removing it.`
   );
 }
-
-/** Returns the first param of `names` that the config sets no longer. */
-export const removedParam = <K extends string>(
-  previous: { [name in K]?: unknown },
-  desired: { [name in K]?: unknown },
-  names: readonly K[],
-): K | undefined =>
-  names.find(
-    (name) => previous[name] !== undefined && desired[name] === undefined,
-  );
 
 /**
  * Whether AWS might find the other resource later. A new one can take a while to

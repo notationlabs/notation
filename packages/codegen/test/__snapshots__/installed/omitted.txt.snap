@@ -246,6 +246,9 @@ aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutab
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
 aws/eventbridge/target read: ListTargetsByRule leaves out Limit, which no field maps. 1 to 100.
 aws/eventbridge/target delete: RemoveTargets leaves out Force, which no field maps. Lets the call remove a target of a rule that an AWS service manages, which is refused with ManagedRuleException without it.
+aws/guardduty/detector create: CreateDetector leaves out ClientToken, which no field maps. The idempotency token for the create request.
+aws/guardduty/filter create: CreateFilter leaves out ClientToken, which no field maps. The idempotency token for the create request.
+aws/guardduty/malware-protection-plan create: CreateMalwareProtectionPlan leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/iam/policy-version create: CreatePolicyVersion leaves out SetAsDefault, which no field maps. Specifies whether to set this version as the policy's default version.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out PathPrefix, which no field maps. Returns the policies whose paths begin with the prefix. The default is `/`, which returns every policy.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out Marker, which no field maps

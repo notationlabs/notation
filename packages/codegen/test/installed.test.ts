@@ -37,6 +37,14 @@ const refused: Record<string, string> = {
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
+  "aws/config-service/config-rule":
+    "PutConfigRule sends RuleEvaluationVisibility, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConfigRule leaves RuleEvaluationVisibility unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConfigRule would",
+  "aws/config-service/configuration-recorder":
+    "DeleteConfigurationRecorder sends name, which the request can't set",
+  "aws/config-service/delivery-channel":
+    "DescribeDeliveryChannels sends DeliveryChannelNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/config-service/conformance-pack":
+    "PutConformancePack sends Source, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConformancePack leaves Source unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConformancePack would",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
