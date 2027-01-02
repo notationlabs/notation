@@ -78,11 +78,13 @@
     },
     "DynamoDbSettings": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove DynamoDbSettings. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove DynamoDbSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
     },
     "S3Settings": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove S3Settings. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove S3Settings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
     },
     "DmsTransferSettings": {
       "external": true,
@@ -94,7 +96,8 @@
     },
     "KinesisSettings": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove KinesisSettings. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove KinesisSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
     },
     "KafkaSettings": {
       "external": true,
@@ -102,11 +105,13 @@
     },
     "ElasticsearchSettings": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove ElasticsearchSettings. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove ElasticsearchSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
     },
     "NeptuneSettings": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove NeptuneSettings. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove NeptuneSettings. Set it to another value instead.",
+      "notSentBack": "It can repeat the top-level settings of the endpoint, such as ServiceAccessRoleArn, and would then bring back their old values."
     },
     "RedshiftSettings": {
       "external": true,

@@ -461,7 +461,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Manages standalone InfluxDB DB instances
- * and describes instances provisioned by a DB cluster.
+ * and describes instances provisioned by a DB cluster. An update might remove a
+ * value that someone sets outside deploy for DbStorageType, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/timestream-influxdb/db-instance` at version 1.0.0.
  */
@@ -577,7 +579,6 @@ export const TimestreamInfluxDBDbInstance = timestreamInfluxDBDbInstance
           } else {
             const current = await readOutput(key);
             const unset = unsetSettings(patch, params, readParams(current), [
-              "DbStorageType",
               "DbParameterGroupIdentifier",
               "DeploymentType",
               "LogDeliveryConfiguration",
