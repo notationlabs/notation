@@ -1638,6 +1638,14 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, { ...spec, updateCalls: [] })).toThrow(
       "how to update Color. UpdateColor can change it",
     );
+    // The call can take a field that doesn't name it.
+    const silent = structuredClone(b);
+    for (const { name } of [{ name: "Color" }, { name: "Size" }]) {
+      delete silent.fields.find((field) => field.name === name)!.updatedBy;
+    }
+    expect(() => generate(silent, { ...spec, updateCalls: [] })).toThrow(
+      "updateCalls leaves out UpdateColor, which can change Color",
+    );
     const idle = structuredClone(b);
     idle.fields = idle.fields.filter(
       ({ name }) => name !== "Color" && name !== "Size",
@@ -1883,6 +1891,10 @@ describe("an AWS resource whose calls need more than its key", () => {
     list.sends = list.sends.filter(({ path }) => path !== "Cluster");
     expect(generate(b, { ...listed, fields, keyFields }).code).toMatch(
       /\(entry\) => \[entry\.Cluster, entry\.Arn\], \[key\.Cluster, key\.Arn\]/,
+    );
+    list.returns = list.returns.filter(({ path }) => !/Cluster$/.test(path));
+    expect(() => generate(b, { ...listed, fields, keyFields })).toThrow(
+      "ListScheduleGroups neither takes nor returns Cluster",
     );
   });
 
