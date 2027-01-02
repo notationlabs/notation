@@ -1688,9 +1688,7 @@ function generatedParams(
         `Cannot determine how to update ${path}${
           immutable && field.updatedBy?.length
             ? `. ${field.updatedBy.map(callRefName).join(" and ")} can change it`
-            : immutable &&
-                !isUpdated(field) &&
-                blueprint.provider === "Cloudflare"
+            : immutable && !isUpdated(field) && blueprint.provider !== "AWS"
               ? `. ${senders(path)[0]!.call.name} sends it, but the blueprint doesn't say that it changes it. In fields.${path}, set replace to true to replace the resource after a change, or rejectReplace to a message that refuses the change`
               : ""
         }`,
@@ -5980,7 +5978,8 @@ function unchangedBy(field: Field, call: Call): boolean {
  * An object can have members that the update doesn't take, so it is repeated
  * only if the call requires it. A token such as `UpdateToken` changes with each
  * update, and a field such as `Condition` or `VersionBump` is about one request.
- * For Cloudflare, the decisions must say that a change replaces the resource.
+ * For a provider other than AWS, the decisions must say that a change replaces
+ * the resource.
  */
 export function repeats(
   blueprint: Blueprint,
