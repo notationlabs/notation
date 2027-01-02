@@ -642,8 +642,11 @@ export const access = new resources.LambdaResourcePolicy("shop:access", {
 
 - Deploy fails if there is a policy already. It can't protect a statement that someone adds at the same moment.
 - Deploy puts back a statement that someone changed or removed. It never removes a statement that it didn't write. **If it finds one, an update and a destroy fail and name it.** Add the statement to your code, or remove it from the function.
+- If a deploy is interrupted during an update, a later update or destroy can also name a statement that the interrupted one added. Remove it from the function if it is yours and you don't need it.
 - Lambda refuses a policy that gives access to everyone.
 - If a deploy is interrupted during the create, the next one refuses the policy that it finds. Delete it if it is yours, then deploy again.
+
+The output `StatementIds` lists the `Sid` of each statement that deploy wrote.
 
 Deploy needs the permissions `PutResourcePolicy`, `AddPermission`, `RemovePermission`, `GetResourcePolicy`, `GetPolicy` and `DeleteResourcePolicy` of `lambda`.
 

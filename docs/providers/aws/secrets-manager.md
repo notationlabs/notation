@@ -136,9 +136,10 @@ export const rotation = new SecretsManagerRotation("payment-key:rotation", {
   },
 });
 rotation.dependOn(allowRotation);
+rotation.dependOn(paymentKeyValue); // <- the secret's first value
 ```
 
-The secret needs a value before its first rotation. The function's role needs permission to read and write the secret.
+The secret needs a value before its first rotation. If you store it with a [`SecretsManagerSecretVersion`](#secret-value), let the rotation depend on it, as here. Otherwise, the test of the function can run first and make the create of the value fail. The function's role needs permission to read and write the secret.
 
 | Parameter | Description |
 | :--- | :--- |

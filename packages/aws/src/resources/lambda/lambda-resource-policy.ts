@@ -25,7 +25,7 @@ export type LambdaResourcePolicySchema = {
   Key: { ResourceArn: string };
   CreateParams: { ResourceArn: string; Policy: LambdaResourcePolicyDocument };
   UpdateParams: { Policy: LambdaResourcePolicyDocument };
-  ReadResult: {};
+  ReadResult: { StatementIds?: string[] };
 };
 
 const lambdaResourcePolicy = resource<LambdaResourcePolicySchema>({
@@ -69,6 +69,15 @@ const lambdaResourcePolicySchema = lambdaResourcePolicy.defineSchema({
       ),
     ),
   },
+  /**
+   * The `Sid` of each statement that deploy last wrote. Unlike `Policy`, it
+   * never has a statement of another tool.
+   */
+  StatementIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
 } as const);
 
 /**
@@ -99,19 +108,24 @@ export const LambdaResourcePolicy = lambdaResourcePolicySchema.defineOperations(
     },
 
     // AWS can return a document in another form. The document of config is
-    // returned if the function has the same policy.
+    // returned if the function has the same policy. The live policy can have
+    // statements of other tools, so `StatementIds` comes from the params.
     read: async ({ ResourceArn }, _context, params) => {
       const { Policy } = await getPolicy(ResourceArn);
       const sent = params?.Policy;
       return {
         ResourceArn,
         Policy: sent && samePolicy(Policy, sent) ? sent : Policy,
+        StatementIds: sidsOf(sent),
       };
     },
 
     update: async ({ ResourceArn }, _patch, { Policy }, state) => {
       const live = await getPolicy(ResourceArn);
-      const foreign = foreignStatements(live.Policy, state.Policy, Policy);
+      const foreign = foreignStatements(live.Policy, [
+        ...writtenSids(state),
+        ...sidsOf(Policy),
+      ]);
       if (foreign) {
         throw new Error(
           `The policy of ${ResourceArn} has statements that this resource didn't write: ${foreign}. Deploy would remove them. Add them to Policy, or remove them from the function, then deploy again.`,
@@ -129,7 +143,7 @@ export const LambdaResourcePolicy = lambdaResourcePolicySchema.defineOperations(
     delete: async ({ ResourceArn }, state) => {
       const live = await orMissing(getPolicy(ResourceArn));
       if (!live) return;
-      const foreign = foreignStatements(live.Policy, state.Policy);
+      const foreign = foreignStatements(live.Policy, writtenSids(state));
       if (foreign) {
         throw new ResourceDeletionRefusedError(
           `The policy of ${ResourceArn} has statements that this resource didn't write: ${foreign}. Remove them from the function, then try again.`,
@@ -170,15 +184,25 @@ async function getPolicy(ResourceArn: string): Promise<LivePolicy> {
   return { Policy: { ...document, Statement }, RevisionId };
 }
 
-/** Names the live statements whose `Sid` none of our policies has. */
+const sidsOf = (policy?: LambdaResourcePolicyDocument): string[] =>
+  (policy?.Statement ?? []).flatMap(({ Sid }) => Sid ?? []);
+
+/**
+ * The `Sid` of each statement that the recorded write sent. If the read after
+ * that write failed, the record has no `StatementIds`, and its `Policy` is
+ * still the one that was sent.
+ */
+const writtenSids = (state: {
+  Policy?: LambdaResourcePolicyDocument;
+  StatementIds?: string[];
+}): string[] => state.StatementIds ?? sidsOf(state.Policy);
+
+/** Names the live statements whose `Sid` is not in `ours`. */
 function foreignStatements(
   live: LambdaResourcePolicyDocument,
-  ...ours: (LambdaResourcePolicyDocument | undefined)[]
+  ours: string[],
 ): string {
-  const known = new Set(
-    ours.flatMap((policy) => policy?.Statement ?? []).map(({ Sid }) => Sid),
-  );
-  return live.Statement.filter(({ Sid }) => !known.has(Sid))
+  return live.Statement.filter(({ Sid }) => !Sid || !ours.includes(Sid))
     .map(({ Sid }) => Sid ?? "one without a Sid")
     .join(", ");
 }

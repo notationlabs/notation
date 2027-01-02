@@ -129,6 +129,7 @@ const aws = useFakeAws({
     },
 
     GetResourcePolicy() {
+      applied("before GetResourcePolicy");
       const { document, revision } = existing(policy);
       return { Policy: JSON.stringify(document), RevisionId: String(revision) };
     },
@@ -437,6 +438,52 @@ describe("LambdaResourcePolicy", () => {
     await deploy(statement("a"), statement("console"));
     await aws.destroy();
     expect(policy).toBeUndefined();
+  });
+
+  // Another tool can add a statement before deploy has read its own write.
+  describe.each(["create", "update"])("after the put of %s", (write) => {
+    const addConsole = () => {
+      policy!.document.Statement.push(statement("console"));
+      policy!.revision++;
+    };
+    const ours = write === "create" ? ["a"] : ["a", "b"];
+    const deployOurs = () => deploy(...ours.map((sid) => statement(sid)));
+    const expectRefusals = async () => {
+      takeWrites();
+      await expect(aws.destroy()).rejects.toThrow("console");
+      await expect(deployOurs()).rejects.toThrow("console");
+      await expect(deploy(statement("c"))).rejects.toThrow("console");
+      await expect(aws.destroy()).rejects.toThrow("console");
+      expect(takeWrites()).toEqual([]);
+      expect(sids()).toEqual([...ours, "console"]);
+
+      // Without the other statement, deploy still knows its own.
+      policy!.document.Statement.pop();
+      await deployOurs();
+      await aws.destroy();
+      expect(policy).toBeUndefined();
+    };
+
+    it("refuses to remove a statement that was added before the read", async () => {
+      if (write === "update") await deploy(statement("a"));
+      afterwards.PutResourcePolicy = addConsole;
+      await deployOurs();
+      expect(sids()).toEqual([...ours, "console"]);
+      await expectRefusals();
+    });
+
+    it("refuses to remove a statement that was added after a failed read", async () => {
+      if (write === "update") await deploy(statement("a"));
+      afterwards.PutResourcePolicy = () => {
+        afterwards["before GetResourcePolicy"] = () => {
+          throw refusal("AccessDeniedException", 403);
+        };
+      };
+      await expect(deployOurs()).rejects.toThrow("AccessDeniedException");
+      expect(sids()).toEqual(ours);
+      addConsole();
+      await expectRefusals();
+    });
   });
 
   it("checks again when the policy changes before the write", async () => {
