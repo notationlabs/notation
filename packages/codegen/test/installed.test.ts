@@ -28,6 +28,7 @@ const refused: Record<string, string> = {
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/cloudwatch-logs/destination": "The blueprint has no read operation",
   "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
   "aws/cloudwatch-logs/resource-policy":
     "The blueprint aws/cloudwatch-logs/resource-policy has no calls",
@@ -59,6 +60,9 @@ const refused: Record<string, string> = {
     "DescribeClusters sends ClusterNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
+  "aws/dynamodb/contributor-insights":
+    "UpdateContributorInsights sends ContributorInsightsAction, which the request can't set",
+  "aws/dynamodb/global-table": "The blueprint has no delete operation",
   "aws/dynamodb/tags":
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":

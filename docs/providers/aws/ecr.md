@@ -8,6 +8,8 @@ Amazon ECR stores container images in private repositories. Notation manages a r
 | [`ECRLifecyclePolicy`](#lifecycle-policy)   | The rules by which ECR archives and deletes images |
 | [`ECRRepositoryPolicy`](#repository-policy) | Who can push and pull the images                   |
 | [`ECRPullTimeUpdateExclusion`](#pull-time-exclusion) | Who can pull images without changing their last pull time. **Untested** |
+| [`ECRPullThroughCacheRule`](#pull-through-cache) | A prefix whose images come from another registry. **Untested** |
+| [`ECRRepositoryCreationTemplate`](#repository-creation-template) | The settings of repositories that ECR creates itself. **Untested** |
 
 ECR is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -154,6 +156,84 @@ export const scanner = new ECRPullTimeUpdateExclusion("scanner", {
 
 **The exclusion applies to all repositories of the account in the Region.** If a lifecycle policy deletes images by their last pull time, it can delete images that only this principal pulls. `PrincipalArn` is fixed. Deploy refuses a principal that already has an exclusion.
 
+## Pull through cache
+
+With a pull through cache rule, ECR gets an image from another registry the first time that you pull it, and keeps a copy in a repository of your account. This rule gets images from Docker Hub for names that start with `docker-hub`:
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production images first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/images.ts]
+import { ECRPullThroughCacheRule } from "@notation/aws/resources/ecr";
+
+export const dockerHub = new ECRPullThroughCacheRule("docker-hub", {
+  config: {
+    RegistryId: "123456789012", // <- your account ID
+    EcrRepositoryPrefix: "docker-hub",
+    UpstreamRegistryUrl: "registry-1.docker.io",
+    UpstreamRegistry: "docker-hub",
+    CredentialArn:
+      "arn:aws:secretsmanager:eu-west-1:123456789012:secret:ecr-pullthroughcache/docker-hub-a1b2c3",
+  },
+});
+```
+
+`CredentialArn` names a secret in AWS Secrets Manager that holds the sign-in to the other registry. Its name must start with `ecr-pullthroughcache/`, and it must be in the same account and region. **Notation never reads the sign-in.** Its state has only the ARN.
+
+- Registries that need no sign-in, such as `public.ecr.aws`, work without `CredentialArn`. For another private ECR registry, set `CustomRoleArn`. For ECR Public Premium, set `CustomRoleArn` and `UpstreamRoleArn` together, or neither.
+- You can change `CredentialArn`, `CustomRoleArn` and `UpstreamRoleArn`, but **deploy refuses to remove one**, because AWS doesn't document how. To remove it, remove the rule from your code, deploy, and then declare it again.
+- The other parameters are fixed. `EcrRepositoryPrefix` has 2 to 30 characters and no `/` at its end, or is `"ROOT"` for every name that has no other rule.
+- Deploy refuses a prefix that already has a rule. If a deploy stops while it creates a rule, check the rule in ECR, and delete it only if that deploy made it.
+- **Destroying the rule keeps the repositories and images that ECR cached.** Delete them yourself if you don't need them. Pulls of images that aren't cached fail from then on.
+
+## Repository creation template
+
+ECR creates repositories itself for a pull through cache, for replication, and for a push to a name that doesn't exist. A template sets how it creates those whose name starts with a prefix:
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production images first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/images.ts]
+import { ECRRepositoryCreationTemplate } from "@notation/aws/resources/ecr";
+
+export const cached = new ECRRepositoryCreationTemplate("cached-images", {
+  config: {
+    Prefix: "docker-hub",
+    AppliedFor: ["PULL_THROUGH_CACHE"],
+    Description: "Copies of images from Docker Hub",
+    LifecyclePolicy: {
+      rules: [
+        {
+          rulePriority: 1,
+          selection: {
+            tagStatus: "any",
+            countType: "sinceImagePushed",
+            countUnit: "days",
+            countNumber: 30,
+          },
+          action: { type: "expire" },
+        },
+      ],
+    },
+  },
+});
+```
+
+**A change applies only to repositories that ECR creates later.** Those that exist keep their settings. ECR deletes images by the `LifecyclePolicy` of a repository without asking you, so check the rules before you deploy them.
+
+| Parameter | Description |
+| :--- | :--- |
+| `Prefix` | Required. The start of the names, without a `/` at the end, or `"ROOT"` for names that no other template fits. Can't change |
+| `AppliedFor` | Required. Any of `"PULL_THROUGH_CACHE"`, `"REPLICATION"` and `"CREATE_ON_PUSH"` |
+| `Description` | Up to 256 characters |
+| `ImageTagMutability`, `ImageTagMutabilityExclusionFilters` | The same as for a [repository](#repository) |
+| `EncryptionConfiguration` | `encryptionType`, and with KMS the whole ARN of a `kmsKey` |
+| `ResourceTags` | The tags of the repositories, as an object |
+| `RepositoryPolicy`, `LifecyclePolicy` | The same documents as the `Policy` of an [`ECRRepositoryPolicy`](#repository-policy) and an [`ECRLifecyclePolicy`](#lifecycle-policy) |
+| `CustomRoleArn` | The role that ECR uses to create the repositories. Required with `ResourceTags` or KMS |
+
+- **Deploy refuses to remove an optional parameter**, because AWS doesn't document how. Set it to the value that you want, or remove the template from your code, deploy, and then declare it again. ECR uses its defaults for repositories that it creates in between.
+- Deploy repairs the parameters that your code sets. It leaves the others as they are, and doesn't report a change of them.
+- Deploy refuses a prefix that already has a template. If a deploy stops while it creates a template, check the template in ECR, and delete it only if that deploy made it.
+
 ## AWS permissions
 
 The identity that deploys needs these actions on `arn:aws:ecr:<region>:<account>:repository/<name>`:
@@ -166,3 +246,5 @@ The identity that deploys needs these actions on `arn:aws:ecr:<region>:<account>
 | `ECRRepositoryPolicy`                   | `ecr:GetRepositoryPolicy`, `ecr:SetRepositoryPolicy`, `ecr:DeleteRepositoryPolicy`                                                                                                                              |
 
 `ECRPullTimeUpdateExclusion` needs `ecr:RegisterPullTimeUpdateExclusion`, `ecr:ListPullTimeUpdateExclusions` and `ecr:DeregisterPullTimeUpdateExclusion`. They don't belong to one repository, so allow them on `*`.
+
+`ECRPullThroughCacheRule` needs `ecr:CreatePullThroughCacheRule`, `ecr:DescribePullThroughCacheRules`, `ecr:UpdatePullThroughCacheRule` and `ecr:DeletePullThroughCacheRule`. `ECRRepositoryCreationTemplate` needs `ecr:CreateRepositoryCreationTemplate`, `ecr:DescribeRepositoryCreationTemplates`, `ecr:UpdateRepositoryCreationTemplate`, `ecr:DeleteRepositoryCreationTemplate` and `ecr:CreateRepository`. With a `RepositoryPolicy` it also needs `ecr:SetRepositoryPolicy`, and with a `LifecyclePolicy` `ecr:PutLifecyclePolicy`. Both need `iam:PassRole` on the roles that they name. The first rule in an account also needs `iam:CreateServiceLinkedRole`, because ECR creates a role for it.

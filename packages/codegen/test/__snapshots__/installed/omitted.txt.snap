@@ -159,6 +159,12 @@ aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leav
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it. One or more filter values.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Marker, which no field maps. An optional pagination token provided by a previous request.
+aws/dynamodb/kinesis-streaming-destination delete: DisableKinesisStreamingDestination leaves out EnableKinesisStreamingConfiguration, which no field maps. Rejected when sent.
+aws/dynamodb/resource-policy create: PutResourcePolicy leaves out ConfirmRemoveSelfResourceAccess, which no field maps. Confirm that the policy removes the caller's own permission to change it.
+aws/dynamodb/resource-policy create: PutResourcePolicy leaves out ExpectedRevisionId, since RevisionId is an output, which the params don't have
+aws/dynamodb/resource-policy delete: DeleteResourcePolicy leaves out ExpectedRevisionId, since the request is built from the key
+aws/dynamodb/resource-policy update: PutResourcePolicy leaves out ConfirmRemoveSelfResourceAccess, which no field maps. Confirm that the policy removes the caller's own permission to change it.
+aws/dynamodb/resource-policy update: PutResourcePolicy leaves out ExpectedRevisionId, since RevisionId is an output, which the params don't have
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update, which no field maps
@@ -348,6 +354,9 @@ aws/ec2/vpc read: DescribeVpcs leaves out NextToken, which no field maps. The to
 aws/ec2/vpc read: DescribeVpcs leaves out MaxResults, which no field maps. The maximum number of items to return for this request.
 aws/ec2/vpc read: DescribeVpcs leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
 aws/ec2/vpc delete: DeleteVpc leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ecr/repository-creation-template read: DescribeRepositoryCreationTemplates leaves out prefixes, which no field maps. The repository namespace prefixes associated with the repository creation templates to describe.
+aws/ecr/repository-creation-template read: DescribeRepositoryCreationTemplates leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeRepositoryCreationTemplates request where maxResults was used and the results exceeded the value of that parameter.
+aws/ecr/repository-creation-template read: DescribeRepositoryCreationTemplates leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositoryCreationTemplatesRequest in paginated output.
 aws/ecr/repository-policy create: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
 aws/ecr/repository-policy update: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
 aws/ecr/repository read: DescribeRepositories leaves out repositoryNames, which no field maps. A list of repositories to describe.

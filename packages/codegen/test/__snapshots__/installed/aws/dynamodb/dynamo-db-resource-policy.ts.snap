@@ -1,0 +1,229 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutResourcePolicyInput,
+  GetResourcePolicyOutput,
+} from "@notation/blueprints-aws-dynamodb";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { dynamoDBClient } from "src/resources/utils/aws-clients";
+
+export type DynamoDBResourcePolicyKey = {
+  ResourceArn: string;
+};
+
+export type DynamoDBResourcePolicyCreateParams = {
+  ResourceArn: string;
+  Policy: string;
+};
+
+export type DynamoDBResourcePolicyUpdateParams = {
+  Policy: string;
+};
+
+export type DynamoDBResourcePolicyReadResult = {
+  RevisionId?: string;
+};
+
+export type DynamoDBResourcePolicySchema = {
+  Key: DynamoDBResourcePolicyKey;
+  CreateParams: DynamoDBResourcePolicyCreateParams;
+  UpdateParams: DynamoDBResourcePolicyUpdateParams;
+  ReadResult: DynamoDBResourcePolicyReadResult;
+};
+
+// TODO: Cross-account access through a table's policy needs a customer managed
+//   or AWS owned key. A table encrypted with the AWS managed key can't be shared.
+// TODO: The three policy calls work only within the account that owns the
+//   resource.
+// TODO: A policy that denies the DynamoDB replication service-linked role makes
+//   adding or removing a replica fail. Replicas of legacy global tables, version
+//   2017.11.29, don't support policies.
+// TODO: depend on aws/dynamodb/table, which has no resource in the package yet.
+const dynamoDBResourcePolicy = resource<DynamoDBResourcePolicySchema>({
+  type: "aws/dynamodb/DynamoDBResourcePolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  readLag: 5,
+});
+
+const dynamoDBResourcePolicyItems = {
+  // TODO: check: The ARN of a table or of a stream, 1 to 1283 characters.
+  // TODO: AWS refuses in PutResourcePolicy, GetResourcePolicy,
+  //   DeleteResourcePolicy with ValidationException invalid input: the ARN of a
+  //   secondary index.
+  // TODO: AWS refuses in GetResourcePolicy with ValidationException invalid
+  //   input: a table name.
+  // TODO: when the aws/dynamodb/table doesn't exist, AWS refuses the call with
+  //   ResourceNotFoundException not found.
+  // TODO: A stream has its own policy, separate from its table's policy. A
+  //   policy can still be read and deleted after the stream is disabled.
+  /**
+   * The ARN of the table or stream that the policy is attached to.
+   *
+   * Constraint: The ARN of a table or of a stream, 1 to 1283 characters.
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: A JSON policy document of at most 20,480 bytes, counting
+  //   whitespace. It must not grant public access.
+  // TODO: AWS refuses in PutResourcePolicy with ValidationException invalid
+  //   input: a string that isn't JSON, including an empty string.
+  // TODO: AWS refuses in PutResourcePolicy with ValidationException invalid
+  //   input: a principal that doesn't exist, such as a missing or deleted role.
+  // TODO: AWS refuses in PutResourcePolicy with ValidationException invalid
+  //   input: a policy that grants public access, such as `Principal` `*` without
+  //   a restricting condition.
+  // TODO: AWS refuses in PutResourcePolicy with ValidationException invalid
+  //   input: more than 20,480 bytes.
+  // TODO: A read returns the document rewritten, not byte for byte: whitespace
+  //   is removed, members are reordered, a single-element list becomes its
+  //   element and an account ID as a principal becomes the account's root ARN.
+  //   Compare parsed and normalized JSON.
+  // TODO: After a role that the policy names is deleted, reads return the
+  //   role's unique ID, such as `AROA…`, in place of its ARN. Sending the
+  //   original document again is then refused.
+  // TODO: DynamoDB doesn't check that the policy's `Resource` matches the
+  //   table. A table's policy can name its index, and a policy that names another
+  //   table is accepted.
+  // TODO: CreateTable can set a table's policy in its `ResourcePolicy`
+  //   parameter, with the permission dynamodb:PutResourcePolicy. It can't set a
+  //   stream's policy.
+  // TODO: A request that would remove the caller's own permission to change the
+  //   policy needs `ConfirmRemoveSelfResourceAccess`.
+  /**
+   * The resource-based policy document, as a JSON string.
+   *
+   * Constraint: A JSON policy document of at most 20,480 bytes, counting whitespace. It must not grant public access.
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: A string of digits in the tests. Compare as a string.
+  // TODO: a precondition of PutResourcePolicy, DeleteResourcePolicy.
+  // TODO: `ExpectedRevisionId` `NO_POLICY` makes a put succeed only when the
+  //   resource has no policy.
+  // TODO: A put with a document equivalent to the stored one returns the same
+  //   revision ID, even if its text differs.
+  /**
+   * Identifies the current version of the policy.
+   *
+   * Constraint: A string of digits in the tests. Compare as a string.
+   */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: DynamoDBResourcePolicyCreateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: params.ResourceArn,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: DynamoDBResourcePolicyKey,
+  params: DynamoDBResourcePolicyUpdateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: key.ResourceArn,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: DynamoDBResourcePolicyKey) => ({
+  ResourceArn: key.ResourceArn,
+});
+
+const readParams = (output: GetResourcePolicyOutput) => ({
+  Policy: output.Policy,
+  RevisionId: output.RevisionId,
+});
+
+/**
+ * A JSON policy that controls access to a table, with its indexes, or to a
+ * stream.
+ *
+ * Follows the blueprint `aws/dynamodb/resource-policy` at version 1.1.0.
+ */
+export const DynamoDBResourcePolicy = dynamoDBResourcePolicy
+  .defineSchema(dynamoDBResourcePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: the read can show the old state for 5 seconds after the create.
+    // TODO: the request of PutResourcePolicy leaves out
+    //   ConfirmRemoveSelfResourceAccess, which no field maps. Confirm that the
+    //   policy removes the caller's own permission to change it.
+    // TODO: the request of PutResourcePolicy leaves out ExpectedRevisionId,
+    //   since RevisionId is an output, which the params don't have.
+    create: async (params) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.putResourcePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetResourcePolicyOutput | undefined;
+      const dynamoDB = dynamoDBClient();
+      try {
+        output = await dynamoDB.getResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dynamoDB.getResourcePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("DynamoDBResourcePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutResourcePolicy leaves out
+    //   ConfirmRemoveSelfResourceAccess, which no field maps. Confirm that the
+    //   policy removes the caller's own permission to change it.
+    // TODO: the request of PutResourcePolicy leaves out ExpectedRevisionId,
+    //   since RevisionId is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.putResourcePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the read can show the old state for 5 seconds after the delete.
+    // TODO: the request of DeleteResourcePolicy leaves out ExpectedRevisionId,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      const dynamoDB = dynamoDBClient();
+      try {
+        await dynamoDB.deleteResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, dynamoDB.deleteResourcePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type DynamoDBResourcePolicyInstance = InstanceType<
+  typeof DynamoDBResourcePolicy
+>;
