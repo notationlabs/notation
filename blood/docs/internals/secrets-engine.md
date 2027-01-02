@@ -65,6 +65,26 @@ During apply, `obtain_token()` returns the existing marker when `Credentials.hel
 
 A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, refreshes consumers with older versions and follows their readers in dependency order. This runs even when the job that triggered the rotation failed. A failed repair blocks dependent readers. Independent repairs continue. A repair can restore a deleted dependent using a held value, but cannot rotate another token.
 
+## Sensitive values
+
+A field that a `Kind` lists in `sensitive`, such as the environment variables of a Lambda function, can have a value that isn't a credential. The engine puts a salted hash in its place: `{"$$sensitive": "scrypt:<hash>"}`. `SensitiveValues` in `blood/packages/notation/sensitive.blood` computes it, and has to give the same hash as `packages/resource/src/sensitive-value.ts`. The salt is the resource ID, the field and the path in the field. Two markers are equal if their values are, so a changed value is still found.
+
+Keys stay visible, because deploy can't find a resource without its key. A param that takes a sensitive output of another resource is hidden too. `protected_params()` finds these in a Blood app, and a TypeScript app names them in `protected` of its manifest.
+
+**The engine only works with markers.** `Cloud.Hashing` in `blood/packages/cli/sensitive.blood` keeps the values in memory for one command. These layers put them back where something outside the engine needs them:
+
+| Layer | What it does |
+| :--- | :--- |
+| `Cloud.Hiding` | Sends values to a provider, hides what it returns, and removes the values from its errors |
+| `State.Hiding` | Hides records as it reads and writes them |
+| `Credentials.Hiding` | Sends values to a credential source, and hides what it returns |
+| `FrontEnd.Hiding` | Gives values to code of the app, such as a `.map()` callback |
+
+- **A create or update never sends a hash.** `instance_for_call()` fails if the command doesn't have the value.
+- **A lookup by a hash would find nothing**, and deploy would create the resource twice. `check_lookup()` stops it.
+- **Code can need a sensitive output that state has only as a hash.** `recover_output()` looks for the value in the code of that resource, then reads the resource from the provider. If neither has the value, the error says to replace that resource.
+- **Records from v0.45.0 have the values.** Deploy writes them again with hashes, even if nothing else changed. A record whose class can't be loaded stays as it is.
+
 ## The type of a credential value
 
 `notation.Secret` in `blood/packages/notation/secret.blood` wraps the text of a credential. The type has no text form and no JSON form, and its field is private to the SDK. The compiler therefore refuses to put a secret in a message, a log line, a state record or the arguments of a program. A struct that contains a secret can't be printed or encoded either.

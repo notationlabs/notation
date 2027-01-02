@@ -129,6 +129,8 @@ pub struct Resource {
     @std.Json(omit_empty)
     pub checks: Vec<str> = []
     @std.Json(omit_empty)
+    pub protected: Vec<str> = []
+    @std.Json(omit_empty)
     pub dependencies: Map<str, str> = Map.new()
     @std.Json(omit_empty)
     pub collected: Map<str, Collected> = Map.new()
@@ -216,6 +218,8 @@ pub const MAX_OPERATION_ATTEMPTS: u64 = 30
 pub struct Kind {
     pub provider: str = ""
     pub source: bool = false
+    pub sensitive: Map<str, Vec<str>> = Map.new()
+    pub sensitive_parts: Map<str, Vec<SensitivePath>> = Map.new()
     pub reads: bool = true
     pub read_lags_create: bool = false
     pub stable: Vec<str> = []

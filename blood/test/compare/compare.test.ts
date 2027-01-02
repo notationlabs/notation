@@ -28,6 +28,7 @@ function* reductions(steps: Step[]) {
     if (parallel) yield steps.with(i, { ...steps[i]!, parallel: undefined });
     if (retryApp) yield steps.with(i, { ...steps[i]!, retryApp: undefined });
     if (rest.switch) yield steps.with(i, { ...steps[i]!, switch: false });
+    if (rest.legacy) yield steps.with(i, { ...steps[i]!, legacy: false });
     if (retryWithOther) {
       yield steps.with(i, { ...steps[i]!, retryWithOther: false });
     }
@@ -161,5 +162,5 @@ test(
       blood.stop();
     }
   },
-  Math.max(60_000, count * 3000),
+  Math.max(60_000, count * 15_000),
 );

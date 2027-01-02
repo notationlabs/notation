@@ -94,7 +94,23 @@ priv fn deploy_locked(
 priv fn execute_locked(
     wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage, destroying: bool,
 ) needs { Tools } fails { EngineError, PlanError } {
-    let plan = if destroying { destruction(wanted, records, options, stage.keep)? } else { make_plan(records, wanted, options, true)? }
+    // A class says which of its fields are sensitive, so load it first.
+    Cloud.prepare(records, checked_aws(options.accounts))?
+    provide { Cloud.Hashing(wanted.clone()) } {
+        provide { Cloud.Hiding } {
+            let hidden = hide_records(records)?
+            provide { State.Hiding, Credentials.Hiding, FrontEnd.Hiding(wanted.clone(), hidden.clone()) } {
+                execute_hidden(wanted, options, hidden, stage, destroying)?
+            }
+        }
+    }
+}
+
+/// `execute_locked` with hashes in place of sensitive values.
+priv fn execute_hidden(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage, destroying: bool,
+) needs { Tools } fails { EngineError, PlanError } {
+    let plan = if destroying { destruction(wanted, records, options, stage.keep)? } else { plan_hidden(records, wanted, options, true)? }
     let checked = reviewed(wanted, options, destroying, records, move plan)
     check_approval(checked, options)?
     if stage.save is .Some(target) { State.save_aws_target(target)? }
@@ -314,7 +330,7 @@ priv fn apply(
         .Some(record) => record.params,
         .None => Map.new<str, std.json.Value>(),
     }
-    assign_names(kind, wanted, resource.id, named, raw, mut params)?
+    assign_names(kind, resource.kind, wanted, resource.id, named, raw, mut params)?
     FrontEnd.check(resource, params, placeholder)?
     let took_over = false
     if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
@@ -380,7 +396,7 @@ priv fn apply(
             let urls = public_urls(record)?
             if urls != record.urls || !same_ids(record.depends_on, resource.depends_on)
                 || record.provider != provider
-                || record.group != resource.group {
+                || record.group != resource.group || State.has_values(record.id)? {
                 record.depends_on = .Some(resource.depends_on.clone())
                 record.urls = move urls
                 record.provider = move provider
@@ -412,7 +428,7 @@ priv fn apply(
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
         } else {
             if !kind.names.is_empty() {
-                assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
+                assign_names(kind, resource.kind, wanted, resource.id, Map.new(), raw, mut params)?
                 FrontEnd.check(resource, params, placeholder)?
             }
             previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over, options, evaluation)?
@@ -508,6 +524,7 @@ priv fn make_name(
 /// for another field must not influence it.
 priv fn assign_names(
     kind: notation.Kind,
+    kind_name: str,
     wanted: notation.Manifest,
     id: str,
     before: Map<str, std.json.Value>,
@@ -522,6 +539,7 @@ priv fn assign_names(
         params.insert(rule.param.clone(), name)
     }
     fill_names(raw, mut params)
+    params = Cloud.hide(id, kind_name, params)?
 }
 
 /// See operation.create and durable/unfinished-read in the reconciler.

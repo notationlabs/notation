@@ -2,7 +2,7 @@ namespace notation.cli
 
 test "plan leaves every reader of an unfinished update uncertain while the provider is down" {
     provide { Simulation } {
-        Lab.put(World {})
+        Lab.put(World { plain: true })
         let app: Vec<Part> = [part("a", .Given, []), part("child", .Given, [Use { id: "a", taken: .Serial }])]
         assert settle(app) == ""
         let world = Lab.world()
@@ -30,6 +30,7 @@ test "plan leaves every reader of an unfinished update uncertain while the provi
 
 test "a state reference sees the instance from before replacement until the next deploy" {
     provide { Simulation } {
+        Lab.put(World { plain: true })
         let app: Vec<Part> = [part("a", .Named, []), part("reader", .Given, [])]
         let wanted = code_of(app)
         wanted.resources[1].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
@@ -116,7 +117,7 @@ test "a state reference cannot use the output of an interrupted delete" {
 test "direct readers cannot use a deleted parent's assigned key or immutable outputs" {
     provide { Simulation } {
         for shape in [Shape.Found, .Named, .Given] {
-            Lab.put(World {})
+            Lab.put(World { plain: true })
             let app: Vec<Part> = [part("parent", shape, [])]
             assert run_deploy(app) == ""
             arm(.Some((2, .StopAfter)))

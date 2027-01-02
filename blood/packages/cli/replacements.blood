@@ -395,6 +395,7 @@ priv fn delete_blockers(
                 params.insert(rule.param.clone(), unknown())
             }
             fill_names(raw, mut params)
+            params = Cloud.hide(record.id, record.kind, params)?
         }
         check_cascade(record, kind, params, options)?
     }

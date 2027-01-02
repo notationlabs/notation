@@ -167,7 +167,7 @@ priv fn finish_plan(
             node.deletes = .Some(if loss.is_empty() { notation.value(false) } else { notation.value(loss) })
         }
         let fields = sensitive_fields(node.kind, node.params)
-        if declared is .Some(i) { protect_refs(mut fields, wanted.resources[i], wanted) }
+        protect_refs(mut fields, node.id, node.kind)
         if node.diff is .Some(diff) { node.diff = .Some(display_diff(diff, fields)) }
         node.params = if Cloud.kind(node.kind, node.params).is_none() && !is_source(node.kind) {
             Map.new()
@@ -184,7 +184,6 @@ priv fn destruction(
     Cloud, std.sys.Clock
 } fails { PlanError, EngineError } {
     let local = [record.clone() for record in records if !keep.contains(record.id)]
-    Cloud.prepare(records, checked_aws(options.accounts))?
     check_records(records)?
     check_record_classes(local, wanted)?
     let pending = sweep(local, Set.new(), true, wanted)?
