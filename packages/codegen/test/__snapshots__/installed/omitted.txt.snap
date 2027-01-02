@@ -211,6 +211,65 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. Not supported yet.
+aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it
+aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it
+aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Marker, which no field maps
+aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out MaxRecords, which no field maps. 20 to 100. The default is 100.
+aws/rds/db-cluster create: CreateDBCluster leaves out PreSignedUrl, which no field maps. A pre-signed URL for a cross-Region replica of an encrypted source in AWS GovCloud.
+aws/rds/db-cluster create: CreateDBCluster leaves out EnableLimitlessDatabase, which no field maps. No longer used.
+aws/rds/db-cluster create: CreateDBCluster leaves out DBSystemId, which no field maps. Reserved for future use.
+aws/rds/db-cluster create: CreateDBCluster leaves out WithExpressConfiguration, which no field maps. Creates an Aurora PostgreSQL cluster and its writer instance with preset settings.
+aws/rds/db-cluster create: CreateDBCluster leaves out TagSpecifications, which no field maps. Tags for resources that the call creates.
+aws/rds/db-cluster create: CreateDBCluster leaves out TagSpecifications[].ResourceType, which no field maps
+aws/rds/db-cluster create: CreateDBCluster leaves out TagSpecifications[].Tags, which no field maps
+aws/rds/db-cluster create: CreateDBCluster leaves out TagSpecifications[].Tags[].Key, which no field maps
+aws/rds/db-cluster create: CreateDBCluster leaves out TagSpecifications[].Tags[].Value, which no field maps
+aws/rds/db-cluster read: DescribeDBClusters leaves out Filters, which no field maps. Filters clone-group-id, db-cluster-id, db-cluster-resource-id, domain and engine.
+aws/rds/db-cluster read: DescribeDBClusters leaves out Filters[].Name, which no field maps, though DescribeDBClusters requires it
+aws/rds/db-cluster read: DescribeDBClusters leaves out Filters[].Values, which no field maps, though DescribeDBClusters requires it
+aws/rds/db-cluster read: DescribeDBClusters leaves out MaxRecords, which no field maps. 20 to 100, default 100.
+aws/rds/db-cluster read: DescribeDBClusters leaves out Marker, which no field maps
+aws/rds/db-cluster read: DescribeDBClusters leaves out IncludeShared, which no field maps. Include clusters shared from other accounts.
+aws/rds/db-cluster delete: DeleteDBCluster leaves out SkipFinalSnapshot, which no field maps. Default false.
+aws/rds/db-cluster delete: DeleteDBCluster leaves out FinalDBSnapshotIdentifier, which no field maps. Required unless SkipFinalSnapshot is true. 1 to 255 characters.
+aws/rds/db-cluster delete: DeleteDBCluster leaves out DeleteAutomatedBackups, which no field maps. Default true.
+aws/rds/db-cluster delete: DeleteDBCluster leaves out DeleteDBInstances, which no field maps. Aurora only. Delete the DB instances with the cluster.
+aws/rds/db-cluster update: ModifyDBCluster leaves out ApplyImmediately, which no field maps. Apply now rather than in the maintenance window. Default false.
+aws/rds/db-cluster update: ModifyDBCluster leaves out AllowMajorVersionUpgrade, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out DBInstanceParameterGroupName, which no field maps. The parameter group of the instances, only with a major version upgrade. Applied immediately without a reboot.
+aws/rds/db-cluster update: ModifyDBCluster leaves out CloudwatchLogsExportConfiguration, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out CloudwatchLogsExportConfiguration.EnableLogTypes, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out CloudwatchLogsExportConfiguration.DisableLogTypes, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out RotateMasterUserPassword, which no field maps. Needs a managed password and ApplyImmediately.
+aws/rds/db-cluster update: ModifyDBCluster leaves out AllowEngineModeChange, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out AwsBackupRecoveryPointArn, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out EnableLimitlessDatabase, which no field maps. No longer used.
+aws/rds/db-cluster update: ModifyDBCluster leaves out DBClusterGroupUpgradeWave, which no field maps
+aws/rds/db-cluster update: ModifyDBCluster leaves out NewDBClusterIdentifier, which no field maps. The new identifier. It renames the cluster.
+aws/rds/db-instance create: CreateDBInstance leaves out TagSpecifications, which no field maps
+aws/rds/db-instance create: CreateDBInstance leaves out TagSpecifications[].ResourceType, which no field maps
+aws/rds/db-instance create: CreateDBInstance leaves out TagSpecifications[].Tags, which no field maps
+aws/rds/db-instance create: CreateDBInstance leaves out TagSpecifications[].Tags[].Key, which no field maps
+aws/rds/db-instance create: CreateDBInstance leaves out TagSpecifications[].Tags[].Value, which no field maps
+aws/rds/db-instance read: DescribeDBInstances leaves out Filters, which no field maps
+aws/rds/db-instance read: DescribeDBInstances leaves out Filters[].Name, which no field maps, though DescribeDBInstances requires it
+aws/rds/db-instance read: DescribeDBInstances leaves out Filters[].Values, which no field maps, though DescribeDBInstances requires it
+aws/rds/db-instance read: DescribeDBInstances leaves out MaxRecords, which no field maps
+aws/rds/db-instance read: DescribeDBInstances leaves out Marker, which no field maps
+aws/rds/db-instance delete: DeleteDBInstance leaves out SkipFinalSnapshot, which no field maps
+aws/rds/db-instance delete: DeleteDBInstance leaves out FinalDBSnapshotIdentifier, which no field maps
+aws/rds/db-instance delete: DeleteDBInstance leaves out DeleteAutomatedBackups, which no field maps
+aws/rds/db-instance update: PromoteReadReplica leaves out TagSpecifications, which no field maps
+aws/rds/db-instance update: PromoteReadReplica leaves out TagSpecifications[].ResourceType, which no field maps
+aws/rds/db-instance update: PromoteReadReplica leaves out TagSpecifications[].Tags, which no field maps
+aws/rds/db-instance update: PromoteReadReplica leaves out TagSpecifications[].Tags[].Key, which no field maps
+aws/rds/db-instance update: PromoteReadReplica leaves out TagSpecifications[].Tags[].Value, which no field maps
+aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Filters, which no field maps. Not supported yet.
+aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBParameterGroups requires it
+aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBParameterGroups requires it
+aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Marker, which no field maps
+aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out MaxRecords, which no field maps. 20 to 100. The default is 100.
 aws/route53/health-check update: UpdateHealthCheck leaves out ResetElements, which no field maps
 aws/route53/health-check update: UpdateHealthCheck leaves out HealthCheckVersion, since HealthCheckVersion is an output, which the params don't have
 aws/route53/health-check update: UpdateHealthCheck leaves out IPAddress, since the param is immutable

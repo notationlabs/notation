@@ -37,6 +37,8 @@ const refused: Record<string, string> = {
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/rds/option-group":
+    "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -102,6 +104,13 @@ const typeErrors: Record<string, string[]> = {
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  // The drafts take the ID of a security group where RDS takes a list. The
+  // client also exports `RDSDBInstanceInstance`, which a draft declares.
+  "aws/rds/db-cluster": ["TS2322 Type 'Promise<{ DBSubnetGroupName: string; "],
+  "aws/rds/db-instance": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
+  ],
   // The client has a type for each `Type` of a health check. It also exports
   // `AmazonRoute53HealthCheckInstance`, which the draft declares.
   "aws/route53/health-check": [
