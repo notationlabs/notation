@@ -37,7 +37,8 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitEvidence`                                       | For each whole field in `omitFields`, the evidence that an update keeps its value, if the blueprint doesn't say. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                      |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
-| `sendValues`                                         | For AWS, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                                                |
+| `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
+| `sendValues`                                         | For providers other than Cloudflare, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                    |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -45,7 +46,8 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
 | `completeList`                                       | For providers other than AWS and Cloudflare, the evidence that deploy sees every entry of the list, such as a sentence of the provider's documentation. See [providers](#add-a-provider)                                                                                                  |
-| `notFoundEvidence`                                   | For providers other than AWS and Cloudflare, the evidence that a 404 means only that the resource is missing, if the blueprint doesn't say. A 404 can also mean a missing parent or a token without access, and deploy would then create the resource again                               |
+| `notFoundEvidence`                                   | For providers other than AWS and Cloudflare, the evidence that a 404 means only that the resource is missing, if the blueprint doesn't say. `false` treats a 404 as an error. See [404 answers](#404-answers)                                                                             |
+| `parentCall`                                         | With `notFoundEvidence: false`, a call that reads something else in the same parent. See [404 answers](#404-answers)                                                                                                                                                                      |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                                                                        |
 | `deletedStates`                                      | The values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource                                                                                                             |
 | `waitStates`                                         | The values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                                                                                 |
@@ -64,7 +66,13 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. For providers other than AWS and Cloudflare, use it too for an object to which the provider adds its own defaults, because deploy would update the resource each time. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
+
+## 404 answers
+
+A 404 can mean that the resource is missing, but also that its parent is missing or that the token can't see it. If deploy takes the last two for a missing resource, it creates the resource again. So codegen asks for `notFoundEvidence` if the blueprint of another provider doesn't say what a 404 means.
+
+Without such evidence, use `false`. Deploy then fails on a 404, and a delete reads the resource again before it gives up. To let deploy recognise a resource that was deleted elsewhere, set `parentCall` too, such as the list of an app's volumes. After a 404, deploy makes this call, and takes the resource for missing only if it succeeds, because the token can then see the parent. The call must take every parent in the key.
 
 ## Add a provider
 
@@ -92,6 +100,7 @@ The generator reads these facts from the blueprints of such a provider:
 - A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
 - Codegen asks in `secrets` about each value that the create returns and whose name looks like a secret. Use `true` to pass it on as a credential. For a value that isn't a field of the blueprint, only `false` is possible, and the resource then loses it.
 - `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input.
+- `omitFields` can also leave out a secret that the create returns. The resource then loses it, so say in the docs where else to get it. Codegen asks for this if the create doesn't always return the secret.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 
@@ -157,6 +166,7 @@ Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries
 A blueprint can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
 
 - `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. Set it to `[]` if none of the calls changes a field of the resource. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
+- A field can have one call that sets it and another that removes it, such as `PutRolePermissionsBoundary` and `DeleteRolePermissionsBoundary`. List both in `updateCalls` if the config can leave out the field. Its `default` is then `null`, and deploy also removes a value that someone else set. Codegen accepts the second call only if it takes just the key and changes no other field, and if the blueprint says that a read leaves out the field when it isn't set.
 - An update can need another call first, such as `UpdateCrawler`, which fails while the crawler runs, and `StopCrawler`. Codegen can't make a call that changes no field of the resource, so it refuses `updateCalls` if a call in it needs such a call. If the other call is conditional, you can name it in `leftOutCalls`, with the evidence that the update usually works without it and otherwise fails with an error. For example, `{ "StopCrawler": "…" }`. Write the resource by hand if the call is usually needed, such as `DetachVolume` before `AttachVolume`.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `laterReadCalls` lists read calls for fields that `readCall` doesn't return, such as `GetKeyPolicy` for the policy of a KMS key. Each of them must take the full key and return a single resource. If such a call doesn't find the resource, the deploy fails, because `readCall` has found it. If the blueprint has a condition for such a call, set `laterReadEvidence` to the evidence, for each such call, that it succeeds for every resource that the config can describe, such as `{ "DescribeFleetPortSettings": "…" }`. For example, `GetGroupConfiguration` of Resource Groups fails for a group with a query, so a resource that can describe such a group can't use it. Deploy waits only for a state that `readCall` returns. If a later call can still return old values after an update, `readLagSeconds` must cover that delay too. If it can't find a new resource at first, the deploy fails after the create, and the next deploy continues.
@@ -228,6 +238,22 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
+## JSON that a read returns URL-encoded
+
+IAM returns a policy URL-encoded, and `GetRole` also removes the white space between its tokens. Without a decision, each deploy would take that for a change. Codegen asks for `urlEncoded` if the blueprint says in a note that the read returns the field in this form. It can't recognise every such note, so you can also set it yourself:
+
+```json
+"fields": {
+  "AssumeRolePolicyDocument": {
+    "urlEncoded": "The blueprint's test T26 shows that GetRole returns the trust policy URL-encoded, without the white space between its tokens."
+  }
+}
+```
+
+The config takes the document as a string, which deploy sends unchanged. The read decodes the document. If it differs from the config only in the white space between tokens, deploy finds no change. It finds every other difference, such as another order of the members or white space inside a string.
+
+Use `false` if the note is about something else. Codegen accepts `urlEncoded` only for a top-level AWS string that an update can change.
+
 ## Objects with a member that the resource can't manage
 
 The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error, and Cloudflare can ignore it. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
@@ -254,6 +280,20 @@ An update that takes the members one by one might keep the old value of a member
 Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
 
 Cloudflare takes an entry of a list without its ID for a new entry. If the entries have an ID that the config can't give, such as the policies of an API token, an update could give every entry a new ID. Codegen refuses that list, unless each entry refers to another resource that identifies it.
+
+## Lists without an order
+
+Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:
+
+```json
+"unordered": {
+  "Subnets": "A subnet group is a set of subnets. RDS returned them in the reverse order of their IDs, whatever order the request had."
+}
+```
+
+Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
+
+Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
 
 ## Waits
 
