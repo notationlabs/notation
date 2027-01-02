@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/odb/autonomous-database-backup",
+  "level": "untested",
+  "deletes": "backup",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A client-provided token to ensure the idempotency of the request.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "deletedStates": {
+    "status": ["TERMINATED"]
+  },
+  "waitForDelete": true,
+  "fields": {
+    "autonomousDatabaseId": {
+      "external": true
+    },
+    "retentionPeriodInDays": {
+      "rejectClear": "AWS doesn't say how an update removes RetentionPeriodInDays. Set it to another value instead."
+    }
+  }
+}
