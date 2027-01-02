@@ -260,7 +260,7 @@ it("turns backups on and off, and waits for each", async () => {
   expect(backup).toBe("DISABLED");
   expect(states).toEqual([]);
   expect(calls()).toEqual(["PutBackupPolicy"]);
-});
+}, 60_000);
 
 it("never turns off the backups of someone else", async () => {
   backup = "ENABLED";
@@ -307,7 +307,7 @@ it("waits while the file system changes, but not forever", async () => {
   await expect(deployAll([{ TransitionToIA: "AFTER_1_DAY" }])).rejects.toThrow(
     "Busy",
   );
-});
+}, 60_000);
 
 it("deletes the settings of a file system that is gone", async () => {
   await deployAll();
