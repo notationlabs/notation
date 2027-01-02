@@ -49,6 +49,12 @@ type Example<T extends Options> = (prefix: string) => T & {
   timeout?: number;
   /** Set to false when deletion and recreation are unsafe or too slow. */
   recreate?: boolean;
+  /**
+   * Set to true when a delete leaves the resource as it is, such as a setting
+   * that always exists. The test then checks that destroy kept the last value.
+   * It can't recreate the resource, and the test file has to put the value back.
+   */
+  keptOnDelete?: boolean;
   /** Lets deploy lose the data that replacing the subject deletes. */
   approveLoss?: boolean;
   /** Inputs that the provider never returns. */
@@ -351,7 +357,7 @@ export async function runLifecycle<T extends Options>(
       );
       await deploy(await declare("changed"), "drift-update");
     }
-    if (spec.recreate !== false) {
+    if (spec.recreate !== false && !spec.keptOnDelete) {
       const state = getOperationState(subject);
       await settle(
         (context) => subject.delete(updated.key, state, context),
@@ -367,6 +373,7 @@ export async function runLifecycle<T extends Options>(
 
   async function cleanup() {
     try {
+      const last = await runtime.state.get(initial.subject.id);
       if (takenOver) {
         throw new Error(
           "Refusing to destroy an instance the test did not create",
@@ -384,8 +391,18 @@ export async function runLifecycle<T extends Options>(
         params: { approval: "all" },
       });
       expect(await runtime.state.values()).toHaveLength(0);
+      const keptKey =
+        initial.spec.keptOnDelete && last
+          ? JSON.stringify([last.id, initial.subject.keyOf(last.output)])
+          : undefined;
       await Promise.all(
-        [...observed.values()].map((read) => waitForRead(read, timeout)),
+        [...observed].map(([key, read]) =>
+          waitForRead(
+            read,
+            timeout,
+            key === keptKey ? observable(changed, last!.params) : undefined,
+          ),
+        ),
       );
     } catch (error) {
       throw new Error(`Cleanup failed for ${prefix}. Check ${dir}.`, {

@@ -57,6 +57,69 @@ it("replaces a resource without an update and checks both keys after destroy", a
   expect(checked.sort()).toEqual(["ne2e-name", "ne2e-name-changed"]);
 });
 
+describe("a setting that a delete keeps", () => {
+  const settingOf = (remove: () => void) => {
+    const live = { Value: "original" };
+    const Setting = resource<{
+      Key: { Name: string };
+      CreateParams: { Name: string; Value: string };
+      UpdateParams: { Value: string };
+      ReadResult: {};
+    }>({ type: "test/example/Setting", provider: "test", deletes: false })
+      .defineSchema({
+        Name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          immutable: true,
+          value: v.string(),
+        },
+        Value: {
+          presence: "required",
+          propertyType: "param",
+          value: v.string(),
+        },
+      })
+      .defineOperations({
+        create: async ({ Value }) => {
+          live.Value = Value;
+        },
+        read: async (key) => ({ ...key, ...live }),
+        update: async (_key, _patch, { Value }) => {
+          live.Value = Value;
+        },
+        delete: async () => {
+          remove();
+        },
+      });
+    const run = () =>
+      runLifecycle(
+        Setting,
+        "ne2e-setting",
+        (prefix) => ({
+          config: { Name: prefix, Value: "one" },
+          changed: { Name: prefix, Value: "two" },
+          keptOnDelete: true,
+        }),
+        100,
+      );
+    return { live, run };
+  };
+
+  it("passes if destroy leaves the last value", async () => {
+    const { live, run } = settingOf(() => {});
+    await run();
+    expect(live.Value).toBe("two");
+  });
+
+  it("fails if destroy changes the value", async () => {
+    const { live, run } = settingOf(() => {
+      live.Value = "default";
+    });
+    await expect(run()).rejects.toThrow("Cleanup failed");
+  });
+});
+
 it("repeats a pending update and delete with their context and the generated name", async () => {
   let stored: { Name: string; Size: number } | undefined;
   const writes: string[] = [];
