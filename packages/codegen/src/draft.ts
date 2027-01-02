@@ -6147,7 +6147,7 @@ function listSearch(
   found: string[],
   wanted: string[],
   { page, options = "" }: { page?: ListPage; options?: string } = {
-    page: pageOf(call),
+    page: pageOf(call) ?? undefined,
   },
 ): string {
   const inPage = (path: string) => `page.${path.replace(/\./g, "?.")}`;
@@ -6176,7 +6176,14 @@ function listSearch(
   const input = page?.sent
     ? `{ ${request ? `...${request}, ` : ""}${page.sent}: token }`
     : (request ?? "{}");
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""}${failed ? `, failures: [${failed.join(", ")}]` : ""} }; }, ${keyOf}, [${wanted.join(", ")}])`;
+  const answer = [
+    `entries: ${listed}`,
+    ...(next ? [`next: ${next}`] : []),
+    ...(page?.more ? [`more: ${inPage(page.more)}`] : []),
+    ...(taken ? [`others: [${taken.join(", ")}]`] : []),
+    ...(failed ? [`failures: [${failed.join(", ")}]`] : []),
+  ].join(", ");
+  return `findEntry(async (${page?.sent ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { ${answer} }; }, ${keyOf}, [${wanted.join(", ")}]${options})`;
 }
 
 /** The code that reads and changes a resource's tags. */
