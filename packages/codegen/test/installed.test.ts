@@ -49,12 +49,16 @@ const refused: Record<string, string> = {
     "The blueprint has no delete operation",
   "aws/config-service/config-rule":
     "PutConfigRule sends RuleEvaluationVisibility, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConfigRule leaves RuleEvaluationVisibility unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConfigRule would",
+  "aws/config-service/configuration-aggregator":
+    "DescribeConfigurationAggregators sends ConfigurationAggregatorNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/configuration-recorder":
     "DeleteConfigurationRecorder sends name, which the request can't set",
   "aws/config-service/delivery-channel":
     "DescribeDeliveryChannels sends DeliveryChannelNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/conformance-pack":
     "PutConformancePack sends Source, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConformancePack leaves Source unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConformancePack would",
+  "aws/config-service/remediation-configuration":
+    "PutRemediationConfigurations sends RemediationConfigurations[].ConfigRuleName, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dax/cluster":
     "DescribeClusters sends ClusterNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dynamodb/continuous-backups":
@@ -110,6 +114,8 @@ const refused: Record<string, string> = {
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/iam/service-linked-role": "The blueprint has no read operation",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
+  "aws/inspector2/filter":
+    "ListFilters sends arns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
@@ -148,6 +154,14 @@ const refused: Record<string, string> = {
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/secrets-manager/rotation": "The blueprint has no create operation",
   "aws/secrets-manager/secret-version": "The blueprint has no read operation",
+  "aws/securityhub/automation-rule":
+    "BatchUpdateAutomationRules sends Actions[].Type, a field of an entry of a list in Actions, which the request can't set",
+  "aws/securityhub/configuration-policy-association":
+    "AWS assigns TargetId and TargetType, but it can assign only one field of the key",
+  "aws/securityhub/hub":
+    "EnableSecurityHub doesn't return HubArn, a key that AWS assigns",
+  "aws/securityhub/standard":
+    "BatchEnableStandards sends StandardsSubscriptionRequests[].StandardsArn, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/sesv2/email-identity-policy": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
@@ -159,6 +173,10 @@ const refused: Record<string, string> = {
   "aws/ssm/tags": "The blueprint has no read operation",
   "aws/wafv2/web-acl":
     "DeleteWebACL sends LockToken, which the request can't set",
+  "aws/workspaces/workspace":
+    "CreateWorkspaces sends Tags[].Key, a field of an entry of a list in Tags, which the request can't set",
+  "aws/workspaces/workspace-directory":
+    "DescribeWorkspaceDirectories sends DirectoryIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
