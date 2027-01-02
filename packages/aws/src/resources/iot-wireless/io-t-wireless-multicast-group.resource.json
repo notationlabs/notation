@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/iot-wireless/multicast-group",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientRequestToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is ClientRequestToken, which the blueprint describes as \"A request with a given client request token is completed no more than one time.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "waitForDelete": true,
+  "fields": {
+    "LoRaWAN": {
+      "external": true
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}

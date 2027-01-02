@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/iot/domain-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["domainConfigurationStatus", "removeAuthorizerConfig"],
+  "fields": {
+    "serverCertificateArns": {
+      "external": true
+    },
+    "validationCertificateArn": {
+      "external": true
+    },
+    "authorizerConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes AuthorizerConfig. Set it to another value instead."
+    },
+    "tlsConfig": {
+      "rejectClear": "AWS doesn't say how an update removes TlsConfig. Set it to another value instead."
+    },
+    "serverCertificateConfig": {
+      "rejectClear": "AWS doesn't say how an update removes ServerCertificateConfig. Set it to another value instead."
+    },
+    "authenticationType": {
+      "rejectClear": "AWS doesn't say how an update removes AuthenticationType. Set it to another value instead."
+    },
+    "applicationProtocol": {
+      "rejectClear": "AWS doesn't say how an update removes ApplicationProtocol. Set it to another value instead."
+    },
+    "clientCertificateConfig": {
+      "rejectClear": "AWS doesn't say how an update removes ClientCertificateConfig. Set it to another value instead."
+    }
+  }
+}

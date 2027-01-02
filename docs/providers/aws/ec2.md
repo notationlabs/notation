@@ -433,8 +433,6 @@ export const firewall = new EC2RouteServerPeer("shop-firewall", {
 
 On `EC2RouteServer`, everything except `AmazonSideAsn` can change. `PersistRoutes` and `PersistRoutesDuration` are both required, because AWS doesn't document how to clear the duration. **AWS might refuse a duration together with `PersistRoutes: "disable"`.** Deploy doesn't notice if `PersistRoutes` is changed outside deploy.
 
-Associate the route server with a VPC, and turn on propagation to its route tables, outside Notation.
-
 Two more classes connect the route server to your network. Their parameters are required and fixed:
 
 - `EC2RouteServerAssociation` takes `RouteServerId` and `VpcId`. Create it before you add a propagation in that VPC.

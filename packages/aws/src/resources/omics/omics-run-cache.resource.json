@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/omics/run-cache",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is requestId, which the blueprint describes as \"A unique request token, to ensure idempotency.\" Each request sends a new one. The blueprint records no name or other value that must be unique.",
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "cacheBehavior": {
+      "rejectClear": "AWS doesn't say how an update removes CacheBehavior. Set it to another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    }
+  }
+}

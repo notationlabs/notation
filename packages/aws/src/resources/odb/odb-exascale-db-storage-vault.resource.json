@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/odb/exascale-db-storage-vault",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique, case-sensitive identifier that you provide to ensure that the operation completes no more than one time.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "deletedStates": {
+    "status": ["TERMINATED"]
+  },
+  "waitForDelete": true,
+  "fields": {
+    "highCapacityDatabaseStorageTotalSizeInGBs": {
+      "writeOnly": true
+    },
+    "cloudExadataInfrastructureId": {
+      "external": true
+    },
+    "additionalFlashCacheInPercent": {
+      "rejectClear": "AWS doesn't say how an update removes AdditionalFlashCacheInPercent. Set it to another value instead."
+    },
+    "autoscaleLimitInGBs": {
+      "rejectClear": "AWS doesn't say how an update removes AutoscaleLimitInGBs. Set it to another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "isAutoscaleEnabled": {
+      "rejectClear": "AWS doesn't say how an update removes IsAutoscaleEnabled. Set it to another value instead."
+    }
+  }
+}

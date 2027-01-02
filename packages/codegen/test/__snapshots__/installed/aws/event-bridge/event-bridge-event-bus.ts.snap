@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type EventBridgeEventBusKey = {
   Name: string;
@@ -56,12 +57,16 @@ export type EventBridgeEventBusSchema = {
   ReadResult: EventBridgeEventBusReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgeEventBusDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: A name is unique within one account and Region. Names are distinguished
 //   by case: a bus whose name differs only in case is another bus, with its own
 //   ARN.
 // TODO: Policy is not a param, since CreateEventBus doesn't send it. It is set
 //   by PutPermission, PutPermission, RemovePermission.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
 // TODO: depend on aws/eventbridge/event-source, which has no resource in the
 //   package yet.
@@ -394,7 +399,11 @@ export const EventBridgeEventBus = eventBridgeEventBus
         throw mapToStandardError(error);
       }
     },
-  });
+  })
+  .requireDependencies<EventBridgeEventBusDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyIdentifier: deps.key.output.Arn,
+  }));
 
 export type EventBridgeEventBusInstance = InstanceType<
   typeof EventBridgeEventBus
