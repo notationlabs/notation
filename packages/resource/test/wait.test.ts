@@ -1,6 +1,6 @@
-import { ResourceOperationPendingError } from "@notation/resource";
 import { expect, it } from "vitest";
-import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { ResourceOperationPendingError } from "../src/resource-operation";
+import { checkState, keepContext, waiting } from "../src/wait";
 
 const states = { changing: ["CREATING"], failed: ["FAILED"] };
 const check = (state: string | undefined) => () =>

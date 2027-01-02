@@ -85,6 +85,28 @@ const readParams = (
   output: NonNullable<GetOriginTrustStoreCertificateOutput>,
 ) => ({});
 
+const readOutput = async (key: SSLOriginTrustStoreCertificateKey) => {
+  let output: GetOriginTrustStoreCertificateOutput | undefined;
+  try {
+    output = await ssl.getOriginTrustStoreCertificate(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, ssl.getOriginTrustStoreCertificate) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output || ["deleted"].includes(String(output.status))) {
+    throw new ResourceNotFoundError(
+      "SSLOriginTrustStoreCertificate was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A root CA certificate trusted by
  * Cloudflare when authenticating a zone’s origin servers.
@@ -113,24 +135,7 @@ export const SSLOriginTrustStoreCertificate = sslOriginTrustStoreCertificate
     },
 
     read: async (key) => {
-      let output: GetOriginTrustStoreCertificateOutput | undefined;
-      try {
-        output = await ssl.getOriginTrustStoreCertificate(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, ssl.getOriginTrustStoreCertificate) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "SSLOriginTrustStoreCertificate was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 

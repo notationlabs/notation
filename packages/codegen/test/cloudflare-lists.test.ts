@@ -12,6 +12,8 @@ const load = (path: string) => loadBlueprint(join(installed, `${path}.json`));
 const make = (b: Blueprint, decisions: object) =>
   generate(b, { blueprint: b.id, deletes: "test data", ...decisions });
 
+const whole = { completeList: "One answer has every key." };
+
 describe("a Cloudflare resource that a read finds in a list", () => {
   const rules = "GET /zones/{zone_id}/firewall/access_rules/rules";
   const accessRule = load("firewall/zone-access-rule");
@@ -59,9 +61,12 @@ describe("a Cloudflare resource that a read finds in a list", () => {
     );
   });
 
-  it("can be in a list without pages", () => {
-    const { code, plan } = make(load("stream/signing-key"), {});
+  it("needs evidence if the list has no pages", () => {
+    const key = load("stream/signing-key");
+    expect(() => make(key, {})).toThrow("set completeList to that evidence");
+    const { code, plan } = make(key, whole);
     expect(code).toContain("findEntry(async () =>");
+    expect(code).toContain("needsList: true");
     expect(() =>
       bloodCode([{ source: "key", plan }], [load("stream/signing-key")]),
     ).toThrow("finds the resource in a list");
@@ -79,15 +84,42 @@ describe("a Cloudflare resource that a read finds in a list", () => {
       JSON.stringify(call.name),
       JSON.stringify(name),
     );
-    expect(() => make(JSON.parse(text), { omitRequests: [at] })).toThrow(
-      `Unmapped request field ${at}. The call's path needs it`,
-    );
+    expect(() =>
+      make(JSON.parse(text), { ...whole, omitRequests: [at] }),
+    ).toThrow(`Unmapped request field ${at}. The call's path needs it`);
   });
 
   it("is missing if the entry says that it is deleted", () => {
     const b = load("stream/signing-key");
-    const { code } = make(b, { deletedWhenSet: "created" });
+    const { code } = make(b, { ...whole, deletedWhenSet: "created" });
     expect(code).toMatch(/if \(!output \|\| output\.created != null\)/);
+  });
+});
+
+describe("a deleted Cloudflare resource that the read still returns", () => {
+  it("is missing if the read says when it was deleted", () => {
+    const fields = {
+      tunnel_id: { external: true },
+      virtual_network_id: { external: true, required: true },
+      comment: { required: true },
+    };
+    const newKeyEvidence = "Cloudflare refuses a route that exists.";
+    const { code } = make(load("tunnels/route"), { fields, newKeyEvidence });
+    expect(code).toContain("output.deleted_at != null");
+  });
+
+  it("needs the states that mean that it is gone", () => {
+    const certificate = load("ssl/origin-pull-certificate");
+    const choose = (decisions: object) =>
+      make(certificate, {
+        newKeyEvidence: "Each upload makes a certificate.",
+        fields: { zone_id: { external: true } },
+        ...decisions,
+      }).code;
+    expect(() => choose({})).toThrow("Set deletedStates");
+    expect(choose({ deletedStates: { status: ["deleted"] } })).toContain(
+      '["deleted"].includes(String(output.status))',
+    );
   });
 });
 
@@ -127,13 +159,13 @@ describe("a Cloudflare call that reports a failure in its result", () => {
   };
 
   it("fails the delete", () => {
-    expect(make(reports("DELETE "), {}).code).toMatch(
+    expect(make(reports("DELETE "), whole).code).toMatch(
       /checkFailures\([^;]+output\?\.success,?\s*\)/,
     );
   });
 
   it("is refused if a create could lose the resource", () => {
-    expect(() => make(reports("POST "), {})).toThrow(
+    expect(() => make(reports("POST "), whole)).toThrow(
       "can make the resource and list what it failed for in success",
     );
   });

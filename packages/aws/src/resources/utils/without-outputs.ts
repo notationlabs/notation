@@ -1,1 +1,1 @@
-export { withoutOutputs } from "@notation/utils";
+export { withoutOutputs } from "@notation/resource";

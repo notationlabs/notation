@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/timestream-write/table",
+  "level": "untested",
+  "deletes": "time-series data",
+  "omitFields": ["Schema"],
+  "omitEvidence": {
+    "Schema": "AWS documents that the type and name of a partition key can't change after the create, and that UpdateTable can change only whether a dimension key is required in each record. The resource refuses Schema, so a table that it makes has no such key."
+  },
+  "fields": {
+    "DatabaseName": {
+      "external": true
+    },
+    "RetentionProperties": {
+      "rejectClear": "AWS does not document how to remove the retention periods. Set it to another value instead."
+    },
+    "MagneticStoreWriteProperties": {
+      "rejectClear": "AWS does not document how to remove the magnetic store write settings. Set it to another value instead.",
+      "external": true
+    }
+  }
+}

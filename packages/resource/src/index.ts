@@ -7,12 +7,17 @@ export * from "./resource-id";
 export * from "./diff-params";
 export * from "./resource-operation";
 export * from "./create-request";
+export * from "./check-failures";
+export * from "./find-entry";
+export * from "./wait";
+export * from "./without-outputs";
 export * from "./resource-group";
 export * from "./standard-schema";
 export * from "./declared-in";
 export * from "./value-validation";
 export * from "./credential";
 export * from "./credential-source";
+export * from "./provider-errors";
 export * from "./standard-errors";
 export * from "./stateless";
 export {

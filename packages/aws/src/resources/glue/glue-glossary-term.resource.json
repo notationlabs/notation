@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/glue/glossary-term",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "GlossaryId": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/glue/custom-entity-type",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetCustomEntityType",
+  "tags": false
+}
