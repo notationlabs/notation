@@ -228,20 +228,6 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
-## Lists without an order
-
-Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:
-
-```json
-"unordered": {
-  "Subnets": "A subnet group is a set of subnets. RDS returned them in the reverse order of their IDs, whatever order the request had."
-}
-```
-
-Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
-
-Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
-
 ## Objects with a member that the resource can't manage
 
 The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
@@ -255,6 +241,20 @@ An update sends the object without these members, so it might reset a value that
 A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take.
 
 An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
+
+## Lists without an order
+
+Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:
+
+```json
+"unordered": {
+  "Subnets": "A subnet group is a set of subnets. RDS returned them in the reverse order of their IDs, whatever order the request had."
+}
+```
+
+Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
+
+Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
 
 ## Waits
 

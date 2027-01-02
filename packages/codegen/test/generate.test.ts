@@ -1842,95 +1842,6 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
-describe("a list whose order has no meaning", () => {
-  const group = loadBlueprint(
-    join(repo, `${awsInstalled}rds/db-subnet-group.json`),
-  );
-  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
-  const code = (choices: object, blueprint = group) =>
-    generate(blueprint, { ...listSpec, ...choices }, new Map([[tags.id, tags]]))
-      .code;
-  const subnets = { external: true, membersEvidence: "It sends every ID." };
-  const unordered = { Subnets: "RDS returned the subnets in its own order." };
-  const listSpec = {
-    blueprint: group.id,
-    deletes: false,
-    fields: { Subnets: subnets },
-  };
-
-  it("is read in the order of the config only with evidence", () => {
-    expect(code({})).not.toContain("inConfigOrder");
-    const ordered = code({ unordered });
-    expect(ordered).toContain("read: async (key, _context, params) =>");
-    expect(ordered).toMatch(
-      /return inConfigOrder\(\{[^]+\}, params, \["Subnets"\]\)/,
-    );
-    // Requests keep the order of the config.
-    expect(ordered.match(/SubnetIds: params.Subnets\?.map/g)).toHaveLength(2);
-    expect(() => code({ unordered: { Subnets: " " } })).toThrow();
-  });
-
-  it("has its public name, and can be inside an object", () => {
-    const named = { Subnets: { ...subnets, name: "SubnetList" } };
-    expect(code({ unordered, fields: named })).toContain(
-      'params, ["SubnetList"])',
-    );
-
-    const b = structuredClone(group);
-    const vpc = structuredClone(
-      b.fields.find(({ name }) => name === "DBSubnetGroupDescription")!,
-    );
-    vpc.name = "Vpc";
-    vpc.type = "object";
-    vpc.fields = [{ ...structuredClone(vpc), name: "Zones" }];
-    vpc.fields[0]!.type = "list<string>";
-    delete vpc.fields[0]!.fields;
-    b.fields.push(vpc);
-    for (const call of b.calls) {
-      const field = { path: "Vpc", field: "Vpc" };
-      if (/^(Create|Modify)/.test(call.name)) call.sends.push(field);
-      if (/^Describe/.test(call.name)) {
-        call.returns.push({ path: "DBSubnetGroups[].Vpc", field: "Vpc" });
-      }
-    }
-    const inside = { "Vpc.Zones": "They are a set." };
-    expect(code({ unordered: inside }, b)).toContain('params, ["Vpc.Zones"])');
-
-    vpc.type = "list<object>";
-    expect(() =>
-      code({ unordered: { "Vpc[].Zones": "They are a set." } }, b),
-    ).toThrow("Remove Vpc[].Zones from unordered");
-  });
-
-  it("must be one that deploy compares with a read", () => {
-    for (const path of ["SubnetList", "DBSubnetGroupName", "Tags"]) {
-      expect(() => code({ unordered: { [path]: "A set." } })).toThrow(
-        `Remove ${path} from unordered`,
-      );
-    }
-    const fixed = loadBlueprint(
-      join(repo, `${awsInstalled}eks/fargate-profile.json`),
-    );
-    const eksTags = loadBlueprint(join(repo, `${awsInstalled}eks/tags.json`));
-    const decisions = JSON.parse(
-      readFileSync(
-        join(
-          repo,
-          "packages/aws/src/resources/eks/eks-fargate-profile.resource.json",
-        ),
-        "utf8",
-      ),
-    );
-    expect(() =>
-      generate(
-        fixed,
-        { ...decisions, unordered: { subnets: "A set." } },
-        new Map([[eksTags.id, eksTags]]),
-      ),
-    ).toThrow("deploy doesn't compare it with a read");
-  });
-});
-
 describe("an AWS resource whose calls need more than its key", () => {
   /** Gives the group an assigned ID as its key. */
   function byArn() {
@@ -2018,6 +1929,95 @@ describe("an AWS resource whose calls need more than its key", () => {
     expect(() => generate(b, scoped)).toThrow(
       "Remove Scope from keyFields, because UpdateScheduleGroup can change it",
     );
+  });
+});
+
+describe("a list whose order has no meaning", () => {
+  const group = loadBlueprint(
+    join(repo, `${awsInstalled}rds/db-subnet-group.json`),
+  );
+  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
+  const code = (choices: object, blueprint = group) =>
+    generate(blueprint, { ...listSpec, ...choices }, new Map([[tags.id, tags]]))
+      .code;
+  const subnets = { external: true, membersEvidence: "It sends every ID." };
+  const unordered = { Subnets: "RDS returned the subnets in its own order." };
+  const listSpec = {
+    blueprint: group.id,
+    deletes: false,
+    fields: { Subnets: subnets },
+  };
+
+  it("is read in the order of the config only with evidence", () => {
+    expect(code({})).not.toContain("inConfigOrder");
+    const ordered = code({ unordered });
+    expect(ordered).toContain("read: async (key, _context, params) =>");
+    expect(ordered).toMatch(
+      /return inConfigOrder\(\{[^]+\}, params, \["Subnets"\]\)/,
+    );
+    // Requests keep the order of the config.
+    expect(ordered.match(/SubnetIds: params.Subnets\?.map/g)).toHaveLength(2);
+    expect(() => code({ unordered: { Subnets: " " } })).toThrow();
+  });
+
+  it("has its public name, and can be inside an object", () => {
+    const named = { Subnets: { ...subnets, name: "SubnetList" } };
+    expect(code({ unordered, fields: named })).toContain(
+      'params, ["SubnetList"])',
+    );
+
+    const b = structuredClone(group);
+    const vpc = structuredClone(
+      b.fields.find(({ name }) => name === "DBSubnetGroupDescription")!,
+    );
+    vpc.name = "Vpc";
+    vpc.type = "object";
+    vpc.fields = [{ ...structuredClone(vpc), name: "Zones" }];
+    vpc.fields[0]!.type = "list<string>";
+    delete vpc.fields[0]!.fields;
+    b.fields.push(vpc);
+    for (const call of b.calls) {
+      const field = { path: "Vpc", field: "Vpc" };
+      if (/^(Create|Modify)/.test(call.name)) call.sends.push(field);
+      if (/^Describe/.test(call.name)) {
+        call.returns.push({ path: "DBSubnetGroups[].Vpc", field: "Vpc" });
+      }
+    }
+    const inside = { "Vpc.Zones": "They are a set." };
+    expect(code({ unordered: inside }, b)).toContain('params, ["Vpc.Zones"])');
+
+    vpc.type = "list<object>";
+    expect(() =>
+      code({ unordered: { "Vpc[].Zones": "They are a set." } }, b),
+    ).toThrow("Remove Vpc[].Zones from unordered");
+  });
+
+  it("must be one that deploy compares with a read", () => {
+    for (const path of ["SubnetList", "DBSubnetGroupName", "Tags"]) {
+      expect(() => code({ unordered: { [path]: "A set." } })).toThrow(
+        `Remove ${path} from unordered`,
+      );
+    }
+    const fixed = loadBlueprint(
+      join(repo, `${awsInstalled}eks/fargate-profile.json`),
+    );
+    const eksTags = loadBlueprint(join(repo, `${awsInstalled}eks/tags.json`));
+    const decisions = JSON.parse(
+      readFileSync(
+        join(
+          repo,
+          "packages/aws/src/resources/eks/eks-fargate-profile.resource.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(() =>
+      generate(
+        fixed,
+        { ...decisions, unordered: { subnets: "A set." } },
+        new Map([[eksTags.id, eksTags]]),
+      ),
+    ).toThrow("deploy doesn't compare it with a read");
   });
 });
 
