@@ -685,7 +685,7 @@ export function generate(
   }
   const shape =
     blueprint.provider === "AWS"
-      ? awsReadShape(context, read.call, spec.deletedStates)
+      ? awsReadShape(context, read.call, spec)
       : readShape(read.call, outputPath(blueprint, read.call));
   if (
     blueprint.provider !== "AWS" &&
@@ -2299,6 +2299,15 @@ type ReadShape = {
    */
   list?: string;
 
+  /**
+   * The other lists of the response, if each has another kind of resource.
+   * A key in one of them is taken, although the resource isn't there.
+   */
+  others?: string[];
+
+  /** The options that the read sends so that it returns every kind. */
+  options?: { path: string; values: string[] }[];
+
   /** The members that the read returns, by their path in the resource. */
   members: { path: string; field: string }[];
 
@@ -2474,7 +2483,7 @@ const IN_LIST = /^([^[]*?)\[\](?:\.|$)/;
 function awsReadShape(
   context: Context,
   call: Call,
-  deletedStates: Decisions["deletedStates"],
+  { deletedStates, readList }: Decisions,
 ): ReadShape {
   const { blueprint, index, keys, operations } = context;
   const members = call.returns.filter(isMapped);
@@ -2499,11 +2508,26 @@ function awsReadShape(
         : lists,
     ),
   );
-  const [list] = lists;
+  const separate =
+    lists.size > 1 && !lists.has(undefined) ? ([...lists] as string[]) : [];
+  if (readList ? !separate.includes(readList) : separate.length) {
+    throw new Error(
+      `${blueprint.id}: ${
+        separate.length
+          ? `${call.name} returns ${separate.join(", ")} in separate lists. Set readList to the one that has the resource`
+          : `${call.name} has no separate lists for readList`
+      }.`,
+    );
+  }
+  const list = readList ?? [...lists][0];
   const shape: ReadShape =
-    lists.size === 1 && list !== undefined
+    (readList || lists.size === 1) && list !== undefined
       ? {
           list,
+          ...(readList && {
+            others: separate.filter((other) => other !== list),
+            options: kindOptions(call),
+          }),
           members: members
             .filter((entry) => `${entry.path}.`.startsWith(`${list}[].`))
             .map((entry) => ({
@@ -2549,6 +2573,19 @@ function awsReadShape(
     );
   }
   return shape;
+}
+
+/**
+ * Returns the options that choose the kinds of resources that a list has, such
+ * as `AlarmTypes`, with every value. Without them, the service can leave out a
+ * kind, as CloudWatch does with composite alarms.
+ */
+function kindOptions(call: Call): { path: string; values: string[] }[] {
+  return call.sends.flatMap((entry) =>
+    !isMapped(entry) && entry.type === "list<enum>" && entry.values?.length
+      ? [{ path: entry.path, values: entry.values }]
+      : [],
+  );
 }
 
 /** The states in which a resource is still changing, and those of a failure. */
@@ -2943,7 +2980,8 @@ function resourceModule(
     if (
       blueprint.provider === "AWS" &&
       item.operation === "read" &&
-      isReadOption(op.call, item.path)
+      (isReadOption(op.call, item.path) ||
+        shape.options?.some((option) => option.path === item.path))
     ) {
       return false;
     }
@@ -4024,6 +4062,12 @@ function requestBuilders(
     omitted,
     true,
   );
+  for (const { path, values } of shape.options ?? []) {
+    readEntries.push([
+      `[${values.map((value) => `${JSON.stringify(value)} as const`).join(", ")}]`,
+      path,
+    ]);
+  }
   const deleteEntries = requestEntries(
     context.index,
     operations.delete,
@@ -4038,12 +4082,21 @@ function requestBuilders(
   const sameKey = JSON.stringify(readEntries) === JSON.stringify(deleteEntries);
   const request = (operation: DraftOperation, entries: [string, string][]) =>
     literal(entries, operation.call.name);
+  // An AWS client's type is a union if the call needs one of several fields, such
+  // as `MetricName` or `Metrics`. The params don't say which, and the service
+  // refuses a request without any.
+  const asInput = ({ call }: DraftOperation) =>
+    context.spec &&
+    context.blueprint.provider === "AWS" &&
+    (call.requiresAtLeastOneOf || call.inputChoices)
+      ? ` as ${client.inputType(call)}`
+      : "";
 
   const takesOutput = new Set<string>();
   if (withOutput(deleteEntries)) takesOutput.add(operations.delete.call.name);
   const types = [client.inputType(create.call)];
   const code = [
-    `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
+    `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)}${asInput(create)});`,
   ];
   for (const update of updates) {
     const repeated = context.spec
@@ -4085,7 +4138,7 @@ function requestBuilders(
     types.push(client.inputType(update.call));
     if (withOutput(updateEntries)) takesOutput.add(update.call.name);
     code.push(
-      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
+      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)}${asInput(update)});`,
     );
   }
   code.push(
@@ -4431,6 +4484,8 @@ function operationBodies(
         : []),
     );
   }
+  // An update or a delete by the key would change another kind of resource.
+  const sameKind = shape.others ? "      await readOutput(key);\n" : "";
   const code = [
     `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${preflight}\n${tryCall(
       created
@@ -4455,7 +4510,7 @@ function operationBodies(
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
-    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
+    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${sameKind}${tryCall(
       deleted(),
       handler(remove, [
         ...(checksOf(remove).length
@@ -4520,12 +4575,13 @@ ${failed ? checkState(failed) : ""}        throw waiting("the service to delete 
     const wait = update && waits?.updates[0];
     const sent =
       update &&
-      tryCall(
-        make(update, `updateRequest(key, params${outputFor(update)})`),
-        ["throw mapToStandardError(error);"],
-        "mapToStandardError",
-        !tags,
-      );
+      sameKind +
+        tryCall(
+          make(update, `updateRequest(key, params${outputFor(update)})`),
+          ["throw mapToStandardError(error);"],
+          "mapToStandardError",
+          !tags,
+        );
     const main = wait
       ? `      if (context?.updated) {
         const output = await readOutput(key);
@@ -4592,6 +4648,7 @@ ${checkState(wait)}        }`
             '      const done = typeof context?.done === "number" ? context.done : 0;',
           ]
         : []),
+      ...(sameKind ? [sameKind.trimEnd()] : []),
       ...steps,
       ...(tags ? tagUpdate(tags) : []),
       `    ${bodyEnd(waiting)},`,
@@ -4621,11 +4678,13 @@ function findInList(
   client: ClientWriter,
   call: Call,
   request: string,
-  { list, members, deleted }: ReadShape,
+  { list, others, members, deleted }: ReadShape,
   keys: Param[],
 ): string {
   const page = pageOf(call);
-  const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
+  const at = (list: string) =>
+    `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
+  const entries = at(list!);
   const own = keys.flatMap((param) => {
     const member = members.find((entry) => entry.field === param.path);
     return member && !member.path.includes("[")
@@ -4637,8 +4696,10 @@ function findInList(
         ]
       : [];
   });
+  const keyOf = `(entry) => [${own.map(([entry]) => entry).join(", ")}]`;
+  const taken = others?.map((list) => `...(${at(list)} ?? []).map(${keyOf})`);
   const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""} }; }, ${keyOf}, [${own.map(([, key]) => key).join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */
