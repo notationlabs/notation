@@ -7810,10 +7810,16 @@ function operationBodies(
           (!calls || namesCall(calls, operation.call.name)),
       );
     return [
+      ...(hasVague404 && !isStrict && !handlesNotFound(context, operation)
+        ? [
+            `const matched = ${known};`,
+            'const isVague = !matched || matched.kind === "unknown";',
+          ]
+        : []),
       isStrict || handlesNotFound(context, operation)
         ? `const known = ${known};`
         : hasVague404
-          ? `const known = errorMetadata(error)?.status === 404 ? ${missing} : ${known};`
+          ? `const known = isVague && errorMetadata(error)?.status === 404 ? ${missing} : matched;`
           : `const known = ${known} ?? (errorMetadata(error)?.status === 404 ? ${missing} : undefined);`,
       ...notFound,
     ];

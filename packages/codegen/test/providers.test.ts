@@ -618,11 +618,17 @@ describe("a provider without a layout of its own", () => {
     Object.assign(vague.errors[0]!, { kind: "unknown" });
     const decisions = { blueprint: vague.id, deletes: false as const };
     const first = (code: string) =>
-      code.includes("const known = errorMetadata(error)?.status === 404 ?");
+      code.includes('const isVague = !matched || matched.kind === "unknown"');
     const proven = { ...decisions, notFoundEvidence: "A 404 means only that." };
     expect(first(generate(vague, proven).code)).toBe(true);
     const distrusted = { ...decisions, notFoundEvidence: false as const };
     expect(first(generate(vague, distrusted).code)).toBe(false);
+    // A 404 of a kind such as "permission" says that the resource can exist.
+    const forbidden = structuredClone(milestone);
+    Object.assign(forbidden.errors[0]!, { kind: "permission" });
+    expect(generate(forbidden, proven).code).toMatch(
+      /matchError\(error, [^)]*\) \?\?/,
+    );
   });
 
   it("hides the secrets inside an object that no read returns", () => {
