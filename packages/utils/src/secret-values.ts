@@ -97,11 +97,16 @@ export function valueScrubber(
  * scrubbed. With `scrub`, such as a `valueScrubber`, it applies that function
  * instead.
  */
-export function scrubError<T>(error: T, scrub?: (text: string) => string): T {
+export function scrubError<T>(
+  error: T,
+  scrub?: (text: string) => string,
+  /** Fields that stay as they are, at any depth. */
+  keep: readonly string[] = [],
+): T {
   if (!scrub && registry().values.size === 0) return error;
   const clean = scrub ?? scrubSecretValues;
   if (typeof error === "string") return clean(error) as T;
-  scrubObject(error, clean, new Set());
+  scrubObject(error, clean, new Set(), new Set(keep));
   return error;
 }
 
@@ -109,6 +114,7 @@ function scrubObject(
   target: unknown,
   scrub: (text: string) => string,
   seen: Set<object>,
+  keep: ReadonlySet<string>,
 ): void {
   if (typeof target !== "object" || target === null || seen.has(target)) {
     return;
@@ -127,9 +133,10 @@ function scrubObject(
     if ("value" in descriptor) keys.add(key);
   }
   for (const key of keys) {
+    if (keep.has(key)) continue;
     const value = fields[key];
     if (typeof value !== "string") {
-      scrubObject(value, scrub, seen);
+      scrubObject(value, scrub, seen, keep);
       continue;
     }
     const scrubbed = scrub(value);

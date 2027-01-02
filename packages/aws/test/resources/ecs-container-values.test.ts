@@ -6,7 +6,7 @@ import { STSClient } from "@aws-sdk/client-sts";
 import { AwsError } from "@notation/blueprints-aws-ecs";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan } from "@notation/reconciler";
-import { collectResourceGraph, OutputRef } from "@notation/resource";
+import { collectResourceGraph, hideSensitive } from "@notation/resource";
 import {
   ECSCluster,
   ECSDaemonTaskDefinition,
@@ -20,7 +20,10 @@ type Containers = ConstructorParameters<
 >[1]["config"]["ContainerDefinitions"];
 
 const scope = { app: "shop", stage: "dev" };
-const hash = expect.stringMatching(/^hidden:[0-9a-f]{32}$/);
+const hash = {
+  $sensitive: expect.stringMatching(/^scrypt:[0-9a-f]{32}$/),
+};
+const hidden = { $hidden: true };
 
 const task = (ContainerDefinitions: Containers, id = "task") =>
   new ECSTaskDefinition(id, {
@@ -39,10 +42,13 @@ const container = (password: string, token = "private-token") => ({
   },
 });
 
-describe("the config of a task definition", () => {
-  it("holds a hash of each value, and the log options that can't be secret", () => {
-    const declared = task([container("private-password")]);
-    expect(declared.config.ContainerDefinitions).toEqual([
+const hide = (definition: InstanceType<typeof ECSTaskDefinition>) =>
+  hideSensitive(definition, definition.config);
+
+describe("the containers of a task definition", () => {
+  it("hides each value, except for the log options that can't be secret", () => {
+    const declared = hide(task([container("private-password")]));
+    expect(declared.ContainerDefinitions).toEqual([
       {
         name: "web",
         environment: [
@@ -55,41 +61,32 @@ describe("the config of a task definition", () => {
         },
       },
     ]);
-    const { config } = declared;
-    // The engine constructs a deleted resource from the config in state.
-    expect(new ECSTaskDefinition("task", { config }).config).toEqual(config);
-    expect(task([container("private-password")], "other").config).not.toEqual(
-      config,
+    expect(hide(task([container("private-password")], "other"))).not.toEqual(
+      declared,
     );
   });
 
-  it("refuses a credential, and names the field to use instead", () => {
-    const token = new OutputRef<string>(
-      new ECSCluster("source", { config: { ClusterName: "shop" } }),
-      ["Token"],
-      "credential",
-    );
-    expect(() =>
-      task([{ name: "web", environment: [{ name: "KEY", value: token }] }]),
-    ).toThrow(/KEY of task can't take a credential.*its ARN in secrets/);
-  });
-
-  it("holds no value under a misspelt name", () => {
+  it("hides a value under a misspelt name", () => {
     const entry = { name: "KEY", value: "private-a", Value: "private-b" };
-    const { config } = task([{ name: "web", environment: [entry] }]);
+    const config = hide(task([{ name: "web", environment: [entry] }]));
     expect(JSON.stringify(config)).not.toContain("private-");
   });
 
   it.each([
-    [{ environment: [{ name: "PORT", value: 424242 }] }, /variable PORT of/],
-    [{ environment: [{ name: "KEY" }] }, /must be a string, not undefined/],
-    [{ environment: "private-424242" }, /must be a list/],
-    [{ environment: ["private-424242"] }, /must be an object/],
+    [
+      { environment: [{ name: "PORT", value: 424242 }] },
+      "0.environment.0.value: Invalid sensitive value",
+    ],
+    [
+      { environment: "private-424242" },
+      "0.environment: Invalid sensitive value",
+    ],
     [
       { logConfiguration: { logDriver: "splunk", options: "private-424242" } },
-      /options .* must be an object/,
+      "0.logConfiguration.options: Invalid sensitive value",
     ],
-  ])("refuses %j without the value in the error", (member, message) => {
+    [{ image: 7 }, "0.image: Invalid type: Expected string but received 7"],
+  ])("refuses %j without a sensitive value in the error", (member, message) => {
     const declare = () => task([{ name: "web", ...member } as never]);
     expect(declare).toThrow(message);
     expect(declare).not.toThrow(/424242/);
@@ -207,7 +204,7 @@ describe("a deployment", () => {
       const change = await plan(() => task([changed]));
       expect(change.nodes[0]).toMatchObject({
         decision: "replace",
-        changes: [{ field, before: hash, after: hash }],
+        changes: [{ field, before: hidden, after: hidden }],
       });
       expect(JSON.stringify(change)).not.toContain("private-");
       await deploy(() => task([changed]));
@@ -276,7 +273,9 @@ describe("a deployment", () => {
 
     cluster!.setOutput({ ClusterArn: "arn:cluster" });
     const params = await definition!.getParams();
-    expect(JSON.stringify(params)).not.toMatch(/arn:cluster|private-/);
+    expect(JSON.stringify(hideSensitive(definition!, params))).not.toMatch(
+      /arn:cluster|private-/,
+    );
     await definition!.create(params, {} as never);
     expect(sent[0].containerDefinitions).toEqual([
       {
@@ -288,18 +287,6 @@ describe("a deployment", () => {
       },
       container("private-arn:cluster"),
     ]);
-  });
-
-  it("stops before the call if the value of a hash isn't known", async () => {
-    await expect(
-      task([]).create({
-        Family: "web",
-        ContainerDefinitions: [
-          { environment: [{ name: "KEY", value: "hidden:unknown" }] },
-        ],
-      }),
-    ).rejects.toThrow("The value of the environment variable KEY changed");
-    expect(sent).toEqual([]);
   });
 
   it("hides the values of a daemon", async () => {

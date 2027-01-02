@@ -391,7 +391,7 @@ If someone makes another version the default one, or changes its settings, the n
 
 `UserData` is a script or a [cloud-init](https://cloud-init.io) config that an instance runs when it starts for the first time. Write it as plain text of up to 16 KB, and deploy encodes it.
 
-**State stores user data that you write in your code as plain text.** Plans and logs hide it. If it has a secret, pass the whole text from a [credential source](../../core/secrets.md#external-sources), which keeps it out of the state. It is still readable on the instance, and for everyone who can read the template or the instance's attributes in EC2. A better way is to give the instance an IAM role, and let the script read the secret from Secrets Manager.
+The state has a [hash](../../core/state.md#secret-values) of the user data, and plans and logs hide it. If it has a secret, pass the whole text from a [credential source](../../core/secrets.md#external-sources), which also keeps the secret out of your code. **It is still readable on the instance**, and for everyone who can read the template or the instance's attributes in EC2. A better way is to give the instance an IAM role, and let the script read the secret from Secrets Manager.
 
 Deploy repairs user data that someone changed outside your code, unless it comes from a credential source. Then deploy can't see the change.
 

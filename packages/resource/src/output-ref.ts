@@ -10,6 +10,7 @@ import {
 import { captureCallSiteLazily } from "./contributions";
 import { isOwnPhysicalName } from "./physical-name";
 import { isCredentialMarker } from "./credential";
+import { containsSensitiveMarker, revealOutput } from "./sensitive-value";
 import {
   getActiveResourceCollection,
   type ResourceCollection,
@@ -399,7 +400,14 @@ export function recordedLookup(
         `Output ${describeOutputRef(token)} is read from state, but deploy could not finish the read of ${id} that follows its last create or update. Fix the cause and deploy again. The error of the read: ${entry.unread}`,
       );
     }
-    return { known: true, value: readPath(entry?.outputs, token.path) };
+    return {
+      known: true,
+      value: revealOutput(
+        token.resource,
+        token.path[0]!,
+        readPath(entry?.outputs, token.path),
+      ),
+    };
   };
 }
 
@@ -580,7 +588,14 @@ export const deployLookup: OutputLookup = (token) => {
       `Output ${describeOutputRef(token)} was read before ${token.resource.id} was deployed`,
     );
   }
-  return { known: true, value: readPath(output, token.path) };
+  return {
+    known: true,
+    value: revealOutput(
+      token.resource,
+      token.path[0]!,
+      readPath(output, token.path),
+    ),
+  };
 };
 
 /**
@@ -594,7 +609,14 @@ export const planLookup: OutputLookup = (token) => {
   if (isMissingRequiredOutput(token.resource.schema, output, token.path[0])) {
     return { known: false };
   }
-  return { known: true, value: readPath(output, token.path) };
+  return {
+    known: true,
+    value: revealOutput(
+      token.resource,
+      token.path[0]!,
+      readPath(output, token.path),
+    ),
+  };
 };
 
 /**
@@ -771,7 +793,8 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
 
   const planView = (dep: BaseResource): BaseResource =>
     dependencyView(dep, {
-      output: () => trackReads(dep, planOutput(dep), onOutputRead),
+      output: () =>
+        trackReads(dep, revealedOutputs(dep, planOutput(dep)), onOutputRead),
       config: () =>
         deriveParamsConfigView(
           dep,
@@ -799,9 +822,8 @@ export function deployViews<Deps extends Record<string, BaseResource | void>>(
       name,
       dep &&
         dependencyView(dep, {
-          ...(onOutputRead
-            ? { output: () => trackReads(dep, dep.output, onOutputRead) }
-            : {}),
+          output: () =>
+            trackReads(dep, revealedOutputs(dep, dep.output), onOutputRead),
           config: () =>
             deriveParamsConfigView(
               dep,
@@ -837,6 +859,26 @@ function trackReads(
       return Reflect.get(target, key, receiver);
     },
   });
+}
+
+/** `output` with the value of each sensitive output, which is looked up when read. */
+function revealedOutputs(dep: BaseResource, output: unknown): unknown {
+  if (output === null || typeof output !== "object") return output;
+  const hidden = Object.entries(
+    Object.getOwnPropertyDescriptors(output),
+  ).filter(([, descriptor]) => containsSensitiveMarker(descriptor.value));
+  if (hidden.length === 0) return output;
+  const copy = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(output),
+  );
+  for (const [key, { value }] of hidden) {
+    Object.defineProperty(copy, key, {
+      enumerable: true,
+      get: () => revealOutput(dep, key, value),
+    });
+  }
+  return copy;
 }
 
 // A view has none of the dependency's private fields, so `outputRef`,

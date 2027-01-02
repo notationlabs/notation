@@ -35,12 +35,12 @@ Then pick the webhook in a [notification policy](#notification-policy). The outp
 
 ## Keep secrets out of state
 
-Plans hide `Url`, `Secret` and the values of all headers, but state handles them differently:
+Plans hide `Url`, `Secret` and the values of all headers, and state doesn't contain them:
 
-- **A value in `SecretHeaders` from a [source](../../core/secrets.md)** isn't saved in state, and deploy can change it in place. Use this for a server of your own, as the example does.
-- **`Url` and `Secret`** can't take a credential from a source, because Cloudflare can't change them on an existing webhook. Plan and deploy refuse it. **Notation saves both in state as plain text**, and a header value that you write as a plain string too.
+- **A value in `SecretHeaders` can come from a [source](../../core/secrets.md).** State has only its version, and deploy can change it in place. Use this for a server of your own, as the example does.
+- **`Url` and `Secret`** can't take a credential from a source, because Cloudflare can't change them on an existing webhook. Plan and deploy refuse it. State has a [hash](../../core/state.md#secret-values) of both, and of a header value that you write as a plain string.
 
-The URL of a service such as Slack or Discord contains a credential. Read it from the environment to keep it out of your code, and limit who can read your deployment state:
+The URL of a service such as Slack or Discord contains a credential. Read it from the environment to keep it out of your code:
 
 ```ts [infra/alerts.ts]
 export const slackAlerts = new notifications.NotificationsWebhook("webhook:slack", {

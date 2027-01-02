@@ -11,10 +11,11 @@ import {
   credentialMarker,
   credentialNames,
   findCredentialMarkers,
-  deployLookup,
   diffParams,
+  hideSensitive,
+  isSensitiveMarker,
+  revealSensitive,
   withDefaults,
-  resolveOutputRefs,
   validateValues,
   type AnswerRequest,
   type CreateAnswer,
@@ -29,7 +30,7 @@ import {
   type StateNode,
 } from "@notation/state";
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
-import { scrubError, scrubSecretValues } from "@notation/utils";
+import { scrubSecretValues } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
 import { pendingLoss } from "../plan";
 import {
@@ -38,8 +39,10 @@ import {
   type PersistStage,
   type ResourceAnswerer,
   type StepRunner,
+  callProvider,
   emitLifecycleEvent,
   emitErrorEvent,
+  operationScrubber,
   toPersistedState,
 } from "./operation.types";
 import {
@@ -58,6 +61,12 @@ import {
 } from "./operation.read";
 import { recordMutation } from "./deferred-checks";
 import { distrustsInvalidValue } from "../plan";
+import {
+  comparedSchema,
+  recordedConfig,
+  revealForCall,
+  scrubCallError,
+} from "../sensitive";
 import {
   addCredentialMarkers,
   getSentVersions,
@@ -296,7 +305,12 @@ export async function* createResourceOperation(
         async function* () {
           if (!computedPrimaryKey) return;
           assertComputedFields(resource, computedPrimaryKey);
-          await validateValues(resource, computedPrimaryKey, "create");
+          await validateValues(
+            resource,
+            revealSensitive(computedPrimaryKey),
+            "create",
+            isSensitiveMarker,
+          );
         },
         // Written before the read, as no write follows a lost hold or a
         // stopped process. If the provider assigned the key and the class has
@@ -392,10 +406,12 @@ async function* existsAtParamsKey(
     "create:creating-read",
     async (context) => {
       try {
-        await resource.read(
-          resource.keyOf(resourceParams),
-          context,
-          resourceParams,
+        await callProvider(params, () =>
+          resource.read(
+            resource.keyOf(resourceParams),
+            context,
+            revealSensitive(resourceParams),
+          ),
         );
         return { exists: true };
       } catch (error) {
@@ -523,7 +539,7 @@ async function* refuseReplaced(
   const restored = { ...replaces };
   if (unknownOutcome) {
     const { changed } = diffParams(
-      resource.schema,
+      comparedSchema(resource, replaces.params, resourceParams),
       replaces.params,
       resourceParams,
       { canUpdate: Boolean(resource.update) },
@@ -681,15 +697,18 @@ function observedParams(
   remote: Record<string, unknown>,
   desired: Record<string, unknown>,
 ): Record<string, unknown> {
-  const set = Object.entries(withDefaults(resource.schema, desired)).filter(
-    ([, value]) => value !== undefined,
-  );
+  const set = Object.entries(
+    hideSensitive(resource, withDefaults(resource.schema, desired)),
+  ).filter(([, value]) => value !== undefined);
   const unread = Object.fromEntries(
     set.filter(([name]) => remote[name] === undefined),
   );
-  const { changed, replaceFields } = diffParams(resource.schema, {}, unread, {
-    canUpdate: Boolean(resource.update),
-  });
+  const { changed, replaceFields } = diffParams(
+    comparedSchema(resource, unread),
+    {},
+    unread,
+    { canUpdate: Boolean(resource.update) },
+  );
   const kept = new Set(replaceFields.map((field) => field.name));
   const leftOut = new Set(changed.filter((name) => !kept.has(name)));
   return Object.fromEntries(
@@ -734,9 +753,7 @@ function resourceRecord(
     provider: original?.provider ?? resource.provider,
     lastOperationAt: new Date().toISOString(),
     // State records the real outputs in place of output refs.
-    config:
-      original?.config ??
-      (resolveOutputRefs(resource.config, deployLookup) as DurableObject),
+    config: original?.config ?? recordedConfig(resource, params.resourceParams),
     dependsOn: params.dependsOn,
     // A takeover through `find` writes no "creating" record, so each write
     // carries the list of a create-first replace.
@@ -819,7 +836,7 @@ async function* createAttempt(
   const conversation = pausableCreate(
     (answer) =>
       resource.create(
-        revealCredentials(resourceParams, resource),
+        revealCredentials(revealForCall(resource, resourceParams), resource),
         context,
         answer,
       ),
@@ -890,10 +907,10 @@ async function* createAttempt(
             return { status: "not-found" };
           }
           try {
-            return await lookup();
+            return await callProvider(params, lookup);
           } catch (error) {
-            lastError = scrubError(error);
-            throw lastError;
+            lastError = error;
+            throw error;
           }
         },
         perform: async (): Promise<CreateAttemptResult | CreateAsked> => {
@@ -909,7 +926,9 @@ async function* createAttempt(
               next,
             );
             return {
-              key: key ? resource.toResult(key) : undefined,
+              key: key
+                ? hideSensitive(resource, resource.toResult(key))
+                : undefined,
               ...(credentials ? { credentials } : {}),
               ...(invalid ? { invalid } : {}),
               sent: getSentVersions(resourceParams),
@@ -917,7 +936,7 @@ async function* createAttempt(
             };
           } catch (error) {
             // The effect records the error. See `runPendingOperation`.
-            lastError = scrubError(error);
+            lastError = scrubCallError(error, operationScrubber(params));
             throw markSentVersions(lastError, getSentVersions(resourceParams));
           }
         },
@@ -1096,7 +1115,7 @@ function getLookupFunction(
         await resource.read(
           resource.keyOf(resourceParams),
           undefined,
-          resourceParams,
+          revealSensitive(resourceParams),
         );
       } catch (error) {
         if (ResourceNotFoundError.is(error)) return { status: "not-found" };

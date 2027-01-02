@@ -34,7 +34,7 @@ export const client = new mtlsCertificates.MtlsCertificate("mtls:warehouse", {
 });
 ```
 
-**Pass the private key only in `PrivateKey`, from a [source](../../core/secrets.md).** Notation doesn't save it in state then. A key that you write as a plain string is saved. Plans hide `Certificates`, but state has it as plain text. So deploy refuses a file that also contains a private key, with the error `Invalid sensitive value`. A CA doesn't need its private key, unless Cloudflare Gateway uses it.
+**Pass the private key only in `PrivateKey`, from a [source](../../core/secrets.md).** State then has only the version of the key. Plans hide `Certificates`, and state has a [hash](../../core/state.md#secret-values) of it. Deploy refuses a file that also contains a private key, with the error `Invalid sensitive value`. A CA doesn't need its private key, unless Cloudflare Gateway uses it.
 
 Notation only uploads the certificate. Choose the hostnames of a CA in the dashboard.
 

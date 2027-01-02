@@ -249,7 +249,9 @@ Return an object literal with static keys (no spreads or computed keys) from `en
 
 When unit testing handlers that call `fn.env()`, pass `--conditions=notation-runtime` to your test runner. Notation also rejects deployments whose serialised environment variables exceed AWS Lambda's `4,096`-byte limit.
 
-With a [credential](../../core/secrets.md), state records the source and version. Changing a different variable preserves the current secret in Lambda. Drift detection can see that a key disappeared. It cannot tell that someone replaced the value under the same key. To restore that value, change the credential version and deploy again.
+**Plans and the state show the names of the variables, but not their values.** The [state](../../core/state.md#secret-values) has a salted hash of each value, so deploy notices a changed one, in your code or in Lambda. Everyone who can read the function's configuration in AWS can read the values.
+
+Use a [credential](../../core/secrets.md) for a password or a token, because a short value can be guessed from its hash. State then records the source and version. Changing a different variable preserves the current secret in Lambda. Drift detection can see that a key disappeared. It cannot tell that someone replaced the value under the same key. To restore that value, change the credential version and deploy again.
 
 ## IAM policies
 

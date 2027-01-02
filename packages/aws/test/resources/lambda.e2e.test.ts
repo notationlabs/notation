@@ -1,5 +1,12 @@
 import crypto from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  globSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,13 +20,20 @@ import {
   ResourceOperationPendingError,
   type ResourceOperationContext,
 } from "@notation/resource";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { LambdaFunction } from "src/resources/lambda/lambda";
 import { LambdaPermission } from "src/resources/lambda/lambda-permission";
 import { LambdaEventSourceMapping } from "src/resources/lambda/lambda-event-source-mapping";
-import { clients, describeE2e, region, runPrefix } from "../e2e";
+import {
+  clients,
+  describeE2e,
+  functionsWithPrefix,
+  region,
+  runPrefix,
+  useProject,
+} from "../e2e";
 
-// This test calls the resources' operations itself, without a project, so it
+// The first suite calls the resources' operations itself, without a project, so it
 // makes and deletes only the role, function, queue and mapping that it names.
 // It doesn't test LambdaFunctionConcurrency, as a reservation takes from the
 // account's concurrency.
@@ -452,5 +466,105 @@ describeE2e("Lambda resources", () => {
 
     await expect(fn.read!(key)).rejects.toSatisfy(ResourceNotFoundError.is);
     await expect(fn.delete(key, {} as any)).resolves.toBeUndefined();
+  });
+});
+
+describeE2e("The environment variables of a LambdaFunction", () => {
+  const project = useProject();
+  afterEach(() => void vi.unstubAllEnvs());
+
+  /** What the CLI wrote to disk for the deployment: state and journal. */
+  const stateFiles = () =>
+    globSync(path.join(project.root, ".notation/**/*"))
+      .filter((file) => statSync(file).isFile())
+      .map((file) => readFileSync(file, "latin1"))
+      .join("\n");
+
+  it("reach Lambda, and never the state, a plan or the output", async () => {
+    project.write(
+      "runtime/greeter.ts",
+      `
+      import { $lambda, type LambdaHandler } from "@notation/aws/lambda";
+
+      export const lambda = $lambda({
+        id: "greeter",
+        env: () => ({ TOKEN: process.env.E2E_TOKEN ?? "", STAGE: "e2e" }),
+      });
+
+      export const handler: LambdaHandler<typeof lambda> = async () => {};
+      `,
+    );
+    project.write(
+      "infra/main.ts",
+      `import { lambda } from "../runtime/greeter";\nvoid lambda.id;`,
+    );
+    const secrets: string[] = [];
+    const secret = () => {
+      const value = crypto.randomBytes(12).toString("hex");
+      secrets.push(value);
+      return value;
+    };
+    const change = () => {
+      const value = secret();
+      vi.stubEnv("E2E_TOKEN", value);
+      return value;
+    };
+    const printed: string[] = [];
+    const run = async (command: "plan" | "deploy" | "destroy") => {
+      const output = await project.notation(command);
+      printed.push(output);
+      return output;
+    };
+    const live = async () => {
+      const names = await functionsWithPrefix(project.scope);
+      expect(names).toHaveLength(1);
+      const { Environment, RevisionId } = await clients.lambda.send(
+        new lambda.GetFunctionConfigurationCommand({ FunctionName: names[0] }),
+      );
+      return {
+        FunctionName: names[0]!,
+        RevisionId,
+        Variables: Environment?.Variables,
+      };
+    };
+
+    const first = change();
+    await run("plan");
+    await run("deploy");
+    const created = await live();
+    expect(created.Variables).toEqual({ TOKEN: first, STAGE: "e2e" });
+
+    // Each command is a new process, which has only the hashes to compare.
+    await run("deploy");
+    expect((await live()).RevisionId).toBe(created.RevisionId);
+
+    const second = change();
+    expect(await run("plan")).toContain("Environment.Variables.TOKEN");
+    await run("deploy");
+    expect((await live()).Variables).toEqual({ TOKEN: second, STAGE: "e2e" });
+
+    await clients.lambda.send(
+      new lambda.UpdateFunctionConfigurationCommand({
+        FunctionName: created.FunctionName,
+        Environment: { Variables: { TOKEN: secret(), STAGE: "e2e" } },
+      }),
+    );
+    expect(await run("plan")).toContain("Environment.Variables.TOKEN");
+    await run("deploy");
+    expect((await live()).Variables).toEqual({ TOKEN: second, STAGE: "e2e" });
+
+    const state = stateFiles();
+    // The search finds what the state does hold.
+    expect(state).toContain("TOKEN");
+    expect(state).toContain(created.FunctionName);
+    await run("destroy");
+    expect(await functionsWithPrefix(project.scope)).toEqual([]);
+    const everything = [state, stateFiles(), ...printed].join("\n");
+    for (const value of secrets) {
+      for (const encoding of ["utf8", "base64"] as const) {
+        const text = Buffer.from(value).toString(encoding);
+        expect(everything.includes(text)).toBe(false);
+      }
+    }
   });
 });

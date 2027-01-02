@@ -27,6 +27,7 @@ import {
 import type { ReplaceOrder } from "../events";
 import { isRequestedOnly, replaceOrder } from "../physical-names";
 import { loadUnit, planKnownParams } from "../planner";
+import { recordHider } from "../sensitive";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
 import { readRecordedOutputs } from "../recorded-outputs";
 import { assertOverrides, findReplaceOverride } from "../overrides";
@@ -51,6 +52,7 @@ export async function* deploy(
   opts: DurableDeployOptions,
 ): AsyncGenerator<any, void, any> {
   assertDependenciesPresent(opts.resources);
+  opts = { ...opts, state: opts.state.hiding(recordHider(opts)) };
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
   const validate = async () => {

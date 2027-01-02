@@ -382,6 +382,11 @@ export interface BaseResource {
    * values. With `param`, only the refs in that param.
    */
   getOutputRefs(options?: { param?: string }): AnyOutputRef[];
+  /**
+   * Marks each param that takes a sensitive output as sensitive in `schema`.
+   * Call it before the first use of `schema` to hide values.
+   */
+  protectSensitiveRefs(seen?: Set<BaseResource>): void;
   /** See `Resource["~state"]`. */
   readonly "~state": { outputRef(key: string): unknown };
   /**
@@ -771,7 +776,7 @@ export abstract class Resource<
     onOutputRead?: OutputReadListener;
   } = {}): Promise<T["params"]> {
     this.#sealed = true;
-    this.#protectSensitiveRefs();
+    this.protectSensitiveRefs();
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, false, reads);
     const derivedParams = await this.deriveParams({
@@ -812,7 +817,7 @@ export abstract class Resource<
     onOutputRead?: OutputReadListener;
   } = {}): Promise<Record<string, unknown>> {
     this.#sealed = true;
-    this.#protectSensitiveRefs();
+    this.protectSensitiveRefs();
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, true, reads);
     const views = createPlanViews(onOutputRead);
@@ -839,10 +844,15 @@ export abstract class Resource<
   // An output ref can copy a sensitive value into an otherwise public
   // param. A derived ref can embed it in a longer string. Mark only this
   // instance, since other instances of the class have different inputs.
-  #protectSensitiveRefs(): void {
+  protectSensitiveRefs(seen: Set<BaseResource> = new Set()): void {
+    if (seen.has(this)) return;
+    seen.add(this);
+    const refs = this.getOutputRefs();
+    // The ref can name a param that is itself sensitive only in its resource.
+    for (const ref of refs) ref.resource.protectSensitiveRefs(seen);
     const sensitive = (ref: AnyOutputRef) =>
       Boolean(ref.resource.schema[ref.path[0]!]?.sensitive);
-    if (!this.getOutputRefs().some(sensitive)) return;
+    if (!refs.some(sensitive)) return;
     for (const [param, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param" || item.sensitive) continue;
       if (this.getOutputRefs({ param }).some(sensitive)) {

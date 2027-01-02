@@ -157,18 +157,16 @@ ECS uses the role in `ExecutionRoleArn` to read the secret and to write the logs
 
 ### How values are hidden
 
-Everyone who can describe the task definition in AWS can read the values in `environment` and `options`. Notation doesn't show them or save them. Its [state](../../core/state.md), plans, events and errors contain a hash in place of each value:
+Everyone who can describe the task definition in AWS can read the values in `environment` and `options`. Notation doesn't show them or save them. Its [state](../../core/state.md#secret-values) contains a hash in place of each value, and a plan only says which one changed:
 
-```diff [notation plan]
-- ContainerDefinitions.0.environment.0.value: "hidden:54c18ff26983e1dc7ceb98a7517624d7"
-+ ContainerDefinitions.0.environment.0.value: "hidden:dd9a873cd7eede8ca2ecc2a7321b518b"
+```text [notation plan]
+ContainerDefinitions.0.environment.0.value: secret changed
 ```
 
 A changed value has another hash, so deploy registers a new revision. The names stay visible, and so do the values of the log options that can't contain a secret: `awslogs-group`, `awslogs-region`, `awslogs-stream-prefix`, `awslogs-create-group`, `awslogs-datetime-format`, `awslogs-multiline-pattern`, `mode` and `max-buffer-size`.
 
 - **Someone who reads the state can guess a short value** and check the guess against its hash. This is another reason to keep passwords in `secrets`.
 - **A [credential](../../core/secrets.md) isn't accepted as a value**, because each new version of it would replace the task definition.
-- **The values must be set for each command**, `destroy` too, if your code reads them from variables such as `process.env.STAGE`.
 
 Notation hides only `environment` and the log `options`. **Don't put a secret in another field**, such as `command`, `dockerLabels` or the `options` of `firelensConfiguration`, because the state contains them as text. The `driverOpts` of a Docker volume are refused, since they can contain a password. Use another kind of volume, such as `efsVolumeConfiguration`.
 
