@@ -136,12 +136,26 @@ const refused: Record<string, string> = {
     "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
   "aws/fsx/file-system-alias":
     "AssociateFileSystemAliases sends Aliases[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/guardduty/member":
+    "CreateMembers sends AccountDetails[].AccountId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/guardduty/organization-configuration":
+    "The blueprint has no create operation",
   "aws/iam/access-key": "The blueprint has no read operation",
+  "aws/iam/account-alias": "The blueprint has no read operation",
+  "aws/iam/account-password-policy":
+    "UpdateAccountPasswordPolicy doesn't return AccountScope, a key that AWS assigns",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/outbound-web-identity-federation":
+    "EnableOutboundWebIdentityFederation doesn't return AccountScope, a key that AWS assigns",
   "aws/iam/service-linked-role": "The blueprint has no read operation",
+  "aws/iam/signing-certificate": "The blueprint has no read operation",
+  "aws/iam/ssh-public-key":
+    "GetSSHPublicKey sends UserName, which the request can't set",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/inspector2/filter":
     "ListFilters sends arns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/macie2/classification-job":
+    "UpdateClassificationJob sends jobStatus, which the request can't set",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":

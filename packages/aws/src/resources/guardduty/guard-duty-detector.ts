@@ -24,6 +24,8 @@ import {
   detectorExists,
   ifPresent,
   listDetectors,
+  observedFeatures,
+  removedFeature,
   setTags,
 } from "./shared";
 
@@ -183,7 +185,11 @@ export const GuardDutyDetector = guardDutyDetector
             live.FindingPublishingFrequency as Params["FindingPublishingFrequency"],
         }),
         ...(params?.Features && {
-          Features: observedFeatures(params.Features, live),
+          Features: observedFeatures(
+            params.Features,
+            live.Features,
+            "Status",
+          ) as Features,
         }),
         Tags: tagsOfMap(live.Tags),
         ServiceRole: live.ServiceRole,
@@ -256,17 +262,6 @@ export type GuardDutyDetectorInstance = InstanceType<typeof GuardDutyDetector>;
 
 const SETTINGS = ["FindingPublishingFrequency", "Features"] as const;
 
-/** The features and their parts, such as `RUNTIME_MONITORING.EC2_AGENT_MANAGEMENT`. */
-const namesOf = (features: unknown): string[] =>
-  Array.isArray(features)
-    ? (features as Features).flatMap(({ Name, AdditionalConfiguration }) => [
-        Name,
-        ...(AdditionalConfiguration ?? []).map(
-          (part) => `${Name}.${part.Name}`,
-        ),
-      ])
-    : [];
-
 /** Why deploy can't make a change that removes a setting from the config. */
 function removedSetting(
   previous: Partial<Params>,
@@ -278,11 +273,7 @@ function removedSetting(
   ) {
     return "AWS doesn't document how an update removes FindingPublishingFrequency from a detector. Set the value that you want instead.";
   }
-  if (isUnknownAfterApply(desired.Features)) return undefined;
-  const wanted = namesOf(desired.Features);
-  const removed = namesOf(previous.Features).find(
-    (name) => !wanted.includes(name),
-  );
+  const removed = removedFeature(previous.Features, desired.Features);
   return (
     removed &&
     `AWS doesn't document what an update does to a feature that it leaves out. Set the Status of ${removed} to the one that you want instead of removing it.`
@@ -333,25 +324,4 @@ async function readDetector(DetectorId: string): Promise<GetDetectorOutput> {
   );
   if (!detector) throw new ResourceNotFoundError(`${NAME} was not found`);
   return detector;
-}
-
-/** Returns the live state of the features and parts that the config sets. */
-function observedFeatures(wanted: Features, live: GetDetectorOutput): Features {
-  return wanted.flatMap((feature) => {
-    const actual = live.Features?.find(({ Name }) => Name === feature.Name);
-    if (!actual) return [];
-    const parts = feature.AdditionalConfiguration?.flatMap(({ Name }) => {
-      const part = actual.AdditionalConfiguration?.find(
-        (other) => other.Name === Name,
-      );
-      return part ? [{ Name, Status: part.Status }] : [];
-    });
-    return [
-      {
-        Name: feature.Name,
-        Status: actual.Status,
-        ...(parts && { AdditionalConfiguration: parts }),
-      },
-    ] as Features;
-  });
 }
