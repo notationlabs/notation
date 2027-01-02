@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/rds/blue-green-deployment",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "TargetDBParameterGroupName": {
+      "external": true
+    },
+    "TargetDBClusterParameterGroupName": {
+      "external": true
+    }
+  },
+  "omitRequests": ["DeleteTarget"]
+}

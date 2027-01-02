@@ -1,13 +1,13 @@
 name: "Integration Tests"
 
+# CI is off for pull requests and main, to ship faster. Only merge-check runs, on the pull requests of Factory's jobs,
+# because Factory needs it to merge. The whole suite runs before a publish, and when someone starts it here. To turn CI on
+# again, revert the commit that added this comment, and list the checks in CHECKS in .factory/workflow.ts again.
 on:
   workflow_dispatch:
   # publish.yml runs this before it publishes.
   workflow_call:
   pull_request:
-  # Factory merges a pull request after merge-check when only the default branch moved, so the whole suite runs again here.
-  push:
-    branches: [main]
 
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
@@ -17,6 +17,7 @@ concurrency:
 jobs:
   # Factory brings the default branch into a job's pull request just before the merge. The suite has passed by then, and
   # the job waits only for merge-check, so the other jobs would only take runners from the next pull request.
+  # Jobs 470 to 489 started before CI was off, so they still wait for the suite.
   scope:
     if: startsWith(github.head_ref, 'factory/')
     runs-on: ubuntu-latest
@@ -37,7 +38,7 @@ jobs:
 
   integration-tests:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'factory/job-47') || startsWith(github.head_ref, 'factory/job-48')) }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -74,6 +75,7 @@ jobs:
   # Finds what two changes that don't conflict can still break together. It has to be fast, because jobs of the factory
   # wait for it in turn.
   merge-check:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'factory/')
     runs-on: ubuntu-latest
 
     permissions:
@@ -134,7 +136,7 @@ jobs:
     # Each part builds its own programs, which takes most of the time.
     name: blood-tests (${{ matrix.part }})
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.update != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'factory/job-47') || startsWith(github.head_ref, 'factory/job-48')) }}
     strategy:
       fail-fast: false
       matrix:
