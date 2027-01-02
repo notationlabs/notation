@@ -451,6 +451,8 @@ export function generate(
   /** The blueprints of the service by ID, which can have the tag calls. */
   related = new Map<string, Blueprint>(),
   optional = false,
+  /** The blueprints that each resource type of the package follows. */
+  types = new Map<string, string[]>(),
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
@@ -1083,6 +1085,10 @@ export function generate(
     tags,
     unsupported,
   );
+  for (const type of Object.keys(spec.blocksDeleteOf)) {
+    const problem = blockedProblem(index, params, type, types.get(type));
+    if (problem) unsupported(problem);
+  }
   const unnamed = lookup?.fields.find(
     ({ path }) =>
       !params.some((param) => param.path === path) ||
@@ -1475,6 +1481,39 @@ export function generate(
     packageName: paths.packageName,
     path: `src/resources/${paths.folder}/${kebab(name)}.ts`,
   };
+}
+
+/**
+ * Returns why `blocksDeleteOf` can't have the type, if so. Deploy follows the
+ * references in the config, so without one the type would have no effect.
+ */
+function blockedProblem(
+  index: FieldIndex,
+  params: Param[],
+  type: string,
+  /** The blueprints of the type, or undefined if the package lacks the type. */
+  blueprints: string[] | undefined,
+): string | undefined {
+  if (!blueprints) {
+    return `blocksDeleteOf has ${type}, which isn't the type of a resource in the package`;
+  }
+  const refersTo = (path: string) => {
+    const { role, references } = index.get(path);
+    return (
+      role !== "output" &&
+      references !== undefined &&
+      blueprints.includes(references.resource)
+    );
+  };
+  const configured = params
+    .filter((param) => param.propertyType === "param")
+    .flatMap(({ path }) => [
+      path,
+      ...index.paths().filter((inside) => topField(index, inside) === path),
+    ]);
+  return configured.some(refersTo)
+    ? undefined
+    : `Remove ${type} from blocksDeleteOf, because the blueprint has no input that refers to it`;
 }
 
 /** Whether the call's name says that it creates, and never updates instead. */
@@ -7748,5 +7787,15 @@ function resourceMeta(
       `${reasons}  blocksDeleteOf: [${blocks.map((dependency) => `${dependency.className}.type`).join(", ")}],`,
     );
   }
+  for (const [i, [type, evidence]] of Object.entries(
+    spec?.blocksDeleteOf ?? {},
+  ).entries()) {
+    if (i === 0) meta.push("  blocksDeleteOf: [");
+    meta.push(
+      ...wrap(evidence, 73).map((line) => `    // ${line}`),
+      `    ${JSON.stringify(type)},`,
+    );
+  }
+  if (Object.keys(spec?.blocksDeleteOf ?? {}).length) meta.push("  ],");
   return meta;
 }

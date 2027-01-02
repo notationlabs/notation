@@ -87,6 +87,9 @@ export const decisions = z.strictObject({
     ])
     .optional(),
   deletes: z.union([z.literal(false), text]),
+  blocksDeleteOf: z
+    .record(z.string().regex(/^[\w-]+\/[\w-]+\/\w+$/), text)
+    .default({}),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),
   completeList: text.optional(),

@@ -112,6 +112,7 @@ function checkSupported(plan: Plan) {
   if (/[.[]/.test(plan.assignedKey!)) refuse("a key inside another value");
   if (spec.outputs.length) refuse("outputs other than the key");
   if (spec.deletionRefused) refuse("deletionRefused");
+  if (Object.keys(spec.blocksDeleteOf).length) refuse("blocksDeleteOf");
   if (Object.values(spec.fields).some((field) => field.rejectClear)) {
     refuse("rejectClear");
   }

@@ -38,6 +38,29 @@ function serviceBlueprints(serviceDir: string): [string, Blueprint][] {
     });
 }
 
+/**
+ * Returns the types of the resources in a provider package, each with the
+ * blueprints that its module names. A resource written by hand can have another
+ * class name than codegen would choose.
+ */
+export function resourceTypes(packageDir: string): Map<string, string[]> {
+  const types = new Map<string, string[]>();
+  const dir = join(packageDir, "src/resources");
+  for (const file of globSync("**/*.ts", { cwd: dir })) {
+    const code = readFileSync(join(dir, file), "utf8");
+    const provider = basename(packageDir);
+    const blueprints = [
+      ...code.matchAll(new RegExp(`\`(${provider}/[\\w-]+/[\\w-]+)\``, "g")),
+    ].map(([, id]) => id!);
+    for (const [, type] of code.matchAll(
+      new RegExp(`\\btype: "(${provider}/[\\w-]+/\\w+)"`, "g"),
+    )) {
+      types.set(type!, blueprints);
+    }
+  }
+  return types;
+}
+
 /** Generates the resource of a decisions file, without writing any files. */
 function load(repo: string, file: string, spec = readDecisions(file)) {
   const [provider, service, name] = spec.blueprint.split("/");
@@ -52,7 +75,10 @@ function load(repo: string, file: string, spec = readDecisions(file)) {
   const related = new Map(
     provider === "aws" ? serviceBlueprints(serviceDir) : [],
   );
-  const result = generate(blueprint, spec, related, optional);
+  const types = Object.keys(spec.blocksDeleteOf).length
+    ? resourceTypes(packageDir)
+    : undefined;
+  const result = generate(blueprint, spec, related, optional, types);
   return { spec, blueprint, packageDir, serviceDir, result };
 }
 
