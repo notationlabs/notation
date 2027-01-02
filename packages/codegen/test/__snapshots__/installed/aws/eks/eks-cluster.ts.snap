@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eksClient } from "src/resources/eks/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
 import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
@@ -149,6 +150,7 @@ export type EKSClusterSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type EKSClusterDependencies = {
+  iAMRole: IAMRoleInstance;
   subnet: EC2SubnetInstance;
   securityGroup: EC2SecurityGroupInstance;
   vPC: EC2VpcInstance;
@@ -157,7 +159,6 @@ export type EKSClusterDependencies = {
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/outposts/outpost, which has no resource in the package
 //   yet.
@@ -917,6 +918,8 @@ export const EKSCluster = eksCluster
     },
   })
   .requireDependencies<EKSClusterDependencies>()
-  .deriveParams(async () => ({}));
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.iAMRole.output.Arn,
+  }));
 
 export type EKSClusterInstance = InstanceType<typeof EKSCluster>;

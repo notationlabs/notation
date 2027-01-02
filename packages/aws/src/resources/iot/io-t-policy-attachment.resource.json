@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/iot/policy-attachment",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["recursive"],
+  "acceptCreateRace": {
+    "createEvidence": "AttachPolicy takes one policy and one target, and the blueprint identifies an attachment by both. A target can have up to 10 policies, so an attachment doesn't replace another one.",
+    "readEvidence": "ListAttachedPolicies takes the same target and returns the names of its policies, page by page. The read compares the policy name."
+  },
+  "fields": {
+    "policyName": {
+      "external": true
+    }
+  }
+}

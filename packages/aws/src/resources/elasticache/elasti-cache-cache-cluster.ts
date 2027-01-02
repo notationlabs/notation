@@ -381,6 +381,8 @@ export const ElastiCacheCacheCluster =
               nodeChanges(live, params.NumCacheNodes, state.NumCacheNodes)),
           };
           if (Object.keys(changes).length > 0) {
+            const pending = unsafePending(live);
+            if (pending) throw new Error(pending);
             await sendChange(`the cluster ${CacheClusterId}`, context, () =>
               elastiCacheClient().modifyCacheCluster({
                 CacheClusterId,
@@ -482,6 +484,31 @@ function unsafeChange(
   );
 }
 
+/** The pending changes that can delete data of a Memcached cluster. */
+const UNSAFE_PENDING = [
+  "NumCacheNodes",
+  "CacheNodeIdsToRemove",
+  "CacheNodeType",
+  "EngineVersion",
+  "ScaleConfig",
+] as const;
+
+/**
+ * Why deploy can't send any change to a Memcached cluster now. A request with
+ * `ApplyImmediately` also applies the changes that wait for the maintenance
+ * window, and these can delete data.
+ */
+function unsafePending(live: LiveCluster): string | undefined {
+  if (live.Engine !== "memcached") return undefined;
+  const pending = UNSAFE_PENDING.filter((name) => {
+    const value = live.PendingModifiedValues?.[name];
+    return Array.isArray(value) ? value.length > 0 : value != null;
+  });
+  return pending.length > 0
+    ? `The cluster ${live.CacheClusterId} has a change that waits for the maintenance window (${pending.join(", ")}). Any update by deploy would apply it at once, and that can delete data of a Memcached cluster. Apply or cancel it in ElastiCache, then deploy again.`
+    : undefined;
+}
+
 /**
  * Returns the request for another number of nodes. A node that is removed
  * loses its data, so deploy removes only nodes that it knows about.
@@ -492,11 +519,6 @@ function nodeChanges(
   recorded: number | undefined,
 ) {
   const ids = (live.CacheNodes ?? []).map((node) => node.CacheNodeId).sort();
-  if (live.PendingModifiedValues?.NumCacheNodes !== undefined) {
-    throw new Error(
-      `The cluster ${live.CacheClusterId} already has a change of its number of nodes, which waits for the maintenance window. Apply or cancel it in ElastiCache, then deploy again.`,
-    );
-  }
   if (ids.length !== live.NumCacheNodes) {
     throw new Error(
       `ElastiCache lists ${ids.length} of the ${live.NumCacheNodes} nodes of the cluster ${live.CacheClusterId}. Deploy again when it lists all of them.`,

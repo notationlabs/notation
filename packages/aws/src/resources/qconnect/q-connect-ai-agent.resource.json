@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/qconnect/ai-agent",
+  "level": "untested",
+  "name": "QConnectAIAgent",
+  "deletes": "ID, which assistants use",
+  "newKeyEvidence": "The blueprint describes clientToken as the idempotency token of CreateAIAgent, and says that a request that conflicts with a resource of the same name fails with ConflictException. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "clientToken"
+  ],
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "configuration": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  },
+  "omitFields": [
+    "configuration.orchestrationAIAgentConfiguration.toolConfigurations[].inputSchema",
+    "configuration.orchestrationAIAgentConfiguration.toolConfigurations[].outputSchema",
+    "configuration.orchestrationAIAgentConfiguration.inputSchemas",
+    "configuration.orchestrationAIAgentConfiguration.outputSchemas"
+  ]
+}

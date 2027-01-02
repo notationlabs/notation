@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/fsx/storage-virtual-machine-peer",
+  "level": "untested",
+  "deletes": "connection to the peer storage virtual machine",
+  "newKeyEvidence": "The blueprint describes ClientRequestToken as the idempotency token of CreateStorageVirtualMachinePeer, and says that a token identifies a single request and that the service generates the ID. It records no other link to an earlier request. Deploy never repeats a token.",
+  "omitRequests": [
+    "ClientRequestToken",
+    "State",
+    "StorageVirtualMachinePeerIds"
+  ],
+  "fields": {
+    "StorageVirtualMachineId": {
+      "external": true
+    },
+    "PeerSvmAlias": {
+      "rejectClear": "AWS doesn't document how to remove the alias. Set another value instead."
+    }
+  }
+}

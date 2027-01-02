@@ -565,21 +565,6 @@ export const ElastiCacheReplicationGroup =
             );
           }
         }
-        if (
-          "AuthToken" in patch &&
-          token !== undefined &&
-          !made.includes("token")
-        ) {
-          await step("token", () =>
-            elastiCache.modifyReplicationGroup({
-              ReplicationGroupId,
-              AuthToken: token,
-              AuthTokenUpdateStrategy:
-                params.AuthTokenUpdateStrategy ?? "ROTATE",
-              ApplyImmediately: true,
-            }),
-          );
-        }
         if ("NumNodeGroups" in patch && shards.length < NumNodeGroups) {
           await step("shards", () =>
             elastiCache.modifyReplicationGroupShardConfiguration({
@@ -596,6 +581,23 @@ export const ElastiCacheReplicationGroup =
           await replicas("decreaseReplicaCount", over);
         }
         if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+        // The token is the last step, because the next deploy would send the
+        // same token again if a step after it failed.
+        if (
+          "AuthToken" in patch &&
+          token !== undefined &&
+          !made.includes("token")
+        ) {
+          await step("token", () =>
+            elastiCache.modifyReplicationGroup({
+              ReplicationGroupId,
+              AuthToken: token,
+              AuthTokenUpdateStrategy:
+                params.AuthTokenUpdateStrategy ?? "ROTATE",
+              ApplyImmediately: true,
+            }),
+          );
+        }
       }),
 
     delete: async ({ ReplicationGroupId }, state, context) =>

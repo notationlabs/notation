@@ -131,8 +131,10 @@ The `version` matters, because deploy sends the token again when its source chan
 
 Deploy rotates a token in two steps, so that clients can move to the new one:
 
-1. Store the new token and raise `version`. Deploy adds it next to the old token, with the strategy `ROTATE`.
+1. Store the new token and raise `version`. Remove `AuthTokenUpdateStrategy` from your code, or set it to `"ROTATE"`. Deploy then adds the new token next to the old one.
 2. After all clients use the new token, set `AuthTokenUpdateStrategy: "SET"` and raise `version` again. Only the new token is then left.
+
+**Don't leave `"SET"` in your code for the next rotation.** Deploy would then replace the old token at once, and clients that still use it could no longer sign in.
 
 Deploy doesn't remove a token, because clients without a password could then connect. To move to user groups, set `UserGroupIds`, turn the token off in ElastiCache, and then remove `AuthToken` from your code.
 
@@ -181,7 +183,7 @@ Notation can't add a group to a global datastore, make a group from an existing 
 | `Durability` | `"default"`, `"async"`, `"sync"` or `"disabled"` |
 | `FinalSnapshotIdentifier` | The name of the backup that a delete takes |
 
-**Deploy applies changes at once, and not in the maintenance window.** A new node type or version can interrupt connections.
+**Deploy applies changes at once, and not in the maintenance window.** ElastiCache then also applies the changes that already wait for the window, such as one that you scheduled in the console. A new node type or version can interrupt connections.
 
 ## Cluster
 
@@ -207,6 +209,7 @@ Memcached keeps its data only in the memory of its nodes, so these rules protect
 
 - **Lowering `NumCacheNodes` removes the newest nodes and their data.** Deploy refuses it if the cluster has more nodes than deploy made. Set the live number first, and lower it after that.
 - **Deploy refuses a change to `CacheNodeType` or `EngineVersion` of a Memcached cluster**, because that can delete all data. Declare another cluster and move the clients.
+- **Deploy refuses every update of a Memcached cluster, except of its tags, while a change of its nodes, node type or version waits for the maintenance window.** An update would apply that change at once. Apply or cancel it in ElastiCache first.
 - Deploy never reboots a cluster.
 
 Valkey and Redis OSS can change both in place, but can't go back to an older version. `FinalSnapshotIdentifier` takes a last backup, as for a replication group. Memcached has no backups.

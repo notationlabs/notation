@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/license-manager/report-generator",
+  "level": "untested",
+  "name": "LicenseManagerReportGenerator",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken makes CreateLicenseManagerReportGenerator repeat an earlier request. Deploy never repeats a token, so each create gets the ARN that AWS assigns.",
+  "fields": {
+    "ReportContext": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

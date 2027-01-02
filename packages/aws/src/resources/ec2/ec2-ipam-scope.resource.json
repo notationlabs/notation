@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/ec2/ipam-scope",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "IpamScopeIds",
+    "RemoveExternalAuthorityConfiguration"
+  ],
+  "fields": {
+    "IpamId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    },
+    "ExternalAuthorityConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the external authority. Set the value that you want instead."
+    }
+  },
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["delete-complete"]
+  }
+}

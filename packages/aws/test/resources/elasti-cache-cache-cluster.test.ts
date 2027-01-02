@@ -9,6 +9,8 @@ type Live = Record<string, any> & { nodes: string[]; tags: any[] };
 let cluster: Live | undefined;
 /** The states that the next reads return before `available`. */
 let states: string[];
+/** The changes that wait for the maintenance window. */
+let pending: Record<string, unknown>;
 /** Whether ElastiCache keeps the cluster after a delete. */
 let keeps: boolean;
 let failures: Record<string, Error[]>;
@@ -26,6 +28,7 @@ const failing = (call: string) => {
 beforeEach(() => {
   cluster = undefined;
   states = [];
+  pending = {};
   keeps = false;
   failures = {};
   fake = fakeDeploys(
@@ -61,7 +64,7 @@ beforeEach(() => {
                 CacheNodeId,
                 Endpoint: { Address: `${CacheNodeId}.shop`, Port: 11211 },
               })),
-              PendingModifiedValues: {},
+              PendingModifiedValues: pending,
             },
           ],
         };
@@ -174,6 +177,33 @@ it.each([
     cluster![name] = before;
   }
   expect(fake.takeWrites()).toEqual([]);
+});
+
+it.each([
+  { NumCacheNodes: 1, CacheNodeIdsToRemove: ["0002"] },
+  { CacheNodeType: "cache.m7g.large" },
+  { EngineVersion: "1.6.30" },
+  { ScaleConfig: { ScalePercentage: 50 } },
+])("doesn't apply the pending change %o of Memcached", async (change) => {
+  await deploy(memcached);
+  fake.takeWrites();
+  pending = change;
+  // Without a request, the change keeps waiting.
+  await deploy(memcached);
+  for (const edit of [
+    { PreferredMaintenanceWindow: "sun:05:00-sun:06:00" },
+    { NumCacheNodes: 3 },
+  ]) {
+    await expect(deploy({ ...memcached, ...edit })).rejects.toThrow(
+      `maintenance window (${Object.keys(change).join(", ")})`,
+    );
+  }
+  expect(fake.takeWrites()).toEqual([]);
+
+  // ElastiCache can return an empty list after the change is gone.
+  pending = { CacheNodeIdsToRemove: [] };
+  await deploy({ ...memcached, AutoMinorVersionUpgrade: true });
+  expect(cluster!.AutoMinorVersionUpgrade).toBe(true);
 });
 
 it("repairs a setting, and sends only that setting", async () => {

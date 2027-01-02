@@ -450,6 +450,26 @@ it("rotates the AUTH token only when its source has a new version", async () => 
   ]);
 });
 
+it("sends a new AUTH token after all other steps", async () => {
+  await deployToken("1", TOKENS[0], sharded);
+  fake.takeWrites();
+  failures.ModifyReplicationGroupShardConfiguration = [
+    awsError("InvalidParameterValueException", "No shards"),
+  ];
+  const config = { ...sharded, NumNodeGroups: 3 };
+  await expect(deployToken("2", TOKENS[1], config)).rejects.toThrow(
+    "No shards",
+  );
+  expect(group!.token).toBe(TOKENS[0]);
+  await deployToken("2", TOKENS[1], config);
+  expect(group!.token).toBe(TOKENS[1]);
+  expect(calls()).toEqual([
+    "ModifyReplicationGroupShardConfiguration",
+    "ModifyReplicationGroupShardConfiguration",
+    "ModifyReplicationGroup",
+  ]);
+});
+
 it("sets a token that someone turned off, and doesn't turn one off", async () => {
   await deployToken("1", TOKENS[0]);
   group!.token = undefined;
