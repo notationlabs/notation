@@ -3375,7 +3375,16 @@ function schemaItems(
 
 // Returns the field with the default to document. The default in the decisions
 // replaces the blueprint's `readWhenNeverSet`. A required field has no default.
-function documented({ field, required }: Param, unset: unknown): Field {
+function documented({ field, required, tags }: Param, unset: unknown): Field {
+  if (tags?.restore) {
+    const warning =
+      "Each update removes the tags that aren't in the config, also those that someone else added.";
+    return {
+      ...field,
+      description: [field.description, warning].filter(Boolean).join(" "),
+      readWhenNeverSet: undefined,
+    };
+  }
   if (required) return { ...field, readWhenNeverSet: undefined };
   if (unset === undefined) return field;
   const value =
