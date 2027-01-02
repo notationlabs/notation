@@ -1613,6 +1613,122 @@ describe("what an AWS service does without a word", () => {
       }
     });
 
+    it("sends an object whose members the blueprint maps one by one", () => {
+      const sends = (b: typeof scheduleGroup, name: string, to: object) => {
+        const call = called(b, name);
+        call.sends = call.sends.filter(
+          (entry) => !("field" in entry && /^Config/.test(entry.field)),
+        );
+        for (const [member, path] of Object.entries(to)) {
+          call.sends.push({ path, field: `Config${member}` });
+        }
+      };
+      const create = "CreateScheduleGroup";
+      const evidence = (membersEvidence?: string) => ({
+        fields: { Config: { required: true, membersEvidence } },
+      });
+      const proof = evidence("UpdateGroup replaces the settings.");
+
+      // The same members at the same place are the whole value.
+      const b = config({});
+      sends(b, create, { ".Port": "Input.Port", ".Path": "Input.Path" });
+      expect(choose(b, required)).toContain("Input: params.Config,");
+
+      sends(b, create, { ".Port": "Port", ".Path": "HostPath" });
+      expect(choose(b, required)).toContain(
+        "Port: params.Config?.Port, HostPath: params.Config?.Path",
+      );
+      expect(() => choose(b, proof)).toThrow("Leave out membersEvidence");
+
+      sends(b, create, { ".Port": "Input.Port" });
+      expect(() => choose(b, required)).toThrow(
+        "CreateScheduleGroup does not send Config.Path",
+      );
+      expect(choose(b, omit("Config.Path"))).not.toMatch(/Path: v\./);
+
+      // The update might only change the members that it gets.
+      const patch = config({});
+      sends(patch, "UpdateGroup", { ".Port": "New.Port", ".Path": "New.Path" });
+      expect(() => choose(patch, required)).toThrow(
+        "UpdateGroup might keep Config.Port, Config.Path when a request leaves it out",
+      );
+      expect(choose(patch, proof)).toContain("New: params.Config,");
+      const requiredBy = [{ call: "UpdateGroup" }, { call: create }];
+      for (const field of named(patch, "Config").fields!) {
+        field.requiredBy = requiredBy as never;
+      }
+      expect(choose(patch, required)).toContain("New: params.Config,");
+
+      // The config can't leave out a member that only the update requires.
+      sends(patch, "UpdateGroup", { ".Port": "NewPort", ".Path": "NewPath" });
+      const [port, path] = named(patch, "Config").fields!;
+      port!.requiredBy = [{ call: "UpdateGroup" }] as never;
+      delete path!.requiredBy;
+      const code = choose(patch, proof);
+      expect(code).toMatch(/Port: v\.string/);
+      expect(code).toMatch(/Path: v\.optional/);
+
+      called(patch, "UpdateGroup").onOmittedFields = "kept";
+      expect(() => choose(patch, proof)).toThrow(
+        "UpdateGroup keeps Config.Path when a request leaves it out",
+      );
+
+      const mixed = config({});
+      called(mixed, create).sends.push({ path: "Port", field: "Config.Port" });
+      expect(() => choose(mixed, required)).toThrow("sent as a whole");
+    });
+
+    it("asks whether a list of values replaces the entries", () => {
+      const entries = (update: string) => {
+        const b = config({});
+        const list = named(b, "Config");
+        Object.assign(list, { type: "list<object>" });
+        list.fields = list.fields!.filter(({ name }) => name === "Path");
+        list.fields[0]!.requiredBy = [{ call: update }] as never;
+        list.updatedBy = [update];
+        const call = called(b, "UpdateGroup");
+        call.name = update;
+        call.sends = call.sends.filter(({ path }) => path !== "Config");
+        call.sends.push({ path: "Paths[]", field: "Config[].Path" });
+        const op = b.operations.find(({ name }) => name === "update")!;
+        op.steps.at(-1)!.oneOfCalls = [update];
+        return b;
+      };
+      const b = entries("UpdateGroup");
+      expect(() => choose(b, required)).toThrow(
+        "UpdateGroup might keep Config[].Path",
+      );
+      const evidence = { required: true, membersEvidence: "It replaces them." };
+      const proof = { fields: { Config: evidence } };
+      const sent = "Paths: params.Config?.map((entry) => entry.Path)";
+      expect(choose(b, proof)).toContain(sent);
+      named(b, "Config").onOmittedEntries = { entries: "removed" };
+      expect(choose(b, required)).toContain(sent);
+
+      // The names say that the calls only add or remove entries.
+      for (const name of ["AssignPaths", "UnassignPaths"]) {
+        expect(() => choose(entries(name), proof)).toThrow(
+          `${name} changes only a part of Config`,
+        );
+      }
+    });
+
+    it("compares a list whose members the read returns one by one", () => {
+      const b = config({ role: "output" });
+      Object.assign(named(b, "Config"), { type: "list<object>" });
+      const read = called(b, "GetScheduleGroup");
+      const returns = read.returns.filter((entry) => entry.path !== "Config");
+      const path = { path: "Config[].Path", field: "Config[].Path" };
+      const port = { path: "Config[].Port", field: "Config[].Port" };
+      read.returns = [...returns, path, port];
+      const compared = 'withoutOutputs(output.Config, ["[].Port"])';
+      expect(choose(b, required)).toContain(compared);
+      read.returns = [...returns, path];
+      expect(choose(b, required)).toContain(compared);
+      read.returns = [...returns, port];
+      expect(() => choose(b, required)).toThrow("Read lacks Config");
+    });
+
     it("leaves out nothing else", () => {
       const port = { acceptedBy: ["CreateScheduleGroup"] };
       expect(() => choose(config(port), omit("Config.Path"))).toThrow(
