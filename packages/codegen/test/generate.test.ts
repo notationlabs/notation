@@ -1226,54 +1226,6 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
-  it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {
-    const b = withField({});
-    b.fields.push({
-      ...named(b, "Config"),
-      name: "Zones",
-      updatedBy: ["AddZone", "RemoveZone"],
-    });
-    const send = { path: "Zones", field: "Zones" };
-    called(b, "CreateScheduleGroup").sends.push(send);
-    const choice = (zones: object) => ({
-      fields: { ...required.fields, Zones: zones },
-    });
-    expect(() => choose(b, required)).toThrow(
-      "Only AddZone and RemoveZone can change Zones, so a change would replace",
-    );
-    expect(choose(b, choice({ replace: true }))).toMatch(
-      /Zones: \{\s+propertyType: "param",\s+presence: "optional",\s+immutable: true/,
-    );
-    expect(choose(b, choice({ rejectReplace: "Keep the zones." }))).toContain(
-      "Keep the zones.",
-    );
-
-    // The update that the resource makes for Config might clear the zones.
-    const zones = named(b, "Zones") as { updatedBy: string[] };
-    const update = called(b, "UpdateGroup") as { onOmittedFields?: string };
-    zones.updatedBy = ["UpdateGroup"];
-    expect(() => choose(b, required)).toThrow(
-      "First check that UpdateGroup keeps Zones when a request leaves it out",
-    );
-    update.onOmittedFields = "removed";
-    expect(() => choose(b, choice({ replace: true }))).toThrow(
-      "UpdateGroup clears Zones",
-    );
-    delete update.onOmittedFields;
-    zones.updatedBy = ["AddZone", "RemoveZone"];
-
-    // The decisions could choose this call instead.
-    const add = { ...called(b, "UpdateGroup"), name: "AddZone" };
-    b.calls.push({ ...add, sends: [...add.sends, send] });
-    b.operations
-      .find((op) => op.name === "update")!
-      .steps.push({ oneOfCalls: ["AddZone"], when: "the zones differ" });
-    const updateCalls = ["UpdateGroup"];
-    expect(() =>
-      choose(b, { ...choice({ replace: true }), updateCalls }),
-    ).toThrow("AddZone and RemoveZone can change it");
-  });
-
   it("asks whether an input is a secret if its name looks like one", () => {
     const withName = (name: string, field: object = {}) => {
       const b = withField(field, false);
@@ -1325,6 +1277,54 @@ describe("what an AWS service does without a word", () => {
     const code = choose(nested, { omitFields: ["Login.Password"] });
     expect(code).toMatch(/Login: \{[^]+User: v\./);
     expect(code).not.toMatch(/Password: v\./);
+  });
+
+  it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {
+    const b = withField({});
+    b.fields.push({
+      ...named(b, "Config"),
+      name: "Zones",
+      updatedBy: ["AddZone", "RemoveZone"],
+    });
+    const send = { path: "Zones", field: "Zones" };
+    called(b, "CreateScheduleGroup").sends.push(send);
+    const choice = (zones: object) => ({
+      fields: { ...required.fields, Zones: zones },
+    });
+    expect(() => choose(b, required)).toThrow(
+      "Only AddZone and RemoveZone can change Zones, so a change would replace",
+    );
+    expect(choose(b, choice({ replace: true }))).toMatch(
+      /Zones: \{\s+propertyType: "param",\s+presence: "optional",\s+immutable: true/,
+    );
+    expect(choose(b, choice({ rejectReplace: "Keep the zones." }))).toContain(
+      "Keep the zones.",
+    );
+
+    // The update that the resource makes for Config might clear the zones.
+    const zones = named(b, "Zones") as { updatedBy: string[] };
+    const update = called(b, "UpdateGroup") as { onOmittedFields?: string };
+    zones.updatedBy = ["UpdateGroup"];
+    expect(() => choose(b, required)).toThrow(
+      "First check that UpdateGroup keeps Zones when a request leaves it out",
+    );
+    update.onOmittedFields = "removed";
+    expect(() => choose(b, choice({ replace: true }))).toThrow(
+      "UpdateGroup clears Zones",
+    );
+    delete update.onOmittedFields;
+    zones.updatedBy = ["AddZone", "RemoveZone"];
+
+    // The decisions could choose this call instead.
+    const add = { ...called(b, "UpdateGroup"), name: "AddZone" };
+    b.calls.push({ ...add, sends: [...add.sends, send] });
+    b.operations
+      .find((op) => op.name === "update")!
+      .steps.push({ oneOfCalls: ["AddZone"], when: "the zones differ" });
+    const updateCalls = ["UpdateGroup"];
+    expect(() =>
+      choose(b, { ...choice({ replace: true }), updateCalls }),
+    ).toThrow("AddZone and RemoveZone can change it");
   });
 
   it("repeats a fixed field that the update requires", () => {
