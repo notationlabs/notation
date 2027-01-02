@@ -264,7 +264,9 @@ const readOutput = async (key: FSxStorageVirtualMachineKey) => {
 
 /**
  * Untested. Replacement is disabled. An ONTAP storage virtual machine that
- * hosts volumes and provides file access endpoints.
+ * hosts volumes and provides file access endpoints. An update might remove a
+ * value that someone sets outside deploy for ActiveDirectoryConfiguration,
+ * SvmAdminPassword, if the config leaves it out.
  *
  * Follows the blueprint `aws/fsx/storage-virtual-machine` at version 1.0.0.
  */

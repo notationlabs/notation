@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { directoryServiceClient } from "src/resources/directory-service/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DirectoryServiceConditionalForwarderKey = {
   DirectoryId: string;
@@ -222,13 +226,18 @@ export const DirectoryServiceConditionalForwarder =
           throw new Error(
             "AWS does not document how to remove the IPv6 addresses. Set it to the value that you want instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "DnsIpAddrs",
+          "DnsIpv6Addrs",
+        ]);
         const directoryService = directoryServiceClient();
         try {
           await directoryService.updateConditionalForwarder(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

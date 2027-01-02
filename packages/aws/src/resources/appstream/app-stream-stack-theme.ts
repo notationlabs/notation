@@ -200,7 +200,8 @@ const readParams = (output: NonNullable<DescribeThemeForStackOutput>) => ({
 
 /**
  * Untested. Replacement is disabled. The custom branding for the application
- * catalog of a stack.
+ * catalog of a stack. An update might remove a value that someone sets outside
+ * deploy for FooterLinks, if the config leaves it out.
  *
  * Follows the blueprint `aws/appstream/stack-theme` at version 1.0.0.
  */

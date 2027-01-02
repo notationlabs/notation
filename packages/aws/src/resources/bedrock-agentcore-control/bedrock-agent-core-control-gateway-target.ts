@@ -19,6 +19,10 @@ import {
 import { bedrockAgentCoreControlClient } from "src/resources/bedrock-agentcore-control/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1045,7 +1049,9 @@ const readOutput = async (key: BedrockAgentCoreControlGatewayTargetKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Creates a target for a gateway.
+ * Untested. Replacement is disabled. Creates a target for a gateway. An update
+ * might remove a value that someone sets outside deploy for
+ * CredentialProviderConfigurations, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agentcore-control/gateway-target` at version 1.0.1.
  */
@@ -1136,13 +1142,21 @@ export const BedrockAgentCoreControlGatewayTarget =
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "GatewayTargetName",
+              "Description",
+              "MetadataConfiguration",
+              "PrivateEndpoint",
+              "CertificateConfigurations",
+            ]);
             const bedrockAgentCoreControl = bedrockAgentCoreControlClient();
             try {
               await bedrockAgentCoreControl.updateGatewayTarget(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update BedrockAgentCoreControlGatewayTarget",

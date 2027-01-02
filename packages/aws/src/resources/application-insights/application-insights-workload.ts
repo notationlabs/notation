@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { applicationInsightsClient } from "src/resources/application-insights/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -165,6 +169,25 @@ const readParams = (output: NonNullable<DescribeWorkloadOutput>) => ({
   Configuration: output.WorkloadConfiguration?.Configuration,
 });
 
+const readOutput = async (key: ApplicationInsightsWorkloadKey) => {
+  let output: DescribeWorkloadOutput | undefined;
+  const applicationInsights = applicationInsightsClient();
+  try {
+    output = await applicationInsights.describeWorkload(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, applicationInsights.describeWorkload);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "ApplicationInsightsWorkload was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures workload-specific monitoring on
  * a component.
@@ -198,21 +221,7 @@ export const ApplicationInsightsWorkload = applicationInsightsWorkload
     },
 
     read: async (key) => {
-      let output: DescribeWorkloadOutput | undefined;
-      const applicationInsights = applicationInsightsClient();
-      try {
-        output = await applicationInsights.describeWorkload(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, applicationInsights.describeWorkload);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ApplicationInsightsWorkload was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -229,11 +238,19 @@ export const ApplicationInsightsWorkload = applicationInsightsWorkload
         throw new Error(
           "AWS doesn't document how to remove the configuration. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "WorkloadName",
+        "Tier",
+        "Configuration",
+      ]);
       const applicationInsights = applicationInsightsClient();
       try {
-        await applicationInsights.updateWorkload(updateRequest(key, params));
+        await applicationInsights.updateWorkload(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -341,9 +345,28 @@ const readParams = (output: NonNullable<GetProjectProfileOutput>) => ({
   DomainUnitId: output.domainUnitId,
 });
 
+const readOutput = async (key: DataZoneProjectProfileKey) => {
+  let output: GetProjectProfileOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getProjectProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getProjectProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneProjectProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A SageMaker Unified Studio template that
- * controls which environments and resource settings a project can use.
+ * controls which environments and resource settings a project can use. An
+ * update might remove a value that someone sets outside deploy for
+ * EnvironmentConfigurations, if the config leaves it out.
  *
  * Follows the blueprint `aws/datazone/project-profile` at version 1.0.0.
  */
@@ -370,19 +393,7 @@ export const DataZoneProjectProfile = dataZoneProjectProfile
     },
 
     read: async (key) => {
-      let output: GetProjectProfileOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getProjectProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getProjectProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneProjectProfile was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -423,11 +434,22 @@ export const DataZoneProjectProfile = dataZoneProjectProfile
         throw new Error(
           "AWS doesn't say how an update removes DomainUnitId. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Status",
+        "ProjectResourceTags",
+        "AllowCustomProjectResourceTags",
+        "ProjectResourceTagsDescription",
+        "DomainUnitId",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateProjectProfile(updateRequest(key, params));
+        await dataZone.updateProjectProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

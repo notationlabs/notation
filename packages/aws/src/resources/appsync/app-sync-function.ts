@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appSyncClient } from "src/resources/appsync/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -260,6 +264,23 @@ const readParams = (output: NonNullable<GetFunctionOutput>) => ({
   FunctionArn: output.functionConfiguration?.functionArn,
 });
 
+const readOutput = async (key: AppSyncFunctionKey) => {
+  let output: GetFunctionOutput | undefined;
+  const appSync = appSyncClient();
+  try {
+    output = await appSync.getFunction(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, appSync.getFunction);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AppSyncFunction was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A reusable step for a GraphQL pipeline
  * resolver.
@@ -291,19 +312,7 @@ export const AppSyncFunction = appSyncFunction
     },
 
     read: async (key) => {
-      let output: GetFunctionOutput | undefined;
-      const appSync = appSyncClient();
-      try {
-        output = await appSync.getFunction(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, appSync.getFunction);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AppSyncFunction was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -346,11 +355,24 @@ export const AppSyncFunction = appSyncFunction
         throw new Error(
           "AWS doesn't say how to remove code. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "RequestMappingTemplate",
+        "ResponseMappingTemplate",
+        "FunctionVersion",
+        "SyncConfig",
+        "MaxBatchSize",
+        "Runtime",
+        "Code",
+      ]);
       const appSync = appSyncClient();
       try {
-        await appSync.updateFunction(updateRequest(key, params));
+        await appSync.updateFunction(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { appConfigClient } from "src/resources/appconfig/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AppConfigExperimentDefinitionKey = {
   ApplicationId: string;
@@ -369,6 +373,25 @@ const readParams = (output: NonNullable<GetExperimentDefinitionOutput>) => ({
   LaunchCriteria: output.LaunchCriteria,
 });
 
+const readOutput = async (key: AppConfigExperimentDefinitionKey) => {
+  let output: GetExperimentDefinitionOutput | undefined;
+  const appConfig = appConfigClient();
+  try {
+    output = await appConfig.getExperimentDefinition(readRequest(key));
+  } catch (error) {
+    const known = matchError(error, appConfig.getExperimentDefinition);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "AppConfigExperimentDefinition was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Define the feature flag, audience,
  * control, and treatments for an experiment.
@@ -398,21 +421,7 @@ export const AppConfigExperimentDefinition = appConfigExperimentDefinition
     },
 
     read: async (key) => {
-      let output: GetExperimentDefinitionOutput | undefined;
-      const appConfig = appConfigClient();
-      try {
-        output = await appConfig.getExperimentDefinition(readRequest(key));
-      } catch (error) {
-        const known = matchError(error, appConfig.getExperimentDefinition);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "AppConfigExperimentDefinition was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -432,11 +441,19 @@ export const AppConfigExperimentDefinition = appConfigExperimentDefinition
         throw new Error(
           "AWS doesn't document how to remove the launch criteria. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Hypothesis",
+        "AudienceDescription",
+        "LaunchCriteria",
+      ]);
       const appConfig = appConfigClient();
       try {
-        await appConfig.updateExperimentDefinition(updateRequest(key, params));
+        await appConfig.updateExperimentDefinition(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GlueUsageProfileKey = {
   Name: string;
@@ -169,6 +173,23 @@ const readParams = (output: NonNullable<GetUsageProfileOutput>) => ({
   Configuration: output.Configuration,
 });
 
+const readOutput = async (key: GlueUsageProfileKey) => {
+  let output: GetUsageProfileOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getUsageProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getUsageProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueUsageProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defaults and limits for Glue job and
  * session settings.
@@ -179,16 +200,14 @@ export const GlueUsageProfile = glueUsageProfile
   .defineSchema(glueUsageProfileItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getUsageProfile(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing GlueUsageProfile.");
-      } catch (error) {
-        const known = matchError(error, glue.getUsageProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createUsageProfile(createRequest(params));
       } catch (error) {
@@ -199,28 +218,22 @@ export const GlueUsageProfile = glueUsageProfile
     },
 
     read: async (key) => {
-      let output: GetUsageProfileOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getUsageProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getUsageProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GlueUsageProfile was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateUsageProfile(updateRequest(key, params));
+        await glue.updateUsageProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

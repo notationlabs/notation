@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudWatchLogsDeliveryDestinationKey = {
   DeliveryDestinationName: string;
@@ -221,12 +225,26 @@ export const CloudWatchLogsDeliveryDestination =
       update: async (key, patch, params) => {
         const cloudWatchLogs = cloudWatchLogsClient();
         if (Object.keys(patch).some((name) => name !== "Tags")) {
+          const current = await readOutput(key);
+          const unset = unsetSettings(
+            patch,
+            params,
+            readParams(current),
+            [
+              "OutputFormat",
+              "DeliveryDestinationConfiguration",
+              "DeliveryDestinationType",
+              "RoleArn",
+            ],
+            [],
+            { RoleArn: ["DeliveryDestinationType", ["XRAY"]] },
+          );
           try {
             await cloudWatchLogs.putDeliveryDestination(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
         }
         // The update might have removed the tags.

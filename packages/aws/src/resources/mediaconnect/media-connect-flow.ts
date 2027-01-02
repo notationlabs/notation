@@ -20,6 +20,10 @@ import { mediaConnectClient } from "src/resources/mediaconnect/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1090,7 +1094,8 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Ingests a live media stream and sends it
- * to outputs or entitled AWS accounts.
+ * to outputs or entitled AWS accounts. An update might remove a value that
+ * someone sets outside deploy for Maintenance, if the config leaves it out.
  *
  * Follows the blueprint `aws/mediaconnect/flow` at version 1.0.0.
  */
@@ -1182,10 +1187,20 @@ export const MediaConnectFlow = mediaConnectFlow
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "SourceFailoverConfig",
+              "SourceMonitoringConfig",
+              "FlowSize",
+              "NdiConfig",
+              "EncodingConfig",
+            ]);
             try {
-              await mediaConnect.updateFlow(updateRequest(key, params));
+              await mediaConnect.updateFlow(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update MediaConnectFlow", context, {
               updated: true,

@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -583,21 +587,31 @@ export const ConnectMetric = connectMetric
         "PrimaryEventSource" in patch ||
         "PositiveTrendIndicator" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "RelatedEventSources",
+          "PrimaryEventSource",
+          "PositiveTrendIndicator",
+        ]);
         try {
           await connect.updateMetricContent(
-            updateMetricContentRequest(key, params),
+            updateMetricContentRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("Name" in patch || "Description" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await connect.updateMetricMetadata(
-            updateMetricMetadataRequest(key, params),
+            updateMetricMetadataRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

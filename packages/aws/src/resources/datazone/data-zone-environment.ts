@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneEnvironmentKey = {
   DomainId: string;
@@ -295,11 +299,19 @@ export const DataZoneEnvironment = dataZoneEnvironment
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "GlossaryTerms",
+            "EnvironmentConfigurationName",
+          ]);
           const dataZone = dataZoneClient();
           try {
-            await dataZone.updateEnvironment(updateRequest(key, params));
+            await dataZone.updateEnvironment(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update DataZoneEnvironment", context, {
             updated: true,

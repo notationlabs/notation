@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -315,12 +319,30 @@ export const MediaPackageV2Channel = mediaPackageV2Channel
         );
       const elementalMediaPackageV2 = elementalMediaPackageV2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          [
+            "Description",
+            "InputSwitchConfiguration",
+            "OutputHeaderConfiguration",
+            "MultiviewConfiguration",
+          ],
+          [],
+          {
+            InputSwitchConfiguration: ["InputType", ["CMAF"]],
+            OutputHeaderConfiguration: ["InputType", ["CMAF"]],
+            MultiviewConfiguration: ["InputType", ["MULTIVIEW"]],
+          },
+        );
         try {
           await elementalMediaPackageV2.updateChannel(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

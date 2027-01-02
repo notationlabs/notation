@@ -19,6 +19,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -263,10 +267,17 @@ export const BedrockAgentFlowAlias = bedrockAgentFlowAlias
     update: async (key, patch, params) => {
       const bedrockAgent = bedrockAgentClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "ConcurrencyConfiguration",
+        ]);
         try {
-          await bedrockAgent.updateFlowAlias(updateRequest(key, params));
+          await bedrockAgent.updateFlowAlias(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

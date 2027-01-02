@@ -19,6 +19,10 @@ import {
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -476,7 +480,9 @@ const readOutput = async (key: DataZoneDataSourceKey) => {
 
 /**
  * Untested. Replacement is disabled. A project-owned definition for importing
- * technical metadata on demand or on a schedule.
+ * technical metadata on demand or on a schedule. An update might remove a value
+ * that someone sets outside deploy for Configuration, AssetFormsInput, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/datazone/data-source` at version 1.0.0.
  */
@@ -552,11 +558,21 @@ export const DataZoneDataSource = dataZoneDataSource
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "Recommendation",
+            "EnableSetting",
+            "Schedule",
+            "PublishOnImport",
+          ]);
           const dataZone = dataZoneClient();
           try {
-            await dataZone.updateDataSource(updateRequest(key, params));
+            await dataZone.updateDataSource(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update DataZoneDataSource", context, {
             updated: true,

@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { devOpsAgentClient } from "src/resources/devops-agent/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -169,6 +173,23 @@ const readParams = (output: NonNullable<GetAgentSpaceOutput>) => ({
   AwsSourceMode: output.agentSpace?.awsSourceMode,
 });
 
+const readOutput = async (key: DevOpsAgentAgentSpaceKey) => {
+  let output: GetAgentSpaceOutput | undefined;
+  const devOpsAgent = devOpsAgentClient();
+  try {
+    output = await devOpsAgent.getAgentSpace(readRequest(key));
+  } catch (error) {
+    const known = matchError(error, devOpsAgent.getAgentSpace);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DevOpsAgentAgentSpace was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A container for agent configuration,
  * integrations and operational data.
@@ -202,19 +223,7 @@ export const DevOpsAgentAgentSpace = devOpsAgentAgentSpace
     },
 
     read: async (key) => {
-      let output: GetAgentSpaceOutput | undefined;
-      const devOpsAgent = devOpsAgentClient();
-      try {
-        output = await devOpsAgent.getAgentSpace(readRequest(key));
-      } catch (error) {
-        const known = matchError(error, devOpsAgent.getAgentSpace);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DevOpsAgentAgentSpace was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -235,11 +244,20 @@ export const DevOpsAgentAgentSpace = devOpsAgentAgentSpace
         throw new Error(
           "AWS doesn't say how to remove awsSourceMode. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Locale",
+        "Preferences",
+        "AwsSourceMode",
+      ]);
       const devOpsAgent = devOpsAgentClient();
       try {
-        await devOpsAgent.updateAgentSpace(updateRequest(key, params));
+        await devOpsAgent.updateAgentSpace(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

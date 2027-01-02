@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -242,6 +246,23 @@ const readParams = (output: NonNullable<GetRuleOutput>) => ({
   Description: output.description,
 });
 
+const readOutput = async (key: DataZoneRuleKey) => {
+  let output: GetRuleOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getRule(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getRule);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneRule was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A governance rule that enforces
  * requirements for a DataZone workflow, such as publishing or requesting
@@ -274,28 +295,20 @@ export const DataZoneRule = dataZoneRule
     },
 
     read: async (key) => {
-      let output: GetRuleOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getRule(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getRule);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneRule was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateRule(updateRequest(key, params));
+        await dataZone.updateRule(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

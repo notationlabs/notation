@@ -20,6 +20,10 @@ import {
 } from "src/resources/utils/errors";
 import { lambdaCoreClient } from "src/resources/lambda-core/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -255,11 +259,17 @@ export const LambdaCoreNetworkConnector = lambdaCoreNetworkConnector
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "OperatorRole",
+          ]);
           const lambdaCore = lambdaCoreClient();
           try {
-            await lambdaCore.updateNetworkConnector(updateRequest(key, params));
+            await lambdaCore.updateNetworkConnector(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update LambdaCoreNetworkConnector",

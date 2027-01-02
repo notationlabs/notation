@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaPackageChannelKey = {
   Id: string;
@@ -164,10 +168,16 @@ export const MediaPackageChannel = mediaPackageChannel
         );
       const mediaPackage = mediaPackageClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
-          await mediaPackage.updateChannel(updateRequest(key, params));
+          await mediaPackage.updateChannel(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

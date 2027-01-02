@@ -26,6 +26,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -645,10 +649,30 @@ export const AppStreamStack = appStreamStack
         );
       const appStream = appStreamClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "DisplayName",
+          "StorageConnectors",
+          "RedirectURL",
+          "FeedbackURL",
+          "UserSettings",
+          "ApplicationSettings",
+          "AccessEndpoints",
+          "EmbedHostDomains",
+          "StreamingExperienceSettings",
+          "ContentRedirection",
+          "WebAuthnRedirection",
+          "AgentAccessConfig",
+          "StorageConnectorAuthentication",
+          "NetworkOptimizerConfiguration",
+        ]);
         try {
-          await appStream.updateStack(updateRequest(key, params));
+          await appStream.updateStack(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

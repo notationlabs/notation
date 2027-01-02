@@ -135,7 +135,9 @@ const readParams = (output: NonNullable<GetFarmOutput>) => ({
 
 /**
  * Untested. Replacement is disabled. The Regional container for the queues,
- * fleets, limits, budgets and storage profiles of AWS Deadline Cloud.
+ * fleets, limits, budgets and storage profiles of AWS Deadline Cloud. An update
+ * might remove a value that someone sets outside deploy for Description, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/deadline/farm` at version 1.0.0.
  */

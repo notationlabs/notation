@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AMPAnomalyDetectorKey = {
   WorkspaceId: string;
@@ -358,10 +362,17 @@ export const AMPAnomalyDetector = ampAnomalyDetector
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "MissingDataAction",
+              "Labels",
+            ]);
             try {
-              await amp.putAnomalyDetector(updateRequest(key, params));
+              await amp.putAnomalyDetector(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update AMPAnomalyDetector", context, {
               updated: true,

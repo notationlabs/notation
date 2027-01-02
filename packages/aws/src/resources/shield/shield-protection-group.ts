@@ -186,7 +186,8 @@ const readTags = async (target: string) => {
 /**
  * Untested. Replacement is disabled. Groups protected resources so Shield
  * Advanced can detect, mitigate, and report DDoS events using their combined
- * traffic.
+ * traffic. An update might remove a value that someone sets outside deploy for
+ * ResourceType, Members, if the config leaves it out.
  *
  * Follows the blueprint `aws/shield/protection-group` at version 1.0.0.
  */

@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaLiveSignalMapKey = {
   Id: string;
@@ -239,10 +243,18 @@ export const MediaLiveSignalMap = mediaLiveSignalMap
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "CloudWatchAlarmTemplateGroupIds",
+              "Description",
+              "EventBridgeRuleTemplateGroupIds",
+            ]);
             try {
-              await mediaLive.startUpdateSignalMap(updateRequest(key, params));
+              await mediaLive.startUpdateSignalMap(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update MediaLiveSignalMap", context, {
               updated: true,

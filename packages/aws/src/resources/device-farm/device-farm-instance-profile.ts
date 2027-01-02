@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { deviceFarmClient } from "src/resources/device-farm/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DeviceFarmInstanceProfileKey = {
   Arn: string;
@@ -134,6 +138,23 @@ const readParams = (output: NonNullable<GetInstanceProfileOutput>) => ({
   RebootAfterUse: output.instanceProfile?.rebootAfterUse,
 });
 
+const readOutput = async (key: DeviceFarmInstanceProfileKey) => {
+  let output: GetInstanceProfileOutput | undefined;
+  const deviceFarm = deviceFarmClient();
+  try {
+    output = await deviceFarm.getInstanceProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, deviceFarm.getInstanceProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DeviceFarmInstanceProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures package cleanup and reboot
  * policy for private devices.
@@ -167,21 +188,7 @@ export const DeviceFarmInstanceProfile = deviceFarmInstanceProfile
     },
 
     read: async (key) => {
-      let output: GetInstanceProfileOutput | undefined;
-      const deviceFarm = deviceFarmClient();
-      try {
-        output = await deviceFarm.getInstanceProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, deviceFarm.getInstanceProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DeviceFarmInstanceProfile was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -205,11 +212,20 @@ export const DeviceFarmInstanceProfile = deviceFarmInstanceProfile
         throw new Error(
           "AWS doesn't document how to remove this setting. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "PackageCleanup",
+        "ExcludeAppPackagesFromCleanup",
+        "RebootAfterUse",
+      ]);
       const deviceFarm = deviceFarmClient();
       try {
-        await deviceFarm.updateInstanceProfile(updateRequest(key, params));
+        await deviceFarm.updateInstanceProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

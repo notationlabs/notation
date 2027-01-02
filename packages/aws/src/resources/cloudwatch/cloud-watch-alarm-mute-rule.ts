@@ -21,6 +21,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudWatchAlarmMuteRuleKey = {
   Name: string;
@@ -277,10 +281,19 @@ export const CloudWatchAlarmMuteRule = cloudWatchAlarmMuteRule
         );
       const cloudWatch = cloudWatchClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "MuteTargets",
+          "StartDate",
+          "ExpireDate",
+        ]);
         try {
-          await cloudWatch.putAlarmMuteRule(updateRequest(key, params));
+          await cloudWatch.putAlarmMuteRule(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       // The update might have removed the tags.

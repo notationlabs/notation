@@ -19,6 +19,10 @@ import {
 } from "src/resources/utils/errors";
 import { fisClient } from "src/resources/fis/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -411,9 +415,28 @@ const readParams = (output: NonNullable<GetExperimentTemplateOutput>) => ({
   Arn: output.experimentTemplate?.arn,
 });
 
+const readOutput = async (key: FisExperimentTemplateKey) => {
+  let output: GetExperimentTemplateOutput | undefined;
+  const fis = fisClient();
+  try {
+    output = await fis.getExperimentTemplate(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, fis.getExperimentTemplate);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("FisExperimentTemplate was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines actions, targets, stop conditions,
- * and the IAM role for repeatable FIS experiments.
+ * and the IAM role for repeatable FIS experiments. An update might remove a
+ * value that someone sets outside deploy for ExperimentOptions, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/fis/experiment-template` at version 1.0.0.
  */
@@ -444,19 +467,7 @@ export const FisExperimentTemplate = fisExperimentTemplate
     },
 
     read: async (key) => {
-      let output: GetExperimentTemplateOutput | undefined;
-      const fis = fisClient();
-      try {
-        output = await fis.getExperimentTemplate(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, fis.getExperimentTemplate);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("FisExperimentTemplate was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -479,11 +490,19 @@ export const FisExperimentTemplate = fisExperimentTemplate
         throw new Error(
           "It isn't known whether AWS turns the report off when an update leaves out its settings. Turn it off in AWS FIS instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Targets",
+        "LogConfiguration",
+        "ExperimentReportConfiguration",
+      ]);
       const fis = fisClient();
       try {
-        await fis.updateExperimentTemplate(updateRequest(key, params));
+        await fis.updateExperimentTemplate(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

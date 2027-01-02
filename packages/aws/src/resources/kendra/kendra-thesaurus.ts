@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { kendraClient } from "src/resources/kendra/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type KendraThesaurusKey = {
   IndexId: string;
@@ -235,11 +239,17 @@ export const KendraThesaurus = kendraThesaurus
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+          ]);
           const kendra = kendraClient();
           try {
-            await kendra.updateThesaurus(updateRequest(key, params));
+            await kendra.updateThesaurus(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update KendraThesaurus", context, {
             updated: true,

@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appConfigClient } from "src/resources/appconfig/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AppConfigApplicationKey = {
   Id: string;
@@ -102,6 +106,23 @@ const readParams = (output: NonNullable<GetApplicationOutput>) => ({
   Description: output.Description,
 });
 
+const readOutput = async (key: AppConfigApplicationKey) => {
+  let output: GetApplicationOutput | undefined;
+  const appConfig = appConfigClient();
+  try {
+    output = await appConfig.getApplication(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, appConfig.getApplication);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AppConfigApplication was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Group configuration profiles and
  * environments under an application.
@@ -129,19 +150,7 @@ export const AppConfigApplication = appConfigApplication
     },
 
     read: async (key) => {
-      let output: GetApplicationOutput | undefined;
-      const appConfig = appConfigClient();
-      try {
-        output = await appConfig.getApplication(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, appConfig.getApplication);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AppConfigApplication was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -150,11 +159,17 @@ export const AppConfigApplication = appConfigApplication
         throw new Error(
           "AWS doesn't document how to remove the description. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const appConfig = appConfigClient();
       try {
-        await appConfig.updateApplication(updateRequest(key, params));
+        await appConfig.updateApplication(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

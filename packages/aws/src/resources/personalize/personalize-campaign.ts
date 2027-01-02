@@ -18,6 +18,10 @@ import {
 import { personalizeClient } from "src/resources/personalize/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type PersonalizeCampaignKey = {
   CampaignArn: string;
@@ -275,10 +279,17 @@ export const PersonalizeCampaign = personalizeCampaign
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "MinProvisionedTPS",
+              "CampaignConfig",
+            ]);
             try {
-              await personalize.updateCampaign(updateRequest(key, params));
+              await personalize.updateCampaign(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update PersonalizeCampaign",

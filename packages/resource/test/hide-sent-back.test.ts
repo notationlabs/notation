@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hideSentBack } from "src/resources/utils/sent-back";
+import { hideSentBack } from "src/hide-sent-back";
 
 it("hides every text inside the value", () => {
   const value = [

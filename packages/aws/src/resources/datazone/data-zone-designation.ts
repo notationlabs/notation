@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneDesignationKey = {
   DomainId: string;
@@ -146,6 +150,23 @@ const readParams = (output: NonNullable<GetDesignationOutput>) => ({
   DeletionProtection: output.deletionProtection,
 });
 
+const readOutput = async (key: DataZoneDesignationKey) => {
+  let output: GetDesignationOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getDesignation(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getDesignation);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneDesignation was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A SageMaker Unified Studio project role
  * and its permissions policy.
@@ -173,28 +194,22 @@ export const DataZoneDesignation = dataZoneDesignation
     },
 
     read: async (key) => {
-      let output: GetDesignationOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getDesignation(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getDesignation);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneDesignation was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateDesignation(updateRequest(key, params));
+        await dataZone.updateDesignation(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

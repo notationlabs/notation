@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { resilienceHubClient } from "src/resources/resiliencehub/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -284,11 +288,21 @@ export const ResilienceHubApp = resilienceHubApp
         throw new Error(
           "AWS doesn't say how to remove the subscriptions. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "PolicyArn",
+        "AssessmentSchedule",
+        "PermissionModel",
+        "EventSubscriptions",
+      ]);
       const resilienceHub = resilienceHubClient();
       try {
-        await resilienceHub.updateApp(updateRequest(key, params));
+        await resilienceHub.updateApp(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -258,7 +262,8 @@ const readOutput = async (key: DataZoneDataProductKey) => {
 
 /**
  * Untested. Replacement is disabled. A project-owned collection of catalog
- * assets that can be published together.
+ * assets that can be published together. An update might remove a value that
+ * someone sets outside deploy for FormsInput, if the config leaves it out.
  *
  * Follows the blueprint `aws/datazone/data-product` at version 1.0.0.
  */
@@ -320,13 +325,19 @@ export const DataZoneDataProduct = dataZoneDataProduct
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "GlossaryTerms",
+            "Items",
+          ]);
           const dataZone = dataZoneClient();
           try {
             await dataZone.createDataProductRevision(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update DataZoneDataProduct", context, {
             updated: true,

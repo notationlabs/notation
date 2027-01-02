@@ -19,6 +19,10 @@ import { personalizeClient } from "src/resources/personalize/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type PersonalizeSolutionKey = {
   SolutionArn: string;
@@ -310,7 +314,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The training configuration, including the
- * recipe, from which solution versions are trained.
+ * recipe, from which solution versions are trained. An update might remove a
+ * value that someone sets outside deploy for SolutionConfig, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/personalize/solution` at version 1.0.0.
  */
@@ -393,10 +399,16 @@ export const PersonalizeSolution = personalizeSolution
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "PerformIncrementalUpdate",
+            ]);
             try {
-              await personalize.updateSolution(updateRequest(key, params));
+              await personalize.updateSolution(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update PersonalizeSolution",

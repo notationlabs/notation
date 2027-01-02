@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { codeDeployClient } from "src/resources/codedeploy/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -510,12 +514,30 @@ const readParams = (output: NonNullable<GetDeploymentGroupOutput>) => ({
   TerminationHookEnabled: output.deploymentGroupInfo?.terminationHookEnabled,
 });
 
+const readOutput = async (key: CodeDeployDeploymentGroupKey) => {
+  let output: GetDeploymentGroupOutput | undefined;
+  const codeDeploy = codeDeployClient();
+  try {
+    output = await codeDeploy.getDeploymentGroup(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, codeDeploy.getDeploymentGroup);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("CodeDeployDeploymentGroup was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. An application’s deployment targets,
  * deployment policy, traffic routing settings, and rollback and notification
  * settings. Deploy finds the resource by its applicationName and
  * deploymentGroupName. If someone renames it outside deploy, deploy no longer
- * finds it and creates a new one.
+ * finds it and creates a new one. An update might remove a value that someone
+ * sets outside deploy for AutoScalingGroups, if the config leaves it out.
  *
  * Follows the blueprint `aws/codedeploy/deployment-group` at version 1.0.0.
  */
@@ -523,18 +545,16 @@ export const CodeDeployDeploymentGroup = codeDeployDeploymentGroup
   .defineSchema(codeDeployDeploymentGroupItems)
   .defineOperations({
     create: async (params) => {
-      const codeDeploy = codeDeployClient();
-      try {
-        await codeDeploy.getDeploymentGroup(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing CodeDeployDeploymentGroup.",
         );
-      } catch (error) {
-        const known = matchError(error, codeDeploy.getDeploymentGroup);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const codeDeploy = codeDeployClient();
       try {
         await codeDeploy.createDeploymentGroup(createRequest(params));
       } catch (error) {
@@ -545,21 +565,7 @@ export const CodeDeployDeploymentGroup = codeDeployDeploymentGroup
     },
 
     read: async (key) => {
-      let output: GetDeploymentGroupOutput | undefined;
-      const codeDeploy = codeDeployClient();
-      try {
-        output = await codeDeploy.getDeploymentGroup(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, codeDeploy.getDeploymentGroup);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "CodeDeployDeploymentGroup was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -647,11 +653,30 @@ export const CodeDeployDeploymentGroup = codeDeployDeploymentGroup
         throw new Error(
           "AWS doesn't say how to remove terminationHookEnabled. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "DeploymentConfigName",
+        "Ec2TagFilters",
+        "OnPremisesInstanceTagFilters",
+        "TriggerConfigurations",
+        "AlarmConfiguration",
+        "AutoRollbackConfiguration",
+        "OutdatedInstancesStrategy",
+        "DeploymentStyle",
+        "BlueGreenDeploymentConfiguration",
+        "LoadBalancerInfo",
+        "EcsServices",
+        "Ec2DeploymentOptions",
+        "DeploymentQueue",
+        "TerminationHookEnabled",
+      ]);
       const codeDeploy = codeDeployClient();
       try {
-        await codeDeploy.updateDeploymentGroup(updateRequest(key, params));
+        await codeDeploy.updateDeploymentGroup(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

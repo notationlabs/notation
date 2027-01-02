@@ -26,5 +26,6 @@
       "writeOnly": true,
       "rejectClear": "AWS doesn't say how to remove the tags. Set it to another value instead."
     }
-  }
+  },
+  "exclusive": [["include", "exclude"]]
 }

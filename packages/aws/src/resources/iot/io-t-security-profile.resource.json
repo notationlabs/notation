@@ -25,7 +25,8 @@
       "rejectClear": "AWS doesn't say how an update removes Behaviors. Set it to another value instead."
     },
     "additionalMetricsToRetain": {
-      "rejectClear": "AWS doesn't say how an update removes AdditionalMetricsToRetain. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how an update removes AdditionalMetricsToRetain. Set it to another value instead.",
+      "notSentBack": "AWS has deprecated it. AdditionalMetricsToRetainV2 has the same metrics and is sent back."
     },
     "additionalMetricsToRetainV2": {
       "rejectClear": "AWS doesn't say how an update removes AdditionalMetricsToRetainV2. Set it to another value instead."

@@ -48,7 +48,7 @@ Allow SES to write to the bucket in the policy of the bucket. In the same way, a
 
 `After` is the name of the rule that comes before this one. Without it, a new rule is the first of its set. Deploy can't see the position, so it doesn't notice if someone moves the rule.
 
-Deploy refuses to remove a parameter that was set. Set the value that you want instead. An update can reset settings that your code leaves out.
+Deploy refuses to remove a parameter that was set. Set the value that you want instead. An update keeps the settings that your code leaves out.
 
 After a delete, SES no longer runs these actions for incoming email. Email that was already saved stays.
 

@@ -19,6 +19,10 @@ import {
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -328,7 +332,9 @@ const readOutput = async (key: DataZoneProjectKey) => {
 
 /**
  * Untested. Replacement is disabled. A workspace that groups members,
- * environments, assets and subscriptions.
+ * environments, assets and subscriptions. An update might remove a value that
+ * someone sets outside deploy for ResourceTags, UserParameters, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/datazone/project` at version 1.0.0.
  */
@@ -387,11 +393,19 @@ export const DataZoneProject = dataZoneProject
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "GlossaryTerms",
+            "DomainUnitId",
+          ]);
           const dataZone = dataZoneClient();
           try {
-            await dataZone.updateProject(updateRequest(key, params));
+            await dataZone.updateProject(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update DataZoneProject", context, {
             updated: true,

@@ -20,6 +20,10 @@ import { networkFirewallClient } from "src/resources/network-firewall/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -713,7 +717,10 @@ const readOutput = async (key: NetworkFirewallFirewallPolicyV2Key) => {
  * Network Firewall firewalls. Deploy looks for a resource with the same
  * FirewallPolicyV2Name before it creates one, and refuses to take it over. If
  * someone else creates it between the search and the create, deploy takes it
- * over or overwrites it.
+ * over or overwrites it. An update might remove a value that someone sets
+ * outside deploy for FirewallRuleGroupEntries, IpsRuleGroupEntries,
+ * StatefulEngineOptions, PolicyVariables, Route53ResolvedIPValidation, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/network-firewall/firewall-policy-v2` at version 1.0.1.
  */
@@ -840,12 +847,20 @@ export const NetworkFirewallFirewallPolicyV2 = networkFirewallFirewallPolicyV2
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "PolicyMode",
+              "FirewallDefaultAction",
+              "TLSInspectionConfigurationArn",
+              "Description",
+              "EncryptionConfiguration",
+            ]);
             try {
               await networkFirewall.updateFirewallPolicyV2(
-                updateRequest(key, params, await readOutput(key)),
+                updateRequest(key, { ...params, ...unset }, current),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update NetworkFirewallFirewallPolicyV2",

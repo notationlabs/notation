@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaLiveCloudWatchAlarmTemplateGroupKey = {
   Id: string;
@@ -175,12 +179,16 @@ export const MediaLiveCloudWatchAlarmTemplateGroup =
           );
         const mediaLive = mediaLiveClient();
         if (Object.keys(patch).some((name) => name !== "Tags")) {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+          ]);
           try {
             await mediaLive.updateCloudWatchAlarmTemplateGroup(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
         }
         if (!("Tags" in patch)) return;

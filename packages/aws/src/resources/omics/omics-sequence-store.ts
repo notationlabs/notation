@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -256,7 +260,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. A store for genomic sequence files, held
- * as read sets in FASTQ, uBAM, BAM or CRAM format.
+ * as read sets in FASTQ, uBAM, BAM or CRAM format. An update might remove a
+ * value that someone sets outside deploy for S3AccessConfig, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/omics/sequence-store` at version 1.0.0.
  */
@@ -333,10 +339,18 @@ export const OmicsSequenceStore = omicsSequenceStore
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+              "FallbackLocation",
+              "PropagatedSetLevelTags",
+            ]);
             try {
-              await omics.updateSequenceStore(updateRequest(key, params));
+              await omics.updateSequenceStore(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update OmicsSequenceStore", context, {
               updated: true,

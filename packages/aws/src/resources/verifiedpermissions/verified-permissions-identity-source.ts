@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { verifiedPermissionsClient } from "src/resources/verifiedpermissions/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type VerifiedPermissionsIdentitySourceKey = {
   PolicyStoreId: string;
@@ -223,6 +227,25 @@ const readParams = (output: NonNullable<GetIdentitySourceOutput>) => ({
   PrincipalEntityType: output.principalEntityType,
 });
 
+const readOutput = async (key: VerifiedPermissionsIdentitySourceKey) => {
+  let output: GetIdentitySourceOutput | undefined;
+  const verifiedPermissions = verifiedPermissionsClient();
+  try {
+    output = await verifiedPermissions.getIdentitySource(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, verifiedPermissions.getIdentitySource);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "VerifiedPermissionsIdentitySource was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A Cognito user pool or OIDC provider
  * configured to map token claims to Cedar principals.
@@ -257,24 +280,7 @@ export const VerifiedPermissionsIdentitySource =
       },
 
       read: async (key) => {
-        let output: GetIdentitySourceOutput | undefined;
-        const verifiedPermissions = verifiedPermissionsClient();
-        try {
-          output = await verifiedPermissions.getIdentitySource(keyRequest(key));
-        } catch (error) {
-          const known = matchError(
-            error,
-            verifiedPermissions.getIdentitySource,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "VerifiedPermissionsIdentitySource was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
@@ -286,13 +292,17 @@ export const VerifiedPermissionsIdentitySource =
           throw new Error(
             "AWS does not document how to remove the principal entity type. Set it to another value instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "PrincipalEntityType",
+        ]);
         const verifiedPermissions = verifiedPermissionsClient();
         try {
           await verifiedPermissions.updateIdentitySource(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

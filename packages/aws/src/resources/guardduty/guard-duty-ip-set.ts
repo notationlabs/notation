@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { guardDutyClient } from "src/resources/guardduty/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -226,11 +230,17 @@ export const GuardDutyIpSet = guardDutyIpSet
         throw new Error(
           "AWS doesn't document how an update removes ExpectedBucketOwner. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "ExpectedBucketOwner",
+      ]);
       const guardDuty = guardDutyClient();
       try {
-        await guardDuty.updateIPSet(updateRequest(key, params));
+        await guardDuty.updateIPSet(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

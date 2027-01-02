@@ -18,6 +18,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { sesClient } from "src/resources/ses/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -296,9 +300,28 @@ const readParams = (output: NonNullable<DescribeReceiptRuleOutput>) => ({
   ScanEnabled: output.Rule?.ScanEnabled,
 });
 
+const readOutput = async (key: SESReceiptRuleKey) => {
+  let output: DescribeReceiptRuleOutput | undefined;
+  const ses = sesClient();
+  try {
+    output = await ses.describeReceiptRule(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, ses.describeReceiptRule);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("SESReceiptRule was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Matches incoming email recipients and runs
- * an ordered list of actions in a receipt rule set.
+ * an ordered list of actions in a receipt rule set. An update might remove a
+ * value that someone sets outside deploy for After, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/ses/receipt-rule` at version 1.0.0.
  */
@@ -306,16 +329,14 @@ export const SESReceiptRule = sesReceiptRule
   .defineSchema(sesReceiptRuleItems)
   .defineOperations({
     create: async (params) => {
-      const ses = sesClient();
-      try {
-        await ses.describeReceiptRule(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing SESReceiptRule.");
-      } catch (error) {
-        const known = matchError(error, ses.describeReceiptRule);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const ses = sesClient();
       try {
         await ses.createReceiptRule(createRequest(params));
       } catch (error) {
@@ -326,19 +347,7 @@ export const SESReceiptRule = sesReceiptRule
     },
 
     read: async (key) => {
-      let output: DescribeReceiptRuleOutput | undefined;
-      const ses = sesClient();
-      try {
-        output = await ses.describeReceiptRule(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, ses.describeReceiptRule);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("SESReceiptRule was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -375,10 +384,20 @@ export const SESReceiptRule = sesReceiptRule
         "Actions" in patch ||
         "ScanEnabled" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Enabled",
+          "TlsPolicy",
+          "Recipients",
+          "Actions",
+          "ScanEnabled",
+        ]);
         try {
-          await ses.updateReceiptRule(updateReceiptRuleRequest(key, params));
+          await ses.updateReceiptRule(
+            updateReceiptRuleRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("After" in patch) {

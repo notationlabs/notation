@@ -2,13 +2,13 @@
 
 Amazon CloudWatch collects metrics, and its alarms tell you when one crosses a limit. Notation manages these parts of it:
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`CloudWatchMetricAlarm`](#metric-alarm) | An alarm on a metric, an expression or a PromQL query | Tested |
+| Class                                                                       | Manages                                                   | Status       |
+| :-------------------------------------------------------------------------- | :-------------------------------------------------------- | :----------- |
+| [`CloudWatchMetricAlarm`](#metric-alarm)                                    | An alarm on a metric, an expression or a PromQL query     | Tested       |
 | [`CloudWatchResourceMetricsConfiguration`](#resource-metrics-configuration) | Which detailed metrics CloudWatch collects for a resource | **Untested** |
-| [`CloudWatchAlarmMuteRule`](#alarm-mute-rule) | When alarms don't run their actions | **Untested** |
-| [`CloudWatchAnomalyDetector`](#anomaly-detector) | A model of the normal values of a metric | **Untested** |
-| [`CloudWatchMetricStream`](#metric-stream) | The metrics that CloudWatch sends to Firehose | **Untested** |
+| [`CloudWatchAlarmMuteRule`](#alarm-mute-rule)                               | When alarms don't run their actions                       | **Untested** |
+| [`CloudWatchAnomalyDetector`](#anomaly-detector)                            | A model of the normal values of a metric                  | **Untested** |
+| [`CloudWatchMetricStream`](#metric-stream)                                  | The metrics that CloudWatch sends to Firehose             | **Untested** |
 
 CloudWatch is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -182,7 +182,8 @@ import { CloudWatchMetricStream } from "@notation/aws/resources/cloudwatch";
 export const archive = new CloudWatchMetricStream("archive", {
   config: {
     Name: "shop-metrics",
-    FirehoseArn: "arn:aws:firehose:eu-west-1:123456789012:deliverystream/shop-metrics",
+    FirehoseArn:
+      "arn:aws:firehose:eu-west-1:123456789012:deliverystream/shop-metrics",
     RoleArn: "arn:aws:iam::123456789012:role/shop-metrics", // <- can write to Firehose
     OutputFormat: "json",
     IncludeFilters: [{ Namespace: "AWS/Lambda" }], // <- otherwise it sends every metric
@@ -194,7 +195,7 @@ export const archive = new CloudWatchMetricStream("archive", {
 
 - `OutputFormat` is `"json"`, `"opentelemetry0.7"` or `"opentelemetry1.0"`.
 - Use either `IncludeFilters` or `ExcludeFilters`. You can change them, `StatisticsConfigurations` and `IncludeLinkedAccountsMetrics`, but deploy refuses to remove them.
-- **Set filters and statistics only in your code.** AWS doesn't say what an update does to a setting that the request leaves out, so a deploy might remove one that someone else added.
+- If someone else adds a filter or statistics that your code doesn't have, an update keeps them. If your code has one kind of filter, an update removes the other kind, because AWS accepts only one.
 - `Name` is fixed. Deploy refuses a name that a stream already has. If someone creates a stream with the name between Notation's check and its create, deploy overwrites it.
 - If a deploy stops while it creates a stream, check the stream in CloudWatch. Delete it if that deploy made it, then deploy again.
 - Notation doesn't start or stop a stream. The output `State` says whether it runs.

@@ -13,6 +13,11 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import { withoutEmpty } from "src/resources/utils/without-empty";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -423,9 +428,10 @@ const readParams = (output: NonNullable<GetResponseHeadersPolicyOutput>) => ({
   Comment: output.ResponseHeadersPolicy?.ResponseHeadersPolicyConfig?.Comment,
   CorsConfig:
     output.ResponseHeadersPolicy?.ResponseHeadersPolicyConfig?.CorsConfig,
-  SecurityHeadersConfig:
+  SecurityHeadersConfig: withoutEmpty(
     output.ResponseHeadersPolicy?.ResponseHeadersPolicyConfig
       ?.SecurityHeadersConfig,
+  ),
   ServerTimingHeadersConfig:
     output.ResponseHeadersPolicy?.ResponseHeadersPolicyConfig
       ?.ServerTimingHeadersConfig,
@@ -494,14 +500,23 @@ export const CloudFrontResponseHeadersPolicy = cloudFrontResponseHeadersPolicy
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Comment",
+        "CorsConfig",
+        "SecurityHeadersConfig",
+        "ServerTimingHeadersConfig",
+        "CustomHeadersConfig",
+        "RemoveHeadersConfig",
+      ]);
       const cloudFront = cloudFrontClient();
       try {
         await cloudFront.updateResponseHeadersPolicy(
-          updateRequest(key, params, await readOutput(key)),
+          updateRequest(key, { ...params, ...unset }, current),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

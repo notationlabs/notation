@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -231,6 +235,23 @@ const readParams = (output: NonNullable<GetSubscriptionTargetOutput>) => ({
   SubscriptionGrantCreationMode: output.subscriptionGrantCreationMode,
 });
 
+const readOutput = async (key: DataZoneSubscriptionTargetKey) => {
+  let output: GetSubscriptionTargetOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getSubscriptionTarget(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getSubscriptionTarget);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneSubscriptionTarget was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. The destination and access configuration
  * used to fulfill subscriptions in an environment.
@@ -260,21 +281,7 @@ export const DataZoneSubscriptionTarget = dataZoneSubscriptionTarget
     },
 
     read: async (key) => {
-      let output: GetSubscriptionTargetOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getSubscriptionTarget(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getSubscriptionTarget);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DataZoneSubscriptionTarget was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -290,11 +297,18 @@ export const DataZoneSubscriptionTarget = dataZoneSubscriptionTarget
         throw new Error(
           "AWS doesn't say how an update removes SubscriptionGrantCreationMode. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Provider",
+        "SubscriptionGrantCreationMode",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateSubscriptionTarget(updateRequest(key, params));
+        await dataZone.updateSubscriptionTarget(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

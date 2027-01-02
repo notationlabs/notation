@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -317,10 +321,17 @@ export const RolesAnywhereTrustAnchor = rolesAnywhereTrustAnchor
         );
       const rolesAnywhere = rolesAnywhereClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "CrlDpRevocationEnabled",
+          "AliasName",
+        ]);
         try {
-          await rolesAnywhere.updateTrustAnchor(updateRequest(key, params));
+          await rolesAnywhere.updateTrustAnchor(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

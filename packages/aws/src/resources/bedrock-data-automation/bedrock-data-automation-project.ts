@@ -19,6 +19,10 @@ import {
 import { bedrockDataAutomationClient } from "src/resources/bedrock-data-automation/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -890,7 +894,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Configures standard and custom output for
- * Bedrock Data Automation, with optional blueprint and library associations.
+ * Bedrock Data Automation, with optional blueprint and library associations. An
+ * update might remove a value that someone sets outside deploy for
+ * ProjectDescription, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-data-automation/project` at version 1.0.0.
  */
@@ -976,12 +982,18 @@ export const BedrockDataAutomationProject = bedrockDataAutomationProject
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "CustomOutputConfiguration",
+              "OverrideConfiguration",
+              "DataAutomationLibraryConfiguration",
+            ]);
             try {
               await bedrockDataAutomation.updateDataAutomationProject(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update BedrockDataAutomationProject",

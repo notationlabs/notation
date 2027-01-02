@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type RolesAnywhereCrlKey = {
   CrlId: string;
@@ -251,10 +255,16 @@ export const RolesAnywhereCrl = rolesAnywhereCrl
     update: async (key, patch, params) => {
       const rolesAnywhere = rolesAnywhereClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "AliasName",
+        ]);
         try {
-          await rolesAnywhere.updateCrl(updateRequest(key, params));
+          await rolesAnywhere.updateCrl(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

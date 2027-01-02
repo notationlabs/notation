@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { ec2Client } from "src/resources/ec2/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -173,7 +177,9 @@ const readOutput = async (key: EC2SnapshotLockKey) => {
  * Untested. Replacement is disabled. Protect an EBS snapshot from deletion
  * until its lock expires or is removed. Deploy reads the resource before it
  * creates it, and refuses one that exists. If someone else creates it between
- * the read and the create, deploy overwrites it or takes it over.
+ * the read and the create, deploy overwrites it or takes it over. An update
+ * might remove a value that someone sets outside deploy for ExpirationDate, if
+ * the config leaves it out.
  *
  * Follows the blueprint `aws/ec2/snapshot-lock` at version 1.1.0.
  */
@@ -208,11 +214,15 @@ export const EC2SnapshotLock = ec2SnapshotLock
         throw new Error("AWS doesn't say how to remove CoolOffPeriod.");
       if ("ExpirationDate" in patch && params.ExpirationDate === undefined)
         throw new Error("AWS doesn't say how to remove ExpirationDate.");
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "CoolOffPeriod",
+      ]);
       const ec2 = ec2Client();
       try {
-        await ec2.lockSnapshot(updateRequest(key, params));
+        await ec2.lockSnapshot(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

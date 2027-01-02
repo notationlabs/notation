@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type APIGatewayV2PortalProductKey = {
   PortalProductId: string;
@@ -111,6 +115,23 @@ const readParams = (output: NonNullable<GetPortalProductOutput>) => ({
   PortalProductArn: output.PortalProductArn,
 });
 
+const readOutput = async (key: APIGatewayV2PortalProductKey) => {
+  let output: GetPortalProductOutput | undefined;
+  const apiGatewayV2 = apiGatewayV2Client();
+  try {
+    output = await apiGatewayV2.getPortalProduct(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, apiGatewayV2.getPortalProduct);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("APIGatewayV2PortalProduct was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Groups REST endpoint and documentation
  * pages for inclusion in portals.
@@ -144,21 +165,7 @@ export const APIGatewayV2PortalProduct = apiGatewayV2PortalProduct
     },
 
     read: async (key) => {
-      let output: GetPortalProductOutput | undefined;
-      const apiGatewayV2 = apiGatewayV2Client();
-      try {
-        output = await apiGatewayV2.getPortalProduct(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, apiGatewayV2.getPortalProduct);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "APIGatewayV2PortalProduct was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -167,11 +174,17 @@ export const APIGatewayV2PortalProduct = apiGatewayV2PortalProduct
         throw new Error(
           "AWS doesn't say how to remove Description. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const apiGatewayV2 = apiGatewayV2Client();
       try {
-        await apiGatewayV2.updatePortalProduct(updateRequest(key, params));
+        await apiGatewayV2.updatePortalProduct(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

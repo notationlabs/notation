@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { sesClient } from "src/resources/ses/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SESEmailTemplateKey = {
   TemplateName: string;
@@ -113,6 +117,23 @@ const readParams = (output: NonNullable<GetTemplateOutput>) => ({
   HtmlPart: output.Template?.HtmlPart,
 });
 
+const readOutput = async (key: SESEmailTemplateKey) => {
+  let output: GetTemplateOutput | undefined;
+  const ses = sesClient();
+  try {
+    output = await ses.getTemplate(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, ses.getTemplate);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("SESEmailTemplate was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Stores the subject and email bodies for
  * personalized email.
@@ -123,16 +144,14 @@ export const SESEmailTemplate = sesEmailTemplate
   .defineSchema(sesEmailTemplateItems)
   .defineOperations({
     create: async (params) => {
-      const ses = sesClient();
-      try {
-        await ses.getTemplate(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing SESEmailTemplate.");
-      } catch (error) {
-        const known = matchError(error, ses.getTemplate);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const ses = sesClient();
       try {
         await ses.createTemplate(createRequest(params));
       } catch (error) {
@@ -143,19 +162,7 @@ export const SESEmailTemplate = sesEmailTemplate
     },
 
     read: async (key) => {
-      let output: GetTemplateOutput | undefined;
-      const ses = sesClient();
-      try {
-        output = await ses.getTemplate(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, ses.getTemplate);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("SESEmailTemplate was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -172,11 +179,17 @@ export const SESEmailTemplate = sesEmailTemplate
         throw new Error(
           "AWS doesn't document how an update removes HtmlPart. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "SubjectPart",
+        "TextPart",
+        "HtmlPart",
+      ]);
       const ses = sesClient();
       try {
-        await ses.updateTemplate(updateRequest(key, params));
+        await ses.updateTemplate(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
