@@ -383,19 +383,24 @@ export const release = new apiGateway.APIGatewayV2Deployment("chat:release-1", {
 
 ## Developer portal pages
 
-A portal product groups the documentation of your APIs in an API Gateway portal. Notation doesn't manage portals or portal products. Create them outside Notation, and use the ID of the product.
+A portal product groups the documentation of your APIs in an API Gateway portal. Notation doesn't manage the portals, so create them outside Notation and add the product there.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| `APIGatewayV2PortalProduct` | A product, which holds the pages | **Untested** |
 | `APIGatewayV2ProductPage` | A page in Markdown | **Untested** |
 | `APIGatewayV2ProductRestEndpointPage` | The page of a method of a REST API | **Untested** |
 
 ```ts [infra/portal.ts]
 import { apiGateway } from "@notation/aws/resources";
 
+export const shop = new apiGateway.APIGatewayV2PortalProduct("portal:shop", {
+  config: { DisplayName: "Shop API", Description: "Orders and deliveries" },
+});
+
 export const start = new apiGateway.APIGatewayV2ProductPage("portal:start", {
   config: {
-    PortalProductId: "a1b2c3d4e5",
+    PortalProductId: shop.outputRef("PortalProductId"),
     DisplayContent: { Title: "Get started", Body: "# Get started" },
   },
 });
@@ -404,7 +409,7 @@ export const listOrders = new apiGateway.APIGatewayV2ProductRestEndpointPage(
   "portal:list-orders",
   {
     config: {
-      PortalProductId: "a1b2c3d4e5",
+      PortalProductId: shop.outputRef("PortalProductId"),
       RestEndpointIdentifier: {
         IdentifierParts: {
           RestApiId: "f6g7h8i9j0",
@@ -423,11 +428,43 @@ export const listOrders = new apiGateway.APIGatewayV2ProductRestEndpointPage(
 
 The page of a method shows the documentation in the REST API. Notation can't override its text, because AWS doesn't return the overrides in the form that it takes them. Don't add overrides outside Notation, because AWS doesn't document whether an update of `TryItState` keeps them.
 
+`DisplayName` and `Description` of a product can change. Deploy can't remove a `Description`, so set it to another text instead. Notation doesn't manage the order of the pages or the tags of a product. The output `PortalProductArn` is the ARN that a portal needs.
+
+**Destroying a product deletes all of its pages**, also those that you made outside Notation.
+
+## VPC links
+
+A VPC link lets an HTTP API reach a load balancer or a service in the private subnets of a VPC:
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `APIGatewayV2VpcLink` | The connection of API Gateway to a VPC | **Untested** |
+
+```ts [infra/network.ts]
+import { apiGateway } from "@notation/aws/resources";
+
+export const vpcLink = new apiGateway.APIGatewayV2VpcLink("vpc-link", {
+  config: {
+    Name: "shop",
+    SubnetIds: ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+    SecurityGroupIds: ["sg-0123456789abcdef0"],
+  },
+});
+```
+
+Use the output `VpcLinkId` as the `ConnectionId` of an integration. Deploy waits until the link is available, and until a deleted one is gone.
+
+**Only `Name` can change.** For other subnets or security groups, declare another link with a new resource ID, move your integrations to it, then remove the old one. Notation doesn't manage the tags of a link.
+
+AWS turns a link off after 60 days without traffic, and its requests fail while AWS turns it on again.
+
 ## Permissions of these resources
 
 Domains, mappings, models and deployments need `apigateway:POST`, `apigateway:GET`, `apigateway:PATCH` and `apigateway:DELETE` on their paths, such as `arn:aws:apigateway:eu-west-1::/domainnames/*` and `arn:aws:apigateway:eu-west-1::/apis/*`. The first Regional domain of an account also needs `iam:CreateServiceLinkedRole`.
 
-Portal pages need the permissions to create, get, update and delete them, such as `apigateway:CreateProductPage` and `apigateway:CreateProductRestEndpointPage`.
+VPC links need the same four actions on `arn:aws:apigateway:eu-west-1::/vpclinks` and the paths below it.
+
+Portal products and pages need the permissions to create, get, update and delete them, such as `apigateway:CreatePortalProduct`, `apigateway:CreateProductPage` and `apigateway:CreateProductRestEndpointPage`.
 
 ## Conflicts and interrupted creates
 

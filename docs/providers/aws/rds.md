@@ -11,6 +11,7 @@ RDS runs relational databases, including Aurora clusters. Notation manages resou
 | [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database        | **Untested** |
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions           | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it       | **Untested** |
+| [`RDSBranch`](#branch)                            | A temporary copy of an Aurora PostgreSQL cluster              | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
 
@@ -26,7 +27,7 @@ Import the classes from the path of the service, `@notation/aws/resources/rds`.
 
 The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too, except that a new name [replaces a subnet group](#subnet-group).
 
-Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new proxy, endpoint, shard group, global database or blue/green deployment is available. It also waits until a deleted one is gone, except for a global database.
+Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new proxy, endpoint, shard group, global database, blue/green deployment or branch is available. It also waits until a deleted one is gone, except for a global database.
 
 All of these resources except the blue/green deployment take `Tags`, an object with a value for each key. You can change the tags in place.
 
@@ -261,6 +262,37 @@ All parameters are fixed. Deploy only checks that the deployment still exists, a
 
 **Destroying the deployment deletes neither the production database nor the copy.** AWS bills the copy until you delete it yourself. After a switch, the old production database stays too, and is billed as well. The old cluster of an Aurora database is read-only until you destroy the deployment, and can accept writes afterwards.
 
+## Branch
+
+A branch is a copy of an Aurora cluster that has its own endpoint, for example to try a migration. Branches are in preview for Aurora PostgreSQL 17 and later, in `us-east-2`, `eu-central-1` and `ap-south-1`:
+
+```ts [infra/database.ts]
+import { RDSBranch } from "@notation/aws/resources/rds";
+
+export const migration = new RDSBranch("migration", {
+  config: {
+    DBClusterIdentifier: "shop",
+    BranchName: "try-migration",
+    TtlSeconds: 604800, // <- 7 days
+    ScalingConfiguration: { MaxCapacity: 4, SecondsUntilAutoPause: 300 },
+  },
+});
+```
+
+**A branch expires, and AWS then deletes it with its data.** If the class is still in your code, the next deploy creates a new copy of the cluster.
+
+| Parameter              | Description                                                                                                                                                         |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DBClusterIdentifier`  | Required, fixed. The cluster to copy                                                                                                                                |
+| `BranchName`           | Required, fixed. 1 to 63 letters, digits and hyphens, starting with a letter                                                                                        |
+| `SourceBranchName`     | Fixed. Another branch to copy instead of the cluster. It can't be a copy of a branch itself. Leave out `TtlSeconds`, because the new branch expires with its source |
+| `TtlSeconds`           | Fixed. How long the branch lives, from `3600` to `7776000`. Defaults to `86400`, which is a day                                                                     |
+| `ScalingConfiguration` | Fixed. `MaxCapacity` is up to 64 Aurora capacity units. `SecondsUntilAutoPause` is how long an idle branch waits before it pauses                                   |
+
+The outputs are `BranchArn`, `Endpoint`, `Port` and `BranchExpiryTime`.
+
+**Destroying a branch deletes its database.** The cluster stays as it is. Delete the branches that were made from a branch first.
+
 ## Permissions
 
 Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToResource` and `RemoveTagsFromResource` for the tags:
@@ -274,6 +306,7 @@ Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToRe
 | `RDSDBShardGroup`        | `CreateDBShardGroup`, `DescribeDBShardGroups`, `ModifyDBShardGroup`, `DeleteDBShardGroup`                        |
 | `RDSGlobalCluster`       | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                    |
 | `RDSBlueGreenDeployment` | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below |
+| `RDSBranch`              | `CreateBranch`, `DescribeBranches`, `DeleteBranch`                                                               |
 
 AWS creates and deletes databases for a blue/green deployment with your permissions:
 

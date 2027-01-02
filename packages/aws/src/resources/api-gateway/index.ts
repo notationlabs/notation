@@ -9,3 +9,5 @@ export * from "./api-gateway-v2-domain-name";
 export * from "./api-gateway-v2-model";
 export * from "./api-gateway-v2-product-page";
 export * from "./api-gateway-v2-product-rest-endpoint-page";
+export * from "./api-gateway-v2-portal-product";
+export * from "./api-gateway-v2-vpc-link";
