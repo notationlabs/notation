@@ -198,6 +198,10 @@ function layoutOf(provider: string): Layout {
   );
 }
 
+function isSharedProvider(blueprint: Blueprint): boolean {
+  return isSharedLayout(layoutOf(blueprint.provider.toLowerCase()));
+}
+
 /** Whether the provider has no layout of its own, as AWS and Cloudflare do. */
 function isSharedLayout(layout: Layout): boolean {
   return layout.errorsModule === "@notation/resource";
@@ -799,6 +803,16 @@ export function generate(
   }
   const shared = !["AWS", "Cloudflare"].includes(blueprint.provider);
   if (shared) {
+    // A 404 can also mean that the parent is missing, or that the token can't
+    // see the resource. Deploy would then create it again.
+    const unproven = [read, remove].filter(
+      (op) => !isGraphql(op.call) && !handlesNotFound(context, op),
+    );
+    if (unproven.length && !spec.notFoundEvidence) {
+      unsupported(
+        `The blueprint doesn't say what ${unproven.map(({ call }) => call.name).join(" and ")} return for a missing resource. Set notFoundEvidence to the evidence that a 404 means only that`,
+      );
+    }
     spec.deletedWhenSet ??= shape.members.find(
       (entry) =>
         /^deleted_?at$/i.test(entry.field) &&
@@ -1750,8 +1764,15 @@ function possibleSecrets(
   keys: string[],
   spec: Decisions,
 ): string[] {
-  // Deploy also stores the key and these outputs.
-  const stored = [...keys, ...spec.outputs];
+  // Deploy also stores the key and these outputs. Only the create of another
+  // provider may return a secret, and it must not get lost.
+  const stored = [
+    ...keys,
+    ...spec.outputs,
+    ...createAnswers(index.blueprint)
+      .filter(isMapped)
+      .map((entry) => topField(index, entry.field)),
+  ];
   const isMarked = (path: string) => Boolean(index.get(path).sensitive);
   const typeOf = (path: string) => parseType(index.get(path).type).item;
   const paths = index
@@ -1767,9 +1788,7 @@ function possibleSecrets(
     return (
       !references &&
       /^(string|binary)$/.test(typeOf(path)) &&
-      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
-        name,
-      ) &&
+      SECRET_NAME.test(name) &&
       // `AdminSecret` can be the ARN of a secret. A password never is.
       (/(password|passphrase)$/i.test(name) ||
         !/\b(ARN|Amazon Resource Name)\b/i.test(description))
@@ -1795,6 +1814,22 @@ function possibleSecrets(
   return [...named, ...shapeless];
 }
 
+const SECRET_NAME =
+  /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i;
+
+/** Returns what the create calls return, for a provider on the shared path. */
+function createAnswers(blueprint: Blueprint): Call["returns"] {
+  if (!isSharedProvider(blueprint)) return [];
+  const steps = blueprint.operations
+    .filter(({ name }) => name === "create")
+    .flatMap(({ steps }) => steps);
+  return blueprint.calls
+    .filter(({ name }) =>
+      steps.some(({ oneOfCalls }) => namesCall(oneOfCalls, name)),
+    )
+    .flatMap(({ returns }) => returns);
+}
+
 /** Returns the blueprint with the secrets that the decisions mark. */
 function withSecrets(
   blueprint: Blueprint,
@@ -1811,7 +1846,22 @@ function withSecrets(
     [path, ...index.ancestors(path)].some((part) =>
       spec.omitFields.includes(part),
     );
+  const unmapped = createAnswers(blueprint)
+    .filter((entry) => !isMapped(entry))
+    .map(({ path }) => path)
+    .filter(
+      (path) =>
+        /connection_?(uri|url|string)s?$/i.test(path.replace(/\[\]/g, "")) ||
+        SECRET_NAME.test(path.replace(/\[\]/g, "").split(".").at(-1)!),
+    );
+  const lost = unmapped.filter((path) => spec.secrets[path] !== false);
+  if (lost.length) {
+    refuse(
+      `The create returns ${lost.join(", ")}, which might be a secret and isn't a field of the blueprint, so the resource would lose it. In secrets, set each path to false if the resource can do without it`,
+    );
+  }
   for (const [path, isSecret] of Object.entries(spec.secrets)) {
+    if (unmapped.includes(path)) continue;
     if (!index.has(path)) refuse(`Unknown field ${path} in secrets`);
     if (index.get(path).sensitive) {
       refuse(
@@ -3666,14 +3716,14 @@ function withDeletedStates(
     (entry) =>
       !entry.path.includes("[") &&
       isState(entry.field) &&
-      index
-        .get(entry.field)
-        .values?.some((value) =>
-          (blueprint.provider === "AWS"
-            ? /^(deleted|terminated)$/i
-            : /^(deleted|destroyed|revoked|terminated)$/i
-          ).test(value),
-        ),
+      index.get(entry.field).values?.some((value) =>
+        blueprint.provider === "AWS"
+          ? /^(deleted|terminated)$/i.test(value)
+          : // Such as `SNAPSHOT_STATUS_DELETED`.
+            stateWords(value).some((word) =>
+              /^(deleted|destroyed|revoked|terminated)$/.test(word),
+            ),
+      ),
   );
   if (gone) {
     throw new Error(
@@ -3805,6 +3855,60 @@ function waitsOf(
   if (chosen && (chosen.length > 1 || (chosen[0] && !memberOf(chosen[0][0])))) {
     unsupported("waitStates needs one field that the read returns");
   }
+  const shared = isSharedLayout(layout);
+  const waited = chosen?.[0]?.[0];
+  const [[failedField, failures = []] = []] = Object.entries(
+    spec.failedStates ?? {},
+  );
+  if (
+    spec.failedStates &&
+    (!shared ||
+      !waited ||
+      Object.keys(spec.failedStates).length > 1 ||
+      (failedField && failedField !== waited))
+  ) {
+    unsupported("failedStates needs the field of waitStates");
+  }
+  // The names of states vary too much to guess what they mean. So codegen asks
+  // about each of them that the blueprint doesn't explain.
+  if (shared && !chosen && !pollOf(operations.create)) {
+    const open = states.filter(({ path, field }) => {
+      const { role, type, values } = index.get(field);
+      return (
+        role === "output" &&
+        !path.includes("[") &&
+        (values
+          ? [field, ...index.ancestors(field)].some(isState)
+          : type === "string" && /^(state|status)$/i.test(field))
+      );
+    });
+    if (open.length) {
+      unsupported(
+        `The blueprint doesn't say which states a new resource goes through. The read returns ${open.map(({ field }) => `${field} (${index.get(field).values?.join(", ") ?? "values unknown"})`).join(" and ")}. Set waitStates to the values of one of them that mean that the resource is still changing, or to {}`,
+      );
+    }
+  }
+  if (shared && waited && !spec.failedStates) {
+    const poll = pollOf(operations.create);
+    const explained = [
+      ...chosen![0]![1],
+      ...(spec.deletedStates?.[waited] ?? []),
+      ...(poll?.field === waited
+        ? [
+            ...(Array.isArray(poll.succeedsWhen) ? poll.succeedsWhen : []),
+            ...(poll.failsWhen ?? []),
+          ]
+        : []),
+    ];
+    const open = index
+      .get(waited)
+      .values?.filter((value) => !explained.includes(value));
+    if (!index.get(waited).values || open?.length) {
+      unsupported(
+        `${open?.length ? `${open.join(", ")} of ${waited}` : `The other values of ${waited}`} would mean that a create or an update has succeeded. Set failedStates to those that mean it has failed, or to {}`,
+      );
+    }
+  }
 
   const wait = (
     operation: DraftOperation | undefined,
@@ -3820,41 +3924,25 @@ function waitsOf(
         ...changing,
         ...(Array.isArray(recorded?.succeedsWhen) ? recorded.succeedsWhen : []),
       ];
-      const failed = failedStates(
-        lifecycle,
-        index.get(field).values ?? [],
-        recorded?.failsWhen,
-      ).filter((value) => !known.includes(value));
+      const failed = failedStates(lifecycle, index.get(field).values ?? [], [
+        ...(recorded?.failsWhen ?? []),
+        ...failures,
+      ]).filter((value) => !known.includes(value));
       return { path: memberOf(field)!.path, changing, failed };
     }
     if (!poll && lifecycle === "create") {
-      const unlisted = shape.members.find(
-        ({ path, field }) =>
-          isSharedLayout(layout) &&
-          !path.includes("[") &&
-          /^(state|status)$/i.test(field) &&
-          index.get(field).role === "output" &&
-          index.get(field).type === "string" &&
-          !index.get(field).values,
-      );
-      if (unlisted) {
-        unsupported(
-          `The blueprint doesn't list the values of ${unlisted.field}. Set waitStates to those that mean that the resource is still changing, or to {}`,
-        );
-      }
       const member = ownStates(states, shape).find(
         (entry) =>
           !entry.path.includes("[") &&
           isState(entry.field) &&
           index.get(entry.field).role === "output" &&
-          index.get(entry.field).values?.some((value) =>
-            blueprint.provider === "AWS"
-              ? /^(creating|creat(e|ion) in progress)$/.test(
-                  stateWords(value).join(" "),
-                )
-              : // Such as `provisioning` or `queued`.
-                isChanging(value) && !isDeleting(value),
-          ),
+          index
+            .get(entry.field)
+            .values?.some((value) =>
+              /^(creating|creat(e|ion) in progress)$/.test(
+                stateWords(value).join(" "),
+              ),
+            ),
       );
       if (member) {
         unsupported(
@@ -3934,7 +4022,7 @@ function waitsOf(
         !isDeleting(value) &&
         !stateWords(value).some((word) => GONE.test(word)),
     );
-    if (unknown.length && isSharedLayout(layout)) {
+    if (unknown.length && shared) {
       unsupported(
         `Cannot tell whether ${unknown.join(", ")} of ${field} means that the resource is still changing. Set waitStates to all values that do`,
       );
@@ -6440,12 +6528,12 @@ function createdSecrets(
     );
   };
   const nested = index.paths().find((path) => {
-    const [top] = index.ancestors(path).slice(-1);
+    const ancestors = index.ancestors(path);
     return (
-      top &&
+      ancestors.length > 0 &&
       index.get(path).sensitive &&
       index.get(path).role === "output" &&
-      (returned(path) || returned(top))
+      [path, ...ancestors].some(returned)
     );
   });
   if (nested) refuse(nested, "the create returns this secret in an object");

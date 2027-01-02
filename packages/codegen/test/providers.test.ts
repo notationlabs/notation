@@ -38,6 +38,9 @@ const calls = {
 const repo = [map("owner"), map("repo")];
 const milestone = blueprint({
   id: "github/issues/milestone",
+  errors: [
+    { kind: "not found", status: 404, calls: [calls.read, calls.delete] },
+  ],
   provider: "GitHub",
   service: "Issues",
   name: "Milestone",
@@ -202,6 +205,16 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain('provider: "@notation/github/resources"');
     expect(code).toContain("Number: output.number");
     expect(code).toContain("Title: output.title");
+  });
+
+  it("asks what a 404 means if the blueprint doesn't say", () => {
+    const silent = { ...milestone, errors: [] };
+    const decisions = { blueprint: milestone.id, deletes: false as const };
+    expect(() => generate(silent, decisions)).toThrow("Set notFoundEvidence");
+    const { code } = generate(silent, {
+      ...decisions,
+      notFoundEvidence: "The docs say so.",
+    });
     expect(code).toContain("status === 404");
   });
 
@@ -544,6 +557,30 @@ describe("a provider without a layout of its own", () => {
     ).toThrow("doesn't always return");
   });
 
+  it("asks about a returned value that looks like a secret", () => {
+    const source = withCall(milestone, calls.create, {
+      returns: [
+        map("number"),
+        map("title"),
+        map("token"),
+        { path: "root_password" },
+      ],
+    } as Partial<Call>);
+    source.fields.push(field("token", "output", "string") as never);
+    const decisions = { blueprint: source.id, deletes: false as const };
+    expect(() => generate(source, decisions)).toThrow(
+      "The create returns root_password",
+    );
+    expect(() =>
+      generate(source, { ...decisions, secrets: { root_password: false } }),
+    ).toThrow("token might be a secret");
+    const { code } = generate(source, {
+      ...decisions,
+      secrets: { root_password: false, token: true },
+    });
+    expect(code).toContain('Token: { propertyType: "credential"');
+  });
+
   it("can replace a resource whose field only an unused call changes", () => {
     const moved = structuredClone(milestone);
     moved.fields.push(
@@ -617,7 +654,9 @@ describe("a provider without a layout of its own", () => {
       const source = withState([]);
       expect(() =>
         generate(source, { ...decisions, waitForDelete: false }),
-      ).toThrow(/still creating\. Set waitStates/);
+      ).toThrow(
+        /state \(provisioning, ready, error, deleting\)\. Set waitStates/,
+      );
       const { code } = generate(source, {
         ...decisions,
         waitStates: {},
@@ -635,6 +674,7 @@ describe("a provider without a layout of its own", () => {
         ...decisions,
         waitForDelete: true,
         waitStates: { state: ["provisioning", "provisioned"] },
+        failedStates: {},
       });
       expect(code).toContain('"changing":["provisioning","provisioned"]');
 
@@ -642,18 +682,19 @@ describe("a provider without a layout of its own", () => {
       const state = unlisted.fields.find(({ name }) => name === "state")!;
       Object.assign(state, { type: "string", values: undefined });
       expect(() => generate(unlisted, decisions)).toThrow(
-        "doesn't list the values of state",
+        "state (values unknown)",
       );
     });
 
     it("takes a resource in a deleted state for missing", () => {
-      const source = withState([], ["active", "revoked"]);
+      const source = withState([], ["STATE_ACTIVE", "STATE_REVOKED"]);
       expect(() => generate(source, decisions)).toThrow("Set deletedStates");
       const { code } = generate(source, {
         ...decisions,
-        deletedStates: { state: ["revoked"] },
+        deletedStates: { state: ["STATE_REVOKED"] },
+        waitStates: {},
       });
-      expect(code).toContain("revoked");
+      expect(code).toContain("STATE_REVOKED");
       expect(code).toContain("ResourceNotFoundError");
       expect(() =>
         generate(source, { ...decisions, deletedStates: { other: ["x"] } }),
@@ -666,9 +707,27 @@ describe("a provider without a layout of its own", () => {
       );
     });
 
-    it("doesn't ask about states that the service stays in", () => {
-      const source = withState([], ["running", "stopped"]);
-      expect(generate(source, decisions).code).not.toContain("checkState");
+    it("asks which states mean a failure", () => {
+      const source = withState([], ["CERT_PENDING", "CERT_OK", "CERT_ERROR"]);
+      const waitStates = { state: ["CERT_PENDING"] };
+      expect(() => generate(source, { ...decisions, waitStates })).toThrow(
+        "CERT_OK, CERT_ERROR of state would mean",
+      );
+      const { code } = generate(source, {
+        ...decisions,
+        waitStates,
+        failedStates: { state: ["CERT_ERROR"] },
+      });
+      expect(code).toContain(
+        '{"changing":["CERT_PENDING"],"failed":["CERT_ERROR"]}',
+      );
+      expect(() =>
+        generate(source, {
+          ...decisions,
+          waitStates: {},
+          failedStates: { state: ["CERT_ERROR"] },
+        }),
+      ).toThrow("failedStates needs the field of waitStates");
     });
   });
 
