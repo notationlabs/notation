@@ -59,7 +59,8 @@ it("never replaces a tested resource after a changed tag", () => {
       );
       if (!replaceFields.length) continue;
       // Deploy never replaces an untested resource. `rejectReplace` isn't
-      // enough, because a tag that someone changed outside deploy ignores it.
+      // enough, because a tag that someone changed outside deploy would make
+      // each deploy fail.
       if (!resource.untested) replaced.push(`${Resource.type} ${name}`);
     }
   }

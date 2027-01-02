@@ -130,13 +130,17 @@ it("changes the tags in place", async () => {
 });
 
 it("keeps the network when someone changes a fixed setting in the console", async () => {
-  await deploys.deploy(network({ InstanceTenancy: "dedicated" }, {}));
-  const block = { Ipv6CidrBlock: "2001:db8::/56" };
+  const code = network(
+    { InstanceTenancy: "dedicated", Ipv6CidrBlock: "2001:db8::/56" },
+    { AvailabilityZone: "a", Ipv6CidrBlock: "2001:db8::/64" },
+  );
+  await deploys.deploy(code);
   outside = {
     InstanceTenancy: "default",
-    Ipv6CidrBlockAssociationSet: [block],
-    ...block,
+    AvailabilityZone: "b",
+    Ipv6CidrBlock: "2001:db8:1::/56",
+    Ipv6CidrBlockAssociationSet: [{ Ipv6CidrBlock: "2001:db8:1::/56" }],
   };
-  await deploys.deployWithDrift(network({ InstanceTenancy: "dedicated" }, {}));
+  await deploys.deployWithDrift(code);
   expect(replaced()).toEqual(first);
 });

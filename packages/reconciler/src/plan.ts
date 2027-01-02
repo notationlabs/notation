@@ -561,7 +561,9 @@ function assertReplaceAllowed(
       revealForCheck(desired[name]),
     );
     const scrub = messageScrubber(resource.schema, previous, desired);
-    const reason = outside ? `${name} was changed outside deploy. ` : "";
+    const reason = outside
+      ? `${name} was changed outside deploy. Change it back there, or pass --replace ${resource.id} to replace the resource. `
+      : "";
     throw new Error(`${resource.id}: ${reason}${scrub(message)}`);
   }
 }
@@ -619,8 +621,14 @@ export function decideDriftAction(opts: {
   params: Record<string, unknown>;
   driftRead: DriftRead;
   recentUpdates?: StateNode["recentUpdates"];
+  /**
+   * Set when plan decides what deploy does if params that are unknown until
+   * apply turn out not to change. A replace is then only possible, and isn't
+   * checked with `rejectReplace`. Deploy checks it once it knows the values.
+   */
+  onlyPossible?: boolean;
 }): ResourceAction {
-  const { resource, params, driftRead } = opts;
+  const { resource, params, driftRead, onlyPossible } = opts;
   if (driftRead.kind === "absent") {
     return { decision: "drift-recreate" };
   }
@@ -676,9 +684,11 @@ export function decideDriftAction(opts: {
     if (resource.untested) {
       throw new Error(`${resource.id}: Cannot replace an untested resource.`);
     }
-    assertReplaceAllowed(resource, remote, desired, replaceFields, {
-      outside: true,
-    });
+    if (!onlyPossible) {
+      assertReplaceAllowed(resource, remote, desired, replaceFields, {
+        outside: true,
+      });
+    }
     return {
       decision: "drift-replace",
       patch,

@@ -633,6 +633,7 @@ async function decide(
         resource,
         params: settled,
         driftRead,
+        onlyPossible: action.decision === "update" && unchanged !== undefined,
         recentUpdates: previous.recentUpdates,
       });
       if (action.decision === "update") {

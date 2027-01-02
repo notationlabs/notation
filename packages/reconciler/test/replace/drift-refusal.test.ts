@@ -49,7 +49,7 @@ it("doesn't replace a resource for an outside change that rejectReplace refuses"
   await deploy("first");
   live = { ...live, range: "10.1.0.0/16" };
   await expect(deploy("second")).rejects.toThrow(
-    "range was changed outside deploy. Declare another network.",
+    /range was changed outside deploy\..* Declare another network\./,
   );
   expect(calls).toEqual(["create"]);
 

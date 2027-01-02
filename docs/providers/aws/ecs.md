@@ -82,15 +82,15 @@ export const shop = new ECSCluster("shop", {
 
 **Always set `base` in each entry of the strategy**, such as `base: 0`. AWS returns `0` for an entry without it, so each deploy would show a change.
 
-| Parameter                         | Description                                                                                                                                                  |
-| :-------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parameter                         | Description                                                                         |
+| :-------------------------------- | :---------------------------------------------------------------------------------- |
 | `ClusterName`                     | Required. Unique in the account and Region. Deploy refuses a change, unless you pass `--replace` and `--override-loss-protection` with the ID of the cluster |
-| `CapacityProviders`               | The names of the capacity providers, such as `"FARGATE"`. By default none                                                                                    |
-| `DefaultCapacityProviderStrategy` | How tasks are divided between the capacity providers. By default none                                                                                        |
-| `Settings`                        | Turns Container Insights on or off. By default `"disabled"`                                                                                                  |
-| `Configuration`                   | Logs and encryption of ECS Exec, and encryption of managed storage                                                                                           |
-| `ServiceConnectDefaults`          | The Cloud Map `namespace` that new services use. A change leaves existing services                                                                           |
-| `Tags`                            | An object, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code                                                                          |
+| `CapacityProviders`               | The names of the capacity providers, such as `"FARGATE"`. By default none           |
+| `DefaultCapacityProviderStrategy` | How tasks are divided between the capacity providers. By default none               |
+| `Settings`                        | Turns Container Insights on or off. By default `"disabled"`                         |
+| `Configuration`                   | Logs and encryption of ECS Exec, and encryption of managed storage                  |
+| `ServiceConnectDefaults`          | The Cloud Map `namespace` that new services use. A change leaves existing services  |
+| `Tags`                            | An object, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code |
 
 You can remove an optional parameter, and deploy then sets its default again.
 
@@ -327,8 +327,7 @@ export const managed = new ECSCapacityProvider("managed", {
     Name: "managed",
     Cluster: shop.outputRef("ClusterName"),
     ManagedInstancesProvider: {
-      infrastructureRoleArn:
-        "arn:aws:iam::123456789012:role/ecs-infrastructure",
+      infrastructureRoleArn: "arn:aws:iam::123456789012:role/ecs-infrastructure",
       instanceLaunchTemplate: {
         ec2InstanceProfileArn:
           "arn:aws:iam::123456789012:instance-profile/ecsInstanceRole",
@@ -342,13 +341,13 @@ export const managed = new ECSCapacityProvider("managed", {
 });
 ```
 
-| Parameter                  | Description                                                                                                                              |
-| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| `Name`                     | Required, can't change. Up to 255 letters, digits, `-` and `_`, not starting with `aws`, `ecs` or `fargate`                              |
-| `AutoScalingGroupProvider` | An Auto Scaling group. Set either this or `ManagedInstancesProvider`. `autoScalingGroupArn` can't change                                 |
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required, can't change. Up to 255 letters, digits, `-` and `_`, not starting with `aws`, `ecs` or `fargate` |
+| `AutoScalingGroupProvider` | An Auto Scaling group. Set either this or `ManagedInstancesProvider`. `autoScalingGroupArn` can't change |
 | `ManagedInstancesProvider` | The instances that ECS manages. In `instanceLaunchTemplate`, `capacityOptionType`, `fipsEnabled` and `nitroEnclavesEnabled` can't change |
-| `Cluster`                  | Can't change. Required with `ManagedInstancesProvider`, and not allowed with an Auto Scaling group                                       |
-| `Tags`                     | The tags as an object. Deploy removes a tag that isn't in your code                                                                      |
+| `Cluster` | Can't change. Required with `ManagedInstancesProvider`, and not allowed with an Auto Scaling group |
+| `Tags` | The tags as an object. Deploy removes a tag that isn't in your code |
 
 The output is `CapacityProviderArn`. The members of both objects keep the names that ECS gives them.
 
@@ -386,17 +385,17 @@ export const green = new ECSTaskSet("web:green", {
 });
 ```
 
-| Parameter                                  | Description                                                                     |
-| :----------------------------------------- | :------------------------------------------------------------------------------ |
-| `ClusterArn`, `ServiceArn`                 | Required. The service, which must have the deployment controller `EXTERNAL`     |
-| `TaskDefinition`                           | Required. The full ARN of a revision                                            |
-| `Scale`                                    | Required. The percentage of the service's `DesiredCount` that the task set runs |
-| `LaunchType` or `CapacityProviderStrategy` | Where the tasks run                                                             |
-| `PlatformVersion`                          | The version of Fargate                                                          |
-| `NetworkConfiguration`                     | The subnets and security groups. Required for `"awsvpc"`                        |
-| `LoadBalancers`, `ServiceRegistries`       | Where ECS registers the tasks                                                   |
-| `ExternalId`                               | A name for the task set in your own tool                                        |
-| `Tags`                                     | The tags as an object                                                           |
+| Parameter | Description |
+| :--- | :--- |
+| `ClusterArn`, `ServiceArn` | Required. The service, which must have the deployment controller `EXTERNAL` |
+| `TaskDefinition` | Required. The full ARN of a revision |
+| `Scale` | Required. The percentage of the service's `DesiredCount` that the task set runs |
+| `LaunchType` or `CapacityProviderStrategy` | Where the tasks run |
+| `PlatformVersion` | The version of Fargate |
+| `NetworkConfiguration` | The subnets and security groups. Required for `"awsvpc"` |
+| `LoadBalancers`, `ServiceRegistries` | Where ECS registers the tasks |
+| `ExternalId` | A name for the task set in your own tool |
+| `Tags` | The tags as an object |
 
 **Only `Scale` can change.** Deploy refuses any other change, and can't see one that was made outside your code. To deploy a new version, including one with a new revision of the task definition:
 
@@ -488,11 +487,11 @@ export const web = new ECSGateway("web", {
 
 **A gateway is public unless you set `Scheme: "internal"`.** The output `AccessType` is `PUBLIC` or `PRIVATE`.
 
-| Parameter       | Description                                                                        |
-| :-------------- | :--------------------------------------------------------------------------------- |
-| `Scheme`        | `"internet-facing"`, which is the default, or `"internal"`                         |
-| `Subnets`       | The IDs of the subnets. By default those of the default VPC                        |
-| `IpAddressType` | `"dualstack"`, which is the default, `"ipv4"` or `"dualstack-without-public-ipv4"` |
+| Parameter       | Description                                                                              |
+| :-------------- | :--------------------------------------------------------------------------------------- |
+| `Scheme`        | `"internet-facing"`, which is the default, or `"internal"`                               |
+| `Subnets`       | The IDs of the subnets. By default those of the default VPC                              |
+| `IpAddressType` | `"dualstack"`, which is the default, `"ipv4"` or `"dualstack-without-public-ipv4"`       |
 
 AWS sets these three only at creation. Deploy refuses to change them, because it never replaces an untested resource. To change one, create a gateway with another ID and name, move your services to it, and then remove the old one. Deploy also can't notice if they differ from your code. The load balancers always use HTTPS on port 443, so there is no parameter for that.
 
@@ -510,19 +509,19 @@ Deploy needs the permissions `CreateGateway`, `DescribeGateway`, `ListGateways`,
 
 The members of an object keep the names that ECS gives them, such as `portMappings`.
 
-| Parameter                                                                                                                                            | Description                                                                   |
-| :--------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
-| `Family`                                                                                                                                             | Required. The name that the revisions share                                   |
-| `ContainerDefinitions`                                                                                                                               | Required. Up to 10 containers                                                 |
-| `RequiresCompatibilities`                                                                                                                            | `"FARGATE"`, `"EC2"`, `"EXTERNAL"` or `"MANAGED_INSTANCES"`, in a list        |
-| `NetworkMode`                                                                                                                                        | `"awsvpc"`, `"bridge"`, `"host"` or `"none"`. Fargate needs `"awsvpc"`        |
-| `Cpu`, `Memory`                                                                                                                                      | Strings, such as `"256"` and `"512"`. Fargate supports only some combinations |
-| `TaskRoleArn`                                                                                                                                        | The IAM role that the containers use                                          |
-| `ExecutionRoleArn`                                                                                                                                   | The IAM role with which ECS pulls images, reads `secrets` and writes logs     |
-| `Volumes`, `EphemeralStorage`                                                                                                                        | The storage of the task                                                       |
-| `RuntimePlatform`                                                                                                                                    | The operating system and the CPU architecture                                 |
-| `PlacementConstraints`, `PidMode`, `IpcMode`, `ProxyConfiguration`, `InferenceAccelerators`, `EnableFaultInjection`, `TrustedExecutionConfiguration` | Passed to ECS as they are                                                     |
-| `Tags`                                                                                                                                               | The tags as an object. Deploy removes a tag that isn't in your code           |
+| Parameter | Description |
+| :--- | :--- |
+| `Family` | Required. The name that the revisions share |
+| `ContainerDefinitions` | Required. Up to 10 containers |
+| `RequiresCompatibilities` | `"FARGATE"`, `"EC2"`, `"EXTERNAL"` or `"MANAGED_INSTANCES"`, in a list |
+| `NetworkMode` | `"awsvpc"`, `"bridge"`, `"host"` or `"none"`. Fargate needs `"awsvpc"` |
+| `Cpu`, `Memory` | Strings, such as `"256"` and `"512"`. Fargate supports only some combinations |
+| `TaskRoleArn` | The IAM role that the containers use |
+| `ExecutionRoleArn` | The IAM role with which ECS pulls images, reads `secrets` and writes logs |
+| `Volumes`, `EphemeralStorage` | The storage of the task |
+| `RuntimePlatform` | The operating system and the CPU architecture |
+| `PlacementConstraints`, `PidMode`, `IpcMode`, `ProxyConfiguration`, `InferenceAccelerators`, `EnableFaultInjection`, `TrustedExecutionConfiguration` | Passed to ECS as they are |
+| `Tags` | The tags as an object. Deploy removes a tag that isn't in your code |
 
 The output is `TaskDefinitionArn`.
 
@@ -530,29 +529,29 @@ Deploy needs the permissions `RegisterTaskDefinition`, `DescribeTaskDefinition`,
 
 ### `ECSService`
 
-| Parameter                                         | Description                                                                                            |
-| :------------------------------------------------ | :----------------------------------------------------------------------------------------------------- |
-| `ClusterArn`                                      | Required. The full ARN of the cluster, not its name                                                    |
-| `ServiceName`                                     | Required. Unique in the cluster                                                                        |
-| `TaskDefinition`                                  | The full ARN of a revision                                                                             |
-| `DesiredCount`                                    | The number of tasks. Leave it out with `"DAEMON"`                                                      |
-| `LaunchType` or `CapacityProviderStrategy`        | Where the tasks run. Without them, ECS uses the default of the cluster                                 |
-| `PlatformVersion`                                 | The version of Fargate                                                                                 |
-| `NetworkConfiguration`                            | The subnets and security groups. Required for `"awsvpc"`                                               |
-| `LoadBalancers`, `ServiceRegistries`              | Where ECS registers the tasks                                                                          |
-| `HealthCheckGracePeriodSeconds`                   | How long ECS ignores failed health checks of a new task                                                |
-| `SchedulingStrategy`                              | `"REPLICA"`, or `"DAEMON"` for a task on each container instance                                       |
-| `DeploymentConfiguration`, `DeploymentController` | How ECS replaces tasks                                                                                 |
-| `ServiceConnectConfiguration`                     | The [Service Connect](#service-connect-volumes-vpc-lattice-and-metrics) namespace, names, TLS and logs |
-| `VolumeConfigurations`                            | The EBS volume of each task. Not for `"DAEMON"`                                                        |
-| `VpcLatticeConfigurations`                        | The VPC Lattice target groups in which ECS registers the tasks                                         |
-| `Monitoring`                                      | The resolution of the CPU and memory metrics, `20` or `60` seconds                                     |
-| `AvailabilityZoneRebalancing`                     | `"ENABLED"` or `"DISABLED"`                                                                            |
-| `PlacementConstraints`, `PlacementStrategy`       | On which container instances the tasks run                                                             |
-| `EnableExecuteCommand`                            | Allows `aws ecs execute-command`                                                                       |
-| `EnableECSManagedTags`, `PropagateTags`           | The tags of the tasks                                                                                  |
-| `Role`                                            | The IAM role with which ECS calls a load balancer. Deploy can't detect a change outside Notation       |
-| `Tags`                                            | The tags as an object. Deploy removes a tag that isn't in your code                                    |
+| Parameter | Description |
+| :--- | :--- |
+| `ClusterArn` | Required. The full ARN of the cluster, not its name |
+| `ServiceName` | Required. Unique in the cluster |
+| `TaskDefinition` | The full ARN of a revision |
+| `DesiredCount` | The number of tasks. Leave it out with `"DAEMON"` |
+| `LaunchType` or `CapacityProviderStrategy` | Where the tasks run. Without them, ECS uses the default of the cluster |
+| `PlatformVersion` | The version of Fargate |
+| `NetworkConfiguration` | The subnets and security groups. Required for `"awsvpc"` |
+| `LoadBalancers`, `ServiceRegistries` | Where ECS registers the tasks |
+| `HealthCheckGracePeriodSeconds` | How long ECS ignores failed health checks of a new task |
+| `SchedulingStrategy` | `"REPLICA"`, or `"DAEMON"` for a task on each container instance |
+| `DeploymentConfiguration`, `DeploymentController` | How ECS replaces tasks |
+| `ServiceConnectConfiguration` | The [Service Connect](#service-connect-volumes-vpc-lattice-and-metrics) namespace, names, TLS and logs |
+| `VolumeConfigurations` | The EBS volume of each task. Not for `"DAEMON"` |
+| `VpcLatticeConfigurations` | The VPC Lattice target groups in which ECS registers the tasks |
+| `Monitoring` | The resolution of the CPU and memory metrics, `20` or `60` seconds |
+| `AvailabilityZoneRebalancing` | `"ENABLED"` or `"DISABLED"` |
+| `PlacementConstraints`, `PlacementStrategy` | On which container instances the tasks run |
+| `EnableExecuteCommand` | Allows `aws ecs execute-command` |
+| `EnableECSManagedTags`, `PropagateTags` | The tags of the tasks |
+| `Role` | The IAM role with which ECS calls a load balancer. Deploy can't detect a change outside Notation |
+| `Tags` | The tags as an object. Deploy removes a tag that isn't in your code |
 
 These can't be removed once they are set, only changed: `TaskDefinition`, `DesiredCount`, `CapacityProviderStrategy`, `PlatformVersion`, `NetworkConfiguration`, `DeploymentConfiguration`, `DeploymentController`, `AvailabilityZoneRebalancing`, `PlacementStrategy`, `ServiceConnectConfiguration`, `VolumeConfigurations`, `VpcLatticeConfigurations` and `Monitoring`.
 

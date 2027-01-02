@@ -403,6 +403,8 @@ export async function planRecords(
         resource,
         resourceParams: unchangedParams ?? params,
         recentUpdates: stateNode?.recentUpdates,
+        // Deploy replaces a placeholder with such drift before any update.
+        onlyPossible: unchangedParams !== undefined && !updatesPlaceholder,
         persistedOutput: stateNode?.output,
         emit: emitStep,
         maxOperationAttempts,

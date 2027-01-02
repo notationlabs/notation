@@ -23,7 +23,7 @@ type Live = {
   arn: string;
 };
 
-function createWorld({ moves = false } = {}) {
+function createWorld({ moves = false, refuses = false } = {}) {
   const live = new Map<string, Live>();
   const calls: string[] = [];
   const reads: string[] = [];
@@ -53,6 +53,7 @@ function createWorld({ moves = false } = {}) {
         propertyType: "param",
         presence: "optional",
         immutable: true,
+        ...(refuses && { rejectReplace: () => "Keep it." }),
         value: v.string(),
       },
       links: {
@@ -478,3 +479,40 @@ it.each([
     runtime.close();
   },
 );
+
+it("leaves a possible replace that rejectReplace refuses to deploy", async () => {
+  for (const moves of [true, false]) {
+    const world = createWorld({ moves, refuses: true });
+    const runtime = createRuntime({
+      registry: world.registry,
+      driftDetection: true,
+    } as any);
+    await runtime.deploy("first", world.declare("1"));
+    world.live.get("b")!.from = "elsewhere";
+    world.calls.length = 0;
+
+    const { nodes } = await createPlan({
+      resources: world.declare("2"),
+      state: runtime.state,
+      app: "shop",
+      stage: "prod",
+      registry: world.registry,
+      driftDetection: true,
+    });
+    expect(nodes.find(({ id }) => id === "b")).toMatchObject({
+      decision: "drift-replace",
+      replaceFields: [{ name: "from", known: false }],
+    });
+
+    const deployed = runtime.deploy("second", world.declare("2"));
+    if (moves) await deployed;
+    else {
+      await expect(deployed).rejects.toThrow(
+        "from was changed outside deploy. Change it back there, or pass --replace b to replace the resource. Keep it.",
+      );
+    }
+    expect(world.calls).toEqual(
+      moves ? ["update a", "update b"] : ["update a"],
+    );
+  }
+});

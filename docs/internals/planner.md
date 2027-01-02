@@ -166,6 +166,8 @@ function pick(
 
 Intersecting with `pick` prevents false drift when `read` omits a param or returns provider defaults for unset fields.
 
+**Drift follows `rejectReplace`.** If drift in a param would replace the resource, and the param has a `rejectReplace`, plan and deploy fail with its message. A requested `--replace` skips the drift read, so it still replaces the resource.
+
 **A resource that is gone gets new outputs.** The planner also uses `outputsAfterRecreate` for a record with `pendingDelete` because even its provider-assigned key may change. Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
 
 **A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder with a known update does not show, as deploy repairs it in a later deploy.
@@ -179,7 +181,7 @@ Intersecting with `pick` prevents false drift when `read` omits a param or retur
 | In a field that only a replace can change | `drift-replace`, with the differences of both, and `known: false` in each `ReplaceField` |
 | The resource is gone | `drift-recreate` |
 
-Such a `drift-replace` is only possible, so plan handles it like any other possible replace (see [Outputs After An Update](#outputs-after-an-update)). Deploy updates the resource instead if one of the unknown params changes. The drift then stays, and the next plan shows it.
+Such a `drift-replace` is only possible, so plan handles it like any other possible replace (see [Outputs After An Update](#outputs-after-an-update)). Plan doesn't check it with `rejectReplace`, but deploy does once it knows the values. Deploy updates the resource instead if one of the unknown params changes. The drift then stays, and the next plan shows it.
 
 A param that is unknown only in part counts as unknown. So plan can show a replace that another change in the same param rules out.
 
