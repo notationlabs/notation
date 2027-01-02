@@ -1,0 +1,9 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test:e2e": {
+      "env": ["NOTATION_E2E_DAYTONA_ACCOUNT"],
+      "passThroughEnv": ["DAYTONA_API_KEY"]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "blueprint": "daytona/snapshots/snapshot",
+  "level": "untested",
+  "name": "Snapshot",
+  "deletes": "image and warm pools",
+  "notFoundEvidence": "Daytona documents that an API key belongs to one organization, and the call has no parent. So a 404 means that the organization of the key has no such snapshot.",
+  "omitRequests": ["X-Daytona-Organization-ID"],
+  "omitFields": ["buildInfo"],
+  "waitForDelete": true,
+  "waitStates": {
+    "state": ["building", "pending", "pulling", "snapshotting"]
+  },
+  "failedStates": {
+    "state": ["error", "build_failed", "removing"]
+  }
+}

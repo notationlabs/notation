@@ -1,0 +1,97 @@
+{
+  "blueprint": "daytona/sandboxes/sandbox",
+  "level": "untested",
+  "name": "Sandbox",
+  "deletes": "files",
+  "notFoundEvidence": "Daytona documents that an API key belongs to one organization, and the call has no parent. So a 404 means that the organization of the key has no such sandbox.",
+  "omitRequests": ["X-Daytona-Organization-ID", "verbose"],
+  "updateCalls": [
+    "PUT /sandbox/{sandboxIdOrName}/labels",
+    "POST /sandbox/{sandboxIdOrName}/public/{isPublic}",
+    "POST /sandbox/{sandboxIdOrName}/autostop/{interval}",
+    "POST /sandbox/{sandboxIdOrName}/autoarchive/{interval}",
+    "POST /sandbox/{sandboxIdOrName}/autodelete/{interval}"
+  ],
+  "omitFields": [
+    "cpuPerNode",
+    "memoryPerNode",
+    "diskPerNode",
+    "spot",
+    "queueTimeout",
+    "linkedSandbox",
+    "buildInfo",
+    "otelEndpointOverride",
+    "outboundProxyUrl",
+    "kvm",
+    "autoPauseInterval"
+  ],
+  "secrets": {
+    "env": true
+  },
+  "fields": {
+    "networkBlockAll": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "networkAllowList": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "domainAllowList": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "cpu": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "memory": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "disk": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "ttlMinutes": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "secrets": {
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
+    },
+    "labels": {
+      "default": {},
+      "clear": {}
+    },
+    "public": {
+      "default": false,
+      "clear": false
+    },
+    "autoStopInterval": {
+      "required": true
+    },
+    "autoArchiveInterval": {
+      "required": true
+    },
+    "autoDeleteInterval": {
+      "required": true
+    },
+    "snapshot": {
+      "external": true
+    },
+    "volumes": {
+      "external": true
+    }
+  },
+  "waitStates": {
+    "state": [
+      "creating",
+      "restoring",
+      "starting",
+      "pending_build",
+      "building_snapshot",
+      "pulling_snapshot",
+      "unknown"
+    ]
+  },
+  "failedStates": {
+    "state": ["error", "build_failed", "destroyed", "destroying"]
+  },
+  "deletedStates": {
+    "state": ["destroyed"]
+  }
+}
