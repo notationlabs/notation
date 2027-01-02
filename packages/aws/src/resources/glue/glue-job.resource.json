@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/glue/job",
+  "level": "untested",
+  "deletes": "bookmark and run history",
+  "readCall": "GetJob",
+  "updateCalls": ["UpdateJob"],
+  "tags": false,
+  "omitRequests": [
+    "CodeGenConfigurationNodes",
+    "JobUpdate.CodeGenConfigurationNodes"
+  ],
+  "fields": {
+    "Connections": {
+      "external": true
+    },
+    "SecurityConfiguration": {
+      "external": true
+    }
+  },
+  "secrets": {
+    "SourceControlDetails.AuthToken": true
+  },
+  "omitFields": ["SourceControlDetails.AuthToken"]
+}

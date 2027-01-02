@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/iot-wireless/wireless-gateway-task",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {},
+  "fields": {
+    "Id": {
+      "external": true,
+      "name": "WirelessGatewayId"
+    },
+    "WirelessGatewayTaskDefinitionId": {
+      "external": true
+    }
+  }
+}

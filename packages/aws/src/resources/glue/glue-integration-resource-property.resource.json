@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/glue/integration-resource-property",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "SourceProcessingProperties": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "TargetProcessingProperties": {
+      "external": true,
+      "clearByOmission": true
+    }
+  }
+}

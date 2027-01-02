@@ -9,6 +9,8 @@ const dev = new Container("dev", {
   image: "./Dockerfile",
   instanceType: "standard-4",
   runTimeout: "6h",
+  // An agent has no output while it waits for a command, and its longest command can take an hour.
+  idleTimeout: "65m",
   runtimes: [claude.runtime],
 });
 
@@ -17,6 +19,7 @@ new Container("review", {
   image: "./Dockerfile",
   instanceType: "standard-3",
   runTimeout: "2h",
+  idleTimeout: "65m",
   runtimes: [claude.runtime],
 });
 

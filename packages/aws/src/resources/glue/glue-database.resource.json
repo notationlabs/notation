@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/glue/database",
+  "level": "untested",
+  "deletes": "tables, partitions and functions",
+  "tags": false,
+  "waitForDelete": true,
+  "fields": {
+    "CatalogId": {
+      "external": true
+    },
+    "Name": {
+      "pattern": "^[^A-Z]+$"
+    },
+    "Description": {
+      "clearByOmission": true
+    },
+    "LocationUri": {
+      "clearByOmission": true
+    },
+    "Parameters": {
+      "clearByOmission": true
+    },
+    "CreateTableDefaultPermissions": {
+      "clearByOmission": true
+    },
+    "TargetDatabase": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "FederatedDatabase": {
+      "external": true,
+      "clearByOmission": true
+    }
+  }
+}
