@@ -1564,6 +1564,43 @@ describe("what an AWS service does without a word", () => {
     expect(
       choose(nested, { ...omitted, ...choice("Login.Steps", false) }),
     ).toContain("Steps:");
+
+    // The author knows another secret, which the steps can repeat too.
+    const user = { omitFields: ["Login.User"], ...choice("Login.User", true) };
+    login.fields![0]!.name = "Color";
+    expect(() => choose(nested, user)).toThrow("Login.Steps might be a secret");
+
+    // Deploy writes the outputs and the key to the state too.
+    const b = withName("Color");
+    b.fields.push({
+      name: "Pending",
+      type: "object",
+      role: "output",
+      fields: [{ name: "AdminPassword", type: "string", role: "output" }],
+    } as never);
+    called(b, "GetScheduleGroup").returns.push({
+      path: "Pending",
+      field: "Pending",
+    });
+    const outputs = { outputs: ["Pending"] };
+    expect(choose(b)).not.toContain("Pending");
+    expect(() => choose(b, outputs)).toThrow(
+      "Pending.AdminPassword might be a secret",
+    );
+    const answer = choice("Pending.AdminPassword", true);
+    expect(() => choose(b, { ...outputs, ...answer })).toThrow(
+      "Remove Pending from outputs, because deploy would write Pending.AdminPassword to the state",
+    );
+    const key = JSON.parse(
+      JSON.stringify(withName("Color")).replaceAll('"Arn"', '"ApiKey"'),
+    );
+    key.identity.fields = ["ApiKey"];
+    delete key.identity.lookups;
+    delete named(key, "ApiKey").description;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(key, name).sends = [{ path: "Name", field: "ApiKey" }];
+    }
+    expect(() => choose(key)).toThrow("ApiKey might be a secret");
   });
 
   it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {

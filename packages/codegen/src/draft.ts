@@ -424,7 +424,7 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const marked = withSecrets(source, spec);
+  const marked = withSecrets(source, draftContext(source, optional).keys, spec);
   const blueprint = withoutFields(marked, spec.omitFields);
   const context = draftContext(blueprint, optional);
   const { index, paths, keys } = context;
@@ -928,6 +928,17 @@ function generatedParams(
     ) {
       unsupported(`${path} is not a top-level non-key output`);
     }
+    const secret = [
+      path,
+      ...index
+        .paths()
+        .filter((member) => index.ancestors(member).includes(path)),
+    ].find((member) => index.get(member).sensitive);
+    if (secret) {
+      unsupported(
+        `Remove ${path} from outputs, because deploy would write ${secret} to the state`,
+      );
+    }
   }
   for (const path of index.children("")) {
     if (keys.includes(path)) continue;
@@ -1215,14 +1226,21 @@ function refusedMember(
  * Returns the values that might be a secret, but that the blueprint doesn't mark
  * as sensitive. Deploy would write them to the state as text.
  */
-function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
+function possibleSecrets(
+  index: FieldIndex,
+  keys: string[],
+  spec: Decisions,
+): string[] {
+  // Deploy also stores the key and these outputs.
+  const stored = [...keys, ...spec.outputs];
   const isMarked = (path: string) => Boolean(index.get(path).sensitive);
   const typeOf = (path: string) => parseType(index.get(path).type).item;
   const paths = index
     .paths()
     .filter(
       (path) =>
-        (index.get(path).role === "input" || outputs.includes(path)) &&
+        (index.get(path).role === "input" ||
+          stored.includes(topField(index, path))) &&
         ![path, ...index.ancestors(path)].some(isMarked),
     );
   const named = paths.filter((path) => {
@@ -1243,7 +1261,9 @@ function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
   const tops = new Set(
     index
       .paths()
-      .filter((path) => isMarked(path) || named.includes(path))
+      .filter(
+        (path) => isMarked(path) || named.includes(path) || spec.secrets[path],
+      )
       .filter((path) => index.ancestors(path).length)
       .map((path) => topField(index, path)),
   );
@@ -1257,13 +1277,17 @@ function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
 }
 
 /** Returns the blueprint with the secrets that the decisions mark. */
-function withSecrets(blueprint: Blueprint, spec: Decisions): Blueprint {
+function withSecrets(
+  blueprint: Blueprint,
+  keys: string[],
+  spec: Decisions,
+): Blueprint {
   const copy = structuredClone(blueprint);
   const index = new FieldIndex(copy);
   const refuse = (reason: string): never => {
     throw new Error(`${blueprint.id}: ${reason}.`);
   };
-  const possible = possibleSecrets(index, spec.outputs);
+  const possible = possibleSecrets(index, keys, spec);
   const isLeftOut = (path: string) =>
     [path, ...index.ancestors(path)].some((part) =>
       spec.omitFields.includes(part),
@@ -1287,7 +1311,7 @@ function withSecrets(blueprint: Blueprint, spec: Decisions): Blueprint {
   const open = possible.filter((path) => !isAnswered(path) && !isLeftOut(path));
   if (open.length) {
     refuse(
-      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value is never a secret`,
+      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value never is or contains a secret`,
     );
   }
   for (const path of index.paths()) {
