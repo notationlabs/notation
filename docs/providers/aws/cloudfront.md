@@ -1,9 +1,10 @@
 # AWS CloudFront
 
-A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests. Notation manages these smaller resources. It has no resource for the distribution itself yet, so create the distribution with another tool and pass it the IDs.
+A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests.
 
 | Class                                                                   | Manages                                                              | Status       |
 | :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
+| [`CloudFrontDistribution`](#distribution)                               | The origins, cache behaviors, domain names and certificate of a site | **Untested** |
 | [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
 | [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
 | [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
@@ -25,17 +26,143 @@ Import the classes from the path of the service, `@notation/aws/resources/cloudf
 
 ## Changes and deletes
 
-Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration and [all but the comment of a public key](#public-key). **A change applies to every distribution that uses the resource.**
+Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration and [all but the comment of a public key](#public-key). **A change of a policy, a key group or another shared resource applies to every distribution that uses it.**
 
-Each name must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
+A distribution has no name. Each name of the other resources must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
 
-Deleting one of these resources deletes only settings. CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
+Deleting one of these resources deletes only settings, except for the [distribution](#change-or-delete-a-distribution). CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
 
 ### Lists in another order
 
 **CloudFront can return the names in a list in another order than your code.** Every deploy then shows a change and sends the same settings again. This affects the lists of headers, cookies and query strings in the two kinds of policies. Run `notation plan` after the first deploy. If it shows a change in the order, try writing the names in the order that CloudFront returned.
 
-`Quantity` must be the number of names in `Items`.
+`Quantity` must be the number of names in `Items`. A distribution takes plain lists instead, and ignores their order where it has no meaning.
+
+## Distribution
+
+This distribution serves an API from `api.example.com`, and everything below `/assets/` from an S3 bucket. It uses the [cache policy](#cache-policy) `pages` and the [origin access control](#origin-access-control) `assets` from below:
+
+```ts [infra/cdn.ts]
+import { CloudFrontDistribution } from "@notation/aws/resources/cloudfront";
+
+export const site = new CloudFrontDistribution("site", {
+  config: {
+    Enabled: true,
+    Comment: "shop",
+    Origins: [
+      {
+        Id: "api", // <- the name that the behaviors use
+        DomainName: "api.example.com",
+        CustomOriginConfig: {
+          HTTPPort: 80,
+          HTTPSPort: 443,
+          OriginProtocolPolicy: "https-only",
+          OriginSslProtocols: ["TLSv1.2"],
+        },
+      },
+      {
+        Id: "assets",
+        DomainName: "shop-assets.s3.eu-west-2.amazonaws.com",
+        S3OriginConfig: {},
+        OriginAccessControlId: assets.outputRef("Id"),
+      },
+    ],
+    DefaultCacheBehavior: {
+      TargetOriginId: "api",
+      ViewerProtocolPolicy: "redirect-to-https",
+      CachePolicyId: pages.outputRef("Id"),
+    },
+    CacheBehaviors: [
+      {
+        PathPattern: "/assets/*", // <- CloudFront uses the first match
+        TargetOriginId: "assets",
+        ViewerProtocolPolicy: "redirect-to-https",
+        CachePolicyId: pages.outputRef("Id"),
+        Compress: true,
+      },
+    ],
+  },
+});
+```
+
+The output `DomainName` is the address, such as `d111111abcdef8.cloudfront.net`. The other outputs are `Id` and `ARN`. Deploy doesn't wait until all edge locations have a new distribution, which takes some minutes.
+
+The members have the names of CloudFront's API, but lists are plain lists without `Quantity` and `Items`. `CachedMethods` is next to `AllowedMethods`, and not inside it.
+
+### Your own domain name
+
+Your own names need a certificate of AWS Certificate Manager in `us-east-1` that covers them. Add the [certificate](./acm.md#certificate) and the names:
+
+```ts
+Aliases: ["www.example.com"],
+ViewerCertificate: {
+  ACMCertificateArn: certificate.outputRef("CertificateArn"),
+  SSLSupportMethod: "sni-only",
+  MinimumProtocolVersion: "TLSv1.2_2021",
+},
+```
+
+If ACM hasn't issued the certificate yet, deploy tries again for about 10 minutes. Then point the DNS record of each name to the output `DomainName`. Create fails if another distribution has one of the names.
+
+A stage has one region for all its AWS resources. If yours isn't `us-east-1`, declare the certificate in another stage and write its ARN in your code.
+
+**`SSLSupportMethod: "vip"` and `"static-ip"` cost several hundred dollars a month.** Use `"sni-only"`.
+
+### Headers with a secret
+
+CloudFront can add a header to its requests, so that an origin can refuse requests that don't come from CloudFront. The value of such a header is a secret, so **Notation takes only a [credential](../../core/secrets.md), and refuses text**. Name the headers by origin in `OriginCustomHeaders`:
+
+```ts [infra/cdn.ts]
+import { sources } from "@notation/std/resources";
+
+const originKey = new sources.Env("origin-key", {
+  config: { key: "ORIGIN_KEY", track: "scrypt" },
+});
+
+// In the config of the distribution:
+OriginCustomHeaders: {
+  api: { "X-Origin-Verify": originKey.credentials.value }, // <- "api" is the Id of the origin
+},
+```
+
+State and plans never contain the value. Everyone who can read the distribution in AWS can still see it. Deploy notices if someone removes the header or adds another one, which it shows as `[undeclared]`. It can't notice a value that someone changed in AWS.
+
+### Change or delete a distribution
+
+Deploy sends all settings on each change, and then waits until every edge location uses them. An origin that the same deploy deletes therefore stays until no edge location needs it. Deploy undoes changes that someone made outside your code to the parameters in the [table](#parameters-of-a-distribution).
+
+Deploy keeps these settings as they are in AWS, because the resource can't manage them: the continuous deployment policy, the anycast IP list, mutual TLS with viewers, the connection function and cache tags. It also keeps a web ACL that someone attached, such as AWS Firewall Manager, unless your code sets `WebACLId`.
+
+**Destroying a distribution takes the site down, and its `cloudfront.net` name never comes back.** Deploy first disables the distribution, and then waits until every edge location has stopped it. This takes some minutes. If you interrupt it, the distribution stays disabled, and the next destroy goes on from there.
+
+If a deploy stops while it creates a distribution, CloudFront might have made it although Notation has no record of it. Look for it in CloudFront before you deploy again, and delete it if you don't need it.
+
+### Parameters of a distribution
+
+| Parameter              | Description                                                                                                                                                                       |
+| :--------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Enabled`              | Required. Whether the distribution answers requests                                                                                                                               |
+| `Origins`              | Required. Each has an `Id`, a `DomainName` and exactly one of `S3OriginConfig`, `CustomOriginConfig` and `VpcOriginConfig`. A bucket that is a website needs `CustomOriginConfig` |
+| `DefaultCacheBehavior` | Required. What to do with a request that matches no other behavior                                                                                                                |
+| `CacheBehaviors`       | Behaviors with a `PathPattern`, in the order in which CloudFront tries them                                                                                                       |
+| `OriginCustomHeaders`  | [Headers](#headers-with-a-secret) for each origin                                                                                                                                 |
+| `OriginGroups`         | Pairs of origins. The second member takes over when the first answers with one of the `StatusCodes`                                                                               |
+| `Aliases`              | Your own domain names, in lowercase                                                                                                                                               |
+| `ViewerCertificate`    | A certificate of ACM or IAM. Defaults to the one of `cloudfront.net`                                                                                                              |
+| `CustomErrorResponses` | Pages and cache times for errors. `ErrorCachingMinTTL` is required in each                                                                                                        |
+| `DefaultRootObject`    | The object for `/`, such as `"index.html"`                                                                                                                                        |
+| `WebACLId`             | The ARN of a [web ACL](./wafv2.md#web-acl) with the scope `"CLOUDFRONT"`                                                                                                          |
+| `Logging`              | Access logs in an S3 bucket, as `{ Enabled: true, Bucket: "logs.s3.amazonaws.com" }`. Defaults to off                                                                             |
+| `PriceClass`           | `"PriceClass_100"`, `"PriceClass_200"` or `"PriceClass_All"`, which is the default                                                                                                |
+| `HttpVersion`          | `"http1.1"`, `"http2"`, `"http3"` or `"http2and3"`. Defaults to `"http2"`                                                                                                         |
+| `IsIPV6Enabled`        | Defaults to `true`                                                                                                                                                                |
+| `Restrictions`         | The countries that can or can't see the site. Defaults to no restriction                                                                                                          |
+| `Comment`              | At most 128 characters                                                                                                                                                            |
+| `Tags`                 | Up to 50 tags, as an object. Deploy removes a tag that isn't in your code                                                                                                         |
+
+A behavior needs a `TargetOriginId`, a `ViewerProtocolPolicy` and a `CachePolicyId`. It can also set `OriginRequestPolicyId`, `ResponseHeadersPolicyId`, `AllowedMethods`, `CachedMethods`, `Compress`, `TrustedKeyGroups`, `TrustedSigners`, `FunctionAssociations`, `LambdaFunctionAssociations`, `RealtimeLogConfigArn`, `GrpcConfig`, `SmoothStreaming` and `FieldLevelEncryptionId`.
+
+The resource can't make a staging distribution or a distribution with tenants. It also leaves out the older cache settings `ForwardedValues`, `MinTTL`, `DefaultTTL` and `MaxTTL`, which a cache policy replaces, and a VPC origin of another account.
 
 ## Cache policy
 
@@ -275,7 +402,7 @@ export const canary = new CloudFrontContinuousDeploymentPolicy("canary", {
 });
 ```
 
-The staging distribution must be enabled, and no other policy can use it. CloudFront sets the policy on the staging distribution itself. Set the output `Id` as the `ContinuousDeploymentPolicyId` of the primary distribution.
+The staging distribution must be enabled, and no other policy can use it. CloudFront sets the policy on the staging distribution itself. Set the output `Id` as the `ContinuousDeploymentPolicyId` of the primary distribution in CloudFront. `CloudFrontDistribution` can't set it, but keeps it.
 
 **Set `Enabled: false` in your code when you promote the staging distribution.** CloudFront disables the policy during the promotion. With `Enabled: true` in your code, the next deploy enables it again and sends traffic to the staging distribution.
 
@@ -291,13 +418,14 @@ Before you delete the policy, remove it from the primary distribution. CloudFron
 
 The identity that deploys needs the `cloudfront` actions of each resource that you use:
 
-| Resource                     | Actions                                                                                                                                     |
-| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
-| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
-| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
-| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                     |
-| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
-| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
-| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |
-| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy` |
+| Resource                     | Actions                                                                                                                                                                      |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Distribution                 | `CreateDistribution`, `GetDistribution`, `UpdateDistribution`, `DeleteDistribution`, `DisassociateDistributionWebACL`, `ListTagsForResource`, `TagResource`, `UntagResource` |
+| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                                                              |
+| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                                                              |
+| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                                                              |
+| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                                                      |
+| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                                                          |
+| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                                                  |
+| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role                                      |
+| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy`                                  |

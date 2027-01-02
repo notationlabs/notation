@@ -48,6 +48,8 @@ const refused: Record<string, string> = {
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
+  "aws/wafv2/web-acl":
+    "DeleteWebACL sends LockToken, which the request can't set",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
@@ -92,6 +94,9 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The draft returns the output of RequestCertificate, where the client types
+  // `CertificateArn` as optional.
+  "aws/acm/certificate": ["TS2322 Type '(params: { readonly DomainName: "],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [

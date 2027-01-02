@@ -1,0 +1,1768 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDistributionInput,
+  GetDistributionOutput,
+} from "@notation/blueprints-aws-cloudfront";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudFrontClient } from "src/resources/cloudfront/client";
+import type { CloudFrontCachePolicyInstance } from "src/resources/cloudfront/cloud-front-cache-policy";
+import type { CloudFrontOriginRequestPolicyInstance } from "src/resources/cloudfront/cloud-front-origin-request-policy";
+import type { CloudFrontOriginAccessControlInstance } from "src/resources/cloudfront/cloud-front-origin-access-control";
+import type { CloudFrontRealtimeLogConfigInstance } from "src/resources/cloudfront/cloud-front-realtime-log-config";
+import type { CloudFrontKeyGroupInstance } from "src/resources/cloudfront/cloud-front-key-group";
+import type { CloudFrontContinuousDeploymentPolicyInstance } from "src/resources/cloudfront/cloud-front-continuous-deployment-policy";
+
+const values = (
+  await optionalPackage(
+    "cloudfront",
+    () => import("@notation/blueprints-aws-cloudfront/distribution"),
+  )
+).values;
+
+export type CloudFrontDistributionKey = {
+  Id: string;
+};
+
+export type CloudFrontDistributionCreateParams = {
+  CallerReference: string;
+  Aliases?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["Aliases"]["value"]
+  >;
+  DefaultRootObject?: string;
+  Origins: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["Origins"]["value"]
+  >;
+  OriginGroups?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["OriginGroups"]["value"]
+  >;
+  DefaultCacheBehavior: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["DefaultCacheBehavior"]["value"]
+  >;
+  CacheBehaviors?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["CacheBehaviors"]["value"]
+  >;
+  CustomErrorResponses?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["CustomErrorResponses"]["value"]
+  >;
+  Comment: string;
+  Logging?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["Logging"]["value"]
+  >;
+  PriceClass?: (typeof values)["PriceClass"][number];
+  Enabled: boolean;
+  ViewerCertificate?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["ViewerCertificate"]["value"]
+  >;
+  Restrictions?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["Restrictions"]["value"]
+  >;
+  WebACLId?: string;
+  HttpVersion?: (typeof values)["HttpVersion"][number];
+  IsIPV6Enabled?: boolean;
+  ContinuousDeploymentPolicyId?: string;
+  Staging?: boolean;
+  AnycastIpListId?: string;
+  TenantConfig?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["TenantConfig"]["value"]
+  >;
+  ConnectionMode?: (typeof values)["ConnectionMode"][number];
+  ViewerMtlsConfig?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["ViewerMtlsConfig"]["value"]
+  >;
+  ConnectionFunctionAssociation?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["ConnectionFunctionAssociation"]["value"]
+  >;
+  CacheTagConfig?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["CacheTagConfig"]["value"]
+  >;
+};
+
+export type CloudFrontDistributionUpdateParams = {};
+
+export type CloudFrontDistributionReadResult = {
+  ARN?: string;
+  Status?: string;
+  LastModifiedTime?: Date;
+  InProgressInvalidationBatches?: number;
+  DomainName?: string;
+  ActiveTrustedSigners?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["ActiveTrustedSigners"]["value"]
+  >;
+  ActiveTrustedKeyGroups?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["ActiveTrustedKeyGroups"]["value"]
+  >;
+  AliasICPRecordals?: v.InferOutput<
+    (typeof cloudFrontDistributionItems)["AliasICPRecordals"]["value"]
+  >;
+  ETag?: string;
+};
+
+export type CloudFrontDistributionSchema = {
+  Key: CloudFrontDistributionKey;
+  CreateParams: CloudFrontDistributionCreateParams;
+  UpdateParams: CloudFrontDistributionUpdateParams;
+  ReadResult: CloudFrontDistributionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudFrontDistributionDependencies = {
+  cachePolicy: CloudFrontCachePolicyInstance;
+  originRequestPolicy: CloudFrontOriginRequestPolicyInstance;
+  originAccessControl: CloudFrontOriginAccessControlInstance;
+  realtimeLogConfig: CloudFrontRealtimeLogConfigInstance;
+  keyGroup: CloudFrontKeyGroupInstance;
+  continuousDeploymentPolicy: CloudFrontContinuousDeploymentPolicyInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   UpdateDistribution, AssociateAlias, AssociateDistributionWebACL,
+//   DisassociateDistributionWebACL, UpdateDistributionWithStagingConfig.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+// TODO: Tags is not a param, since CreateDistribution doesn't send it. It is
+//   set by CreateDistributionWithTags, TagResource of aws/cloudfront/tag,
+//   UntagResource of aws/cloudfront/tag.
+// TODO: depend on aws/cloudfront/response-headers-policy, which has no resource
+//   in the package yet.
+// TODO: depend on aws/cloudfront/field-level-encryption-config, which has no
+//   resource in the package yet.
+// TODO: depend on aws/cloudfront/anycast-ip-list, which has no resource in the
+//   package yet.
+// TODO: depend on aws/cloudfront/connection-function, which has no resource in
+//   the package yet.
+// TODO: depend on aws/cloudfront/vpc-origin, which has no resource in the
+//   package yet.
+// TODO: depend on aws/cloudfront/origin-access-identity, which has no resource
+//   in the package yet.
+// TODO: depend on aws/cloudfront/trust-store, which has no resource in the
+//   package yet.
+// TODO: depend on aws/cloudfront/function, which has no resource in the package
+//   yet.
+// TODO: DefaultCacheBehavior.ForwardedValues: optional, since the validator
+//   can't check that it is required when DefaultCacheBehavior.CachePolicyId is
+//   unset.
+// TODO: DefaultCacheBehavior.MinTTL: optional, since the validator can't check
+//   that it is required when DefaultCacheBehavior.CachePolicyId is unset.
+const cloudFrontDistribution = resource<CloudFrontDistributionSchema>({
+  type: "aws/cloudfront/CloudFrontDistribution",
+  provider: "@notation/aws/resources/cloudfront",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const cloudFrontDistributionItems = {
+  // TODO: UpdateDistribution preserved the distribution ID, ARN and CloudFront
+  //   domain name through enable, disable and an unchanged update.
+  /** The distribution's identifier. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The distribution's Amazon Resource Name (ARN). */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in UpdateDistribution with IllegalUpdate refused: A
+  //   different caller reference.
+  /** The caller’s key for retrying a create request. */
+  CallerReference: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, AssociateAlias,
+  //   which the update doesn't make.
+  // TODO: Aliases.Quantity: check: Must equal the number of entries in Items.
+  // TODO: Aliases.Quantity: AWS refuses in at least one of the calls that set
+  //   it with InconsistentQuantities invalid input: A number different from the
+  //   number of entries in Items.
+  // TODO: Aliases.Items: AWS refuses in CreateDistribution with
+  //   InvalidViewerCertificate invalid input: any alias, while the distribution
+  //   uses the CloudFront default certificate.
+  // TODO: Aliases.Items: CreateDistribution accepts an omitted Items member
+  //   when Quantity is 0. GetDistributionConfig returns Quantity 0 and omits
+  //   Items.
+  /**
+   * Alternate domain names for a standard distribution.
+   *
+   * Default: `{"Quantity":0}`.
+   */
+  Aliases: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The number of CNAME aliases, if any, that you want to associate with this distribution.
+       *
+       * Constraint: Must equal the number of entries in Items.
+       */
+      Quantity: v.pipe(v.number(), v.integer()),
+      /** Alternate domain names. */
+      Items: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution,
+  //   UpdateDistributionWithStagingConfig, which the update doesn't make.
+  // TODO: CreateDistribution accepts a leading slash in DefaultRootObject.
+  //   GetDistributionConfig returns the slash.
+  /**
+   * The object served at the root URL.
+   *
+   * Default: `""`.
+   */
+  DefaultRootObject: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: Origins.Quantity: check: Must equal the number of entries in Items.
+  // TODO: Origins.Quantity: AWS refuses in at least one of the calls that set
+  //   it with InconsistentQuantities invalid input: A number different from the
+  //   number of entries in Items.
+  // TODO: Origins.Items: check: At least 1 characters.
+  // TODO: Origins.Items[].DomainName: AWS refuses in at least one of the calls
+  //   that set it with InvalidArgument invalid input: A domain name containing
+  //   spaces.
+  // TODO: Origins.Items[].OriginPath: check: A nonempty path starts with a
+  //   slash and ends without one.
+  // TODO: Origins.Items[].OriginPath: AWS refuses in at least one of the calls
+  //   that set it with InvalidArgument invalid input: A nonempty path without a
+  //   leading slash or with a trailing slash.
+  // TODO: Origins.Items[].CustomOriginConfig.HTTPPort: AWS refuses in at least
+  //   one of the calls that set it with InvalidArgument invalid input: 0 or
+  //   65536.
+  // TODO: Origins.Items[].CustomOriginConfig.OriginReadTimeout: AWS refuses in
+  //   at least one of the calls that set it with InvalidOriginReadTimeout invalid
+  //   input: 0 or 181 seconds.
+  // TODO: Origins.Items[].CustomOriginConfig.OriginKeepaliveTimeout: AWS
+  //   refuses in at least one of the calls that set it with
+  //   InvalidOriginKeepaliveTimeout invalid input: 0 or 1000 seconds.
+  // TODO: Origins.Items[].ConnectionAttempts: check: 1 to 3 inclusive.
+  // TODO: Origins.Items[].ConnectionAttempts: AWS refuses in at least one of
+  //   the calls that set it with InvalidArgument invalid input: Outside 1 to 3.
+  // TODO: Origins.Items[].ConnectionTimeout: check: 1 to 10 seconds inclusive.
+  // TODO: Origins.Items[].ConnectionTimeout: AWS refuses in at least one of the
+  //   calls that set it with InvalidArgument invalid input: Outside 1 to 10
+  //   seconds.
+  // TODO: Origins.Items[].OriginShield.OriginShieldRegion: check: Matches
+  //   ([a-z]+-){2,3}\d+.
+  // TODO: Origins.Items[].OriginShield.OriginShieldRegion: AWS refuses in at
+  //   least one of the calls that set it with MalformedXML invalid input: A
+  //   region outside the API's region name pattern.
+  // TODO: Origins.Items[].OriginShield.OriginShieldRegion: AWS refuses in at
+  //   least one of the calls that set it with InvalidArgument invalid input: A
+  //   syntactically valid region name that does not exist.
+  // TODO: Origins.Items[].OriginAccessControlId: when the
+  //   aws/cloudfront/origin-access-control doesn't exist, AWS refuses the call
+  //   with InvalidOriginAccessControl invalid input.
+  /** The sources from which CloudFront retrieves content. */
+  Origins: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /**
+       * The number of origins for this distribution.
+       *
+       * Constraint: Must equal the number of entries in Items.
+       */
+      Quantity: v.pipe(v.number(), v.integer()),
+      /**
+       * A list of origins.
+       *
+       * Constraint: At least 1 characters.
+       */
+      Items: v.array(
+        v.object({
+          /** A unique identifier for the origin. */
+          Id: v.string(),
+          /** The domain name for the origin. */
+          DomainName: v.string(),
+          /**
+           * An optional path that CloudFront appends to the origin domain name when CloudFront requests content from the origin.
+           *
+           * Constraint: A nonempty path starts with a slash and ends without one.
+           *
+           * Default: `""`.
+           */
+          OriginPath: v.optional(v.string()),
+          /**
+           * A list of HTTP header names and values that CloudFront adds to the requests that it sends to the origin.
+           *
+           * Default: `{"Quantity":0}`.
+           */
+          CustomHeaders: v.optional(
+            v.object({
+              /** The number of custom headers, if any, for this distribution. */
+              Quantity: v.pipe(v.number(), v.integer()),
+              /** Optional : A list that contains one `OriginCustomHeader` element for each custom header that you want CloudFront to forward to the origin. */
+              Items: v.optional(
+                v.array(
+                  v.object({
+                    /** The name of a header that you want CloudFront to send to your origin. */
+                    HeaderName: v.string(),
+                    /** The value for the header that you specified in the `HeaderName` field. */
+                    HeaderValue: v.string(),
+                  }),
+                ),
+              ),
+            }),
+          ),
+          /**
+           * Use this type to specify an origin that is an Amazon S3 bucket that is not configured with static website hosting.
+           *
+           * Default: the read leaves it out.
+           */
+          S3OriginConfig: v.optional(
+            v.object({
+              /** Use origin-access-identity/cloudfront/{Id} for an origin access identity, or the empty string for no identity. */
+              OriginAccessIdentity: v.string(),
+              /**
+               * Specifies how long, in seconds, CloudFront waits for a response from the origin.
+               *
+               * Default: `30`.
+               */
+              OriginReadTimeout: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** Use this type to specify an origin that is not an Amazon S3 bucket, with one exception. */
+          CustomOriginConfig: v.optional(
+            v.object({
+              /** The HTTP port that CloudFront uses to connect to the origin. */
+              HTTPPort: v.pipe(v.number(), v.integer()),
+              /** The HTTPS port that CloudFront uses to connect to the origin. */
+              HTTPSPort: v.pipe(v.number(), v.integer()),
+              /** Specifies the protocol (HTTP or HTTPS) that CloudFront uses to connect to the origin. */
+              OriginProtocolPolicy: v.picklist(
+                values[
+                  "Origins.Items[].CustomOriginConfig.OriginProtocolPolicy"
+                ],
+              ),
+              /**
+               * Specifies the minimum SSL/TLS protocol that CloudFront uses when connecting to your origin over HTTPS.
+               *
+               * Default: `{"Quantity":3,"Items":["TLSv1","TLSv1.1","TLSv1.2"]}`.
+               */
+              OriginSslProtocols: v.optional(
+                v.object({
+                  /** The number of SSL/TLS protocols that you want to allow CloudFront to use when establishing an HTTPS connection with this origin. */
+                  Quantity: v.pipe(v.number(), v.integer()),
+                  /** A list that contains allowed SSL/TLS protocols for this distribution. */
+                  Items: v.array(
+                    v.picklist(
+                      values[
+                        "Origins.Items[].CustomOriginConfig.OriginSslProtocols.Items"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+              /**
+               * Specifies how long, in seconds, CloudFront waits for a response from the origin.
+               *
+               * Default: `30`.
+               */
+              OriginReadTimeout: v.optional(v.pipe(v.number(), v.integer())),
+              /**
+               * Specifies how long, in seconds, CloudFront persists its connection to the origin.
+               *
+               * Default: `5`.
+               */
+              OriginKeepaliveTimeout: v.optional(
+                v.pipe(v.number(), v.integer()),
+              ),
+              /**
+               * Specifies which IP protocol CloudFront uses when connecting to your origin.
+               *
+               * Default: the read leaves it out.
+               */
+              IpAddressType: v.optional(
+                v.picklist(
+                  values["Origins.Items[].CustomOriginConfig.IpAddressType"],
+                ),
+              ),
+              /**
+               * Configures mutual TLS authentication between CloudFront and your origin server.
+               *
+               * Default: the read leaves it out.
+               */
+              OriginMtlsConfig: v.optional(
+                v.object({
+                  /** The Amazon Resource Name (ARN) of the client certificate stored in Amazon Web Services Certificate Manager (ACM) that CloudFront uses to authenticate with your origin using Mutual TLS. */
+                  ClientCertificateArn: v.string(),
+                }),
+              ),
+              /**
+               * The HTTP version that CloudFront uses for requests to your custom origin.
+               *
+               * Default: the read leaves it out.
+               */
+              OriginHttpVersion: v.optional(
+                v.picklist(
+                  values[
+                    "Origins.Items[].CustomOriginConfig.OriginHttpVersion"
+                  ],
+                ),
+              ),
+            }),
+          ),
+          /**
+           * The VPC origin configuration.
+           *
+           * Default: the read leaves it out.
+           */
+          VpcOriginConfig: v.optional(
+            v.object({
+              /** The VPC origin ID. */
+              VpcOriginId: v.string(),
+              /** The account ID of the Amazon Web Services account that owns the VPC origin. */
+              OwnerAccountId: v.optional(v.string()),
+              /** Specifies how long, in seconds, CloudFront waits for a response from the origin. */
+              OriginReadTimeout: v.optional(v.pipe(v.number(), v.integer())),
+              /** Specifies how long, in seconds, CloudFront persists its connection to the origin. */
+              OriginKeepaliveTimeout: v.optional(
+                v.pipe(v.number(), v.integer()),
+              ),
+              /** The HTTP version that CloudFront uses for requests to the VPC origin for this distribution. */
+              OriginHttpVersion: v.optional(
+                v.picklist(
+                  values["Origins.Items[].VpcOriginConfig.OriginHttpVersion"],
+                ),
+              ),
+            }),
+          ),
+          /**
+           * The number of times that CloudFront attempts to connect to the origin.
+           *
+           * Constraint: 1 to 3 inclusive.
+           *
+           * Default: `3`.
+           */
+          ConnectionAttempts: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The number of seconds that CloudFront waits when trying to establish a connection to the origin.
+           *
+           * Constraint: 1 to 10 seconds inclusive.
+           *
+           * Default: `10`.
+           */
+          ConnectionTimeout: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The time (in seconds) that a request from CloudFront to the origin can stay open and wait for a response.
+           *
+           * Default: the read leaves it out.
+           */
+          ResponseCompletionTimeout: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+          /**
+           * CloudFront Origin Shield.
+           *
+           * Default: `{"Enabled":false}`.
+           */
+          OriginShield: v.optional(
+            v.object({
+              /** A flag that specifies whether Origin Shield is enabled. */
+              Enabled: v.boolean(),
+              /**
+               * The Amazon Web Services Region for Origin Shield.
+               *
+               * Constraint: Matches ([a-z]+-){2,3}\d+.
+               */
+              OriginShieldRegion: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The unique identifier of an origin access control for this origin.
+           *
+           * Default: `""`.
+           */
+          OriginAccessControlId: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: OriginGroups.Items[].FailoverCriteria.StatusCodes.Items: check: At
+  //   least 1 characters.
+  // TODO: OriginGroups.Items[].Members.Items: check: 2 to 2 characters.
+  /**
+   * Groups of origins used for failover or origin selection.
+   *
+   * Default: `{"Quantity":0}`.
+   */
+  OriginGroups: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The number of origin groups. */
+      Quantity: v.pipe(v.number(), v.integer()),
+      /** The items (origin groups) in a distribution. */
+      Items: v.optional(
+        v.array(
+          v.object({
+            /** The origin group's ID. */
+            Id: v.string(),
+            /** Origin response codes that trigger failover. */
+            FailoverCriteria: v.object({
+              /** The status codes that, when returned from the primary origin, will trigger CloudFront to failover to the second origin. */
+              StatusCodes: v.object({
+                /** The number of status codes. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /**
+                 * The items (status codes) for an origin group.
+                 *
+                 * Constraint: At least 1 characters.
+                 */
+                Items: v.array(v.pipe(v.number(), v.integer())),
+              }),
+            }),
+            /** The origins in this group. */
+            Members: v.object({
+              /** The number of origins in an origin group. */
+              Quantity: v.pipe(v.number(), v.integer()),
+              /**
+               * Items (origins) in an origin group.
+               *
+               * Constraint: 2 to 2 characters.
+               */
+              Items: v.array(
+                v.object({
+                  /** The ID for an origin in an origin group. */
+                  OriginId: v.string(),
+                }),
+              ),
+            }),
+            /**
+             * The selection criteria for the origin group.
+             *
+             * Default: `"default"`.
+             */
+            SelectionCriteria: v.optional(
+              v.picklist(values["OriginGroups.Items[].SelectionCriteria"]),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: DefaultCacheBehavior.TargetOriginId: AWS refuses in at least one of
+  //   the calls that set it with NoSuchOrigin not found: An ID that matches no
+  //   origin or origin group in the distribution.
+  // TODO: DefaultCacheBehavior.TrustedKeyGroups.Items: when the
+  //   aws/cloudfront/key-group doesn't exist, AWS refuses the call with
+  //   TrustedKeyGroupDoesNotExist not found.
+  // TODO: DefaultCacheBehavior.AllowedMethods.Items: CloudFront reordered the
+  //   seven methods to HEAD, DELETE, POST, GET, OPTIONS, PUT, PATCH. It returned
+  //   the cached methods as HEAD, GET, OPTIONS.
+  // TODO: DefaultCacheBehavior.FunctionAssociations.Items[].FunctionARN: check:
+  //   0 to 111 characters. Matches
+  //   `^arn:aws(-[a-z]+)*:cloudfront::[0-9]{12}:function\/[a-zA-Z0-9-_]{1,64}$`.
+  // TODO: DefaultCacheBehavior.FieldLevelEncryptionId: when the
+  //   aws/cloudfront/field-level-encryption-config doesn't exist, AWS refuses the
+  //   call with NoSuchFieldLevelEncryptionConfig not found.
+  // TODO: DefaultCacheBehavior.RealtimeLogConfigArn: when the
+  //   aws/cloudfront/realtime-log-config doesn't exist, AWS refuses the call with
+  //   InvalidArgument invalid input.
+  // TODO: DefaultCacheBehavior.CachePolicyId: when the
+  //   aws/cloudfront/cache-policy doesn't exist, AWS refuses the call with
+  //   NoSuchCachePolicy not found.
+  // TODO: DefaultCacheBehavior.CachePolicyId: GetDistributionConfig omits
+  //   ForwardedValues, MinTTL, DefaultTTL and MaxTTL when the default cache
+  //   behaviour uses a cache policy.
+  // TODO: DefaultCacheBehavior.OriginRequestPolicyId: when the
+  //   aws/cloudfront/origin-request-policy doesn't exist, AWS refuses the call
+  //   with NoSuchOriginRequestPolicy not found.
+  // TODO: DefaultCacheBehavior.ResponseHeadersPolicyId: when the
+  //   aws/cloudfront/response-headers-policy doesn't exist, AWS refuses the call
+  //   with NoSuchResponseHeadersPolicy not found.
+  // TODO: DefaultCacheBehavior.ForwardedValues: AWS refuses when
+  //   DefaultCacheBehavior.CachePolicyId is set in at least one of the calls that
+  //   set it with InvalidArgument invalid input: Any value.
+  // TODO: DefaultCacheBehavior.ForwardedValues: required when
+  //   DefaultCacheBehavior.CachePolicyId is unset, which the schema may not
+  //   check.
+  // TODO: DefaultCacheBehavior.MinTTL: check: Must be less than or equal to
+  //   DefaultTTL and MaxTTL.
+  // TODO: DefaultCacheBehavior.MinTTL: AWS refuses when
+  //   DefaultCacheBehavior.CachePolicyId is set in at least one of the calls that
+  //   set it with InvalidArgument invalid input: Any value.
+  // TODO: DefaultCacheBehavior.MinTTL: AWS refuses when
+  //   DefaultCacheBehavior.CachePolicyId is unset in at least one of the calls
+  //   that set it with InvalidTTLOrder invalid input: Values that are not less
+  //   than or equal to DefaultTTL and MaxTTL.
+  // TODO: DefaultCacheBehavior.MinTTL: required when
+  //   DefaultCacheBehavior.CachePolicyId is unset, which the schema may not
+  //   check.
+  // TODO: DefaultCacheBehavior.DefaultTTL: check: Must be at least MinTTL and
+  //   no greater than MaxTTL.
+  // TODO: DefaultCacheBehavior.DefaultTTL: AWS refuses when
+  //   DefaultCacheBehavior.CachePolicyId is unset in at least one of the calls
+  //   that set it with InvalidTTLOrder invalid input: Values that are not at
+  //   least MinTTL and no greater than MaxTTL.
+  // TODO: DefaultCacheBehavior.MaxTTL: check: Must be at least MinTTL and
+  //   DefaultTTL.
+  // TODO: DefaultCacheBehavior.MaxTTL: AWS refuses when
+  //   DefaultCacheBehavior.CachePolicyId is unset in at least one of the calls
+  //   that set it with InvalidTTLOrder invalid input: Values that are not at
+  //   least MinTTL and DefaultTTL.
+  /** How CloudFront handles requests that match no path pattern. */
+  DefaultCacheBehavior: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /** The value of `ID` for the origin that you want CloudFront to route requests to when they use the default cache behavior. */
+      TargetOriginId: v.string(),
+      /**
+       * We recommend using `TrustedKeyGroups` instead of `TrustedSigners`.
+       *
+       * Default: `{"Enabled":false,"Quantity":0}`.
+       */
+      TrustedSigners: v.optional(
+        v.object({
+          /** This field is `true` if any of the Amazon Web Services accounts in the list are configured as trusted signers. */
+          Enabled: v.boolean(),
+          /** The number of Amazon Web Services accounts in the list. */
+          Quantity: v.pipe(v.number(), v.integer()),
+          /** A list of Amazon Web Services account identifiers. */
+          Items: v.optional(v.array(v.string())),
+        }),
+      ),
+      /**
+       * A list of key groups that CloudFront can use to validate signed URLs or signed cookies.
+       *
+       * Default: `{"Enabled":false,"Quantity":0}`.
+       */
+      TrustedKeyGroups: v.optional(
+        v.object({
+          /** This field is `true` if any of the key groups in the list have public keys that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+          Enabled: v.boolean(),
+          /** The number of key groups in the list. */
+          Quantity: v.pipe(v.number(), v.integer()),
+          /** A list of key groups identifiers. */
+          Items: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** The protocol that viewers can use to access the files in the origin specified by `TargetOriginId` when a request matches the path pattern in `PathPattern`. */
+      ViewerProtocolPolicy: v.picklist(
+        values["DefaultCacheBehavior.ViewerProtocolPolicy"],
+      ),
+      /**
+       * HTTP methods forwarded to the origin.
+       *
+       * Default: `{"Quantity":2,"Items":["HEAD","GET"],"CachedMethods":{"Quantity":2,"Items":["HEAD","GET"]}}`.
+       */
+      AllowedMethods: v.optional(
+        v.object({
+          /** The number of HTTP methods that you want CloudFront to forward to your origin. */
+          Quantity: v.pipe(v.number(), v.integer()),
+          /** Allowed HTTP methods. */
+          Items: v.array(
+            v.picklist(values["DefaultCacheBehavior.AllowedMethods.Items"]),
+          ),
+          /** Methods for which CloudFront caches responses. */
+          CachedMethods: v.optional(
+            v.object({
+              /** The number of HTTP methods for which you want CloudFront to cache responses. */
+              Quantity: v.pipe(v.number(), v.integer()),
+              /** HTTP methods with cacheable responses. */
+              Items: v.array(
+                v.picklist(
+                  values[
+                    "DefaultCacheBehavior.AllowedMethods.CachedMethods.Items"
+                  ],
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * Whether to serve Microsoft Smooth Streaming content on a standard distribution.
+       *
+       * Default: `false`.
+       */
+      SmoothStreaming: v.optional(v.boolean()),
+      /**
+       * Whether you want CloudFront to automatically compress certain files for this cache behavior.
+       *
+       * Default: `false`.
+       */
+      Compress: v.optional(v.boolean()),
+      /**
+       * Lambda@Edge functions invoked for this behavior.
+       *
+       * Default: `{"Quantity":0}`.
+       */
+      LambdaFunctionAssociations: v.optional(
+        v.object({
+          /** The number of Lambda@Edge function associations for this cache behavior. */
+          Quantity: v.pipe(v.number(), v.integer()),
+          /** Optional : A complex type that contains `LambdaFunctionAssociation` items for this cache behavior. */
+          Items: v.optional(
+            v.array(
+              v.object({
+                /** The ARN of the Lambda@Edge function. */
+                LambdaFunctionARN: v.string(),
+                /** Specifies the event type that triggers a Lambda@Edge function invocation. */
+                EventType: v.picklist(
+                  values[
+                    "DefaultCacheBehavior.LambdaFunctionAssociations.Items[].EventType"
+                  ],
+                ),
+                /** A flag that allows a Lambda@Edge function to have read access to the body content. */
+                IncludeBody: v.optional(v.boolean()),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /**
+       * A list of CloudFront functions that are associated with this cache behavior.
+       *
+       * Default: `{"Quantity":0}`.
+       */
+      FunctionAssociations: v.optional(
+        v.object({
+          /** The number of CloudFront functions in the list. */
+          Quantity: v.pipe(v.number(), v.integer()),
+          /** The CloudFront functions that are associated with a cache behavior in a CloudFront distribution. */
+          Items: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The Amazon Resource Name (ARN) of the function.
+                 *
+                 * Constraint: 0 to 111 characters. Matches `^arn:aws(-[a-z]+)*:cloudfront::[0-9]{12}:function\/[a-zA-Z0-9-_]{1,64}$`.
+                 */
+                FunctionARN: v.string(),
+                /** The event type of the function, either `viewer-request` or `viewer-response`. */
+                EventType: v.picklist(
+                  values[
+                    "DefaultCacheBehavior.FunctionAssociations.Items[].EventType"
+                  ],
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /**
+       * The value of `ID` for the field-level encryption configuration that you want CloudFront to use for encrypting specific fields of data for the default cache behavior.
+       *
+       * Default: `""`.
+       */
+      FieldLevelEncryptionId: v.optional(v.string()),
+      /**
+       * The Amazon Resource Name (ARN) of the real-time log configuration that is attached to this cache behavior.
+       *
+       * Default: the read leaves it out.
+       */
+      RealtimeLogConfigArn: v.optional(v.string()),
+      /** The unique identifier of the cache policy that is attached to the default cache behavior. */
+      CachePolicyId: v.optional(v.string()),
+      /**
+       * The unique identifier of the origin request policy that is attached to the default cache behavior.
+       *
+       * Default: the read leaves it out.
+       */
+      OriginRequestPolicyId: v.optional(v.string()),
+      /**
+       * The identifier for a response headers policy.
+       *
+       * Default: the read leaves it out.
+       */
+      ResponseHeadersPolicyId: v.optional(v.string()),
+      /**
+       * The gRPC configuration for your cache behavior.
+       *
+       * Default: `{"Enabled":false}`.
+       */
+      GrpcConfig: v.optional(
+        v.object({
+          /** Enables your CloudFront distribution to receive gRPC requests and to proxy them directly to your origins. */
+          Enabled: v.boolean(),
+        }),
+      ),
+      /** This field is deprecated. */
+      ForwardedValues: v.optional(
+        v.object({
+          /** This field is deprecated. */
+          QueryString: v.boolean(),
+          /** This field is deprecated. */
+          Cookies: v.object({
+            /** This field is deprecated. */
+            Forward: v.picklist(
+              values["DefaultCacheBehavior.ForwardedValues.Cookies.Forward"],
+            ),
+            /** This field is deprecated. */
+            WhitelistedNames: v.optional(
+              v.object({
+                /** The number of cookie names in the `Items` list. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** A list of cookie names. */
+                Items: v.optional(v.array(v.string())),
+              }),
+            ),
+          }),
+          /** This field is deprecated. */
+          Headers: v.optional(
+            v.object({
+              /** The number of header names in the `Items` list. */
+              Quantity: v.pipe(v.number(), v.integer()),
+              /** A list of HTTP header names. */
+              Items: v.optional(v.array(v.string())),
+            }),
+          ),
+          /** This field is deprecated. */
+          QueryStringCacheKeys: v.optional(
+            v.object({
+              /** The number of `whitelisted` query string parameters for a cache behavior. */
+              Quantity: v.pipe(v.number(), v.integer()),
+              /** A list that contains the query string parameters that you want CloudFront to use as a basis for caching for a cache behavior. */
+              Items: v.optional(v.array(v.string())),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * Minimum cache lifetime in seconds without a cache policy.
+       *
+       * Constraint: Must be less than or equal to DefaultTTL and MaxTTL.
+       */
+      MinTTL: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * Default cache lifetime in seconds without a cache policy.
+       *
+       * Constraint: Must be at least MinTTL and no greater than MaxTTL.
+       */
+      DefaultTTL: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * Maximum cache lifetime in seconds without a cache policy.
+       *
+       * Constraint: Must be at least MinTTL and DefaultTTL.
+       */
+      MaxTTL: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: CacheBehaviors.Items: a change removes the entries that it leaves
+  //   out.
+  // TODO: CacheBehaviors.Items: CloudFront preserved the order of path
+  //   patterns, including a pattern targeting an origin group before one
+  //   targeting an S3 origin.
+  // TODO: CacheBehaviors.Items[].FunctionAssociations.Items[].FunctionARN:
+  //   check: 0 to 111 characters. Matches
+  //   `^arn:aws(-[a-z]+)*:cloudfront::[0-9]{12}:function\/[a-zA-Z0-9-_]{1,64}$`.
+  /**
+   * Rules for matching request paths, in evaluation order.
+   *
+   * Default: `{"Quantity":0}`.
+   */
+  CacheBehaviors: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The number of cache behaviors for this distribution. */
+      Quantity: v.pipe(v.number(), v.integer()),
+      /** Optional: A complex type that contains cache behaviors for this distribution. */
+      Items: v.optional(
+        v.array(
+          v.object({
+            /** The pattern (for example, `images/*.jpg`) that specifies which requests to apply the behavior to. */
+            PathPattern: v.string(),
+            /** The value of `ID` for the origin that you want CloudFront to route requests to when they match this cache behavior. */
+            TargetOriginId: v.string(),
+            /** We recommend using `TrustedKeyGroups` instead of `TrustedSigners`. */
+            TrustedSigners: v.optional(
+              v.object({
+                /** This field is `true` if any of the Amazon Web Services accounts in the list are configured as trusted signers. */
+                Enabled: v.boolean(),
+                /** The number of Amazon Web Services accounts in the list. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** A list of Amazon Web Services account identifiers. */
+                Items: v.optional(v.array(v.string())),
+              }),
+            ),
+            /** A list of key groups that CloudFront can use to validate signed URLs or signed cookies. */
+            TrustedKeyGroups: v.optional(
+              v.object({
+                /** This field is `true` if any of the key groups in the list have public keys that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+                Enabled: v.boolean(),
+                /** The number of key groups in the list. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** A list of key groups identifiers. */
+                Items: v.optional(v.array(v.string())),
+              }),
+            ),
+            /** The protocol that viewers can use to access the files in the origin specified by `TargetOriginId` when a request matches the path pattern in `PathPattern`. */
+            ViewerProtocolPolicy: v.picklist(
+              values["CacheBehaviors.Items[].ViewerProtocolPolicy"],
+            ),
+            /**
+             * HTTP methods forwarded to the origin.
+             *
+             * Default: `{"Quantity":2,"Items":["HEAD","GET"],"CachedMethods":{"Quantity":2,"Items":["HEAD","GET"]}}`.
+             */
+            AllowedMethods: v.optional(
+              v.object({
+                /** The number of HTTP methods that you want CloudFront to forward to your origin. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** Allowed HTTP methods. */
+                Items: v.array(
+                  v.picklist(
+                    values["CacheBehaviors.Items[].AllowedMethods.Items"],
+                  ),
+                ),
+                /** Methods for which CloudFront caches responses. */
+                CachedMethods: v.optional(
+                  v.object({
+                    /** The number of HTTP methods for which you want CloudFront to cache responses. */
+                    Quantity: v.pipe(v.number(), v.integer()),
+                    /** HTTP methods with cacheable responses. */
+                    Items: v.array(
+                      v.picklist(
+                        values[
+                          "CacheBehaviors.Items[].AllowedMethods.CachedMethods.Items"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** Whether to serve Microsoft Smooth Streaming content on a standard distribution. */
+            SmoothStreaming: v.optional(v.boolean()),
+            /** Whether you want CloudFront to automatically compress certain files for this cache behavior. */
+            Compress: v.optional(v.boolean()),
+            /**
+             * Lambda@Edge functions invoked for this behavior.
+             *
+             * Default: `{"Quantity":0}`.
+             */
+            LambdaFunctionAssociations: v.optional(
+              v.object({
+                /** The number of Lambda@Edge function associations for this cache behavior. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** Optional : A complex type that contains `LambdaFunctionAssociation` items for this cache behavior. */
+                Items: v.optional(
+                  v.array(
+                    v.object({
+                      /** The ARN of the Lambda@Edge function. */
+                      LambdaFunctionARN: v.string(),
+                      /** Specifies the event type that triggers a Lambda@Edge function invocation. */
+                      EventType: v.picklist(
+                        values[
+                          "CacheBehaviors.Items[].LambdaFunctionAssociations.Items[].EventType"
+                        ],
+                      ),
+                      /** A flag that allows a Lambda@Edge function to have read access to the body content. */
+                      IncludeBody: v.optional(v.boolean()),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+            /**
+             * A list of CloudFront functions that are associated with this cache behavior.
+             *
+             * Default: `{"Quantity":0}`.
+             */
+            FunctionAssociations: v.optional(
+              v.object({
+                /** The number of CloudFront functions in the list. */
+                Quantity: v.pipe(v.number(), v.integer()),
+                /** The CloudFront functions that are associated with a cache behavior in a CloudFront distribution. */
+                Items: v.optional(
+                  v.array(
+                    v.object({
+                      /**
+                       * The Amazon Resource Name (ARN) of the function.
+                       *
+                       * Constraint: 0 to 111 characters. Matches `^arn:aws(-[a-z]+)*:cloudfront::[0-9]{12}:function\/[a-zA-Z0-9-_]{1,64}$`.
+                       */
+                      FunctionARN: v.string(),
+                      /** The event type of the function, either `viewer-request` or `viewer-response`. */
+                      EventType: v.picklist(
+                        values[
+                          "CacheBehaviors.Items[].FunctionAssociations.Items[].EventType"
+                        ],
+                      ),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+            /** The value of `ID` for the field-level encryption configuration that you want CloudFront to use for encrypting specific fields of data for this cache behavior. */
+            FieldLevelEncryptionId: v.optional(v.string()),
+            /** The Amazon Resource Name (ARN) of the real-time log configuration that is attached to this cache behavior. */
+            RealtimeLogConfigArn: v.optional(v.string()),
+            /** The unique identifier of the cache policy that is attached to this cache behavior. */
+            CachePolicyId: v.optional(v.string()),
+            /** The unique identifier of the origin request policy that is attached to this cache behavior. */
+            OriginRequestPolicyId: v.optional(v.string()),
+            /** The identifier for a response headers policy. */
+            ResponseHeadersPolicyId: v.optional(v.string()),
+            /** The gRPC configuration for your cache behavior. */
+            GrpcConfig: v.optional(
+              v.object({
+                /** Enables your CloudFront distribution to receive gRPC requests and to proxy them directly to your origins. */
+                Enabled: v.boolean(),
+              }),
+            ),
+            /** This field is deprecated. */
+            ForwardedValues: v.optional(
+              v.object({
+                /** This field is deprecated. */
+                QueryString: v.boolean(),
+                /** This field is deprecated. */
+                Cookies: v.object({
+                  /** This field is deprecated. */
+                  Forward: v.picklist(
+                    values[
+                      "CacheBehaviors.Items[].ForwardedValues.Cookies.Forward"
+                    ],
+                  ),
+                  /** This field is deprecated. */
+                  WhitelistedNames: v.optional(
+                    v.object({
+                      /** The number of cookie names in the `Items` list. */
+                      Quantity: v.pipe(v.number(), v.integer()),
+                      /** A list of cookie names. */
+                      Items: v.optional(v.array(v.string())),
+                    }),
+                  ),
+                }),
+                /** This field is deprecated. */
+                Headers: v.optional(
+                  v.object({
+                    /** The number of header names in the `Items` list. */
+                    Quantity: v.pipe(v.number(), v.integer()),
+                    /** A list of HTTP header names. */
+                    Items: v.optional(v.array(v.string())),
+                  }),
+                ),
+                /** This field is deprecated. */
+                QueryStringCacheKeys: v.optional(
+                  v.object({
+                    /** The number of `whitelisted` query string parameters for a cache behavior. */
+                    Quantity: v.pipe(v.number(), v.integer()),
+                    /** A list that contains the query string parameters that you want CloudFront to use as a basis for caching for a cache behavior. */
+                    Items: v.optional(v.array(v.string())),
+                  }),
+                ),
+              }),
+            ),
+            /** Minimum cache lifetime in seconds without a cache policy. */
+            MinTTL: v.optional(v.pipe(v.number(), v.integer())),
+            /** Default cache lifetime in seconds without a cache policy. */
+            DefaultTTL: v.optional(v.pipe(v.number(), v.integer())),
+            /** Maximum cache lifetime in seconds without a cache policy. */
+            MaxTTL: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: CustomErrorResponses.Items: a change removes the entries that it
+  //   leaves out.
+  // TODO: CustomErrorResponses.Items: CloudFront returned the responses in
+  //   ascending order of ErrorCode.
+  // TODO: CustomErrorResponses.Items[].ErrorCode: AWS refuses in at least one
+  //   of the calls that set it with InvalidArgument invalid input: 200 or 402.
+  /**
+   * Custom pages, status codes and cache durations for origin errors.
+   *
+   * Default: `{"Quantity":0}`.
+   */
+  CustomErrorResponses: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The number of HTTP status codes for which you want to specify a custom error page and/or a caching duration. */
+      Quantity: v.pipe(v.number(), v.integer()),
+      /** Response settings by HTTP status code. */
+      Items: v.optional(
+        v.array(
+          v.object({
+            /** The HTTP status code for which you want to specify a custom error page and/or a caching duration. */
+            ErrorCode: v.pipe(v.number(), v.integer()),
+            /**
+             * The path to the custom error page that you want CloudFront to return to a viewer when your origin returns the HTTP status code specified by `ErrorCode`, for example, `/4xx-errors/403-forbidden.html`.
+             *
+             * Default: `""`.
+             */
+            ResponsePagePath: v.optional(v.string()),
+            /**
+             * The HTTP status code that you want CloudFront to return to the viewer along with the custom error page.
+             *
+             * Default: `""`.
+             */
+            ResponseCode: v.optional(v.string()),
+            /** The minimum amount of time, in seconds, that you want CloudFront to cache the HTTP status code specified in `ErrorCode`. */
+            ErrorCachingMinTTL: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: check: At most 128 characters.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   InvalidArgument invalid input: More than 128 characters.
+  /**
+   * A comment to describe the distribution.
+   *
+   * Constraint: At most 128 characters.
+   */
+  Comment: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  /**
+   * Access log delivery to an S3 bucket.
+   *
+   * Default: `{"Enabled":false,"IncludeCookies":false,"Bucket":"","Prefix":""}`.
+   */
+  Logging: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies whether you want CloudFront to save access logs to an Amazon S3 bucket. */
+      Enabled: v.optional(v.boolean()),
+      /** Specifies whether you want CloudFront to include cookies in access logs, specify `true` for `IncludeCookies`. */
+      IncludeCookies: v.optional(v.boolean()),
+      /** The Amazon S3 bucket to store the access logs in, for example, `amzn-s3-demo-bucket.s3.amazonaws.com`. */
+      Bucket: v.optional(v.string()),
+      /** An optional string that you want CloudFront to prefix to the access log `filenames` for this distribution, for example, `myprefix/`. */
+      Prefix: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   MalformedXML invalid input: A value outside the enum.
+  // TODO: AWS refuses in UpdateDistribution with IllegalUpdate refused:
+  //   Changing the price class on either distribution while a policy is attached.
+  /**
+   * Which edge locations can serve this standard distribution.
+   *
+   * Default: `"PriceClass_All"`.
+   */
+  PriceClass: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.PriceClass),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses when Staging is true in UpdateDistribution with
+  //   StagingDistributionInUse refused: Disabling a staging distribution while a
+  //   policy refers to it, even after detaching the primary.
+  /**
+   * Whether CloudFront serves requests for the distribution.
+   *
+   * Default: chosen by the provider.
+   */
+  Enabled: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: ViewerCertificate.IAMCertificateId: check: At most 32 characters.
+  // TODO: ViewerCertificate.ACMCertificateArn: AWS refuses in
+  //   CreateDistribution with InvalidViewerCertificate invalid input: the ARN of
+  //   a certificate that doesn't exist, that is in a region other than us-east-1,
+  //   or that is pending validation.
+  /**
+   * The certificate and TLS settings used for viewer connections.
+   *
+   * Default: `{"CloudFrontDefaultCertificate":true,"SSLSupportMethod":"vip","MinimumProtocolVersion":"TLSv1","CertificateSource":"cloudfront"}`.
+   */
+  ViewerCertificate: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** If the distribution uses the CloudFront domain name such as `d111111abcdef8.cloudfront.net`, set this field to `true`. */
+      CloudFrontDefaultCertificate: v.optional(v.boolean()),
+      /**
+       * The IAM server certificate ID for a standard distribution.
+       *
+       * Constraint: At most 32 characters.
+       */
+      IAMCertificateId: v.optional(v.string()),
+      /** If the distribution uses `Aliases` (alternate domain names or CNAMEs) and the SSL/TLS certificate is stored in Certificate Manager (ACM) , provide the Amazon Resource Name (ARN) of the ACM certificate. */
+      ACMCertificateArn: v.optional(v.string()),
+      /** If the distribution uses `Aliases` (alternate domain names or CNAMEs), specify which viewers the distribution accepts HTTPS connections from. */
+      SSLSupportMethod: v.optional(
+        v.picklist(values["ViewerCertificate.SSLSupportMethod"]),
+      ),
+      /** If the distribution uses `Aliases` (alternate domain names or CNAMEs), specify the security policy that you want CloudFront to use for HTTPS connections with viewers. */
+      MinimumProtocolVersion: v.optional(
+        v.picklist(values["ViewerCertificate.MinimumProtocolVersion"]),
+      ),
+      /** This field is deprecated. */
+      Certificate: v.optional(v.string()),
+      /** This field is deprecated. */
+      CertificateSource: v.optional(
+        v.picklist(values["ViewerCertificate.CertificateSource"]),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: Restrictions.GeoRestriction.Items: AWS refuses in at least one of the
+  //   calls that set it with InvalidLocationCode invalid input: A location code
+  //   of ZZ.
+  // TODO: Restrictions.GeoRestriction.Items: a change removes the entries that
+  //   it leaves out.
+  /**
+   * Geographic restrictions on viewer access.
+   *
+   * Default: `{"GeoRestriction":{"RestrictionType":"none","Quantity":0}}`.
+   */
+  Restrictions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Countries where viewers can or cannot access content. */
+      GeoRestriction: v.object({
+        /** The method that you want to use to restrict distribution of your content by country: `none`: No geo restriction is enabled, meaning access to content is not restricted by client geo location. */
+        RestrictionType: v.picklist(
+          values["Restrictions.GeoRestriction.RestrictionType"],
+        ),
+        /** When geo restriction is `enabled`, this is the number of countries in your `whitelist` or `blacklist`. */
+        Quantity: v.pipe(v.number(), v.integer()),
+        /** Country codes to allow or block. */
+        Items: v.optional(v.array(v.string())),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution,
+  //   AssociateDistributionWebACL, DisassociateDistributionWebACL, which the
+  //   update doesn't make.
+  /**
+   * The ARN of a WAFv2 web ACL or the ID of a WAF Classic web ACL. Multi-tenant distributions support only WAFv2.
+   *
+   * Default: `""`.
+   */
+  WebACLId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   MalformedXML invalid input: A value outside the enum.
+  /**
+   * HTTP versions that viewers can use to connect to CloudFront.
+   *
+   * Default: `"http2"`.
+   */
+  HttpVersion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.HttpVersion),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses when ConnectionMode is tenant-only in UpdateDistribution
+  //   with InvalidArgument invalid input: An explicit value.
+  /**
+   * Whether viewers can use IPv6. For tenants, configure the connection group.
+   *
+   * Default: `true`.
+   */
+  IsIPV6Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses in CreateDistribution with InvalidArgument invalid input:
+  //   A nonempty policy ID.
+  // TODO: AWS refuses when Staging is true in UpdateDistribution with
+  //   IllegalUpdate refused: Changing the policy directly on a staging
+  //   distribution.
+  // TODO: AWS refuses in UpdateDistribution with
+  //   ContinuousDeploymentPolicyInUse refused: A policy already attached to a
+  //   different primary.
+  // TODO: when the aws/cloudfront/continuous-deployment-policy doesn't exist,
+  //   AWS refuses the call with ServiceUnavailable retry.
+  // TODO: A disabled primary can use a policy. To disable its staging
+  //   distribution, detach the policy from the primary and delete the policy
+  //   first.
+  // TODO: Creating a policy sets its ID on the staging distribution before the
+  //   primary uses the policy.
+  /**
+   * The continuous deployment policy attached to the distribution.
+   *
+   * Default: `""`.
+   */
+  ContinuousDeploymentPolicyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in CopyDistribution with InvalidArgument invalid input:
+  //   false.
+  // TODO: AWS refuses in UpdateDistribution with IllegalUpdate refused: A
+  //   change in either direction.
+  /**
+   * Whether the distribution is a staging distribution.
+   *
+   * Default: `false`.
+   */
+  Staging: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  /**
+   * The static IP list for a standard distribution. For tenants, configure the connection group.
+   *
+   * Default: the read leaves it out.
+   */
+  AnycastIpListId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: AWS refuses when ConnectionMode is direct in UpdateDistribution with
+  //   InvalidArgument invalid input: Any tenant configuration.
+  // TODO: TenantConfig.ParameterDefinitions[].Name: check: 1 to 128 characters.
+  //   Matches `^[a-zA-Z0-9-_]+$`.
+  // TODO:
+  //   TenantConfig.ParameterDefinitions[].Definition.StringSchema.DefaultValue:
+  //   check: 1 to 256 characters.
+  /**
+   * Parameters that distribution tenants can supply.
+   *
+   * Default: the read leaves it out.
+   */
+  TenantConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The parameters that you specify for a distribution tenant. */
+      ParameterDefinitions: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The name of the parameter.
+             *
+             * Constraint: 1 to 128 characters. Matches `^[a-zA-Z0-9-_]+$`.
+             */
+            Name: v.string(),
+            /** The value that you assigned to the parameter. */
+            Definition: v.object({
+              /** An object that contains information about the string schema. */
+              StringSchema: v.optional(
+                v.object({
+                  /** A comment to describe the parameter. */
+                  Comment: v.optional(v.string()),
+                  /**
+                   * The default value of the parameter.
+                   *
+                   * Constraint: 1 to 256 characters.
+                   */
+                  DefaultValue: v.optional(v.string()),
+                  /** Whether the defined parameter is required. */
+                  Required: v.boolean(),
+                }),
+              ),
+            }),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: A tenant-only distribution preserved its parameter definitions and
+  //   connection mode when its comment changed.
+  /**
+   * Use direct for a standard distribution or tenant-only for a multi-tenant distribution.
+   *
+   * Default: the read leaves it out.
+   */
+  ConnectionMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.ConnectionMode),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  /**
+   * The distribution's viewer mTLS configuration.
+   *
+   * Default: the read leaves it out.
+   */
+  ViewerMtlsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The viewer mTLS mode. */
+      Mode: v.optional(v.picklist(values["ViewerMtlsConfig.Mode"])),
+      /** The trust store configuration associated with the viewer mTLS configuration. */
+      TrustStoreConfig: v.optional(
+        v.object({
+          /** The trust store ID. */
+          TrustStoreId: v.string(),
+          /** The configuration to use to advertise trust store CA names. */
+          AdvertiseTrustStoreCaNames: v.optional(v.boolean()),
+          /** The configuration to use to ignore certificate expiration. */
+          IgnoreCertificateExpiry: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  // TODO: ConnectionFunctionAssociation.Id: check: 1 to 64 characters.
+  /**
+   * The distribution's connection function association.
+   *
+   * Default: the read leaves it out.
+   */
+  ConnectionFunctionAssociation: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The association's ID.
+       *
+       * Constraint: 1 to 64 characters.
+       */
+      Id: v.string(),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateDistribution, which the
+  //   update doesn't make.
+  /**
+   * Configuration for cache tag extraction from origin responses.
+   *
+   * Default: the read leaves it out.
+   */
+  CacheTagConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The name of the HTTP header that your origin includes in responses. */
+      HeaderName: v.string(),
+    }),
+  },
+  // TODO: while InProgress, blocks DeleteDistribution.
+  // TODO: CloudFront initially reports InProgress. In a test, GetDistribution
+  //   reported Deployed 73 seconds after polling began. Deployment did not change
+  //   the ETag or LastModifiedTime.
+  /** The distribution's status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time when the distribution was last modified. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The number of invalidation batches currently in progress. */
+  InProgressInvalidationBatches: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The distribution's CloudFront domain name. */
+  DomainName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Accounts and keys that can sign URLs or cookies for this distribution. */
+  ActiveTrustedSigners: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** This field is `true` if any of the Amazon Web Services accounts in the list are configured as trusted signers. */
+      Enabled: v.optional(v.boolean()),
+      /** The number of Amazon Web Services accounts in the list. */
+      Quantity: v.optional(v.pipe(v.number(), v.integer())),
+      /** A list of Amazon Web Services accounts and the identifiers of active CloudFront key pairs in each account that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+      Items: v.optional(
+        v.array(
+          v.object({
+            /** An Amazon Web Services account number that contains active CloudFront key pairs that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+            AwsAccountNumber: v.optional(v.string()),
+            /** A list of CloudFront key pair identifiers. */
+            KeyPairIds: v.optional(
+              v.object({
+                /** The number of key pair identifiers in the list. */
+                Quantity: v.optional(v.pipe(v.number(), v.integer())),
+                /** A list of CloudFront key pair identifiers. */
+                Items: v.optional(v.array(v.string())),
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** Key groups and public keys used to verify signed URLs and cookies. */
+  ActiveTrustedKeyGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** This field is `true` if any of the key groups have public keys that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+      Enabled: v.optional(v.boolean()),
+      /** The number of key groups in the list. */
+      Quantity: v.optional(v.pipe(v.number(), v.integer())),
+      /** A list of key groups, including the identifiers of the public keys in each key group that CloudFront can use to verify the signatures of signed URLs and signed cookies. */
+      Items: v.optional(
+        v.array(
+          v.object({
+            /** The identifier of the key group that contains the public keys. */
+            KeyGroupId: v.optional(v.string()),
+            /** A list of CloudFront key pair identifiers. */
+            KeyPairIds: v.optional(
+              v.object({
+                /** The number of key pair identifiers in the list. */
+                Quantity: v.optional(v.pipe(v.number(), v.integer())),
+                /** A list of CloudFront key pair identifiers. */
+                Items: v.optional(v.array(v.string())),
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** Internet Content Provider registration status for each alias in China. */
+  AliasICPRecordals: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** A domain name associated with a distribution. */
+        CNAME: v.optional(v.string()),
+        /** The Internet Content Provider (ICP) recordal status for a CNAME. */
+        ICPRecordalStatus: v.optional(
+          v.picklist(values["AliasICPRecordals[].ICPRecordalStatus"]),
+        ),
+      }),
+    ),
+  },
+  // TODO: a precondition of UpdateDistribution, DeleteDistribution,
+  //   AssociateDistributionWebACL, DisassociateDistributionWebACL.
+  /** The configuration version used for conditional changes and deletion. */
+  ETag: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudFrontDistributionCreateParams,
+): CreateDistributionInput => ({
+  DistributionConfig: {
+    CallerReference: params.CallerReference,
+    Aliases: params.Aliases,
+    DefaultRootObject: params.DefaultRootObject,
+    Origins: params.Origins,
+    OriginGroups: params.OriginGroups,
+    DefaultCacheBehavior: params.DefaultCacheBehavior,
+    CacheBehaviors: params.CacheBehaviors,
+    CustomErrorResponses: params.CustomErrorResponses,
+    Comment: params.Comment,
+    Logging: params.Logging,
+    PriceClass: params.PriceClass,
+    Enabled: params.Enabled,
+    ViewerCertificate: params.ViewerCertificate,
+    Restrictions: params.Restrictions,
+    WebACLId: params.WebACLId,
+    HttpVersion: params.HttpVersion,
+    IsIPV6Enabled: params.IsIPV6Enabled,
+    ContinuousDeploymentPolicyId: params.ContinuousDeploymentPolicyId,
+    Staging: params.Staging,
+    AnycastIpListId: params.AnycastIpListId,
+    TenantConfig: params.TenantConfig,
+    ConnectionMode: params.ConnectionMode,
+    ViewerMtlsConfig: params.ViewerMtlsConfig,
+    ConnectionFunctionAssociation: params.ConnectionFunctionAssociation,
+    CacheTagConfig: params.CacheTagConfig,
+  },
+});
+
+const keyRequest = (key: CloudFrontDistributionKey) => ({ Id: key.Id });
+
+const readParams = (output: GetDistributionOutput) => ({
+  ARN: output.Distribution?.ARN,
+  CallerReference: output.Distribution?.DistributionConfig?.CallerReference,
+  Aliases: output.Distribution?.DistributionConfig?.Aliases,
+  DefaultRootObject: output.Distribution?.DistributionConfig?.DefaultRootObject,
+  Origins: output.Distribution?.DistributionConfig?.Origins,
+  OriginGroups: output.Distribution?.DistributionConfig?.OriginGroups,
+  DefaultCacheBehavior:
+    output.Distribution?.DistributionConfig?.DefaultCacheBehavior,
+  CacheBehaviors: output.Distribution?.DistributionConfig?.CacheBehaviors,
+  CustomErrorResponses:
+    output.Distribution?.DistributionConfig?.CustomErrorResponses,
+  Comment: output.Distribution?.DistributionConfig?.Comment,
+  Logging: output.Distribution?.DistributionConfig?.Logging,
+  PriceClass: output.Distribution?.DistributionConfig?.PriceClass,
+  Enabled: output.Distribution?.DistributionConfig?.Enabled,
+  ViewerCertificate: output.Distribution?.DistributionConfig?.ViewerCertificate,
+  Restrictions: output.Distribution?.DistributionConfig?.Restrictions,
+  WebACLId: output.Distribution?.DistributionConfig?.WebACLId,
+  HttpVersion: output.Distribution?.DistributionConfig?.HttpVersion,
+  IsIPV6Enabled: output.Distribution?.DistributionConfig?.IsIPV6Enabled,
+  ContinuousDeploymentPolicyId:
+    output.Distribution?.DistributionConfig?.ContinuousDeploymentPolicyId,
+  Staging: output.Distribution?.DistributionConfig?.Staging,
+  AnycastIpListId: output.Distribution?.DistributionConfig?.AnycastIpListId,
+  TenantConfig: output.Distribution?.DistributionConfig?.TenantConfig,
+  ConnectionMode: output.Distribution?.DistributionConfig?.ConnectionMode,
+  ViewerMtlsConfig: output.Distribution?.DistributionConfig?.ViewerMtlsConfig,
+  ConnectionFunctionAssociation:
+    output.Distribution?.DistributionConfig?.ConnectionFunctionAssociation,
+  CacheTagConfig: output.Distribution?.DistributionConfig?.CacheTagConfig,
+  Status: output.Distribution?.Status,
+  LastModifiedTime: output.Distribution?.LastModifiedTime,
+  InProgressInvalidationBatches:
+    output.Distribution?.InProgressInvalidationBatches,
+  DomainName: output.Distribution?.DomainName,
+  ActiveTrustedSigners: output.Distribution?.ActiveTrustedSigners,
+  ActiveTrustedKeyGroups: output.Distribution?.ActiveTrustedKeyGroups,
+  AliasICPRecordals: output.Distribution?.AliasICPRecordals,
+  ETag: output.ETag,
+});
+
+/**
+ * A CloudFront distribution serves content from origins through cache
+ * behaviors, viewer domains and TLS settings.
+ *
+ * Follows the blueprint `aws/cloudfront/distribution` at version 2.0.0.
+ */
+export const CloudFrontDistribution = cloudFrontDistribution
+  .defineSchema(cloudFrontDistributionItems)
+  .defineOperations({
+    // TODO: CreateDistributionWithTags or CopyDistribution can make the step
+    //   instead of CreateDistribution.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   DistributionAlreadyExists already exists.
+    // TODO: The retry outcomes here cover CreateDistribution with the same
+    //   CallerReference. After deletion the same reference can create a
+    //   distribution with a new ID.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const cloudFront = cloudFrontClient();
+      try {
+        const output = await cloudFront.createDistribution(
+          createRequest(params),
+        );
+        return { Id: output.Distribution.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GetDistributionConfig can make the step instead of GetDistribution.
+    read: async (key) => {
+      let output: GetDistributionOutput | undefined;
+      const cloudFront = cloudFrontClient();
+      try {
+        output = await cloudFront.getDistribution(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudFront.getDistribution);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("CloudFrontDistribution was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: before GetDistribution, make UpdateDistribution when The
+    //   distribution is enabled. Set Enabled to false.
+    // TODO: after GetDistribution, make DeleteDistribution.
+    delete: async (key) => {
+      const cloudFront = cloudFrontClient();
+      try {
+        await cloudFront.getDistribution(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudFront.getDistribution);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudFrontDistributionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ContinuousDeploymentPolicyId: deps.continuousDeploymentPolicy.output.Id,
+  }));
+
+export type CloudFrontDistributionInstance = InstanceType<
+  typeof CloudFrontDistribution
+>;
