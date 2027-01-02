@@ -1282,8 +1282,9 @@ export type ResourceOperationsOptions<
      * a cycle's placeholder. A value can be unknown at plan. The read uses
      * them to choose what to observe, such as parts that the key doesn't
      * name. It may return a value from `params` only for a part that it saw
-     * exists and whose value the provider never returns, such as a Worker
-     * secret's source.
+     * exists, and only in two cases: the provider never returns the value,
+     * such as a Worker secret's source, or it returned an equivalent one, such
+     * as a list without an order.
      */
     params?: T["params"],
   ) => Promise<T["result"]>;
