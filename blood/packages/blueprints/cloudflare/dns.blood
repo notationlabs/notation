@@ -56,6 +56,62 @@ pub fn delete_internal_view(input: blueprints.cloudflare.dns.DeleteInternalViewI
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.dns.DeleteInternalViewOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/dns_settings/nameserver_sets`
+pub fn create_nameserver_set(input: blueprints.cloudflare.dns.CreateNameserverSetInput) -> blueprints.Reply<blueprints.cloudflare.dns.CreateNameserverSetOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "advanced", input.advanced)
+    blueprints.runtime.put(mut body, "ip_set", input.ip_set)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "nameservers", input.nameservers)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/dns_settings/nameserver_sets",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.dns.CreateNameserverSetOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}`
+pub fn get_nameserver_set(input: blueprints.cloudflare.dns.GetNameserverSetInput) -> blueprints.Reply<blueprints.cloudflare.dns.GetNameserverSetOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("nameserver_set_id", blueprints.runtime.Encode.encode(input.nameserver_set_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.dns.GetNameserverSetOutput>(answer, true)
+}
+
+/// `PATCH /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}`
+pub fn update_nameserver_set(input: blueprints.cloudflare.dns.UpdateNameserverSetInput) -> blueprints.Reply<blueprints.cloudflare.dns.UpdateNameserverSetOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "name", input.name)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PATCH /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("nameserver_set_id", blueprints.runtime.Encode.encode(input.nameserver_set_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.dns.UpdateNameserverSetOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}`
+pub fn delete_nameserver_set(input: blueprints.cloudflare.dns.DeleteNameserverSetInput) -> blueprints.Reply<blueprints.cloudflare.dns.DeleteNameserverSetOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/dns_settings/nameserver_sets/{nameserver_set_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("nameserver_set_id", blueprints.runtime.Encode.encode(input.nameserver_set_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.dns.DeleteNameserverSetOutput>(answer, true)
+}
+
 pub struct CreateInternalViewInput {
     pub account_id: str
     pub name: str
@@ -154,6 +210,196 @@ impl blueprints.runtime.Decode for DeleteInternalViewOutput {
     fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeleteInternalViewOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+pub struct CreateNameserverSetInputNameservers {
+    pub ip_count: Option<i64> = .None
+    pub name: str
+}
+
+impl blueprints.runtime.Encode for CreateNameserverSetInputNameservers {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "ip_count", x.ip_count)
+        blueprints.runtime.put(mut out, "name", x.name)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateNameserverSetInput {
+    pub account_id: str
+    pub advanced: Option<bool> = .None
+    pub ip_set: Option<i64> = .None
+    pub name: str
+    pub nameservers: Vec<blueprints.cloudflare.dns.CreateNameserverSetInputNameservers>
+}
+
+@derive(Eq)
+pub struct CreateNameserverSetOutputNameservers {
+    pub name: Option<str>
+    pub ipv4: Option<Vec<str>>
+    pub ipv6: Option<Vec<str>>
+    pub ipv4_groups: Option<Vec<str>>
+    pub ipv6_groups: Option<Vec<str>>
+}
+
+impl blueprints.runtime.Decode for CreateNameserverSetOutputNameservers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateNameserverSetOutputNameservers {
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            ipv4: blueprints.runtime.expected<Vec<str>>(value, "ipv4", path, mut unexpected),
+            ipv6: blueprints.runtime.expected<Vec<str>>(value, "ipv6", path, mut unexpected),
+            ipv4_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv4_groups", path, mut unexpected),
+            ipv6_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv6_groups", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateNameserverSetOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub ip_set: Option<i64>
+    pub name: Option<str>
+    pub advanced: Option<bool>
+    pub nameservers: Option<Vec<blueprints.cloudflare.dns.CreateNameserverSetOutputNameservers>>
+}
+
+impl blueprints.runtime.Decode for CreateNameserverSetOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateNameserverSetOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            ip_set: blueprints.runtime.expected<i64>(value, "ip_set", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            advanced: blueprints.runtime.expected<bool>(value, "advanced", path, mut unexpected),
+            nameservers: blueprints.runtime.expected<Vec<blueprints.cloudflare.dns.CreateNameserverSetOutputNameservers>>(value, "nameservers", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetNameserverSetInput {
+    pub account_id: str
+    pub nameserver_set_id: str
+}
+
+@derive(Eq)
+pub struct GetNameserverSetOutputNameservers {
+    pub name: Option<str>
+    pub ipv4: Option<Vec<str>>
+    pub ipv6: Option<Vec<str>>
+    pub ipv4_groups: Option<Vec<str>>
+    pub ipv6_groups: Option<Vec<str>>
+}
+
+impl blueprints.runtime.Decode for GetNameserverSetOutputNameservers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetNameserverSetOutputNameservers {
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            ipv4: blueprints.runtime.expected<Vec<str>>(value, "ipv4", path, mut unexpected),
+            ipv6: blueprints.runtime.expected<Vec<str>>(value, "ipv6", path, mut unexpected),
+            ipv4_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv4_groups", path, mut unexpected),
+            ipv6_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv6_groups", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetNameserverSetOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub ip_set: Option<i64>
+    pub name: Option<str>
+    pub advanced: Option<bool>
+    pub nameservers: Option<Vec<blueprints.cloudflare.dns.GetNameserverSetOutputNameservers>>
+}
+
+impl blueprints.runtime.Decode for GetNameserverSetOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetNameserverSetOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            ip_set: blueprints.runtime.expected<i64>(value, "ip_set", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            advanced: blueprints.runtime.expected<bool>(value, "advanced", path, mut unexpected),
+            nameservers: blueprints.runtime.expected<Vec<blueprints.cloudflare.dns.GetNameserverSetOutputNameservers>>(value, "nameservers", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateNameserverSetInput {
+    pub account_id: str
+    pub nameserver_set_id: str
+    pub name: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateNameserverSetOutputNameservers {
+    pub name: Option<str>
+    pub ipv4: Option<Vec<str>>
+    pub ipv6: Option<Vec<str>>
+    pub ipv4_groups: Option<Vec<str>>
+    pub ipv6_groups: Option<Vec<str>>
+}
+
+impl blueprints.runtime.Decode for UpdateNameserverSetOutputNameservers {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateNameserverSetOutputNameservers {
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            ipv4: blueprints.runtime.expected<Vec<str>>(value, "ipv4", path, mut unexpected),
+            ipv6: blueprints.runtime.expected<Vec<str>>(value, "ipv6", path, mut unexpected),
+            ipv4_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv4_groups", path, mut unexpected),
+            ipv6_groups: blueprints.runtime.optional<Vec<str>>(value, "ipv6_groups", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateNameserverSetOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub ip_set: Option<i64>
+    pub name: Option<str>
+    pub advanced: Option<bool>
+    pub nameservers: Option<Vec<blueprints.cloudflare.dns.UpdateNameserverSetOutputNameservers>>
+}
+
+impl blueprints.runtime.Decode for UpdateNameserverSetOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateNameserverSetOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            ip_set: blueprints.runtime.expected<i64>(value, "ip_set", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            advanced: blueprints.runtime.expected<bool>(value, "advanced", path, mut unexpected),
+            nameservers: blueprints.runtime.expected<Vec<blueprints.cloudflare.dns.UpdateNameserverSetOutputNameservers>>(value, "nameservers", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteNameserverSetInput {
+    pub account_id: str
+    pub nameserver_set_id: str
+}
+
+@derive(Eq)
+pub struct DeleteNameserverSetOutput {
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteNameserverSetOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteNameserverSetOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
         })
     }

@@ -325,8 +325,22 @@ When a deploy stops while it creates one of these resources, the next deploy can
 
 | Resource | The next deploy |
 | :--- | :--- |
-| `AiGatewayPolicy`, `AiGatewayDataset`, `AiGatewayCustomProviderCost`, `AiGatewayDynamicRoute`, `AiGatewayProviderKey` | Creates it again and prints a warning. Delete the extra one, whose ID isn't in your deployment |
+| `AiGatewayPolicy`, `AiGatewayDataset`, `AiGatewayCustomProviderCost`, `AiGatewayDynamicRoute` | Creates it again and prints a warning. Delete the extra one, whose ID isn't in your deployment |
+| `AiGatewayProviderKey` | Tries to create it again and prints a warning. Cloudflare might refuse the second one. Read [the steps below](#interrupted-provider-key) before you delete either of them |
 | `AiGateway`, `AiGatewayModelAlias`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider` | Fails, because the name is taken. If the stopped deploy made it, delete it in Cloudflare and deploy again |
+
+### Interrupted provider key
+
+> **Don't delete an extra provider key before you have the key of the AI provider at hand.** Both provider keys use the same secret in the Secrets Store, because its name comes from the gateway, the provider and the alias. Deleting either provider key also deletes that secret, and requests that need it then fail.
+
+The warning from deploy says to delete an extra resource by hand. If Cloudflare has two provider keys for the same gateway, provider and alias, do this instead:
+
+1. Get the key from the AI provider, or from where you keep it. Cloudflare doesn't show it again.
+2. In Cloudflare, delete the provider key whose ID isn't in your deployment.
+3. Create the secret in the Secrets Store again, with the same name and key.
+4. Send a request through the gateway, and check that the remaining provider key works.
+
+If Cloudflare refuses the second one because the first one exists, check that the stopped deploy made the first one and that no other deployment uses it. Then get the key, delete that provider key in Cloudflare, create the secret again, and deploy.
 
 ## Reference
 

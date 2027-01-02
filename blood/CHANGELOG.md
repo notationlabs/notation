@@ -4,6 +4,12 @@
 
 Declare an AI Gateway's dynamic routes with `ai_gateway_dynamic_route`, and its provider keys with `ai_gateway_provider_key`, of `notation.cloudflare`. `ai_gateway_provider_key` is **Untested**, so deploy refuses to replace it. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
 
+Declare more Cloudflare resources with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
+
+- `api_shield_schema` uploads an OpenAPI document that Cloudflare compares requests with. See [API Shield](docs/providers/cloudflare/api-shield.md#schema).
+- `dns_nameserver_set` gives the domains of an account name servers with names of your own. See [DNS](docs/providers/cloudflare/dns.md#nameserver-set).
+- `load_balancer_monitor_group` lets several monitors decide whether a server is down. See [Load Balancers](docs/providers/cloudflare/load-balancers.md#monitor-group).
+
 ## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
