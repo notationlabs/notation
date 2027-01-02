@@ -36,6 +36,55 @@
       "Resource": "arn:aws:iam::*:role/ne2e-*"
     },
     {
+      "Sid": "IamPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:GetPolicy",
+        "iam:DeletePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:GetPolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::*:policy/ne2e-*"
+    },
+    {
+      "Sid": "IamGroups",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateGroup",
+        "iam:GetGroup",
+        "iam:UpdateGroup",
+        "iam:DeleteGroup",
+        "iam:PutGroupPolicy",
+        "iam:GetGroupPolicy",
+        "iam:DeleteGroupPolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:group/ne2e-*",
+        "arn:aws:iam::*:group/ne2e/*/ne2e-*"
+      ]
+    },
+    {
+      "Sid": "IamInstanceProfiles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:instance-profile/ne2e-*",
+        "arn:aws:iam::*:instance-profile/ne2e/ne2e-*"
+      ]
+    },
+    {
       "Sid": "Lambda",
       "Effect": "Allow",
       "Action": [
@@ -84,6 +133,26 @@
         "scheduler:DeleteSchedule"
       ],
       "Resource": "arn:aws:scheduler:*:*:schedule/default/ne2e-*"
+    },
+    {
+      "Sid": "StepFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "states:CreateStateMachine",
+        "states:DescribeStateMachine",
+        "states:UpdateStateMachine",
+        "states:DeleteStateMachine",
+        "states:CreateActivity",
+        "states:DescribeActivity",
+        "states:DeleteActivity",
+        "states:ListTagsForResource",
+        "states:TagResource",
+        "states:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:states:*:*:stateMachine:ne2e-*",
+        "arn:aws:states:*:*:activity:ne2e-*"
+      ]
     },
     {
       "Sid": "Logs",

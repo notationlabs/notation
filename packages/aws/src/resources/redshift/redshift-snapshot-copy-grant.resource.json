@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/redshift/snapshot-copy-grant",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": { "KmsKeyId": { "external": true } },
+  "omitRequests": ["TagKeys", "TagValues"]
+}

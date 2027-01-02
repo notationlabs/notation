@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/guardduty/publishing-destination",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "waitStates": {},
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "DetectorId": { "external": true },
+    "DestinationProperties": { "external": true }
+  }
+}
