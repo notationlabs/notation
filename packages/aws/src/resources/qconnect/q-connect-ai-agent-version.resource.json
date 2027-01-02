@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/qconnect/ai-agent-version",
+  "level": "untested",
+  "name": "QConnectAIAgentVersion",
+  "deletes": "snapshot of the AI agent",
+  "waitStates": {
+    "status": ["CREATE_IN_PROGRESS"]
+  },
+  "waitForDelete": true,
+  "omitRequests": ["origin", "modifiedTime", "clientToken"],
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "aiAgentId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    }
+  }
+}

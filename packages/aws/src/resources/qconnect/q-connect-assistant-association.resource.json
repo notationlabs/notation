@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/qconnect/assistant-association",
+  "level": "untested",
+  "name": "QConnectAssistantAssociation",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "assistantAssociationArn"
+  },
+  "fields": {
+    "assistantId": {
+      "external": true
+    },
+    "association": {
+      "external": true
+    }
+  }
+}
