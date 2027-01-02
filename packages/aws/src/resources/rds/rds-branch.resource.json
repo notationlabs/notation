@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/rds/branch",
+  "level": "untested",
+  "deletes": "branch database",
+  "outputs": [
+    "BranchArn",
+    "Endpoint",
+    "Port",
+    "BranchExpiryTime"
+  ],
+  "fields": {
+    "BranchName": {
+      "pattern": "^[a-zA-Z][a-zA-Z0-9\\-]{0,62}$"
+    },
+    "DBClusterIdentifier": {
+      "external": true
+    },
+    "SourceBranchName": {
+      "external": true
+    }
+  }
+}

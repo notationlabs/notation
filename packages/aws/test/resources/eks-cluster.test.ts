@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { EKSCluster } from "src/resources/eks";
-import { awsError, fakeDeploys, sdkClient } from "./fake-deploy";
+import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 
 const name = "shop";
 const keyArn = "arn:aws:kms:us-west-2:123456789012:key/1";

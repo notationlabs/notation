@@ -1,0 +1,221 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBClusterParameterGroupInput,
+  DescribeDBClusterParameterGroupsOutput,
+} from "@notation/blueprints-aws-rds";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { rdsClient } from "src/resources/rds/client";
+
+export type RDSDBClusterParameterGroupKey = {
+  DBClusterParameterGroupName: string;
+};
+
+export type RDSDBClusterParameterGroupCreateParams = {
+  DBClusterParameterGroupName: string;
+  DBParameterGroupFamily: string;
+  Description: string;
+  Tags?: v.InferOutput<
+    (typeof rdsdbClusterParameterGroupItems)["Tags"]["value"]
+  >;
+};
+
+export type RDSDBClusterParameterGroupUpdateParams = {};
+
+export type RDSDBClusterParameterGroupReadResult = {
+  DBClusterParameterGroupArn?: string;
+};
+
+export type RDSDBClusterParameterGroupSchema = {
+  Key: RDSDBClusterParameterGroupKey;
+  CreateParams: RDSDBClusterParameterGroupCreateParams;
+  UpdateParams: RDSDBClusterParameterGroupUpdateParams;
+  ReadResult: RDSDBClusterParameterGroupReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyDBClusterParameterGroup, ResetDBClusterParameterGroup.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Default groups, whose names start with `default.`, can't be modified,
+//   copied or deleted.
+// TODO: RDS's own guide says that these groups apply to Multi-AZ DB clusters
+//   only. Aurora clusters use them too.
+// TODO: Parameters is not a param, since CreateDBClusterParameterGroup doesn't
+//   send it. It is set by ModifyDBClusterParameterGroup,
+//   ResetDBClusterParameterGroup.
+const rdsdbClusterParameterGroup = resource<RDSDBClusterParameterGroupSchema>({
+  type: "aws/rds/RDSDBClusterParameterGroup",
+  provider: "@notation/aws/resources/rds",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const rdsdbClusterParameterGroupItems = {
+  // TODO: check: 1 to 255 letters, numbers or hyphens. Starts with a letter,
+  //   doesn't end with a hyphen and has no two consecutive hyphens. Stored in
+  //   lowercase.
+  /**
+   * The name of the group, which identifies it in an account and Region.
+   *
+   * Constraint: 1 to 255 letters, numbers or hyphens. Starts with a letter, doesn't end with a hyphen and has no two consecutive hyphens. Stored in lowercase.
+   */
+  DBClusterParameterGroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A major version upgrade of a database with a custom group needs a new
+  //   group of the new version's family.
+  /** The engine and major version that the group is for, such as `aurora-postgresql14`. It fixes which parameters the group has. */
+  DBParameterGroupFamily: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The caller's description of the group. */
+  Description: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ARN of the DB cluster parameter group. Tag calls take it. */
+  DBClusterParameterGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/rds/tags,
+  //   RemoveTagsFromResource of aws/rds/tags, which the update doesn't make.
+  // TODO: DescribeDBClusterParameterGroups doesn't return it.
+  /** The tags of the DB cluster parameter group. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The name of the tag. */
+        Key: v.optional(v.string()),
+        /** The value of the tag. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: RDSDBClusterParameterGroupCreateParams,
+): CreateDBClusterParameterGroupInput => ({
+  DBClusterParameterGroupName: params.DBClusterParameterGroupName,
+  DBParameterGroupFamily: params.DBParameterGroupFamily,
+  Description: params.Description,
+  Tags: params.Tags?.map((entry) => ({ Key: entry.Key, Value: entry.Value })),
+});
+
+const keyRequest = (key: RDSDBClusterParameterGroupKey) => ({
+  DBClusterParameterGroupName: key.DBClusterParameterGroupName,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeDBClusterParameterGroupsOutput["DBClusterParameterGroups"]
+  >[number],
+) => ({
+  DBParameterGroupFamily: output.DBParameterGroupFamily,
+  Description: output.Description,
+  DBClusterParameterGroupArn: output.DBClusterParameterGroupArn,
+});
+
+/**
+ * A named set of engine settings for Aurora DB clusters and Multi-AZ DB
+ * clusters.
+ *
+ * Follows the blueprint `aws/rds/db-cluster-parameter-group` at version 1.0.0.
+ */
+export const RDSDBClusterParameterGroup = rdsdbClusterParameterGroup
+  .defineSchema(rdsdbClusterParameterGroupItems)
+  .defineOperations({
+    // TODO: CopyDBClusterParameterGroup can make the step instead of
+    //   CreateDBClusterParameterGroup.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBParameterGroupAlreadyExists already exists.
+    // TODO: AWS says to wait at least 5 minutes after creating or copying the
+    //   group before creating the first cluster that uses it.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const rds = rdsClient();
+      try {
+        await rds.createDBClusterParameterGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDBClusterParameterGroups, make
+    //   DescribeDBClusterParameters.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out Filters,
+    //   which no field maps. Not supported yet.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   Filters[].Name, which no field maps, though
+    //   DescribeDBClusterParameterGroups requires it.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   Filters[].Values, which no field maps, though
+    //   DescribeDBClusterParameterGroups requires it.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out Marker,
+    //   which no field maps.
+    // TODO: the request of DescribeDBClusterParameterGroups leaves out
+    //   MaxRecords, which no field maps. 20 to 100. The default is 100.
+    // TODO: DescribeDBClusterParameterGroups returns its result in pages, and
+    //   the draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBClusterParameterGroupsOutput | undefined;
+      const rds = rdsClient();
+      try {
+        output = await rds.describeDBClusterParameterGroups(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.describeDBClusterParameterGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBClusterParameterGroups?.find(
+        (entry) =>
+          entry.DBClusterParameterGroupName === key.DBClusterParameterGroupName,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "RDSDBClusterParameterGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: A group can't be deleted while a DB cluster uses it.
+    delete: async (key) => {
+      const rds = rdsClient();
+      try {
+        await rds.deleteDBClusterParameterGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.deleteDBClusterParameterGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type RDSDBClusterParameterGroupInstance = InstanceType<
+  typeof RDSDBClusterParameterGroup
+>;

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/apigatewayv2/portal-product",
+  "level": "untested",
+  "deletes": "pages",
+  "tags": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns PortalProductId on create. It records no unique name, and no token that links a request to an earlier one.",
+  "outputs": [
+    "PortalProductArn"
+  ],
+  "omitRequests": [
+    "DisplayOrder",
+    "ResourceOwnerAccountId"
+  ],
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
+    }
+  }
+}

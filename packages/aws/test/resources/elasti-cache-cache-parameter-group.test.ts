@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ElastiCacheCacheParameterGroup } from "src/resources/elasticache";
-import { awsError, fakeDeploys, sdkClient } from "./fake-deploy";
+import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 
 const CacheParameterGroupName = "shop-valkey";
 const ARN = `arn:aws:elasticache:us-west-2:123456789012:parametergroup:${CacheParameterGroupName}`;

@@ -1,22 +1,25 @@
 # Amazon Bedrock
 
-Amazon Bedrock runs foundation models from several companies behind one API. Notation manages agents, knowledge bases, prompts and flows, and profiles that track what an app spends on a model.
+Amazon Bedrock runs foundation models from several companies behind one API. Notation manages agents, knowledge bases, prompts and flows, models that you bring or deploy yourself, policies that check answers, and profiles that track what an app spends on a model.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
-| Class                                                        | Manages                                                    | Status       |
-| :----------------------------------------------------------- | :--------------------------------------------------------- | :----------- |
-| [`BedrockInferenceProfile`](#inference-profile)              | A name for a model, to track its usage and cost            | **Untested** |
-| [`BedrockAgentAgent`](#agent)                                | An agent that answers users and calls your functions       | **Untested** |
-| [`BedrockAgentAgentActionGroup`](#action-group)              | The functions that an agent can call                       | **Untested** |
-| [`BedrockAgentAgentAlias`](#agent-alias)                     | A fixed name for one version of an agent                   | **Untested** |
-| [`BedrockAgentKnowledgeBase`](#knowledge-base)               | An index of your documents that models can search          | **Untested** |
-| [`BedrockAgentDataSource`](#data-source)                     | The documents of a knowledge base                          | **Untested** |
-| [`BedrockAgentRetrievalInstruction`](#retrieval-instruction) | How answers from a knowledge base are searched and written | **Untested** |
-| [`BedrockAgentPrompt`](#prompt)                              | A prompt in the prompt library                             | **Untested** |
-| [`BedrockAgentFlow`](#flow)                                  | A flow that connects prompts, models and other steps       | **Untested** |
-| [`BedrockAgentFlowVersion`](#flow-version)                   | A numbered copy of a flow                                  | **Untested** |
-| [`BedrockAgentFlowAlias`](#flow-alias)                       | A fixed name for one version of a flow                     | **Untested** |
+| Class                                                            | Manages                                                    | Status       |
+| :--------------------------------------------------------------- | :--------------------------------------------------------- | :----------- |
+| [`BedrockInferenceProfile`](#inference-profile)                  | A name for a model, to track its usage and cost            | **Untested** |
+| [`BedrockCustomModel`](#custom-model)                            | A model that you import                                    | **Untested** |
+| [`BedrockMarketplaceModelEndpoint`](#marketplace-model-endpoint) | A model of Bedrock Marketplace on your own instances       | **Untested** |
+| [`BedrockAutomatedReasoningPolicy`](#automated-reasoning-policy) | Rules that the answers of a model must follow              | **Untested** |
+| [`BedrockAgentAgent`](#agent)                                    | An agent that answers users and calls your functions       | **Untested** |
+| [`BedrockAgentAgentActionGroup`](#action-group)                  | The functions that an agent can call                       | **Untested** |
+| [`BedrockAgentAgentAlias`](#agent-alias)                         | A fixed name for one version of an agent                   | **Untested** |
+| [`BedrockAgentKnowledgeBase`](#knowledge-base)                   | An index of your documents that models can search          | **Untested** |
+| [`BedrockAgentDataSource`](#data-source)                         | The documents of a knowledge base                          | **Untested** |
+| [`BedrockAgentRetrievalInstruction`](#retrieval-instruction)     | How answers from a knowledge base are searched and written | **Untested** |
+| [`BedrockAgentPrompt`](#prompt)                                  | A prompt in the prompt library                             | **Untested** |
+| [`BedrockAgentFlow`](#flow)                                      | A flow that connects prompts, models and other steps       | **Untested** |
+| [`BedrockAgentFlowVersion`](#flow-version)                       | A numbered copy of a flow                                  | **Untested** |
+| [`BedrockAgentFlowAlias`](#flow-alias)                           | A fixed name for one version of a flow                     | **Untested** |
 
 These are two [optional services](./overview.md#optional-services) with their own packages. Install the ones that you use:
 
@@ -54,6 +57,103 @@ export const summaries = new BedrockInferenceProfile("summaries", {
 `copyFrom` is the ARN of a foundation model, for calls in one region. It can also be the ARN of a cross-region inference profile that AWS provides. Use the output `InferenceProfileArn` as the model ID in your code.
 
 **Only `Tags` can change.** For another name, description or model, declare a profile with a new resource ID, move your app to it, then remove the old one. Deploy doesn't notice if the live profile differs from your code.
+
+## Custom model
+
+A custom model is a copy in Bedrock of a model that you trained elsewhere, such as an Amazon Nova model from SageMaker AI:
+
+```ts [infra/summaries.ts]
+import { BedrockCustomModel } from "@notation/aws/resources/bedrock";
+
+export const ownModel = new BedrockCustomModel("summaries:model", {
+  config: {
+    ModelName: "shop-summaries",
+    ModelSourceConfig: {
+      s3DataSource: { s3Uri: "s3://shop-models/summaries/" },
+    },
+    RoleArn: "arn:aws:iam::111122223333:role/bedrock-import",
+  },
+});
+```
+
+Set exactly one source: `ModelSourceConfig` for files in S3, or `CustomModelDataSource` for the ARN of a SageMaker model package. `RoleArn` lets Bedrock read the files, and `ModelKmsKeyArn` encrypts the model. Deploy waits until the import is done.
+
+**Only `Tags` can change.** For a new version of the model, declare another resource with a new ID and name. Deploy doesn't compare the other parameters with the live model.
+
+**Destroying the resource deletes the model from Bedrock.** The source stays. Notation has no resource for the deployment that serves the model, so create it outside Notation.
+
+## Marketplace model endpoint
+
+Models of Bedrock Marketplace run on instances that only you use. This creates a SageMaker endpoint for one and registers it with Bedrock:
+
+```ts [infra/summaries.ts]
+import { BedrockMarketplaceModelEndpoint } from "@notation/aws/resources/bedrock";
+
+export const endpoint = new BedrockMarketplaceModelEndpoint(
+  "summaries:endpoint",
+  {
+    config: {
+      EndpointName: "shop-summaries",
+      ModelSourceIdentifier:
+        "arn:aws:sagemaker:eu-west-1:aws:hub-content/SageMakerPublicHub/Model/huggingface-llm-example/1.0.0",
+      EndpointConfig: {
+        sageMaker: {
+          initialInstanceCount: 1,
+          instanceType: "ml.g5.2xlarge",
+          executionRole: "arn:aws:iam::111122223333:role/bedrock-endpoint",
+        },
+      },
+    },
+  },
+);
+```
+
+**AWS bills the instances until you destroy the endpoint**, even if nobody uses the model.
+
+All three parameters are required, and only `EndpointConfig` can change. The output `EndpointArn` is the model ID in your code. Notation doesn't manage the tags of an endpoint.
+
+Notation can't accept the license of a model for you. Deploy fails for a model that needs it, so create that endpoint outside Notation.
+
+## Automated Reasoning policy
+
+An Automated Reasoning policy holds rules in formal logic. A guardrail uses it to check whether an answer of a model follows them:
+
+```ts [infra/summaries.ts]
+import { BedrockAutomatedReasoningPolicy } from "@notation/aws/resources/bedrock";
+
+export const returns = new BedrockAutomatedReasoningPolicy("returns", {
+  config: {
+    AutomatedReasoningPolicyName: "shop-returns",
+    PolicyDefinition: {
+      version: "1.0",
+      variables: [
+        {
+          name: "daysSinceDelivery",
+          type: "int",
+          description: "The days since the customer got the order",
+        },
+        {
+          name: "canReturn",
+          type: "bool",
+          description: "Whether the customer can return the order",
+        },
+      ],
+      rules: [
+        {
+          id: "A1B2C3D4E5F6", // <- a capital letter, then 11 capitals or digits
+          expression: "(=> (> daysSinceDelivery 30) (not canReturn))",
+        },
+      ],
+    },
+  },
+});
+```
+
+`AutomatedReasoningPolicyName` and `PolicyDefinition` are required. They can change, and so can `Description` and `Tags`. `KmsKeyId` can't.
+
+**Deploy doesn't read the definition back.** If someone changes the policy in the console, deploy doesn't notice, and the next change of the resource overwrites their rules.
+
+A guardrail uses a numbered version of the policy. AWS's documentation disagrees on whether a change of the policy makes a new version or only changes the draft. Create the versions and tests outside Notation. AWS refuses to delete a policy that still has any, so delete them first. A destroy deletes the definition.
 
 ## Agent
 
@@ -329,18 +429,21 @@ To release another version, change `flowVersion`.
 
 ## Permissions
 
-| Resource              | Permissions                                                                                                                                                                                                         |
-| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Inference profile     | `CreateInferenceProfile`, `GetInferenceProfile`, `DeleteInferenceProfile`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                    |
-| Agent                 | `CreateAgent`, `GetAgent`, `UpdateAgent` and `DeleteAgent` of `bedrock`, and `iam:PassRole` for its role                                                                                                            |
-| Action group          | `CreateAgentActionGroup`, `GetAgentActionGroup`, `UpdateAgentActionGroup` and `DeleteAgentActionGroup` of `bedrock`                                                                                                 |
-| Agent alias           | `CreateAgentAlias`, `GetAgentAlias`, `UpdateAgentAlias` and `DeleteAgentAlias` of `bedrock`                                                                                                                         |
-| Knowledge base        | `CreateKnowledgeBase`, `GetKnowledgeBase`, `UpdateKnowledgeBase` and `DeleteKnowledgeBase` of `bedrock`, and `iam:PassRole` for its role. A store outside AWS also needs `bedrock:AssociateThirdPartyKnowledgeBase` |
-| Data source           | `CreateDataSource`, `GetDataSource`, `UpdateDataSource` and `DeleteDataSource` of `bedrock`                                                                                                                         |
-| Retrieval instruction | `CreateRetrievalInstruction`, `GetRetrievalInstruction`, `UpdateRetrievalInstruction` and `DeleteRetrievalInstruction` of `bedrock`                                                                                 |
-| Prompt                | `CreatePrompt`, `GetPrompt`, `UpdatePrompt` and `DeletePrompt` of `bedrock`                                                                                                                                         |
-| Flow                  | `CreateFlow`, `GetFlow`, `UpdateFlow` and `DeleteFlow` of `bedrock`, and `iam:PassRole` for its role                                                                                                                |
-| Flow version          | `CreateFlowVersion`, `GetFlowVersion` and `DeleteFlowVersion` of `bedrock`                                                                                                                                          |
-| Flow alias            | `CreateFlowAlias`, `GetFlowAlias`, `UpdateFlowAlias` and `DeleteFlowAlias` of `bedrock`                                                                                                                             |
+| Resource                   | Permissions                                                                                                                                                                                                         |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Inference profile          | `CreateInferenceProfile`, `GetInferenceProfile`, `DeleteInferenceProfile`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`                                                                    |
+| Custom model               | `CreateCustomModel`, `GetCustomModel`, `DeleteCustomModel`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`, and `iam:PassRole` for `RoleArn`                                                 |
+| Marketplace model endpoint | `CreateMarketplaceModelEndpoint`, `GetMarketplaceModelEndpoint`, `UpdateMarketplaceModelEndpoint` and `DeleteMarketplaceModelEndpoint` of `bedrock`, and `iam:PassRole` for `executionRole`                         |
+| Automated Reasoning policy | `CreateAutomatedReasoningPolicy`, `GetAutomatedReasoningPolicy`, `UpdateAutomatedReasoningPolicy`, `DeleteAutomatedReasoningPolicy`, `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`          |
+| Agent                      | `CreateAgent`, `GetAgent`, `UpdateAgent` and `DeleteAgent` of `bedrock`, and `iam:PassRole` for its role                                                                                                            |
+| Action group               | `CreateAgentActionGroup`, `GetAgentActionGroup`, `UpdateAgentActionGroup` and `DeleteAgentActionGroup` of `bedrock`                                                                                                 |
+| Agent alias                | `CreateAgentAlias`, `GetAgentAlias`, `UpdateAgentAlias` and `DeleteAgentAlias` of `bedrock`                                                                                                                         |
+| Knowledge base             | `CreateKnowledgeBase`, `GetKnowledgeBase`, `UpdateKnowledgeBase` and `DeleteKnowledgeBase` of `bedrock`, and `iam:PassRole` for its role. A store outside AWS also needs `bedrock:AssociateThirdPartyKnowledgeBase` |
+| Data source                | `CreateDataSource`, `GetDataSource`, `UpdateDataSource` and `DeleteDataSource` of `bedrock`                                                                                                                         |
+| Retrieval instruction      | `CreateRetrievalInstruction`, `GetRetrievalInstruction`, `UpdateRetrievalInstruction` and `DeleteRetrievalInstruction` of `bedrock`                                                                                 |
+| Prompt                     | `CreatePrompt`, `GetPrompt`, `UpdatePrompt` and `DeletePrompt` of `bedrock`                                                                                                                                         |
+| Flow                       | `CreateFlow`, `GetFlow`, `UpdateFlow` and `DeleteFlow` of `bedrock`, and `iam:PassRole` for its role                                                                                                                |
+| Flow version               | `CreateFlowVersion`, `GetFlowVersion` and `DeleteFlowVersion` of `bedrock`                                                                                                                                          |
+| Flow alias                 | `CreateFlowAlias`, `GetFlowAlias`, `UpdateFlowAlias` and `DeleteFlowAlias` of `bedrock`                                                                                                                             |
 
 Resources with `Tags` also need `ListTagsForResource`, `TagResource` and `UntagResource` of `bedrock`. Action groups, data sources and flow versions have no tags.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ElastiCacheCacheCluster } from "src/resources/elasticache";
-import { awsError, fakeDeploys, sdkClient } from "./fake-deploy";
+import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 
 const CacheClusterId = "shop";
 const ARN = "arn:aws:elasticache:us-west-2:123456789012:cluster:shop";
