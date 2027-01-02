@@ -621,6 +621,14 @@ describe("a provider without a layout of its own", () => {
 
     post.fields.find(({ name }) => name === "title")!.type = "list<string>";
     expect(() => generate(post, decisions)).toThrow("might add to title");
+
+    Object.assign(
+      post.fields.find(({ name }) => name === "title")!,
+      {
+        onOmittedEntries: { entries: "removed" },
+      },
+    );
+    expect(generate(post, decisions).code).toContain("update: async");
   });
 
   it("takes every shared helper from the resource package", () => {
