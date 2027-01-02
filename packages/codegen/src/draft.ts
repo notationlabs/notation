@@ -801,13 +801,16 @@ export function generate(
       !param.tags && (!param.immutable || param.propertyType === "computed"),
   );
   const values = findReadValues(index, shape, compared);
+  const readSteps = context.operations.get("read")?.steps ?? [];
+  const conditionOf = (name: string) => {
+    const steps = readSteps.filter((step) => step.oneOfCalls.includes(name));
+    return steps.every((step) => step.when) ? steps[0]?.when : undefined;
+  };
   operations.laterReads = (spec.laterReadCalls ?? []).map((name) => {
     if (
       blueprint.provider !== "AWS" ||
       name === read.call.name ||
-      !context.operations
-        .get("read")
-        ?.steps.some((step) => step.oneOfCalls.includes(name))
+      !readSteps.some((step) => step.oneOfCalls.includes(name))
     ) {
       unsupported(`laterReadCalls needs other calls of the read than ${name}`);
     }
@@ -833,6 +836,26 @@ export function generate(
         `Remove ${name} from laterReadCalls, because it returns no other field that an update changes`,
       );
     }
+    const condition = conditionOf(name);
+    if (condition && !spec.laterReadEvidence) {
+      unsupported(
+        `Every read would make ${name}, but the blueprint has a condition for it: "${condition}" Remove ${name} from laterReadCalls, or set laterReadEvidence to the evidence that it succeeds for every resource that the config can describe`,
+      );
+    }
+    // Deploy polls only the main read.
+    const state = later.members.find(
+      ({ path, field }) =>
+        !path.includes("[") &&
+        isState(field) &&
+        index.get(field).role === "output" &&
+        index.get(field).values?.some(isChanging) &&
+        !shape.members.some((entry) => entry.field === field),
+    );
+    if (state && !spec.waitStates) {
+      unsupported(
+        `${name} returns ${state.field}, which shows that the service is still changing the resource, but deploy can wait only for a state that ${read.call.name} returns. Remove ${name} from laterReadCalls, or set waitStates to {} if deploy doesn't need to wait`,
+      );
+    }
     for (const param of found.keys()) values.missing.delete(param);
     return {
       lifecycle: "read",
@@ -854,9 +877,8 @@ export function generate(
     const listed = [...values.missing].filter((name) =>
       values.inEntries.has(name),
     );
-    const others = context.operations
-      .get("read")!
-      .steps.flatMap((step) => step.oneOfCalls)
+    const others = readSteps
+      .flatMap((step) => step.oneOfCalls)
       .filter(
         (name) =>
           name !== read.call.name &&
@@ -871,8 +893,13 @@ export function generate(
                 ),
           ),
       );
+    const conditional = others.filter(conditionOf);
+    const more = `. To read more, add ${others.join(" or ")} to laterReadCalls`;
+    const proof = conditional.length
+      ? `. The blueprint has a condition for ${conditional.join(" and ")}, so also set laterReadEvidence to the evidence that the call succeeds for every resource that the config can describe`
+      : "";
     unsupported(
-      `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? `. To read more, add ${others.join(" or ")} to laterReadCalls` : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+      `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
   }
   // Deploy would lose the resource if the create threw, and would report an input
@@ -3087,7 +3114,7 @@ function resourceModule(
       entry &&
       isMapped(entry) &&
       blueprint.provider === "AWS" &&
-      item.operation === "read" &&
+      op.call === input.operations.read.call &&
       shape.list !== undefined &&
       !isRequiredBy(context.index.get(entry.field), op.call.name)
     ) {

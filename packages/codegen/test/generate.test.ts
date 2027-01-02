@@ -1499,6 +1499,28 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(b, choice("UpdateGroup"))).toThrow(
       "other calls of the read than UpdateGroup",
     );
+    // A call can fail for some of the resources, and every read makes it.
+    const step = b.operations.find((op) => op.name === "read")!.steps.at(-1)!;
+    step.when = "Read the settings of a custom group.";
+    expect(() => choose(b, readCall)).toThrow(
+      "a condition for GetGroupConfig, so also set laterReadEvidence",
+    );
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      'has a condition for it: "Read the settings of a custom group." Remove GetGroupConfig from laterReadCalls, or set laterReadEvidence',
+    );
+    const proven = { ...choice("GetGroupConfig"), laterReadEvidence: "docs" };
+    expect(choose(b, proven)).toBe(code);
+    delete step.when;
+
+    // Deploy can't wait for a state that only the later call returns.
+    const state = { ...named(b, "State"), name: "ConfigStatus" };
+    b.fields.push({ ...state, values: ["UPDATING", "ACTIVE"] });
+    later.returns.push({ path: "Status", field: "ConfigStatus" });
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      "deploy can wait only for a state that GetScheduleGroup returns",
+    );
+    later.returns.pop();
+
     const both = choice("GetGroupConfig", "GetGroupConfig");
     expect(() => choose(b, both)).toThrow("Remove GetGroupConfig");
     later.sends = [];
