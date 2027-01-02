@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ec2/security-group-vpc-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request has only GroupId and VpcId, which are the whole key in the blueprint's identity. The call makes a security group available to another VPC.",
+    "readEvidence": "DescribeSecurityGroupVpcAssociations returns GroupId and VpcId in the form that the create takes, and the read goes through every page without a filter."
+  },
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "GroupId": {
+      "external": true
+    },
+    "VpcId": {
+      "external": true
+    }
+  }
+}

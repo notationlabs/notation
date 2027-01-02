@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-route-table-propagation",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "TransitGatewayRouteTableId and TransitGatewayAttachmentId are the whole key in the blueprint's identity. The only other input is an optional announcement of a route table. The blueprint says that an attachment can propagate routes to multiple tables.",
+    "readEvidence": "GetTransitGatewayRouteTablePropagations takes the same TransitGatewayRouteTableId as the create, and returns the attachment ID of each propagation. The read goes through every page without a filter."
+  },
+  "omitRequests": ["DryRun", "TransitGatewayRouteTableAnnouncementId"],
+  "fields": {
+    "TransitGatewayRouteTableId": {
+      "external": true
+    },
+    "TransitGatewayRouteTableAnnouncementId": {
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["disabled"]
+  }
+}

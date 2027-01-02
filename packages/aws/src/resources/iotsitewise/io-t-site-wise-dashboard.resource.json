@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/iotsitewise/dashboard",
+  "level": "untested",
+  "deletes": "dashboard",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique case-sensitive identifier that you can provide to ensure the idempotency of the request.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "dashboardDescription": {
+      "rejectClear": "AWS doesn't say how an update removes DashboardDescription. Set it to another value instead."
+    }
+  }
+}

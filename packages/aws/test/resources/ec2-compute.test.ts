@@ -1,11 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { STSClient } from "@aws-sdk/client-sts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
+import { createResourceRegistry } from "@notation/reconciler";
 import {
+  collectResourceGraph,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type BaseResource,
 } from "@notation/resource";
 import { AwsError, AwsNetworkError } from "@notation/blueprints-aws-ec2";
+import { sources } from "@notation/std/resources";
 import {
   EC2ElasticIp,
   EC2Instance,
@@ -275,20 +280,95 @@ describe("EC2LaunchTemplate", () => {
     expect(defaultVersion).toBe(1);
   });
 
-  it("keeps user data from a credential that didn't change", async () => {
-    versions[0].LaunchTemplateData = {
-      ...LaunchTemplateData,
-      UserData: base64("password"),
-    };
-    const changed = { ImageId: "ami-2" };
-    await update(
-      { LaunchTemplateData: changed },
-      { LaunchTemplateData: changed, UserData: undefined },
-      { UserData: marker },
-    );
-    expect(versions[1].LaunchTemplateData).toEqual({
-      ...changed,
-      UserData: base64("password"),
+  // The engine decides what `update` gets for a credential, so these tests run
+  // whole deploys.
+  describe("with user data from a credential", () => {
+    let runtime: NodeDurableRuntime;
+    let executions: number;
+
+    beforeEach(() => {
+      executions = 0;
+      vi.stubEnv("AWS_PROFILE", undefined);
+      vi.stubEnv("AWS_ACCESS_KEY_ID", "test");
+      vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test");
+      vi.stubEnv("USER_DATA", "password");
+      // Deploy checks the account with the built package, which shares this client.
+      vi.spyOn(STSClient.prototype, "send").mockImplementation(async () => ({
+        Account: "123456789012",
+        Arn: "arn:aws:iam::123456789012:user/test",
+      }));
+      runtime = new NodeDurableRuntime({
+        deployment: { app: "shop", stage: "dev" },
+        databasePath: ":memory:",
+      });
+      answers.createLaunchTemplate = ({ LaunchTemplateData }) => {
+        versions = [{ VersionNumber: 1, LaunchTemplateData }];
+        return { LaunchTemplate: key };
+      };
+    });
+
+    afterEach(() => {
+      runtime.close();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    });
+
+    async function deploy(
+      InstanceType: "t3.micro" | "t3.small",
+      version: string | undefined,
+    ) {
+      const { resources } = await collectResourceGraph(
+        () => {
+          const script = new sources.Env("script", {
+            config: { key: "USER_DATA", version: version ?? "1" },
+          });
+          new EC2LaunchTemplate("template", {
+            config: {
+              ...config,
+              LaunchTemplateData: { ...LaunchTemplateData, InstanceType },
+              ...(version && { UserData: script.credentials.value }),
+            },
+          });
+        },
+        { scope: { app: "shop", stage: "dev" } },
+      );
+      await runHoldingDeployment({
+        workflowId: "deploy",
+        executionId: `deploy-${++executions}`,
+        runtime,
+        resources,
+        registry: createResourceRegistry([EC2LaunchTemplate]),
+        emit: () => {},
+      });
+      return versions.find((entry) => entry.VersionNumber === defaultVersion)
+        .LaunchTemplateData;
+    }
+
+    it("keeps it when another setting changes", async () => {
+      const UserData = base64("password");
+      expect(await deploy("t3.micro", "1")).toMatchObject({ UserData });
+      expect(await deploy("t3.small", "1")).toEqual({
+        ...LaunchTemplateData,
+        InstanceType: "t3.small",
+        UserData,
+      });
+      expect(defaultVersion).toBe(2);
+    });
+
+    it("sends it again when its version changes", async () => {
+      await deploy("t3.micro", "1");
+      vi.stubEnv("USER_DATA", "password-2");
+      expect(await deploy("t3.micro", "2")).toMatchObject({
+        UserData: base64("password-2"),
+      });
+    });
+
+    it("removes it when the config leaves it out", async () => {
+      await deploy("t3.micro", "1");
+      expect(await deploy("t3.small", undefined)).toEqual({
+        ...LaunchTemplateData,
+        InstanceType: "t3.small",
+      });
     });
   });
 

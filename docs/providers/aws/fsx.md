@@ -1,6 +1,6 @@
 # Amazon FSx
 
-Amazon FSx runs managed file systems. Notation manages the backups, snapshots, S3 links and S3 access points of a file system that you already have. It can't create the file system or its volumes.
+Amazon FSx runs managed file systems. Notation manages the backups, snapshots, S3 links, S3 access points, and ONTAP storage virtual machines and policies of a file system that you already have. It can't create the file system or its volumes.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -10,6 +10,11 @@ Amazon FSx runs managed file systems. Notation manages the backups, snapshots, S
 | [`FSxSnapshot`](#snapshot)                                     | A snapshot of an OpenZFS or ONTAP volume             | **Untested** |
 | [`FSxDataRepositoryAssociation`](#data-repository-association) | A link between a Lustre file system and S3           | **Untested** |
 | [`FSxS3AccessPointAttachment`](#s3-access-point)               | S3 access to the files of an OpenZFS or ONTAP volume | **Untested** |
+| [`FSxStorageVirtualMachine`](#storage-virtual-machine)         | A file server inside an ONTAP file system            | **Untested** |
+| [`FSxSnapshotPolicy`](#snapshot-policy)                        | When ONTAP takes snapshots                           | **Untested** |
+| [`FSxSnapmirrorPolicy`](#snapmirror-policy)                    | How ONTAP replicates a volume                        | **Untested** |
+| [`FSxClusterPeer`](#peers)                                     | A connection to another ONTAP cluster                | **Untested** |
+| [`FSxStorageVirtualMachinePeer`](#peers)                       | A connection to another storage virtual machine      | **Untested** |
 
 Amazon FSx is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -105,6 +110,104 @@ Nothing can change after the create, and deploy doesn't notice a change of the p
 
 **Destroy deletes the access point, its alias and its policy**, so programs that use them lose access. The files stay in the volume.
 
+## Storage virtual machine
+
+A storage virtual machine (SVM) gives the volumes of an ONTAP file system their own endpoints and administrator:
+
+```ts [infra/files.ts]
+import { FSxStorageVirtualMachine } from "@notation/aws/resources/fsx";
+
+export const media = new FSxStorageVirtualMachine("files:media", {
+  config: {
+    FileSystemId: "fs-0123456789abcdef0",
+    Name: "media",
+    RootVolumeSecurityStyle: "UNIX",
+  },
+});
+```
+
+`SvmAdminPassword` and `ActiveDirectoryConfiguration` can change. Deploy refuses to remove them once they are set. AWS never returns the password, so deploy doesn't notice a change outside Notation.
+
+**The resource has no `Password` for Active Directory**, because the state would hold it as plain text. Put the user name and password of the service account in a Secrets Manager secret, and set `DomainJoinServiceAccountSecret` to its ARN.
+
+**Destroy deletes the SVM with its root volume and endpoints.** Delete its other volumes first.
+
+## Snapshot policy
+
+This policy keeps the last 7 daily snapshots of each volume that uses it:
+
+```ts [infra/files.ts]
+import { FSxSnapshotPolicy } from "@notation/aws/resources/fsx";
+
+export const daily = new FSxSnapshotPolicy("files:daily", {
+  config: {
+    StorageVirtualMachineId: media.outputRef("StorageVirtualMachineId"),
+    Name: "daily",
+    Enabled: true,
+    Schedules: [{ Name: "daily", Count: 7 }],
+  },
+});
+```
+
+Set either `StorageVirtualMachineId` or `FileSystemId`. `Name` in `Schedules` is a schedule of ONTAP. Only `Enabled` and `Tags` can change.
+
+## SnapMirror policy
+
+A SnapMirror policy says when ONTAP copies data to another volume, and how many snapshots it keeps there:
+
+```ts [infra/files.ts]
+import { FSxSnapmirrorPolicy } from "@notation/aws/resources/fsx";
+
+export const offsite = new FSxSnapmirrorPolicy("files:offsite", {
+  config: {
+    StorageVirtualMachineId: media.outputRef("StorageVirtualMachineId"),
+    Name: "offsite",
+    SnapshotCopyMode: "COPY_ALL_SOURCE_SNAPSHOTS",
+    TransferSchedule: "daily",
+    NetworkCompressionEnabled: true,
+  },
+});
+```
+
+Set either `StorageVirtualMachineId` or `FileSystemId`. These two, `Name` and `SnapshotCopyMode` can't change. Deploy refuses to remove another setting once it is set.
+
+## Peers
+
+Replication needs a connection between the two clusters, and then between the two SVMs:
+
+```ts [infra/files.ts]
+import {
+  FSxClusterPeer,
+  FSxStorageVirtualMachinePeer,
+} from "@notation/aws/resources/fsx";
+
+export const backupCluster = new FSxClusterPeer("files:backup-cluster", {
+  config: {
+    FileSystemId: "fs-0123456789abcdef0",
+    PeerAddresses: ["10.1.0.10", "10.1.0.11"],
+    PassphraseSecretArn:
+      "arn:aws:secretsmanager:eu-west-1:123456789012:secret:peering-AbCdEf",
+    PeerClusterName: "backup",
+    AllowedSvmMode: "ALL",
+  },
+});
+
+export const backupSvm = new FSxStorageVirtualMachinePeer("files:backup-svm", {
+  config: {
+    StorageVirtualMachineId: media.outputRef("StorageVirtualMachineId"),
+    PeerSvmName: "media-backup",
+    PeerClusterName: "backup",
+    Applications: ["SNAPMIRROR"],
+  },
+});
+```
+
+The secret holds the passphrase, and the other cluster must use the same one. Only `PeerAddresses`, `PeerClusterName` and `Tags` of a cluster peer can change, and only `Applications`, `PeerSvmAlias` and `Tags` of an SVM peer.
+
+Deploy waits until AWS has created the SVM peer, but not until the other side accepts it. The resource doesn't manage `State`, so accept or suspend the peer outside Notation.
+
+**Destroy removes the connection**, so replication that uses it stops.
+
 ## Permissions
 
 Deploy needs these permissions of `fsx`:
@@ -115,5 +218,10 @@ Deploy needs these permissions of `fsx`:
 | `FSxSnapshot`                  | `CreateSnapshot`, `DescribeSnapshots`, `UpdateSnapshot`, `DeleteSnapshot`                                                                     |
 | `FSxDataRepositoryAssociation` | `CreateDataRepositoryAssociation`, `DescribeDataRepositoryAssociations`, `UpdateDataRepositoryAssociation`, `DeleteDataRepositoryAssociation` |
 | `FSxS3AccessPointAttachment`   | `CreateAndAttachS3AccessPoint`, `DescribeS3AccessPointAttachments`, `DetachAndDeleteS3AccessPoint`                                            |
+| `FSxStorageVirtualMachine`     | `CreateStorageVirtualMachine`, `DescribeStorageVirtualMachines`, `UpdateStorageVirtualMachine`, `DeleteStorageVirtualMachine`                 |
+| `FSxSnapshotPolicy`            | `CreateSnapshotPolicy`, `DescribeSnapshotPolicies`, `UpdateSnapshotPolicy`, `DeleteSnapshotPolicy`                                            |
+| `FSxSnapmirrorPolicy`          | `CreateSnapmirrorPolicy`, `DescribeSnapmirrorPolicies`, `UpdateSnapmirrorPolicy`, `DeleteSnapmirrorPolicy`                                    |
+| `FSxClusterPeer`               | `CreateClusterPeer`, `DescribeClusterPeers`, `UpdateClusterPeer`, `DeleteClusterPeer`                                                         |
+| `FSxStorageVirtualMachinePeer` | `CreateStorageVirtualMachinePeer`, `DescribeStorageVirtualMachinePeers`, `UpdateStorageVirtualMachinePeer`, `DeleteStorageVirtualMachinePeer` |
 
 It also needs `fsx:TagResource` and `fsx:UntagResource` for tags. An S3 access point needs S3 permissions to create and delete the access point and to set its policy.

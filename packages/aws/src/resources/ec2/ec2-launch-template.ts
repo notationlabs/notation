@@ -178,7 +178,7 @@ export const EC2LaunchTemplate = ec2LaunchTemplateSchema.defineOperations({
     };
   },
 
-  update: async (key, patch, params, state, context) => {
+  update: async (key, patch, params, _state, context) => {
     const makesVersion =
       "LaunchTemplateData" in patch ||
       "UserData" in patch ||
@@ -186,11 +186,9 @@ export const EC2LaunchTemplate = ec2LaunchTemplateSchema.defineOperations({
     if (makesVersion) {
       await keepContext(context, () =>
         setVersion(key.LaunchTemplateId, params, context, {
-          // A credential that didn't change is undefined here.
+          // A credential that didn't change is undefined here, and in the state.
           keepUserData:
-            params.UserData === undefined &&
-            patch.UserData !== null &&
-            state.UserData != null,
+            params.UserData === undefined && patch.UserData !== null,
         }),
       );
     }
