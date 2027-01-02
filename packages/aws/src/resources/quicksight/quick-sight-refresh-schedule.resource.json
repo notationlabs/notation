@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/quicksight/refresh-schedule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DataSetId": {
+      "external": true
+    },
+    "StartAfterDateTime": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/networkmanager/core-network",
+  "level": "untested",
+  "deletes": "policy versions",
+  "waitForDelete": true,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    },
+    "PolicyDocument": {
+      "rejectReplace": "Create and execute a new version of the core network policy instead"
+    }
+  }
+}

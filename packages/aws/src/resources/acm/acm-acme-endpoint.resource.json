@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/acm/acme-endpoint",
+  "level": "untested",
+  "name": "ACMAcmeEndpoint",
+  "deletes": "ACME accounts, external account bindings and domain validations",
+  "waitForDelete": true,
+  "omitRequests": ["IdempotencyToken"],
+  "newKeyEvidence": "ACM assigns the ARN of the endpoint on creation. The create takes no name, and its only documented link to an earlier request is IdempotencyToken, which the resource never sends.",
+  "outputs": ["EndpointUrl"],
+  "fields": {
+    "Contact": { "required": true }
+  }
+}

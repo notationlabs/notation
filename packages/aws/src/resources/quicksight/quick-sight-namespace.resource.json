@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/quicksight/namespace",
+  "level": "untested",
+  "deletes": "users and groups"
+}

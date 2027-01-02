@@ -1,6 +1,6 @@
 # AWS DynamoDB
 
-Amazon DynamoDB stores items in tables and finds each item by its key. Notation manages a table with its indexes and settings as one low-level resource, `dynamodb.Table`. It doesn't read or write items.
+Amazon DynamoDB stores items in tables and finds each item by its key. Notation manages a table with its indexes and settings as one low-level resource, `dynamodb.Table`. It can also make a [backup](#backups) of a table. It doesn't read or write items.
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
@@ -156,6 +156,32 @@ When you change your code to `{ Enabled: true }`, the table can have a KMS key t
 
 **DynamoDB allows four changes of the key in 24 hours**, and the switch through the key that AWS owns uses two of them. If deploy reaches the limit, deploy again later.
 
+## Backups
+
+> `DynamoDBBackup` is **Untested**. Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a backup, even with `--override-loss-protection`.
+
+`dynamodb.DynamoDBBackup` makes one full backup of a table when it is first deployed:
+
+```ts [infra/orders-backup.ts]
+import { dynamodb } from "@notation/aws/resources";
+import { ordersTable } from "./orders";
+
+export const beforeMigration = new dynamodb.DynamoDBBackup("before-migration", {
+  config: {
+    BackupName: "orders-before-migration",
+    TableName: ordersTable.outputRef("TableName"),
+  },
+});
+```
+
+**Deploy deletes the backup and the data in it when you remove the resource from your code, or destroy the stage.** Make a backup that must outlive the stage outside Notation.
+
+A backup never changes, so deploy refuses a change of its name or table. For a newer backup, declare another one with another ID. If someone deletes the backup outside Notation, the next deploy makes a new one with the table's data at that time. To restore a backup, use the AWS console or CLI, which restore it into a new table.
+
+AWS charges for a backup for as long as it exists. The backup leaves out the tags of the table. If the table uses a KMS key of your own, keep that key for as long as the backup.
+
+If a deploy stops while it makes a backup, look for an extra backup in DynamoDB before you deploy again. Backup names aren't unique, so the next deploy can make a second one.
+
 ## Tables that already exist
 
 Deploy fails if a table with the generated name exists, and never takes that table over.
@@ -170,6 +196,8 @@ The identity that deploys needs these actions on `arn:aws:dynamodb:<region>:<acc
 - `dynamodb:DescribeTimeToLive` and `dynamodb:UpdateTimeToLive` for `TimeToLiveSpecification`
 - `dynamodb:DescribeContinuousBackups` and `dynamodb:UpdateContinuousBackups` for `PointInTimeRecoverySpecification`
 - `dynamodb:ListTagsOfResource`, `dynamodb:TagResource` and `dynamodb:UntagResource` for `Tags`
+
+For a backup, it also needs `dynamodb:CreateBackup` on the table, and `dynamodb:DescribeBackup` and `dynamodb:DeleteBackup` on `<table ARN>/backup/*`.
 
 A KMS key of your own needs permissions too, which [the DynamoDB guide](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html) lists.
 
@@ -196,3 +224,12 @@ A KMS key of your own needs permissions too, which [the DynamoDB guide](https://
 The outputs are `TableName`, `TableArn` and `LatestStreamArn`.
 
 Notation doesn't manage or compare the resource policy, replicas, auto scaling, vector indexes, on-demand maximums, warm throughput or Contributor Insights. Deploy leaves them as they are, but a replaced table starts without them.
+
+`dynamodb.DynamoDBBackup` (`aws/dynamodb/DynamoDBBackup`) accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `BackupName` | Required. 3 to 255 letters, digits and `_.-`. Can't change |
+| `TableName` | Required. The name of the table. Can't change |
+
+The output is `BackupArn`.
