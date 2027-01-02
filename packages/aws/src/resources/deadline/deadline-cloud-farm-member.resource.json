@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/deadline/farm-member",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateMemberToFarm names the member by the farm and the principal, which are the whole key. It sets the access level of that principal only.",
+    "readEvidence": "ListFarmMembers takes the farm, and returns every member with its principal ID. The IDs have only the forms that the patterns of the blueprint allow."
+  },
+  "fields": {
+    "farmId": {
+      "external": true
+    },
+    "identityStoreId": {
+      "external": true
+    },
+    "identityCenterRegion": {
+      "writeOnly": true,
+      "rejectClear": "It isn't known whether AWS goes back to the Region of the farm when IdentityCenterRegion is removed. Set it to the Region of the farm instead."
+    }
+  }
+}
