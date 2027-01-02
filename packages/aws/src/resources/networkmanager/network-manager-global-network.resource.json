@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/networkmanager/global-network",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true
+}

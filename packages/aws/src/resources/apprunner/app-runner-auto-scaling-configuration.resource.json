@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/apprunner/auto-scaling-configuration",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "Status": ["INACTIVE"]
+  },
+  "omitRequests": ["DeleteAllRevisions"]
+}

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/iam/policy-version",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["SetAsDefault"],
+  "deletionRefused": "IAM only deletes a version that is not the default. Make another version of the policy the default first.",
+  "fields": {
+    "PolicyArn": { "external": true }
+  }
+}

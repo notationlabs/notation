@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/lightsail/disk-snapshot",
+  "level": "untested",
+  "deletes": "data",
+  "tags": false,
+  "fields": {
+    "fromDiskName": {
+      "external": true
+    },
+    "fromInstanceName": {
+      "external": true
+    }
+  }
+}
