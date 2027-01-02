@@ -12,6 +12,7 @@ allowBuilds:
   # Matching by repo URL rather than resolved commit needs pnpm 11.11+.
   "@notation/docs@git+ssh://git@github.com/djgrant/docs.git": true
 minimumReleaseAgeExclude:
+  - '@notation/blueprints-daytona'
   - '@pokit/*'
   - 'pokit'
   - '@notation/durable'

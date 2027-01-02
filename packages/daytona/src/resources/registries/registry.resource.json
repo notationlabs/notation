@@ -1,0 +1,13 @@
+{
+  "blueprint": "daytona/registries/registry",
+  "level": "untested",
+  "name": "Registry",
+  "deletes": false,
+  "notFoundEvidence": "Daytona documents that an API key belongs to one organization, and the call has no parent. So a 404 means that the organization of the key has no such registry.",
+  "omitRequests": ["X-Daytona-Organization-ID"],
+  "fields": {
+    "project": {
+      "required": true
+    }
+  }
+}

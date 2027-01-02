@@ -1,0 +1,8 @@
+{
+  "blueprint": "daytona/volumes/volume",
+  "level": "untested",
+  "name": "Volume",
+  "deletes": "files",
+  "notFoundEvidence": "Daytona documents that an API key belongs to one organization, and the call has no parent. So a 404 means that the organization of the key has no such volume.",
+  "omitRequests": ["X-Daytona-Organization-ID"]
+}

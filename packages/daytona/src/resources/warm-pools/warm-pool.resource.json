@@ -1,0 +1,17 @@
+{
+  "blueprint": "daytona/warm-pools/warm-pool",
+  "level": "untested",
+  "name": "WarmPool",
+  "deletes": false,
+  "notFoundEvidence": false,
+  "omitRequests": ["X-Daytona-Organization-ID"],
+  "completeList": "Daytona's API description calls the answer \"List of warm pools\". The call has no parameter for a page or a limit, and its answer no cursor or total.",
+  "fields": {
+    "snapshot": {
+      "external": true
+    },
+    "target": {
+      "external": true
+    }
+  }
+}
