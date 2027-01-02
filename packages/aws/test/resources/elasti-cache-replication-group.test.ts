@@ -15,7 +15,10 @@ type Live = {
   deleting?: boolean;
 };
 let group: Live | undefined;
-/** The states that the next reads return before `available`. */
+/**
+ * The states that the next reads return before `available`. In `joining`, the
+ * group says that it is available, but it doesn't have its new replica yet.
+ */
 let states: string[];
 let failures: Record<string, Error[]>;
 let fake: ReturnType<typeof fakeDeploys>;
@@ -34,7 +37,10 @@ const change =
       expect(input.ApplyImmediately).toBe(true);
     }
     run(input, live());
-    states = ["modifying", "modifying"];
+    states = [
+      "modifying",
+      call === "IncreaseReplicaCount" ? "joining" : "modifying",
+    ];
   };
 
 const answers: Record<string, (input: any) => unknown> = {
@@ -58,7 +64,8 @@ const answers: Record<string, (input: any) => unknown> = {
   },
   DescribeReplicationGroups() {
     const { settings, shards, token, deleting } = live();
-    const Status = states.shift() ?? "available";
+    const state = states.shift() ?? "available";
+    const Status = state === "joining" ? "available" : state;
     if (deleting && Status === "available") {
       group = undefined;
       live();
@@ -82,11 +89,15 @@ const answers: Record<string, (input: any) => unknown> = {
           AutomaticFailover: AutomaticFailoverEnabled ? "enabled" : "disabled",
           MultiAZ: MultiAZEnabled ? "enabled" : "disabled",
           ClusterEnabled: settings.ClusterMode === "enabled",
-          MemberClusters: ["shop-001"],
+          MemberClusters: shards.flatMap((replicas, i) =>
+            Array.from({ length: replicas + 1 }, (_, j) => `shop-${i}-${j}`),
+          ),
           NodeGroups: shards.map((replicas, i) => ({
             NodeGroupId: `000${i + 1}`,
             PrimaryEndpoint: { Address: "primary.shop", Port: 6379 },
-            NodeGroupMembers: Array(replicas + 1).fill({}),
+            NodeGroupMembers: Array(
+              state === "joining" ? replicas : replicas + 1,
+            ).fill({}),
           })),
         },
       ],

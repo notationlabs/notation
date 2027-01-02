@@ -477,7 +477,7 @@ export const ElastiCacheReplicationGroup =
     read: async ({ ReplicationGroupId }, context, params) => {
       const group = `the replication group ${ReplicationGroupId}`;
       const live = await readGroup(ReplicationGroupId);
-      checkSettled(group, live.Status, context, ["create-failed"]);
+      checkSettled(group, statusOf(live), context, ["create-failed"]);
       const settings = await readSettings(live, params, context);
       const [shard] = live.NodeGroups ?? [];
       return {
@@ -502,7 +502,7 @@ export const ElastiCacheReplicationGroup =
         const group = `the replication group ${ReplicationGroupId}`;
         const elastiCache = elastiCacheClient();
         const live = await readGroup(ReplicationGroupId);
-        checkSettled(group, live.Status, context);
+        checkSettled(group, statusOf(live), context);
 
         // ElastiCache takes one change at a time, so each step ends with a
         // wait, and the next attempt goes on after the steps in `made`.
@@ -603,7 +603,7 @@ export const ElastiCacheReplicationGroup =
       deleteCache(
         `the replication group ${ReplicationGroupId}`,
         context,
-        async () => (await readGroup(ReplicationGroupId)).Status,
+        async () => statusOf(await readGroup(ReplicationGroupId)),
         () =>
           elastiCacheClient().deleteReplicationGroup({
             ReplicationGroupId,
@@ -632,6 +632,17 @@ export type ElastiCacheReplicationGroupInstance = InstanceType<
 type Params = ElastiCacheReplicationGroupCreateParams;
 type LiveGroup = DescribeReplicationGroupsOutput["ReplicationGroups"][number];
 type Shard = { id: string; replicas: number };
+
+/**
+ * Returns the status of a group. While ElastiCache creates a replica, a group
+ * can say that it is available, and only the list of its nodes has the replica.
+ */
+function statusOf({ Status, MemberClusters = [], NodeGroups = [] }: LiveGroup) {
+  const ready = NodeGroups.flatMap((shard) => shard.NodeGroupMembers ?? []);
+  return Status === "available" && MemberClusters.length > ready.length
+    ? "modifying"
+    : Status;
+}
 
 async function readGroup(ReplicationGroupId: string): Promise<LiveGroup> {
   const elastiCache = elastiCacheClient();
