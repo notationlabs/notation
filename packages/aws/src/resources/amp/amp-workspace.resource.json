@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/amp/workspace",
+  "level": "untested",
+  "deletes": "metrics",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique identifier that you can provide to ensure the idempotency of the request.\" The resource never sends it. Aliases don't have to be unique.",
+  "createCall": "CreateWorkspace",
+  "readCall": "DescribeWorkspace",
+  "updateCalls": ["UpdateWorkspaceAlias"],
+  "tags": {
+    "resource": "arn"
+  },
+  "outputs": ["arn", "prometheusEndpoint"],
+  "fields": {
+    "kmsKeyArn": {
+      "external": true
+    },
+    "alias": {
+      "rejectClear": "AWS doesn't say how an update removes Alias. Set it to another value instead."
+    }
+  }
+}

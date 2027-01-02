@@ -17,6 +17,7 @@ import type { RDSDBClusterParameterGroupInstance } from "src/resources/rds/rdsdb
 import type { RDSOptionGroupInstance } from "src/resources/rds/rds-option-group";
 import type { RDSGlobalClusterInstance } from "src/resources/rds/rds-global-cluster";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { RDSDBClusterEndpointInstance } from "src/resources/rds/rdsdb-cluster-endpoint";
 import type { RDSDBInstanceInstance } from "src/resources/rds/rdsdb-instance";
@@ -229,6 +230,7 @@ export type RDSDBClusterDependencies = {
   optionGroup: RDSOptionGroupInstance;
   globalCluster: RDSGlobalClusterInstance;
   securityGroup: EC2SecurityGroupInstance;
+  key: KMSKeyInstance;
   role: IAMRoleInstance;
   dBClusterEndpoint: RDSDBClusterEndpointInstance;
   dBInstance: RDSDBInstanceInstance;
@@ -243,7 +245,6 @@ export type RDSDBClusterDependencies = {
 //   application-autoscaling. These calls are made outside this blueprint.
 // TODO: AWS Backup continuous backups of a cluster count as automated backups
 //   in Amazon RDS, and its periodic snapshots count as manual snapshots.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/rds/certificate, which has no resource in the package
 //   yet.
 // TODO: depend on aws/secretsmanager/secret, which has no resource in the
@@ -1664,6 +1665,7 @@ export const RDSDBCluster = rdsdbCluster
     OptionGroupName: deps.optionGroup.output.OptionGroupName,
     GlobalClusterIdentifier: deps.globalCluster.output.GlobalClusterIdentifier,
     VpcSecurityGroupIds: deps.securityGroup.output.GroupId,
+    KmsKeyId: deps.key.output.KeyId,
     MonitoringRoleArn: deps.role.output.Arn,
   }));
 
