@@ -65,6 +65,33 @@ export async function remove(call: () => Promise<unknown>): Promise<void> {
   }
 }
 
+// About 7 minutes, as each wait is longer, up to a minute.
+const RELEASE_WAITS = 11;
+
+/**
+ * Makes a call that removes `id`, as `remove` does. Waits while EC2 says that
+ * something else uses it. A load balancer, a database or a cache keeps its
+ * network interfaces for some minutes after the service has deleted it.
+ */
+export const removeWhenFree = (
+  id: string,
+  context: ResourceOperationContext | undefined,
+  call: () => Promise<unknown>,
+): Promise<void> =>
+  keepContext(context, async () => {
+    try {
+      await remove(call);
+    } catch (error) {
+      if (
+        errorMetadata(error)?.code !== "DependencyViolation" ||
+        Number(context?.waits ?? 0) >= RELEASE_WAITS
+      ) {
+        throw error;
+      }
+      throw waiting(`other resources to release ${id}`, context);
+    }
+  });
+
 export async function setTags(
   id: string,
   current: Tags,

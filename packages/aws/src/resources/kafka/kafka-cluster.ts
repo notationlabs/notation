@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -24,7 +24,8 @@ import {
   tagsOfMap,
   type Tags,
 } from "src/resources/utils/tags";
-import { keepContext, waiting } from "src/resources/utils/wait";
+import { keepContext } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { kafkaClient } from "./client";
 import {
   checkCluster,
@@ -212,7 +213,6 @@ const kafkaCluster = resource<KafkaClusterSchema>({
   type: "aws/kafka/KafkaCluster",
   provider: "@notation/aws/resources/kafka",
   deletes: "messages and topics",
-  untested: true,
   // The network interfaces of the brokers use these.
   blocksDeleteOf: ["aws/ec2/EC2Subnet", "aws/ec2/EC2SecurityGroup"],
 });
@@ -339,9 +339,8 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. An Amazon MSK cluster, with brokers that
- * you choose or serverless. Create fails when a cluster has the name, and
- * deploy doesn't take it over.
+ * An Amazon MSK cluster, with brokers that you choose or serverless. Create
+ * fails when a cluster has the name, and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/kafka/cluster` at version 1.0.0.
  */
@@ -422,7 +421,7 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
           throw mapToStandardError(error);
         }
         // MSK makes one update at a time.
-        throw waiting(
+        throw waitingLong(
           `MSK to update ${name} of the cluster ${live.ClusterName}`,
           context,
           { made: [...made, name], operation },
@@ -453,14 +452,14 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
             `MSK accepted the delete of the cluster ${live.ClusterName}, but the cluster has the state ${live.State}. Check it in the MSK console before you try again.`,
           );
         }
-        throw waiting(
+        throw waitingLong(
           `MSK to delete the cluster ${live.ClusterName}`,
           context,
           { deletedAt },
         );
       }
       if (live.State === "CREATING" || live.State === "UPDATING") {
-        throw waiting(
+        throw waitingLong(
           `the cluster ${live.ClusterName}, which is ${live.State}`,
           context,
         );
@@ -473,9 +472,13 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
         if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
-      throw waiting(`MSK to delete the cluster ${live.ClusterName}`, context, {
-        deletedAt: waits,
-      });
+      throw waitingLong(
+        `MSK to delete the cluster ${live.ClusterName}`,
+        context,
+        {
+          deletedAt: waits,
+        },
+      );
     }),
 
   rejectChange: (previous, desired, { replace }) => {
@@ -973,5 +976,5 @@ async function checkOperation(
       `MSK reports ${info.OperationState} for the operation ${info.OperationType}. ${[ErrorCode, ErrorString].filter(Boolean).join(": ")} Fix the cause, then deploy again.`,
     );
   }
-  throw waiting(`MSK to finish ${info.OperationType}`, context);
+  throw waitingLong(`MSK to finish ${info.OperationType}`, context);
 }

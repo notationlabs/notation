@@ -2,11 +2,13 @@
 
 Amazon OpenSearch Service runs OpenSearch and Elasticsearch clusters, which it calls domains. A domain stores your documents and answers searches. [OpenSearch Serverless](./opensearchserverless.md) is a separate service.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+
+`OpenSearchDomain` was tested on AWS with a single node and a public endpoint. A domain in a VPC, a master user and dedicated master nodes are untested.
 
 | Class                                                  | Manages                                             | Status       |
 | :----------------------------------------------------- | :-------------------------------------------------- | :----------- |
-| [`OpenSearchDomain`](#domain)                          | A cluster with its data and settings                | **Untested** |
+| [`OpenSearchDomain`](#domain)                          | A cluster with its data and settings                | Tested       |
 | [`OpenSearchVpcEndpoint`](#vpc-endpoint)               | Private access to a domain from a VPC               | **Untested** |
 | [`OpenSearchPackageAssociation`](#package-association) | A dictionary or plugin on a domain                  | **Untested** |
 | [`OpenSearchInboundConnection`](#inbound-connection)   | Your acceptance of a connection from another domain | **Untested** |
@@ -21,7 +23,7 @@ OpenSearch Service is an [optional service](./overview.md#optional-services), so
 
 ## Domain
 
-`OpenSearchDomain` is **Untested**, and deploy never replaces it. This one is in a VPC, and encrypts its data:
+Deploy never replaces `OpenSearchDomain`. This one is in a VPC, and encrypts its data:
 
 ```ts [infra/search.ts]
 import { OpenSearchDomain } from "@notation/aws/resources/opensearch";

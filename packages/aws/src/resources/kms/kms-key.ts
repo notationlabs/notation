@@ -17,6 +17,7 @@ import {
 } from "src/resources/utils/errors";
 import { kmsClient } from "src/resources/kms/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withDecodedJson } from "src/resources/utils/decoded-json";
 import {
   allTags,
   replaceTags,
@@ -66,7 +67,6 @@ const kmsKey = resource<KMSKeySchema>({
   type: "aws/kms/KMSKey",
   provider: "@notation/aws/resources/kms",
   deletes: "key and access to everything encrypted with it",
-  untested: true,
 });
 
 const kmsKeyItems = {
@@ -278,8 +278,8 @@ const getKeyPolicyRead = async (key: KMSKeyKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A customer managed KMS key, including a
- * primary or replica key in a multi-Region key set.
+ * A customer managed KMS key, including a primary or replica key in a
+ * multi-Region key set.
  *
  * Follows the blueprint `aws/kms/key` at version 1.0.1.
  */
@@ -305,7 +305,7 @@ export const KMSKey = kmsKey.defineSchema(kmsKeyItems).defineOperations({
     }
   },
 
-  read: async (key, context) => {
+  read: async (key, context, params) => {
     const output = await readOutput(key);
     checkState(
       "KMSKey",
@@ -313,12 +313,16 @@ export const KMSKey = kmsKey.defineSchema(kmsKeyItems).defineOperations({
       { changing: ["Creating", "Updating"], failed: [] },
       context,
     );
-    return {
-      ...key,
-      ...readParams(output),
-      ...(await getKeyPolicyRead(key)),
-      Tags: await readTags(tagTarget(output.KeyMetadata?.KeyId, "KeyId")),
-    };
+    return withDecodedJson(
+      {
+        ...key,
+        ...readParams(output),
+        ...(await getKeyPolicyRead(key)),
+        Tags: await readTags(tagTarget(output.KeyMetadata?.KeyId, "KeyId")),
+      },
+      params,
+      ["Policy"],
+    );
   },
 
   update: async (key, patch, params, _state, context) =>

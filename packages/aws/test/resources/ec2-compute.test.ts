@@ -15,6 +15,7 @@ import {
   EC2ElasticIp,
   EC2Instance,
   EC2LaunchTemplate,
+  EC2SecurityGroup,
   EC2Volume,
 } from "src/resources/ec2";
 
@@ -575,7 +576,7 @@ describe("EC2Instance", () => {
         { ...config, ImageId: "ami-2" },
         { replace: true },
       ),
-    ).toMatch(/replace an untested resource/);
+    ).toMatch(/would delete its data/);
   });
 
   it("refuses a Spot request that would start another instance", async () => {
@@ -731,5 +732,27 @@ describe("EC2ElasticIp", () => {
     answers.allocateAddress = fails(lostReply());
     const error = await ip.create({}).catch((caught) => caught);
     expect(ResourceCreationUnknownError.is(error)).toBe(true);
+  });
+});
+
+describe("EC2SecurityGroup", () => {
+  const group = new EC2SecurityGroup("group", { config: {} as any });
+  const remove = (context?: any) =>
+    group.delete({ GroupId: "sg-1" }, {} as any, context);
+
+  it("waits until a deleted service has released the group", async () => {
+    let refusals = 3;
+    answers.deleteSecurityGroup = () => {
+      if (refusals-- > 0) throw failure("DependencyViolation", "refused");
+    };
+    await settle(remove);
+    expect(names()).toHaveLength(4);
+  });
+
+  it("fails if the group stays in use", async () => {
+    answers.deleteSecurityGroup = fails(
+      failure("DependencyViolation", "refused"),
+    );
+    await expect(settle(remove)).rejects.toThrow("DependencyViolation");
   });
 });

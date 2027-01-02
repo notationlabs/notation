@@ -206,7 +206,12 @@ export const ElastiCacheCacheParameterGroup =
         }
         if ("Tags" in patch) {
           const { ARN } = await readGroup(CacheParameterGroupName);
-          await writeTags(ARN, params.Tags);
+          await writeTags(
+            `the cache parameter group ${CacheParameterGroupName}`,
+            context,
+            ARN,
+            params.Tags,
+          );
         }
       }),
 

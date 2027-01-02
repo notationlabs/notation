@@ -4,16 +4,18 @@ An Application, Network or Gateway Load Balancer spreads traffic over your serve
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`ElasticLoadBalancingV2LoadBalancer`](#load-balancer) | A load balancer, its subnets and its attributes | **Untested** |
+| [`ElasticLoadBalancingV2LoadBalancer`](#load-balancer) | A load balancer, its subnets and its attributes | Tested |
 | [`ElasticLoadBalancingV2TargetGroup`](#target-group) | A target group, its health check and its attributes | |
-| [`ElasticLoadBalancingV2Listener`](#listener) | A port of a load balancer and its default actions | **Untested** |
-| [`ElasticLoadBalancingV2ListenerRule`](#listener-rule) | A rule that sends some requests elsewhere | **Untested** |
-| [`ElasticLoadBalancingV2ListenerCertificate`](#further-certificates) | A further certificate of a listener | **Untested** |
+| [`ElasticLoadBalancingV2Listener`](#listener) | A port of a load balancer and its default actions | Tested |
+| [`ElasticLoadBalancingV2ListenerRule`](#listener-rule) | A rule that sends some requests elsewhere | Tested |
+| [`ElasticLoadBalancingV2ListenerCertificate`](#further-certificates) | A further certificate of a listener | Tested |
 | [`ElasticLoadBalancingV2TargetRegistration`](#targets) | A server, IP address or function in a target group | **Untested** |
 | [`ElasticLoadBalancingV2TrustStore`](#trust-store) | The CA certificates that a listener checks clients with | **Untested** |
 | [`ElasticLoadBalancingV2TrustStoreRevocation`](#revoked-certificates) | A list of client certificates that are no longer valid | **Untested** |
 
-> **All of them but the target group are Untested.** They only follow AWS's documentation, because a test of most of them would need a load balancer, which costs money. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an untested resource, even with `--override-loss-protection`. You can still update and destroy it.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an untested resource, even with `--override-loss-protection`. You can still update and destroy it.
+
+The load balancer and its listeners, rules and certificates were tested on AWS with an Application Load Balancer. **Network and Gateway Load Balancers are untested.** They only follow AWS's documentation, so try them on a stage without production traffic first.
 
 Elastic Load Balancing is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -74,7 +76,7 @@ Deploy can change these in place:
 
 - **Deletion protection** – With `deletion_protection.enabled` set to `"true"`, Notation refuses to delete the load balancer, and never turns the protection off by itself. Set it to `"false"` and deploy before you remove the load balancer from your code. [`notation destroy`](../../cli/destroy.md) deletes the listeners first, so the protection keeps the load balancer but not its listeners.
 - **What a delete removes** – AWS deletes the listeners and rules of the load balancer too, and its DNS name stops working. The targets stay in their target groups.
-- **Subnets and security groups** – Deploy deletes the load balancer before the subnets and security groups that it uses. AWS can hold on to them for a few minutes, so a delete of them can fail. Run it again later.
+- **Subnets and security groups** – Deploy deletes the load balancer before the subnets and security groups that it uses. AWS keeps them in use for some minutes after that, and deploy waits for up to 7 minutes. If the delete still fails, run it again later.
 - **Gateways** – AWS can't remove a subnet from a Gateway Load Balancer, so deploy refuses that.
 - **Static addresses** – Deploy compares the subnets of `SubnetMappings` with AWS, but not their addresses.
 - **Capacity** – You can't reserve a minimum capacity with Notation, because AWS charges for the reservation.

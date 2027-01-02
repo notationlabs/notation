@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -119,7 +119,6 @@ const elastiCacheReplicationGroup = resource<ElastiCacheReplicationGroupSchema>(
     provider: "@notation/aws/resources/elasticache",
     deletes: "cached data",
     requireCreateResult: true,
-    untested: true,
     // AWS refuses to delete these while a group uses them.
     blocksDeleteOf: [
       ElastiCacheCacheSubnetGroup.type,
@@ -427,9 +426,9 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. A Valkey or Redis OSS cache of one or more
- * shards, each with a primary node and replicas. Create fails when a group has
- * the ID, and deploy doesn't take it over. Deploy never removes a shard.
+ * A Valkey or Redis OSS cache of one or more shards, each with a primary node
+ * and replicas. Create fails when a group has the ID, and deploy doesn't take
+ * it over. Deploy never removes a shard.
  *
  * Follows the blueprint `aws/elasticache/replication-group` at version 1.0.0.
  */
@@ -478,7 +477,7 @@ export const ElastiCacheReplicationGroup =
     read: async ({ ReplicationGroupId }, context, params) => {
       const group = `the replication group ${ReplicationGroupId}`;
       const live = await readGroup(ReplicationGroupId);
-      checkSettled(group, live.Status, context, ["create-failed"]);
+      checkSettled(group, statusOf(live), context, ["create-failed"]);
       const settings = await readSettings(live, params, context);
       const [shard] = live.NodeGroups ?? [];
       return {
@@ -503,7 +502,7 @@ export const ElastiCacheReplicationGroup =
         const group = `the replication group ${ReplicationGroupId}`;
         const elastiCache = elastiCacheClient();
         const live = await readGroup(ReplicationGroupId);
-        checkSettled(group, live.Status, context);
+        checkSettled(group, statusOf(live), context);
 
         // ElastiCache takes one change at a time, so each step ends with a
         // wait, and the next attempt goes on after the steps in `made`.
@@ -580,7 +579,8 @@ export const ElastiCacheReplicationGroup =
         if ("ReplicasPerNodeGroup" in patch && over.length > 0) {
           await replicas("decreaseReplicaCount", over);
         }
-        if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+        if ("Tags" in patch)
+          await writeTags(group, context, live.ARN, params.Tags);
         // The token is the last step, because the next deploy would send the
         // same token again if a step after it failed.
         if (
@@ -604,7 +604,7 @@ export const ElastiCacheReplicationGroup =
       deleteCache(
         `the replication group ${ReplicationGroupId}`,
         context,
-        async () => (await readGroup(ReplicationGroupId)).Status,
+        async () => statusOf(await readGroup(ReplicationGroupId)),
         () =>
           elastiCacheClient().deleteReplicationGroup({
             ReplicationGroupId,
@@ -633,6 +633,17 @@ export type ElastiCacheReplicationGroupInstance = InstanceType<
 type Params = ElastiCacheReplicationGroupCreateParams;
 type LiveGroup = DescribeReplicationGroupsOutput["ReplicationGroups"][number];
 type Shard = { id: string; replicas: number };
+
+/**
+ * Returns the status of a group. While ElastiCache creates a replica, a group
+ * can say that it is available, and only the list of its nodes has the replica.
+ */
+function statusOf({ Status, MemberClusters = [], NodeGroups = [] }: LiveGroup) {
+  const ready = NodeGroups.flatMap((shard) => shard.NodeGroupMembers ?? []);
+  return Status === "available" && MemberClusters.length > ready.length
+    ? "modifying"
+    : Status;
+}
 
 async function readGroup(ReplicationGroupId: string): Promise<LiveGroup> {
   const elastiCache = elastiCacheClient();

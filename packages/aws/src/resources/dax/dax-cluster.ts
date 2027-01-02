@@ -1,9 +1,10 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
   resource,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -80,7 +81,6 @@ const daxCluster = resource<DAXClusterSchema>({
   type: "aws/dax/DAXCluster",
   provider: "@notation/aws/resources/dax",
   deletes: "cached items",
-  untested: true,
   requireCreateResult: true,
   // DAX refuses to delete a group that a cluster uses, and the nodes use the
   // security groups.
@@ -220,8 +220,8 @@ const daxClusterSchema = daxCluster.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A cache for DynamoDB tables. Create fails
- * when a cluster has the name, and deploy doesn't take it over.
+ * A cache for DynamoDB tables. Create fails when a cluster has the name, and
+ * deploy doesn't take it over.
  *
  * Follows the blueprint `aws/dax/cluster` at version 1.0.0.
  */
@@ -243,6 +243,23 @@ export const DAXCluster = daxClusterSchema.defineOperations({
       const known = matchError(error, dax.createCluster);
       // Deploy takes over a resource that is reported as existing.
       if (known?.kind === "already exists") throw error;
+      if (
+        known?.kind === "invalid input" &&
+        (error as Error).message.startsWith("No permission to assume role")
+      ) {
+        // DAX can't assume a new role for some seconds. It gives the same error
+        // for a role with a wrong trust policy, so deploy gives up after a while.
+        throw new ResourceOperationPendingError(
+          "Waiting for DAX to accept the role",
+          {
+            retryAfterMs: 2_000,
+            cause: error,
+            advice: "Check that dax.amazonaws.com can assume the role.",
+            // Without a callback context, because that would tell the engine
+            // that the cluster may exist.
+          },
+        );
+      }
       throw mapToStandardCreateError(error, { known });
     }
   },

@@ -1,7 +1,9 @@
 {
   "blueprint": "aws/docdb/db-instance",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": false,
+  "rejectReplacement": "Replacing this DocDBInstance would cut off its clients. Declare another one with its own ID and name, deploy, then remove this one.",
   "name": "DocDBInstance",
   "updateCalls": ["ModifyDBInstance"],
   "omitRequests": [
@@ -29,24 +31,24 @@
       "external": true
     },
     "PreferredMaintenanceWindow": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove PreferredMaintenanceWindow. Set it to another value instead."
     },
     "CopyTagsToSnapshot": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove CopyTagsToSnapshot. Set it to another value instead."
     },
     "PromotionTier": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove PromotionTier. Set it to another value instead."
     },
     "EnablePerformanceInsights": {
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove EnablePerformanceInsights. Set it to another value instead."
     },
     "PerformanceInsightsKMSKeyId": {
       "external": true,
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove PerformanceInsightsKMSKeyId. Set it to another value instead."
     },
     "CACertificateIdentifier": {
       "external": true,
-      "required": true
+      "rejectClear": "AWS doesn't say how to remove CACertificateIdentifier. Set it to another value instead."
     }
   }
 }

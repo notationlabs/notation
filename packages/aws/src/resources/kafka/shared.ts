@@ -6,7 +6,7 @@ import {
 import { matchError } from "@notation/blueprints-core";
 import type { DescribeClusterV2Output } from "@notation/blueprints-aws-kafka";
 import { mapToStandardError } from "src/resources/utils/errors";
-import { waiting } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { kafkaClient } from "./client";
 
 export type LiveCluster = DescribeClusterV2Output["ClusterInfo"];
@@ -55,7 +55,7 @@ export function checkCluster(
     );
   }
   if (changing.includes(live.State)) {
-    throw waiting(
+    throw waitingLong(
       `the cluster ${live.ClusterName}, which is ${live.State}`,
       context,
     );

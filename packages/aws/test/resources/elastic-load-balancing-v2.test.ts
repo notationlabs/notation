@@ -247,6 +247,20 @@ describe("ElasticLoadBalancingV2LoadBalancer", () => {
     });
   });
 
+  it("changes the subnets and the address type of an Application Load Balancer apart", async () => {
+    liveBalancer();
+    const subnets = answer("setSubnets", () => ({ IpAddressType: "ipv4" }));
+    const type = answer("setIpAddressType");
+    const moved = { Subnets: ["subnet-1", "subnet-2"] };
+    await update(balancer, LB, moved, { ...balancerConfig, ...moved });
+    expect(subnets).toHaveBeenCalledWith({ ...LB, ...moved });
+    expect(type).not.toHaveBeenCalled();
+
+    const both = { ...moved, IpAddressType: "dualstack" };
+    await update(balancer, LB, both, { ...balancerConfig, ...both });
+    expect(type).toHaveBeenCalledWith({ ...LB, IpAddressType: "dualstack" });
+  });
+
   it("keeps the settings that a call might reset", async () => {
     liveBalancer({
       Type: "network",

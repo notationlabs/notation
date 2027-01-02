@@ -1,11 +1,15 @@
 {
   "blueprint": "aws/kms/key",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": "key and access to everything encrypted with it",
   "createCall": "CreateKey",
   "readCall": "DescribeKey",
   "laterReadCalls": ["GetKeyPolicy"],
   "fields": {
+    "Policy": {
+      "reformatted": "The live test shows that GetKeyPolicy returns the policy with other white space between its tokens."
+    },
     "CustomKeyStoreId": {
       "external": true
     }

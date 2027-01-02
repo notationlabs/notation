@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -103,7 +103,6 @@ const elasticLoadBalancingV2LoadBalancer =
     type: "aws/elastic-load-balancing-v2/ElasticLoadBalancingV2LoadBalancer",
     provider: "@notation/aws/resources/elastic-load-balancing-v2",
     deletes: "listeners and the DNS name",
-    untested: true,
     requireCreateResult: true,
     readLagsCreate: true,
     // Names, because the EC2 classes need the package of another service.
@@ -266,10 +265,10 @@ const gatewaySubnetMessage = (subnet: string) =>
   `AWS can't remove the subnet ${subnet} from a Gateway Load Balancer. Declare another load balancer instead.`;
 
 /**
- * Untested. Replacement is disabled. An Application, Network or Gateway Load
- * Balancer, which costs money while it exists. Deploy refuses a name that is
- * taken. If someone else creates a load balancer with the same name and
- * settings between the search and the create, deploy takes theirs over.
+ * An Application, Network or Gateway Load Balancer, which costs money while it
+ * exists. Deploy refuses a name that is taken. If someone else creates a load
+ * balancer with the same name and settings between the search and the create,
+ * deploy takes theirs over.
  *
  * Deploy never turns deletion protection off by itself. Notation leaves out the
  * minimum capacity, because a reservation costs money for as long as it exists.
@@ -362,17 +361,30 @@ export const ElasticLoadBalancingV2LoadBalancer =
         if (live.Type === "gateway" && lost) {
           throw new Error(gatewaySubnetMessage(lost));
         }
+        const IpAddressType = params.IpAddressType ?? live.IpAddressType;
+        // SetSubnets refuses an address type for an Application Load Balancer,
+        // although AWS documents it.
+        const isApplication = live.Type === "application";
         // AWS doesn't say what it does with the settings that this leaves out.
-        await change(() =>
+        const changed = await change(() =>
           client.setSubnets({
             ...key,
             ...subnetInput(params),
-            IpAddressType: params.IpAddressType ?? live.IpAddressType,
+            IpAddressType: isApplication ? undefined : IpAddressType,
             EnablePrefixForIpv6SourceNat:
               params.EnablePrefixForIpv6SourceNat ??
               (live.EnablePrefixForIpv6SourceNat === "on" ? "off" : undefined),
           }),
         );
+        if (
+          isApplication &&
+          IpAddressType &&
+          changed.IpAddressType !== IpAddressType
+        ) {
+          await change(() =>
+            client.setIpAddressType({ ...key, IpAddressType }),
+          );
+        }
       } else if ("IpAddressType" in patch && params.IpAddressType) {
         const { IpAddressType } = params;
         await change(() => client.setIpAddressType({ ...key, IpAddressType }));

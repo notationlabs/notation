@@ -12,7 +12,12 @@ export async function defaultVpc() {
   if (!VpcId || Subnets.length < 3) {
     throw new Error("The tests need a default VPC with at least 3 subnets.");
   }
-  return { VpcId, subnetIds: Subnets.map((subnet) => subnet.SubnetId!).sort() };
+  // The oldest zones come first, because a new zone lacks some services.
+  const zoneOf = (subnet: (typeof Subnets)[number]) => subnet.AvailabilityZone!;
+  const subnetIds = Subnets.sort((a, b) =>
+    zoneOf(a).localeCompare(zoneOf(b)),
+  ).map((subnet) => subnet.SubnetId!);
+  return { VpcId, subnetIds };
 }
 
 /** The default security group of the default VPC. */

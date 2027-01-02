@@ -5,17 +5,19 @@ ElastiCache runs caches that speak the protocol of Valkey, Redis OSS or Memcache
 | Class                                                                 | Manages                                            | Status       |
 | :-------------------------------------------------------------------- | :------------------------------------------------- | :----------- |
 | [`ElastiCacheServerlessCache`](#serverless-cache)                     | A cache that scales by itself                      | **Untested** |
-| [`ElastiCacheReplicationGroup`](#replication-group)                   | A Valkey or Redis OSS cache with replicas and shards | **Untested** |
-| [`ElastiCacheCacheCluster`](#cluster)                                 | A Memcached cluster, or one Valkey or Redis OSS node | **Untested** |
+| [`ElastiCacheReplicationGroup`](#replication-group)                   | A Valkey or Redis OSS cache with replicas and shards | Tested |
+| [`ElastiCacheCacheCluster`](#cluster)                                 | A Memcached cluster, or one Valkey or Redis OSS node | Tested |
 | [`ElastiCacheCacheParameterGroup`](#parameter-group)                  | The engine parameters of a cluster | |
-| [`ElastiCacheUser`](#user)                                            | Who can sign in, and what they can do              | **Untested** |
-| [`ElastiCacheUserGroup`](#user-group)                                 | The users that can sign in to a cache              | **Untested** |
+| [`ElastiCacheUser`](#user)                                            | Who can sign in, and what they can do              | Tested |
+| [`ElastiCacheUserGroup`](#user-group)                                 | The users that can sign in to a cache              | Tested |
 | [`ElastiCacheServerlessCacheSnapshot`](#backup-of-a-serverless-cache) | A backup of a serverless cache                     | **Untested** |
 | [`ElastiCacheSnapshot`](#backup-of-a-cluster)                         | A backup of a cluster or a replication group       | **Untested** |
 | [`ElastiCacheCacheSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use                 | **Untested** |
 | [`ElastiCacheCacheSecurityGroup`](#cache-security-group)              | A legacy security group for clusters outside a VPC | **Untested** |
 
-> **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
+
+The replication group was tested on AWS with Valkey and without shards, the cluster with Memcached, and the users with a password and with IAM. Redis OSS and several shards are untested.
 
 ElastiCache is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -87,7 +89,7 @@ Several parameters are required although AWS has a default for them, because AWS
 
 ## Replication group
 
-`ElastiCacheReplicationGroup` is **Untested**, and deploy never replaces it. A replication group is a Valkey or Redis OSS cache on nodes that you choose. Each of its shards has a primary node, which takes the writes, and up to 5 replicas with a copy of the data:
+Deploy never replaces `ElastiCacheReplicationGroup`. A replication group is a Valkey or Redis OSS cache on nodes that you choose. Each of its shards has a primary node, which takes the writes, and up to 5 replicas with a copy of the data:
 
 ```ts [infra/cache.ts]
 import { ElastiCacheReplicationGroup } from "@notation/aws/resources/elasticache";
@@ -189,7 +191,7 @@ Notation can't add a group to a global datastore, make a group from an existing 
 
 ## Cluster
 
-`ElastiCacheCacheCluster` is **Untested**, and deploy never replaces it. It makes a Memcached cluster of 1 to 40 nodes, or a single node of Valkey or Redis OSS. Use a [replication group](#replication-group) for Valkey or Redis OSS with replicas, several shards or a password.
+Deploy never replaces `ElastiCacheCacheCluster`. It makes a Memcached cluster of 1 to 40 nodes, or a single node of Valkey or Redis OSS. Use a [replication group](#replication-group) for Valkey or Redis OSS with replicas, several shards or a password.
 
 ```ts [infra/cache.ts]
 import { ElastiCacheCacheCluster } from "@notation/aws/resources/elasticache";
@@ -245,7 +247,7 @@ If ElastiCache refuses a parameter of a new group, deploy deletes the new group 
 
 ## User
 
-`ElastiCacheUser` is **Untested**, and deploy never replaces it. A user has a name, a way to sign in, and the commands and keys that it can use. Add it to a [user group](#user-group) to give it access to a cache:
+Deploy never replaces `ElastiCacheUser`. A user has a name, a way to sign in, and the commands and keys that it can use. Add it to a [user group](#user-group) to give it access to a cache:
 
 ```ts [infra/cache.ts]
 import { sources } from "@notation/std/resources";
@@ -301,7 +303,7 @@ Deploy can't see if someone changed a password outside your code. It only sees h
 
 ## User group
 
-`ElastiCacheUserGroup` is **Untested**, and deploy never replaces it. It holds the users that can sign in to a cache:
+Deploy never replaces `ElastiCacheUserGroup`. It holds the users that can sign in to a cache:
 
 ```ts [infra/cache.ts]
 import { ElastiCacheUserGroup } from "@notation/aws/resources/elasticache";

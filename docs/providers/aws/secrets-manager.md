@@ -2,11 +2,13 @@
 
 Secrets Manager stores passwords, tokens and other secrets that your apps read while they run.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
+
+`SecretsManagerSecret` was tested on AWS with changes of its description and tags.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`SecretsManagerSecret`](#secret) | A secret without its value | **Untested** |
+| [`SecretsManagerSecret`](#secret) | A secret without its value | Tested |
 | [`SecretsManagerSecretVersion`](#secret-value) | The value of a secret | **Untested** |
 | [`SecretsManagerRotation`](#rotation) | When a Lambda function changes the value | **Untested** |
 | [`SecretsManagerResourcePolicy`](#resource-policy) | Who else can use a secret | **Untested** |

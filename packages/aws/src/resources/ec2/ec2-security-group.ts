@@ -8,7 +8,7 @@ import { EC2Vpc } from "src/resources/ec2/ec2-vpc";
 import {
   createError,
   readOne,
-  remove,
+  removeWhenFree,
   setTags,
   tagsValue,
 } from "src/resources/ec2/shared";
@@ -112,7 +112,10 @@ export const EC2SecurityGroup = ec2SecurityGroupSchema.defineOperations({
     await setTags(key.GroupId, current, params.Tags ?? {});
   },
 
-  delete: (key) => remove(() => ec2Client().deleteSecurityGroup(key)),
+  delete: (key, _state, context) =>
+    removeWhenFree(key.GroupId, context, () =>
+      ec2Client().deleteSecurityGroup(key),
+    ),
 });
 
 export type EC2SecurityGroupInstance = InstanceType<typeof EC2SecurityGroup>;

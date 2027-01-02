@@ -160,6 +160,7 @@ const answers: Record<string, (input: any) => unknown> = {
     get(LoadBalancerArn).AvailabilityZones = Subnets.map(
       (SubnetId: string) => ({ SubnetId }),
     );
+    return { IpAddressType: get(LoadBalancerArn).IpAddressType };
   },
   describeLoadBalancerAttributes: (input) =>
     readAttributes(input.LoadBalancerArn),

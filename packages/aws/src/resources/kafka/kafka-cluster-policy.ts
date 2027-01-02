@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
@@ -28,7 +28,6 @@ const kafkaClusterPolicy = resource<KafkaClusterPolicySchema>({
   type: "aws/kafka/KafkaClusterPolicy",
   provider: "@notation/aws/resources/kafka",
   deletes: false,
-  untested: true,
   // PutClusterPolicy might replace a policy that exists, whoever wrote it.
   requireCreateResult: true,
   // The policy belongs to the cluster, and is lost with it.
@@ -36,10 +35,10 @@ const kafkaClusterPolicy = resource<KafkaClusterPolicySchema>({
 });
 
 /**
- * Untested. Replacement is disabled. The policy of an MSK cluster, which says
- * which other accounts and services can connect to it. Create fails when the
- * cluster has a policy. Someone else's policy is overwritten only if they write
- * it between the read and the write of the create.
+ * The policy of an MSK cluster, which says which other accounts and services
+ * can connect to it. Create fails when the cluster has a policy. Someone else's
+ * policy is overwritten only if they write it between the read and the write of
+ * the create.
  *
  * Follows the blueprint `aws/kafka/cluster-policy` at version 1.0.0.
  */

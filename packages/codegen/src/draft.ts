@@ -3159,6 +3159,23 @@ function changesPart(
     : undefined;
 }
 
+/** Returns why a `filledIn` decision doesn't fit the field, if so. */
+function filledInProblem(
+  index: FieldIndex,
+  { path, field, propertyType }: Param,
+  choice: Decisions["fields"][string] | undefined,
+): string | undefined {
+  if (!choice?.filledIn) return undefined;
+  const fits =
+    index.blueprint.provider === "AWS" &&
+    propertyType === "param" &&
+    ["object", "list<object>"].includes(field.type) &&
+    !choice.writeOnly;
+  return fits
+    ? undefined
+    : `Leave out filledIn for ${path}, which needs an AWS object or list that a read returns`;
+}
+
 /** Returns why the decision on a URL-encoded field is missing or wrong, if so. */
 function encodingProblem(
   index: FieldIndex,
@@ -3173,10 +3190,13 @@ function encodingProblem(
     !immutable &&
     field.type === "string" &&
     !choice?.writeOnly;
-  if (choice?.urlEncoded !== undefined) {
+  const chosen = (["urlEncoded", "reformatted"] as const).find(
+    (name) => choice?.[name] !== undefined,
+  );
+  if (chosen) {
     return isCompared
       ? undefined
-      : `Leave out urlEncoded for ${path}, which needs an AWS string that an update changes and a read returns`;
+      : `Leave out ${chosen} for ${path}, which needs an AWS string that an update changes and a read returns`;
   }
   if (!isCompared) return undefined;
   // A note of the read names the field in words, such as `policy document`.
@@ -3212,8 +3232,10 @@ function applyFieldChoices(
     const { update } = param;
     const choice = spec.fields[path];
     param.name = choice?.name ?? param.name;
-    const encoding = encodingProblem(index, param, choice, read.call);
-    if (encoding) unsupported(encoding);
+    const form =
+      encodingProblem(index, param, choice, read.call) ??
+      filledInProblem(index, param, choice);
+    if (form) unsupported(form);
     if (choice?.required) {
       if (param.propertyType !== "param") {
         unsupported(`${path} is not an input`);
@@ -5912,6 +5934,9 @@ ${kept
         code.includes("withoutOutputs("),
       ),
       decodesJson: body.code.some((code) => code.includes("withDecodedJson(")),
+      dropsFilledIn: body.code.some((code) =>
+        code.includes("withoutFilledIn("),
+      ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
@@ -6040,6 +6065,7 @@ type ImportedNames = {
 
   /** Whether the read decodes JSON. */
   decodesJson: boolean;
+  dropsFilledIn: boolean;
 
   /** The functions that make deploy wait. */
   waits: string[];
@@ -6171,6 +6197,14 @@ function resourceImports(
           {
             from: "src/resources/utils/decoded-json",
             names: ["withDecodedJson"],
+          },
+        ]
+      : []),
+    ...(names.dropsFilledIn
+      ? [
+          {
+            from: "src/resources/utils/only-configured",
+            names: ["withoutFilledIn"],
           },
         ]
       : []),
@@ -7706,18 +7740,26 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
-  const encoded = params.filter(
-    (param) => spec?.fields[param.path]?.urlEncoded,
-  );
-  const inForm = (value: string) =>
-    encoded.length
-      ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`
+  const encoded = params.filter(({ path }) => {
+    const choice = spec?.fields[path];
+    return choice?.urlEncoded || choice?.reformatted;
+  });
+  const filledIn = params.filter(({ path }) => spec?.fields[path]?.filledIn);
+  const names = (chosen: Param[]) =>
+    JSON.stringify(chosen.map(({ name }) => name));
+  const inForm = (value: string) => {
+    const decoded = encoded.length
+      ? `withDecodedJson(${value}, params, ${names(encoded)})`
       : value;
+    return filledIn.length
+      ? `withoutFilledIn(${decoded}, params, ${names(filledIn)})`
+      : decoded;
+  };
   const limits = params.filter((param) => spec?.fields[param.path]?.refuseLoss);
   const limitNames = JSON.stringify(limits.map(({ name }) => name));
   const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
   const readArguments =
-    takesConfig || encoded.length || unordered.length
+    takesConfig || encoded.length || filledIn.length || unordered.length
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
@@ -7730,6 +7772,7 @@ function operationBodies(
       (limits.length > 0 ||
         updatesOf(operations).some(({ keeps }) => keeps?.length) ||
         encoded.length > 0 ||
+        filledIn.length > 0 ||
         unordered.length > 0 ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||

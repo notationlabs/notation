@@ -2,13 +2,15 @@
 
 Amazon DocumentDB is a database that works with MongoDB drivers. The data is in a cluster, and instances in the cluster run the queries. An elastic cluster has shards in place of instances.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`DocDBCluster` and `DocDBInstance` were tested on AWS, without log exports and Performance Insights.
 
 | Class                                                      | Manages                                  | Status       |
 | :--------------------------------------------------------- | :--------------------------------------- | :----------- |
 | [`DocDBSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use       | **Untested** |
-| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | **Untested** |
-| [`DocDBInstance`](#instance)                               | A server in a cluster                    | **Untested** |
+| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | Tested       |
+| [`DocDBInstance`](#instance)                               | A server in a cluster                    | Tested       |
 | [`DocDBClusterParameterGroup`](#parameter-group)           | The engine's settings for clusters       | **Untested** |
 | [`DocDBClusterSnapshot`](#cluster-snapshot)                | A backup of a cluster                    | **Untested** |
 | [`DocDBEventSubscription`](#event-subscription)            | Messages to an SNS topic                 | **Untested** |
@@ -108,18 +110,13 @@ export const writer = new DocDBInstance("docdb:writer", {
     Engine: "docdb",
     PreferredMaintenanceWindow: "sun:03:00-sun:04:00",
     PromotionTier: 1,
-    CopyTagsToSnapshot: true,
-    CACertificateIdentifier: "rds-ca-rsa2048-g1",
-    EnablePerformanceInsights: true,
-    PerformanceInsightsKMSKeyId:
-      "arn:aws:kms:eu-west-1:123456789012:key/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
   },
 });
 ```
 
 **Deploy makes changes at once**, and doesn't wait for the maintenance window. It also applies changes that were waiting for the window. A change such as a new `DBInstanceClass` interrupts the instance.
 
-`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. The key is required, and AWS doesn't document whether it accepts one while `EnablePerformanceInsights` is `false`.
+`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Declare another instance with its own ID and name instead, deploy, and then remove the old one. The data stays in the cluster. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. Once you have set one of the other parameters, deploy refuses to remove it. Set it to another value instead.
 
 A delete removes the server. The data stays in the cluster, but without an instance nothing can read it. Start a stopped cluster before you delete an instance.
 

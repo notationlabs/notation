@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -35,7 +35,6 @@ const wafv2WebACLAssociation = resource<WAFV2WebACLAssociationSchema>({
   deletes: "protection that the web ACL gives the resource",
   // AssociateWebACL also succeeds for an association that someone else made.
   requireCreateResult: true,
-  untested: true,
   blocksDeleteOf: [WAFV2WebACL.type],
   readLagsCreate: true,
 });
@@ -77,10 +76,9 @@ const wafv2WebACLAssociationSchema = wafv2WebACLAssociation.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. Protects a resource, such as a load
- * balancer, with a web ACL. A resource has at most one. Create fails when the
- * resource already has one, and deploy doesn't take it over. Delete removes
- * only the web ACL of this association.
+ * Protects a resource, such as a load balancer, with a web ACL. A resource has
+ * at most one. Create fails when the resource already has one, and deploy
+ * doesn't take it over. Delete removes only the web ACL of this association.
  *
  * Follows the blueprint `aws/wafv2/web-acl-association` at version 1.0.0.
  */

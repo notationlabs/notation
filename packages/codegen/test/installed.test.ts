@@ -425,6 +425,9 @@ const typeErrors: Record<string, string[]> = {
   "aws/elasticache/cache-cluster": [
     "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
   ],
+  "aws/memorydb/cluster": [
+    "TS2322 Type 'Promise<{ MultiRegionClusterName: string; ",
+  ],
   "aws/elasticache/replication-group": [
     "TS2741 Property 'ApplyImmediately' is missing",
     "TS2322 Type 'Promise<{ PrimaryClusterId: string; ",

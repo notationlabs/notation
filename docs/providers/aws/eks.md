@@ -2,17 +2,19 @@
 
 Amazon EKS runs Kubernetes clusters. These resources manage a cluster, its nodes, who can use it, the software that AWS installs in it, and which pods run on Fargate.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a cluster without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a cluster without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+The cluster, the node group and the add-on were tested on AWS, but not an upgrade of the Kubernetes version. Auto Mode and launch templates are untested.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`EKSCluster`](#cluster) | The Kubernetes control plane | **Untested** |
-| [`EKSNodegroup`](#node-group) | EC2 instances that run the pods | **Untested** |
+| [`EKSCluster`](#cluster) | The Kubernetes control plane | Tested |
+| [`EKSNodegroup`](#node-group) | EC2 instances that run the pods | Tested |
 | [`EKSIdentityProviderConfig`](#identity-provider) | Sign-in with an OpenID Connect provider | **Untested** |
 | [`EKSAccessEntry`](#access-entry) | The access of an IAM role or user to the cluster | **Untested** |
 | [`EKSAccessPolicyAssociation`](#access-policy) | The permissions of an access entry | **Untested** |
 | [`EKSPodIdentityAssociation`](#pod-identity) | The IAM role of a Kubernetes service account | **Untested** |
-| [`EKSAddon`](#add-on) | Software that AWS installs in the cluster | **Untested** |
+| [`EKSAddon`](#add-on) | Software that AWS installs in the cluster | Tested |
 | [`EKSFargateProfile`](#fargate-profile) | Which pods run on Fargate | **Untested** |
 | [`EKSCertificateAuthority`](#certificate-authority) | The next certificate authority of the cluster | **Untested** |
 
@@ -28,7 +30,7 @@ Import the classes from `@notation/aws/resources/eks`. Every resource except the
 
 ## Cluster
 
-`EKSCluster` is **Untested**, and deploy never replaces it. It makes the control plane, which is the Kubernetes API server and its database. Add a [node group](#node-group) or a [Fargate profile](#fargate-profile) to run pods, or turn on [Auto Mode](#auto-mode).
+Deploy never replaces `EKSCluster`. It makes the control plane, which is the Kubernetes API server and its database. Add a [node group](#node-group) or a [Fargate profile](#fargate-profile) to run pods, or turn on [Auto Mode](#auto-mode).
 
 ```ts [infra/cluster.ts]
 import { EKSCluster } from "@notation/aws/resources/eks";
@@ -119,7 +121,7 @@ Notation can't make a local cluster on an Outpost.
 
 ## Node group
 
-`EKSNodegroup` is **Untested**, and deploy never replaces it. It runs EC2 instances as nodes of the cluster, and EKS installs and updates them:
+Deploy never replaces `EKSNodegroup`. It runs EC2 instances as nodes of the cluster, and EKS installs and updates them:
 
 ```ts [infra/cluster.ts]
 import { EKSNodegroup } from "@notation/aws/resources/eks";

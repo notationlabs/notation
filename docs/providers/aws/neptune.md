@@ -2,13 +2,15 @@
 
 Amazon Neptune is a graph database. The data is in a cluster, and instances in the cluster run the queries. Neptune Analytics is a separate service that keeps a graph in memory.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`NeptuneDBCluster` and `NeptuneDBInstance` were tested on AWS with a provisioned instance. A serverless one is untested.
 
 | Class                                                             | Manages                                           | Status       |
 | :---------------------------------------------------------------- | :------------------------------------------------ | :----------- |
 | [`NeptuneDBSubnetGroup`](#subnet-group)                           | The subnets that a cluster can use                | **Untested** |
-| [`NeptuneDBCluster`](#cluster)                                    | The data of a graph, and its settings             | **Untested** |
-| [`NeptuneDBInstance`](#instance)                                  | A server in a cluster                             | **Untested** |
+| [`NeptuneDBCluster`](#cluster)                                    | The data of a graph, and its settings             | Tested       |
+| [`NeptuneDBInstance`](#instance)                                  | A server in a cluster                             | Tested       |
 | [`NeptuneDBClusterParameterGroup`](#parameter-groups)             | The engine's settings for a whole cluster         | **Untested** |
 | [`NeptuneDBParameterGroup`](#parameter-groups)                    | The engine's settings for instances               | **Untested** |
 | [`NeptuneDBClusterEndpoint`](#cluster-endpoint)                   | An address for some of the instances in a cluster | **Untested** |

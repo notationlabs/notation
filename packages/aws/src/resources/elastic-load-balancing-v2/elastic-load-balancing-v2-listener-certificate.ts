@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type { DescribeListenerCertificatesOutput } from "@notation/blueprints-aws-elastic-load-balancing-v2";
@@ -25,17 +25,15 @@ const elasticLoadBalancingV2ListenerCertificate =
     type: "aws/elastic-load-balancing-v2/ElasticLoadBalancingV2ListenerCertificate",
     provider: "@notation/aws/resources/elastic-load-balancing-v2",
     deletes: "HTTPS for the domains of the certificate",
-    untested: true,
     requireCreateResult: true,
     readLagsCreate: true,
     blocksDeleteOf: [ElasticLoadBalancingV2Listener.type],
   });
 
 /**
- * Untested. Replacement is disabled. A further certificate of an HTTPS or TLS
- * listener, for other domains than the default certificate. Deploy refuses a
- * certificate that the listener already has. It never removes the default one,
- * which belongs to the listener.
+ * A further certificate of an HTTPS or TLS listener, for other domains than the
+ * default certificate. Deploy refuses a certificate that the listener already
+ * has. It never removes the default one, which belongs to the listener.
  *
  * Follows the blueprint `aws/elastic-load-balancing-v2/listener-certificate` at version 1.0.0.
  */

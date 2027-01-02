@@ -20,6 +20,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `blueprint`                                          | Required installed ID, such as `cloudflare/flagship/app`                                                                                                                                                                                                                                  |
 | `deletes`                                            | Required. Name the data lost on delete, or use `false` for no loss                                                                                                                                                                                                                        |
 | `level`                                              | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                                                                                                                                                           |
+| `cost`                                               | Use `true` if the live test makes something that the provider bills for. The test then gets the tag `cost`, and no command runs it                                                                                                                                                        |
 | `name`                                               | Class name, by default the service and blueprint name together                                                                                                                                                                                                                            |
 | `key`                                                | For AWS, other fields that identify the resource, such as `["UserName"]`, if the service gives it an ID that the calls don't take. See [ownership](#ownership-and-changes)                                                                                                                |
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID. Codegen asks for it when the blueprint doesn't say what a conflict does, and a unique alternate lookup or uncertain create note exists, an AWS create takes a name, or its own name doesn't say that it makes a new resource |
@@ -267,7 +268,7 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
-## JSON that a read returns URL-encoded
+## JSON that a read returns in another form
 
 IAM returns a policy URL-encoded, and `GetRole` also removes the white space between its tokens. Without a decision, each deploy would take that for a change. Codegen asks for `urlEncoded` if the blueprint says in a note that the read returns the field in this form. It can't recognise every such note, so you can also set it yourself:
 
@@ -281,7 +282,23 @@ IAM returns a policy URL-encoded, and `GetRole` also removes the white space bet
 
 The config takes the document as a string, which deploy sends unchanged. The read decodes the document. If it differs from the config only in the white space between tokens, deploy finds no change. It finds every other difference, such as another order of the members or white space inside a string.
 
-Use `false` if the note is about something else. Codegen accepts `urlEncoded` only for a top-level AWS string that an update can change.
+Some services return the text unencoded, but with white space of their own. For example, `GetKeyPolicy` of KMS puts each member on a line. Set `reformatted` to the evidence, which has the same effect.
+
+Use `"urlEncoded": false` if the note is about something else. Codegen accepts both only for a top-level AWS string that an update can change.
+
+## Members that AWS fills in
+
+AWS can return an object with more members than the create sent. For example, RDS adds `ClientPasswordAuthType` to the `Auth` of a proxy. Without a decision, each deploy would take that for a change and update the resource again. Set `filledIn` to the evidence:
+
+```json
+"fields": {
+  "Auth": {
+    "filledIn": "The live test shows that DescribeDBProxies returns ClientPasswordAuthType for a proxy that was created without it."
+  }
+}
+```
+
+The read then leaves out the members that the config doesn't have. Deploy can't see it if someone sets one of them outside deploy, so say so in the docs. Codegen accepts `filledIn` only for a top-level object or list of AWS.
 
 ## Objects with a member that the resource can't manage
 
@@ -538,7 +555,7 @@ export function example(prefix: string) {
 
 For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance. If it refuses to be replaced, set `refusesReplace` to part of its error. The test then checks that deploy refuses `changed` and keeps the resource. If a read can miss a new resource for a while, even after another read found it, set `createLag` to that number of seconds. The test then waits before it deploys again.
 
-Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds per read check for changes to appear. If cleanup fails, inspect the reported state directory before retrying.
+Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds for each create, update and delete, and for changes to appear in a read. Set `timeout` to another number of seconds for a slow resource. If the change replaces a resource whose loss needs approval, set `approveLoss: true`. If cleanup fails, inspect the reported state directory before retrying.
 
 ## Measure coverage
 

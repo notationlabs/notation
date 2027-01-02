@@ -2,11 +2,13 @@
 
 Amazon DynamoDB Accelerator (DAX) is a cache for [DynamoDB](./dynamodb.md) tables. Your application connects to a DAX cluster, which answers from memory if it can.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`DAXCluster` was tested on AWS with encryption, but without reading a table through it.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`DAXCluster`](#cluster) | The nodes of a cache | **Untested** |
+| [`DAXCluster`](#cluster) | The nodes of a cache | Tested |
 | [`DAXSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
 | [`DAXParameterGroup`](#parameter-group) | A named set of cache settings | **Untested** |
 
@@ -58,7 +60,7 @@ The description can't change either.
 
 ## Cluster
 
-`DAXCluster` is **Untested**, and deploy never replaces it. It uses the two groups above:
+Deploy never replaces `DAXCluster`. It uses the two groups above:
 
 ```ts [infra/cache.ts]
 import { DAXCluster } from "@notation/aws/resources/dax";

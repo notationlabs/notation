@@ -1,6 +1,7 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
+  isUnknownAfterApply,
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -41,7 +42,6 @@ const kinesisStreamConsumer = resource<KinesisStreamConsumerSchema>({
   type: "aws/kinesis/KinesisStreamConsumer",
   provider: "@notation/aws/resources/kinesis",
   deletes: false,
-  untested: true,
   // The blueprint doesn't say how soon a read finds a new consumer.
   readLagsCreate: true,
   // Kinesis refuses to delete a stream that still has consumers.
@@ -94,9 +94,9 @@ const kinesisStreamConsumerSchema = kinesisStreamConsumer.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A consumer with enhanced fan-out, which
- * gets its own throughput of a Kinesis data stream. Create fails when the
- * stream has a consumer with the name, and deploy doesn't take it over.
+ * A consumer with enhanced fan-out, which gets its own throughput of a Kinesis
+ * data stream. Create fails when the stream has a consumer with the name, and
+ * deploy doesn't take it over.
  *
  * Follows the blueprints `aws/kinesis/stream-consumer` at version 1.0.0 and
  * `aws/kinesis/resource-tags` at version 1.0.0.
@@ -178,6 +178,13 @@ export const KinesisStreamConsumer =
         }
         throw waiting(reason, context, { deleting: true });
       }),
+
+    // The ARN is unknown in a plan that creates a deleted stream again. The
+    // consumer is then gone too.
+    rejectChange: (_previous, desired, { replace }) =>
+      replace && !isUnknownAfterApply(desired?.StreamARN)
+        ? "Replacing this KinesisStreamConsumer would stop the program that reads with it. Declare another one with its own ID and name, move the program to it, then remove this one."
+        : undefined,
   });
 
 export type KinesisStreamConsumerInstance = InstanceType<

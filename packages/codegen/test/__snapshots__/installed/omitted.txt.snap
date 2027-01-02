@@ -800,6 +800,12 @@ aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, sinc
 aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
 aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
 aws/macie2/account create: EnableMacie leaves out clientToken, which no field maps. A unique, case-sensitive token that you provide to ensure the idempotency of the request.
+aws/memorydb/cluster read: DescribeClusters leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
+aws/memorydb/cluster read: DescribeClusters leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
+aws/memorydb/cluster read: DescribeClusters leaves out ShowShardDetails, which no field maps. An optional flag that can be included in the request to retrieve information about the individual shard(s).
+aws/memorydb/cluster delete: DeleteCluster leaves out FinalSnapshotName, which no field maps. The user-supplied name of a final cluster snapshot.
+aws/memorydb/cluster delete: DeleteCluster leaves out MultiRegionClusterName, since the request is built from the key
+aws/memorydb/cluster update: UpdateCluster leaves out SnsTopicStatus, since the create doesn't send SnsTopicStatus
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mq/broker create: CreateBroker leaves out CreatorRequestId, which no field maps. The unique ID that the requester receives for the created broker.
