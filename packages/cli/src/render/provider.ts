@@ -1,4 +1,5 @@
 const names: Record<string, string> = {
+  railway: "Railway",
   // `pok provider add` adds a line here.
   aws: "AWS",
   cloudflare: "Cloudflare",
