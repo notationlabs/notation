@@ -1,0 +1,399 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateWorkteamInput,
+  UpdateWorkteamInput,
+  DescribeWorkteamOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/workteam"),
+  )
+).values;
+
+export type SageMakerWorkteamKey = {
+  WorkteamName: string;
+};
+
+export type SageMakerWorkteamCreateParams = {
+  WorkteamName: string;
+  WorkforceName?: string;
+  MemberDefinitions: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["MemberDefinitions"]["value"]
+  >;
+  Description: string;
+  NotificationConfiguration?: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["NotificationConfiguration"]["value"]
+  >;
+  WorkerAccessConfiguration?: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["WorkerAccessConfiguration"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof sageMakerWorkteamItems)["Tags"]["value"]>;
+};
+
+export type SageMakerWorkteamUpdateParams = {
+  MemberDefinitions: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["MemberDefinitions"]["value"]
+  >;
+  Description: string;
+  NotificationConfiguration?: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["NotificationConfiguration"]["value"]
+  >;
+  WorkerAccessConfiguration?: v.InferOutput<
+    (typeof sageMakerWorkteamItems)["WorkerAccessConfiguration"]["value"]
+  >;
+};
+
+export type SageMakerWorkteamReadResult = {
+  WorkteamArn?: string;
+  Success?: boolean;
+  ProductListingIds?: Array<string>;
+  SubDomain?: string;
+  CreateDate?: Date;
+  LastUpdatedDate?: Date;
+  WorkforceArn?: string;
+};
+
+export type SageMakerWorkteamSchema = {
+  Key: SageMakerWorkteamKey;
+  CreateParams: SageMakerWorkteamCreateParams;
+  UpdateParams: SageMakerWorkteamUpdateParams;
+  ReadResult: SageMakerWorkteamReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sagemaker/workforce, which has no resource in the package
+//   yet.
+const sageMakerWorkteam = resource<SageMakerWorkteamSchema>({
+  type: "aws/sagemaker/SageMakerWorkteam",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerWorkteamItems = {
+  // TODO: check: 1 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * The name of the work team.
+   *
+   * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  WorkteamName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 63 characters, matching
+  //   ^[a-zA-Z0-9]([a-zA-Z0-9\-]){0,62}$.
+  // TODO: DescribeWorkteam doesn't return it.
+  /**
+   * The name of the workforce.
+   *
+   * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([a-zA-Z0-9\-]){0,62}$
+   */
+  WorkforceName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 10 entries.
+  // TODO: MemberDefinitions[].CognitoMemberDefinition.UserPool: check: 1 to 55
+  //   characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: MemberDefinitions[].CognitoMemberDefinition.UserGroup: check: 1 to
+  //   128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  // TODO: MemberDefinitions[].CognitoMemberDefinition.ClientId: check: 1 to
+  //   1024 characters, matching ^[ -~]+$.
+  // TODO: MemberDefinitions[].OidcMemberDefinition.Groups: check: 1 to 10
+  //   entries, each entry 1 to 63 characters, each entry matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * A list of MemberDefinition objects that contains objects that identify the workers that make up the work team.
+   *
+   * Constraint: 1 to 10 entries
+   */
+  MemberDefinitions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** The Amazon Cognito user group that is part of the work team. */
+        CognitoMemberDefinition: v.optional(
+          v.object({
+            /**
+             * An identifier for a user pool.
+             *
+             * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+             */
+            UserPool: v.string(),
+            /**
+             * An identifier for a user group.
+             *
+             * Constraint: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+             */
+            UserGroup: v.string(),
+            /**
+             * An identifier for an application client.
+             *
+             * Constraint: 1 to 1024 characters, matching ^[ -~]+$
+             */
+            ClientId: v.string(),
+          }),
+        ),
+        /** A list user groups that exist in your OIDC Identity Provider (IdP). */
+        OidcMemberDefinition: v.optional(
+          v.object({
+            /**
+             * A list of comma seperated strings that identifies user groups in your OIDC IdP.
+             *
+             * Constraint: 1 to 10 entries, each entry 1 to 63 characters, each entry matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+             */
+            Groups: v.optional(v.array(v.string())),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 200 characters, matching ^.+$.
+  /**
+   * A description of the work team.
+   *
+   * Constraint: 1 to 200 characters, matching ^.+$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: NotificationConfiguration.NotificationTopicArn: check: matching
+  //   ^arn:aws[a-z\-]*:sns:[a-z0-9\-]*:[0-9]{12}:[a-zA-Z0-9_.-]*$.
+  /** Configures notification of workers regarding available or expiring work items. */
+  NotificationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN for the Amazon SNS topic to which notifications should be published.
+       *
+       * Constraint: matching ^arn:aws[a-z\-]*:sns:[a-z0-9\-]*:[0-9]{12}:[a-zA-Z0-9_.-]*$
+       */
+      NotificationTopicArn: v.optional(v.string()),
+    }),
+  },
+  /** Use this optional parameter to constrain access to an Amazon S3 resource based on the IP address using supported IAM global condition keys. */
+  WorkerAccessConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Defines any Amazon S3 resource constraints. */
+      S3Presign: v.optional(
+        v.object({
+          /** Use this parameter to specify the allowed request source. */
+          IamPolicyConstraints: v.optional(
+            v.object({
+              /** When SourceIp is Enabled the worker's IP address when a task is rendered in the worker portal is added to the IAM policy as a Condition used to generate the Amazon S3 presigned URL. */
+              SourceIp: v.optional(
+                v.picklist(
+                  values[
+                    "WorkerAccessConfiguration.S3Presign.IamPolicyConstraints.SourceIp"
+                  ],
+                ),
+              ),
+              /** When VpcSourceIp is Enabled the worker's IP address when a task is rendered in private worker portal inside the VPC is added to the IAM policy as a Condition used to generate the Amazon S3 presigned URL. */
+              VpcSourceIp: v.optional(
+                v.picklist(
+                  values[
+                    "WorkerAccessConfiguration.S3Presign.IamPolicyConstraints.VpcSourceIp"
+                  ],
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeWorkteam doesn't return it.
+  /**
+   * An array of key-value pairs.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the work team. */
+  WorkteamArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeWorkteam doesn't return it.
+  /** Returns true if the work team was successfully deleted; otherwise, returns false. */
+  Success: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The Amazon Marketplace identifier for a vendor's work team. */
+  ProductListingIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The URI of the labeling job's user interface. */
+  SubDomain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the work team was created (timestamp). */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time that the work team was last updated (timestamp). */
+  LastUpdatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) of the workforce. */
+  WorkforceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerWorkteamCreateParams,
+): CreateWorkteamInput => ({
+  WorkteamName: params.WorkteamName,
+  WorkforceName: params.WorkforceName,
+  MemberDefinitions: params.MemberDefinitions,
+  Description: params.Description,
+  NotificationConfiguration: params.NotificationConfiguration,
+  WorkerAccessConfiguration: params.WorkerAccessConfiguration,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SageMakerWorkteamKey,
+  params: SageMakerWorkteamUpdateParams,
+): UpdateWorkteamInput => ({
+  WorkteamName: key.WorkteamName,
+  MemberDefinitions: params.MemberDefinitions,
+  Description: params.Description,
+  NotificationConfiguration: params.NotificationConfiguration,
+  WorkerAccessConfiguration: params.WorkerAccessConfiguration,
+});
+
+const keyRequest = (key: SageMakerWorkteamKey) => ({
+  WorkteamName: key.WorkteamName,
+});
+
+const readParams = (output: DescribeWorkteamOutput) => ({
+  MemberDefinitions: output.Workteam?.MemberDefinitions,
+  Description: output.Workteam?.Description,
+  NotificationConfiguration: output.Workteam?.NotificationConfiguration,
+  WorkerAccessConfiguration: output.Workteam?.WorkerAccessConfiguration,
+  WorkteamArn: output.Workteam?.WorkteamArn,
+  ProductListingIds: output.Workteam?.ProductListingIds,
+  SubDomain: output.Workteam?.SubDomain,
+  CreateDate: output.Workteam?.CreateDate,
+  LastUpdatedDate: output.Workteam?.LastUpdatedDate,
+  WorkforceArn: output.Workteam?.WorkforceArn,
+});
+
+/**
+ * Creates a new work team for labeling your data.
+ *
+ * Follows the blueprint `aws/sagemaker/workteam` at version 1.0.0.
+ */
+export const SageMakerWorkteam = sageMakerWorkteam
+  .defineSchema(sageMakerWorkteamItems)
+  .defineOperations({
+    // TODO: A Cognito work team requires the user pools and user groups to
+    //   exist before creation.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createWorkteam(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeWorkteamOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeWorkteam(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SageMakerWorkteam was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateWorkteam(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteWorkteam(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type SageMakerWorkteamInstance = InstanceType<typeof SageMakerWorkteam>;

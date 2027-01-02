@@ -1,0 +1,623 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConnectionInput,
+  UpdateConnectionInput,
+  DescribeConnectionOutput,
+} from "@notation/blueprints-aws-eventbridge";
+import { values } from "@notation/blueprints-aws-eventbridge/connection";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgeClient } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { VPCLatticeResourceConfigurationInstance } from "src/resources/vpc-lattice/vpc-lattice-resource-configuration";
+import type { VPCLatticeServiceNetworkResourceAssociationInstance } from "src/resources/vpc-lattice/vpc-lattice-service-network-resource-association";
+
+export type EventBridgeConnectionKey = {
+  Name: string;
+};
+
+export type EventBridgeConnectionCreateParams = {
+  Name: string;
+  Description?: string;
+  AuthorizationType: (typeof values)["AuthorizationType"][number];
+  AuthParameters: v.InferOutput<
+    (typeof eventBridgeConnectionItems)["AuthParameters"]["value"]
+  >;
+  InvocationConnectivityParameters?: v.InferOutput<
+    (typeof eventBridgeConnectionItems)["InvocationConnectivityParameters"]["value"]
+  >;
+  KmsKeyIdentifier?: string;
+};
+
+export type EventBridgeConnectionUpdateParams = {
+  Description?: string;
+  AuthorizationType: (typeof values)["AuthorizationType"][number];
+  AuthParameters: v.InferOutput<
+    (typeof eventBridgeConnectionItems)["AuthParameters"]["value"]
+  >;
+  InvocationConnectivityParameters?: v.InferOutput<
+    (typeof eventBridgeConnectionItems)["InvocationConnectivityParameters"]["value"]
+  >;
+  KmsKeyIdentifier?: string;
+};
+
+export type EventBridgeConnectionReadResult = {
+  ConnectionArn?: string;
+  ConnectionState?: (typeof values)["ConnectionState"][number];
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  StateReason?: string;
+  SecretArn?: string;
+  LastAuthorizedTime?: Date;
+};
+
+export type EventBridgeConnectionSchema = {
+  Key: EventBridgeConnectionKey;
+  CreateParams: EventBridgeConnectionCreateParams;
+  UpdateParams: EventBridgeConnectionUpdateParams;
+  ReadResult: EventBridgeConnectionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgeConnectionDependencies = {
+  key: KMSKeyInstance;
+  resourceConfiguration: VPCLatticeResourceConfigurationInstance;
+  serviceNetworkResourceAssociation: VPCLatticeServiceNetworkResourceAssociationInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/secretsmanager/secret, which has no resource in the
+//   package yet.
+// TODO: AuthParameters.BasicAuthParameters: optional, since the validator can't
+//   check that it is required when AuthorizationType is BASIC.
+// TODO: AuthParameters.OAuthParameters: optional, since the validator can't
+//   check that it is required when AuthorizationType is OAUTH_CLIENT_CREDENTIALS.
+// TODO: AuthParameters.ApiKeyAuthParameters: optional, since the validator
+//   can't check that it is required when AuthorizationType is API_KEY.
+const eventBridgeConnection = resource<EventBridgeConnectionSchema>({
+  type: "aws/eventBridge/EventBridgeConnection",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const eventBridgeConnectionItems = {
+  // TODO: check: 1 to 64 characters, matching ^[\.\-_A-Za-z0-9]+$.
+  /**
+   * The name for the connection to create.
+   *
+   * Constraint: 1 to 64 characters, matching ^[\.\-_A-Za-z0-9]+$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 512 characters, matching .*.
+  /**
+   * A description for the connection to create.
+   *
+   * Constraint: 0 to 512 characters, matching .*
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of authorization to use for the connection. */
+  AuthorizationType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.AuthorizationType),
+  },
+  // TODO: AuthParameters.BasicAuthParameters: required when AuthorizationType
+  //   is BASIC, which the schema may not check.
+  // TODO: AuthParameters.BasicAuthParameters.Username: check: 1 to 512
+  //   characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[
+  //   \t]*$.
+  // TODO: AuthParameters.BasicAuthParameters.Password: check: 1 to 512
+  //   characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[
+  //   \t]*$.
+  // TODO: AuthParameters.OAuthParameters: required when AuthorizationType is
+  //   OAUTH_CLIENT_CREDENTIALS, which the schema may not check.
+  // TODO: AuthParameters.OAuthParameters.ClientParameters.ClientID: check: 1 to
+  //   512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([
+  //   \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$.
+  // TODO: AuthParameters.OAuthParameters.ClientParameters.ClientSecret: check:
+  //   1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([
+  //   \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$.
+  // TODO: AuthParameters.OAuthParameters.AuthorizationEndpoint: check: 1 to
+  //   2048 characters, matching
+  //   ^((%[0-9A-Fa-f]{2}|[-()_.!~*';/?:@\x26=+$,A-Za-z0-9])+)([).!';/?:,])?$.
+  // TODO: AuthParameters.OAuthParameters.OAuthHttpParameters.HeaderParameters:
+  //   check: 0 to 100 entries.
+  // TODO:
+  //   AuthParameters.OAuthParameters.OAuthHttpParameters.HeaderParameters[].Key:
+  //   check: 0 to 512 characters, matching ^[!#$%&'*+-.^_`|~0-9a-zA-Z]+$.
+  // TODO:
+  //   AuthParameters.OAuthParameters.OAuthHttpParameters.HeaderParameters[].Value:
+  //   check: 0 to 512 characters, matching ^[ \t]*[\x20-\x7E]+([
+  //   \t]+[\x20-\x7E]+)*[ \t]*$.
+  // TODO:
+  //   AuthParameters.OAuthParameters.OAuthHttpParameters.QueryStringParameters:
+  //   check: 0 to 100 entries.
+  // TODO:
+  //   AuthParameters.OAuthParameters.OAuthHttpParameters.QueryStringParameters[].Key:
+  //   check: 0 to 512 characters, matching ^[^\x00-\x1F\x7F]+$.
+  // TODO:
+  //   AuthParameters.OAuthParameters.OAuthHttpParameters.QueryStringParameters[].Value:
+  //   check: 0 to 512 characters, matching ^[^\x00-\x09\x0B\x0C\x0E-\x1F\x7F]+$.
+  // TODO: AuthParameters.OAuthParameters.OAuthHttpParameters.BodyParameters:
+  //   check: 0 to 100 entries.
+  // TODO: AuthParameters.ApiKeyAuthParameters: required when AuthorizationType
+  //   is API_KEY, which the schema may not check.
+  // TODO: AuthParameters.ApiKeyAuthParameters.ApiKeyName: check: 1 to 512
+  //   characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[
+  //   \t]*$.
+  // TODO: AuthParameters.ApiKeyAuthParameters.ApiKeyValue: check: 1 to 512
+  //   characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[
+  //   \t]*$.
+  // TODO: AuthParameters.InvocationHttpParameters.HeaderParameters: check: 0 to
+  //   100 entries.
+  // TODO: AuthParameters.InvocationHttpParameters.HeaderParameters[].Key:
+  //   check: 0 to 512 characters, matching ^[!#$%&'*+-.^_`|~0-9a-zA-Z]+$.
+  // TODO: AuthParameters.InvocationHttpParameters.HeaderParameters[].Value:
+  //   check: 0 to 512 characters, matching ^[ \t]*[\x20-\x7E]+([
+  //   \t]+[\x20-\x7E]+)*[ \t]*$.
+  // TODO: AuthParameters.InvocationHttpParameters.QueryStringParameters: check:
+  //   0 to 100 entries.
+  // TODO: AuthParameters.InvocationHttpParameters.QueryStringParameters[].Key:
+  //   check: 0 to 512 characters, matching ^[^\x00-\x1F\x7F]+$.
+  // TODO:
+  //   AuthParameters.InvocationHttpParameters.QueryStringParameters[].Value:
+  //   check: 0 to 512 characters, matching ^[^\x00-\x09\x0B\x0C\x0E-\x1F\x7F]+$.
+  // TODO: AuthParameters.InvocationHttpParameters.BodyParameters: check: 0 to
+  //   100 entries.
+  // TODO:
+  //   AuthParameters.ConnectivityParameters.ResourceParameters.ResourceConfigurationArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(?:^arn:[a-z0-9\-]+:vpc-lattice:[a-zA-Z0-9\-]+:\d{12}:resourceconfiguration/rcfg-[0-9a-z]{17}$|^$)$.
+  // TODO:
+  //   AuthParameters.ConnectivityParameters.ResourceParameters.ResourceAssociationArn:
+  //   an output inside an input value, left out.
+  /** The authorization parameters to use to authorize with the endpoint. */
+  AuthParameters: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The Basic authorization parameters to use for the connection. */
+      BasicAuthParameters: v.optional(
+        v.object({
+          /**
+           * The user name to use for Basic authorization.
+           *
+           * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+           */
+          Username: v.string(),
+          /**
+           * The password associated with the user name to use for Basic authorization.
+           *
+           * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+           */
+          Password: v.string(),
+        }),
+      ),
+      /** The OAuth authorization parameters to use for the connection. */
+      OAuthParameters: v.optional(
+        v.object({
+          /** The client parameters for OAuth authorization. */
+          ClientParameters: v.object({
+            /**
+             * The client ID to use for OAuth authorization for the connection.
+             *
+             * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+             */
+            ClientID: v.string(),
+            /**
+             * The client secret associated with the client ID to use for OAuth authorization for the connection.
+             *
+             * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+             */
+            ClientSecret: v.string(),
+          }),
+          /**
+           * The URL to the authorization endpoint when OAuth is specified as the authorization type.
+           *
+           * Constraint: 1 to 2048 characters, matching ^((%[0-9A-Fa-f]{2}|[-()_.!~*';/?:@\x26=+$,A-Za-z0-9])+)([).!';/?:,])?$
+           */
+          AuthorizationEndpoint: v.string(),
+          /** The method to use for the authorization request. */
+          HttpMethod: v.picklist(
+            values["AuthParameters.OAuthParameters.HttpMethod"],
+          ),
+          /** Details about the additional parameters to use for the connection. */
+          OAuthHttpParameters: v.optional(
+            v.object({
+              /**
+               * Any additional header parameters for the connection.
+               *
+               * Constraint: 0 to 100 entries
+               */
+              HeaderParameters: v.optional(
+                v.array(
+                  v.object({
+                    /**
+                     * The key for the parameter.
+                     *
+                     * Constraint: 0 to 512 characters, matching ^[!#$%&'*+-.^_`|~0-9a-zA-Z]+$
+                     */
+                    Key: v.optional(v.string()),
+                    /**
+                     * The value associated with the key.
+                     *
+                     * Constraint: 0 to 512 characters, matching ^[ \t]*[\x20-\x7E]+([ \t]+[\x20-\x7E]+)*[ \t]*$
+                     */
+                    Value: v.optional(v.string()),
+                    /** Specifies whether the value is a secret. */
+                    IsValueSecret: v.optional(v.boolean()),
+                  }),
+                ),
+              ),
+              /**
+               * Any additional query string parameters for the connection.
+               *
+               * Constraint: 0 to 100 entries
+               */
+              QueryStringParameters: v.optional(
+                v.array(
+                  v.object({
+                    /**
+                     * The key for a query string parameter.
+                     *
+                     * Constraint: 0 to 512 characters, matching ^[^\x00-\x1F\x7F]+$
+                     */
+                    Key: v.optional(v.string()),
+                    /**
+                     * The value associated with the key for the query string parameter.
+                     *
+                     * Constraint: 0 to 512 characters, matching ^[^\x00-\x09\x0B\x0C\x0E-\x1F\x7F]+$
+                     */
+                    Value: v.optional(v.string()),
+                    /** Specifies whether the value is secret. */
+                    IsValueSecret: v.optional(v.boolean()),
+                  }),
+                ),
+              ),
+              /**
+               * Any additional body string parameters for the connection.
+               *
+               * Constraint: 0 to 100 entries
+               */
+              BodyParameters: v.optional(
+                v.array(
+                  v.object({
+                    /** The key for the parameter. */
+                    Key: v.optional(v.string()),
+                    /** The value associated with the key. */
+                    Value: v.optional(v.string()),
+                    /** Specifies whether the value is secret. */
+                    IsValueSecret: v.optional(v.boolean()),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** The API key authorization parameters to use for the connection. */
+      ApiKeyAuthParameters: v.optional(
+        v.object({
+          /**
+           * The name of the API key to use for authorization.
+           *
+           * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+           */
+          ApiKeyName: v.string(),
+          /**
+           * The value for the API key to use for authorization.
+           *
+           * Constraint: 1 to 512 characters, matching ^[ \t]*[^\x00-\x1F:\x7F]+([ \t]+[^\x00-\x1F:\x7F]+)*[ \t]*$
+           */
+          ApiKeyValue: v.string(),
+        }),
+      ),
+      /** The API key authorization parameters to use for the connection. */
+      InvocationHttpParameters: v.optional(
+        v.object({
+          /**
+           * Any additional header parameters for the connection.
+           *
+           * Constraint: 0 to 100 entries
+           */
+          HeaderParameters: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The key for the parameter.
+                 *
+                 * Constraint: 0 to 512 characters, matching ^[!#$%&'*+-.^_`|~0-9a-zA-Z]+$
+                 */
+                Key: v.optional(v.string()),
+                /**
+                 * The value associated with the key.
+                 *
+                 * Constraint: 0 to 512 characters, matching ^[ \t]*[\x20-\x7E]+([ \t]+[\x20-\x7E]+)*[ \t]*$
+                 */
+                Value: v.optional(v.string()),
+                /** Specifies whether the value is a secret. */
+                IsValueSecret: v.optional(v.boolean()),
+              }),
+            ),
+          ),
+          /**
+           * Any additional query string parameters for the connection.
+           *
+           * Constraint: 0 to 100 entries
+           */
+          QueryStringParameters: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The key for a query string parameter.
+                 *
+                 * Constraint: 0 to 512 characters, matching ^[^\x00-\x1F\x7F]+$
+                 */
+                Key: v.optional(v.string()),
+                /**
+                 * The value associated with the key for the query string parameter.
+                 *
+                 * Constraint: 0 to 512 characters, matching ^[^\x00-\x09\x0B\x0C\x0E-\x1F\x7F]+$
+                 */
+                Value: v.optional(v.string()),
+                /** Specifies whether the value is secret. */
+                IsValueSecret: v.optional(v.boolean()),
+              }),
+            ),
+          ),
+          /**
+           * Any additional body string parameters for the connection.
+           *
+           * Constraint: 0 to 100 entries
+           */
+          BodyParameters: v.optional(
+            v.array(
+              v.object({
+                /** The key for the parameter. */
+                Key: v.optional(v.string()),
+                /** The value associated with the key. */
+                Value: v.optional(v.string()),
+                /** Specifies whether the value is secret. */
+                IsValueSecret: v.optional(v.boolean()),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** If you specify a private OAuth endpoint, the parameters for EventBridge to use when authenticating against the endpoint. */
+      ConnectivityParameters: v.optional(
+        v.object({
+          /** The parameters for EventBridge to use when invoking the resource endpoint. */
+          ResourceParameters: v.object({
+            /**
+             * The Amazon Resource Name (ARN) of the Amazon VPC Lattice resource configuration for the resource endpoint.
+             *
+             * Constraint: 0 to 2048 characters, matching ^(?:^arn:[a-z0-9\-]+:vpc-lattice:[a-zA-Z0-9\-]+:\d{12}:resourceconfiguration/rcfg-[0-9a-z]{17}$|^$)$
+             */
+            ResourceConfigurationArn: v.string(),
+          }),
+        }),
+      ),
+    }),
+  },
+  // TODO:
+  //   InvocationConnectivityParameters.ResourceParameters.ResourceConfigurationArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(?:^arn:[a-z0-9\-]+:vpc-lattice:[a-zA-Z0-9\-]+:\d{12}:resourceconfiguration/rcfg-[0-9a-z]{17}$|^$)$.
+  // TODO:
+  //   InvocationConnectivityParameters.ResourceParameters.ResourceAssociationArn:
+  //   an output inside an input value, left out.
+  /** For connections to private APIs, the parameters to use for invoking the API. */
+  InvocationConnectivityParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The parameters for EventBridge to use when invoking the resource endpoint. */
+      ResourceParameters: v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the Amazon VPC Lattice resource configuration for the resource endpoint.
+         *
+         * Constraint: 0 to 2048 characters, matching ^(?:^arn:[a-z0-9\-]+:vpc-lattice:[a-zA-Z0-9\-]+:\d{12}:resourceconfiguration/rcfg-[0-9a-z]{17}$|^$)$
+         */
+        ResourceConfigurationArn: v.string(),
+      }),
+    }),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^[a-zA-Z0-9_\-/:]*$.
+  /**
+   * The identifier of the KMS customer managed key for EventBridge to use, if you choose to use a customer managed key to encrypt this connection.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9_\-/:]*$
+   */
+  KmsKeyIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the connection that was created by the request. */
+  ConnectionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of the connection that was created by the request. */
+  ConnectionState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ConnectionState),
+  },
+  /** A time stamp for the time that the connection was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A time stamp for the time that the connection was last updated. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The reason that the connection is in the current connection state. */
+  StateReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the secret created from the authorization parameters specified for the connection. */
+  SecretArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A time stamp for the time that the connection was last authorized. */
+  LastAuthorizedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: EventBridgeConnectionCreateParams,
+): CreateConnectionInput => ({
+  Name: params.Name,
+  Description: params.Description,
+  AuthorizationType: params.AuthorizationType,
+  AuthParameters: params.AuthParameters,
+  InvocationConnectivityParameters: params.InvocationConnectivityParameters,
+  KmsKeyIdentifier: params.KmsKeyIdentifier,
+});
+
+const updateRequest = (
+  key: EventBridgeConnectionKey,
+  params: EventBridgeConnectionUpdateParams,
+): UpdateConnectionInput => ({
+  Name: key.Name,
+  Description: params.Description,
+  AuthorizationType: params.AuthorizationType,
+  AuthParameters: params.AuthParameters,
+  InvocationConnectivityParameters: params.InvocationConnectivityParameters,
+  KmsKeyIdentifier: params.KmsKeyIdentifier,
+});
+
+const keyRequest = (key: EventBridgeConnectionKey) => ({ Name: key.Name });
+
+const readParams = (output: DescribeConnectionOutput) => ({
+  Description: output.Description,
+  AuthorizationType: output.AuthorizationType,
+  AuthParameters: output.AuthParameters,
+  InvocationConnectivityParameters: output.InvocationConnectivityParameters,
+  KmsKeyIdentifier: output.KmsKeyIdentifier,
+  ConnectionArn: output.ConnectionArn,
+  ConnectionState: output.ConnectionState,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+  StateReason: output.StateReason,
+  SecretArn: output.SecretArn,
+  LastAuthorizedTime: output.LastAuthorizedTime,
+});
+
+/**
+ * Stores authentication and optional private network connectivity for an HTTPS
+ * API.
+ *
+ * Follows the blueprint `aws/eventbridge/connection` at version 1.0.0.
+ */
+export const EventBridgeConnection = eventBridgeConnection
+  .defineSchema(eventBridgeConnectionItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceAlreadyExistsException already exists.
+    // TODO: Poll DescribeConnection for AUTHORIZED when the connection invokes
+    //   a public API and ACTIVE when it invokes a private API.
+    //   FAILED_CONNECTIVITY indicates a network failure and DEAUTHORIZED
+    //   indicates an authorization failure.
+    // TODO: Private connectivity can take several minutes to become ready.
+    //   Private OAuth can report AUTHORIZED after token exchange before reaching
+    //   ACTIVE.
+    // TODO: EventBridge creates its service-linked role for API destinations
+    //   when needed. The role allows EventBridge to manage connection secrets in
+    //   the account.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.createConnection(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeConnectionOutput | undefined;
+      const eventBridge = eventBridgeClient();
+      try {
+        output = await eventBridge.describeConnection(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.describeConnection);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EventBridgeConnection was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateConnection only when Changing connection settings or
+    //   supplying credentials.
+    // TODO: after UpdateConnection, make DeauthorizeConnection when Removing
+    //   authorization so the connection can be reused with different credentials.
+    // TODO: Updates that trigger reauthorization use the same readiness states
+    //   as creation. Wait for AUTHORIZED for public invocation and ACTIVE for
+    //   private invocation. Check StateReason for network or authorization
+    //   failures.
+    update: async (key, _patch, params) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.updateConnection(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const eventBridge = eventBridgeClient();
+      try {
+        await eventBridge.deleteConnection(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridge.deleteConnection);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EventBridgeConnectionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyIdentifier: deps.key.output.KeyId,
+  }));
+
+export type EventBridgeConnectionInstance = InstanceType<
+  typeof EventBridgeConnection
+>;

@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/iam/group-membership",
+  "name": "IAMGroupMembership",
+  "level": "untested",
+  "deletes": false,
+  "readLagsCreate": true,
+  "acceptCreateRace": {
+    "createEvidence": "A membership has no fields but its key, so AddUserToGroup can change only the membership of the same user in the same group. It leaves the user's other groups and the group's other users as they are.",
+    "readEvidence": "ListGroupsForUser returns every group of the user. The patterns allow only names, which is the form that the list returns."
+  },
+  "blocksDeleteOf": {
+    "aws/iam/IAMGroup": "IAM refuses to delete a group that has users. The delete note of the blueprint aws/iam/group says to remove all members and detach managed policies first.",
+    "aws/iam/IAMUser": "IAM refuses to delete a user that is in a group. The delete note of the blueprint aws/iam/user says to remove the user from all groups first."
+  },
+  "fields": {
+    "GroupName": {
+      "external": true,
+      "pattern": "^[\\w+=,.@-]{1,128}$"
+    },
+    "UserName": {
+      "external": true,
+      "pattern": "^[\\w+=,.@-]{1,64}$"
+    }
+  }
+}

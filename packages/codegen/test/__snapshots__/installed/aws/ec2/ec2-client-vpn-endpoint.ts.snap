@@ -1,0 +1,654 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClientVpnEndpointInput,
+  ModifyClientVpnEndpointInput,
+  DescribeClientVpnEndpointsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2TransitGatewayInstance } from "src/resources/ec2/ec2-transit-gateway";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/client-vpn-endpoint"),
+  )
+).values;
+
+export type EC2ClientVpnEndpointKey = {
+  ClientVpnEndpointId: string;
+};
+
+export type EC2ClientVpnEndpointCreateParams = {
+  ClientCidrBlock?: string;
+  ServerCertificateArn: string;
+  AuthenticationOptions: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["AuthenticationOptions"]["value"]
+  >;
+  ConnectionLogOptions: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ConnectionLogOptions"]["value"]
+  >;
+  DnsServers?: Array<string>;
+  TransportProtocol?: (typeof values)["TransportProtocol"][number];
+  VpnPort?: number;
+  Description?: string;
+  SplitTunnel?: boolean;
+  SecurityGroupIds?: Array<string>;
+  VpcId?: string;
+  SelfServicePortal?: (typeof values)["SelfServicePortal"][number];
+  ClientConnectOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientConnectOptions"]["value"]
+  >;
+  SessionTimeoutHours?: number;
+  ClientLoginBannerOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientLoginBannerOptions"]["value"]
+  >;
+  ClientRouteEnforcementOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientRouteEnforcementOptions"]["value"]
+  >;
+  DisconnectOnSessionTimeout?: boolean;
+  EndpointIpAddressType?: (typeof values)["EndpointIpAddressType"][number];
+  TrafficIpAddressType?: (typeof values)["TrafficIpAddressType"][number];
+  TransitGatewayConfiguration?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["TransitGatewayConfiguration"]["value"]
+  >;
+  DevicePostureOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["DevicePostureOptions"]["value"]
+  >;
+};
+
+export type EC2ClientVpnEndpointUpdateParams = {
+  ServerCertificateArn: string;
+  ConnectionLogOptions: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ConnectionLogOptions"]["value"]
+  >;
+  DnsServers?: Array<string>;
+  VpnPort?: number;
+  Description?: string;
+  SplitTunnel?: boolean;
+  SecurityGroupIds?: Array<string>;
+  VpcId?: string;
+  SelfServicePortal?: (typeof values)["SelfServicePortal"][number];
+  ClientConnectOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientConnectOptions"]["value"]
+  >;
+  SessionTimeoutHours?: number;
+  ClientLoginBannerOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientLoginBannerOptions"]["value"]
+  >;
+  ClientRouteEnforcementOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["ClientRouteEnforcementOptions"]["value"]
+  >;
+  DisconnectOnSessionTimeout?: boolean;
+  TransitGatewayConfiguration?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["TransitGatewayConfiguration"]["value"]
+  >;
+  DevicePostureOptions?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["DevicePostureOptions"]["value"]
+  >;
+};
+
+export type EC2ClientVpnEndpointReadResult = {
+  Status?: v.InferOutput<(typeof ec2ClientVpnEndpointItems)["Status"]["value"]>;
+  DnsName?: string;
+  CreationTime?: string;
+  DeletionTime?: string;
+  VpnProtocol?: (typeof values)["VpnProtocol"][number];
+  AssociatedTargetNetworks?: v.InferOutput<
+    (typeof ec2ClientVpnEndpointItems)["AssociatedTargetNetworks"]["value"]
+  >;
+  SelfServicePortalUrl?: string;
+};
+
+export type EC2ClientVpnEndpointSchema = {
+  Key: EC2ClientVpnEndpointKey;
+  CreateParams: EC2ClientVpnEndpointCreateParams;
+  UpdateParams: EC2ClientVpnEndpointUpdateParams;
+  ReadResult: EC2ClientVpnEndpointReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2ClientVpnEndpointDependencies = {
+  transitGateway: EC2TransitGatewayInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ClientVpnEndpointId.
+// TODO: PolicyDocument is not a param, since CreateClientVpnEndpoint doesn't
+//   send it. It is set by ModifyClientVpnEndpointAuthorizationPolicy.
+// TODO: ShadowMode is not a param, since CreateClientVpnEndpoint doesn't send
+//   it. It is set by ModifyClientVpnEndpointAuthorizationPolicy.
+// TODO: CertificateRevocationList is not a param, since CreateClientVpnEndpoint
+//   doesn't send it. It is set by ImportClientVpnClientCertificateRevocationList.
+// TODO: Tags is not a param, since CreateClientVpnEndpoint doesn't send it. It
+//   is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2ClientVpnEndpoint = resource<EC2ClientVpnEndpointSchema>({
+  type: "aws/ec2/EC2ClientVpnEndpoint",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2ClientVpnEndpointItems = {
+  /** The ID of the Client VPN endpoint. */
+  ClientVpnEndpointId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The IPv4 address range, in CIDR notation, from which to assign client IP addresses. */
+  ClientCidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ARN of the server certificate. */
+  ServerCertificateArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: DescribeClientVpnEndpoints doesn't return it.
+  /** Information about the authentication method to be used to authenticate clients. */
+  AuthenticationOptions: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The type of client authentication to be used. */
+        Type: v.optional(v.picklist(values["AuthenticationOptions[].Type"])),
+        /** Information about the Active Directory to be used, if applicable. */
+        ActiveDirectory: v.optional(
+          v.object({
+            /** The ID of the Active Directory to be used for authentication. */
+            DirectoryId: v.optional(v.string()),
+          }),
+        ),
+        /** Information about the authentication certificates to be used, if applicable. */
+        MutualAuthentication: v.optional(
+          v.object({
+            /** The ARN of the client certificate. */
+            ClientRootCertificateChainArn: v.optional(v.string()),
+          }),
+        ),
+        /** Information about the IAM SAML identity provider to be used, if applicable. */
+        FederatedAuthentication: v.optional(
+          v.object({
+            /** The Amazon Resource Name (ARN) of the IAM SAML identity provider. */
+            SAMLProviderArn: v.optional(v.string()),
+            /** The Amazon Resource Name (ARN) of the IAM SAML identity provider for the self-service portal. */
+            SelfServiceSAMLProviderArn: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Information about the client connection logging options. */
+  ConnectionLogOptions: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Indicates whether connection logging is enabled. */
+      Enabled: v.optional(v.boolean()),
+      /** The name of the CloudWatch Logs log group. */
+      CloudwatchLogGroup: v.optional(v.string()),
+      /** The name of the CloudWatch Logs log stream to which the connection data is published. */
+      CloudwatchLogStream: v.optional(v.string()),
+      /** Specifies whether to include the authorization policy evaluation context in the connection logs for the Client VPN endpoint. */
+      IncludeAuthorizationPolicyContext: v.optional(v.boolean()),
+    }),
+  },
+  /** Information about the DNS servers to be used for DNS resolution. */
+  DnsServers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The transport protocol to be used by the VPN session. */
+  TransportProtocol: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.TransportProtocol),
+  },
+  /** The port number to assign to the Client VPN endpoint for TCP and UDP traffic. */
+  VpnPort: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** A brief description of the Client VPN endpoint. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates whether split-tunnel is enabled on the Client VPN endpoint. */
+  SplitTunnel: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The IDs of one or more security groups to apply to the target network. */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The ID of the VPC to associate with the Client VPN endpoint. */
+  VpcId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeClientVpnEndpoints doesn't return it.
+  /** Specify whether to enable the self-service portal for the Client VPN endpoint. */
+  SelfServicePortal: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.SelfServicePortal),
+  },
+  // TODO: ClientConnectOptions.Status: an output inside an input value, left
+  //   out.
+  /** The options for managing connection authorization for new client connections. */
+  ClientConnectOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Indicates whether client connect options are enabled. */
+      Enabled: v.optional(v.boolean()),
+      /** The Amazon Resource Name (ARN) of the Lambda function used for connection authorization. */
+      LambdaFunctionArn: v.optional(v.string()),
+    }),
+  },
+  /** The maximum VPN session duration time in hours. */
+  SessionTimeoutHours: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Options for enabling a customizable text banner that will be displayed on Amazon Web Services provided clients when a VPN session is established. */
+  ClientLoginBannerOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Enable or disable a customizable text banner that will be displayed on Amazon Web Services provided clients when a VPN session is established. */
+      Enabled: v.optional(v.boolean()),
+      /** Customizable text that will be displayed in a banner on Amazon Web Services provided clients when a VPN session is established. */
+      BannerText: v.optional(v.string()),
+    }),
+  },
+  /** Client route enforcement is a feature of the Client VPN service that helps enforce administrator defined routes on devices connected through the VPN. */
+  ClientRouteEnforcementOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Enable or disable Client Route Enforcement. */
+      Enforced: v.optional(v.boolean()),
+    }),
+  },
+  /** Indicates whether the client VPN session is disconnected after the maximum timeout specified in SessionTimeoutHours is reached. */
+  DisconnectOnSessionTimeout: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The IP address type for the Client VPN endpoint. */
+  EndpointIpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.EndpointIpAddressType),
+  },
+  /** The IP address type for traffic within the Client VPN tunnel. */
+  TrafficIpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.TrafficIpAddressType),
+  },
+  // TODO: TransitGatewayConfiguration.TransitGatewayAttachmentId: an output
+  //   inside an input value, left out.
+  /** The Transit Gateway configuration for the Client VPN endpoint. */
+  TransitGatewayConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The ID of the Transit Gateway to associate with the Client VPN endpoint. */
+      TransitGatewayId: v.optional(v.string()),
+      /** The Availability Zone names for the Transit Gateway association. */
+      AvailabilityZones: v.optional(v.array(v.string())),
+      /** The Availability Zone IDs for the Transit Gateway association. */
+      AvailabilityZoneIds: v.optional(v.array(v.string())),
+    }),
+  },
+  /** The device posture options for the Client VPN endpoint. */
+  DevicePostureOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The device trust providers to configure for the Client VPN endpoint. */
+      TrustProviders: v.optional(
+        v.array(
+          v.object({
+            /** The type of the device trust provider. */
+            TrustProviderType: v.optional(
+              v.picklist(
+                values[
+                  "DevicePostureOptions.TrustProviders[].TrustProviderType"
+                ],
+              ),
+            ),
+            /** The tenant ID associated with your device trust provider account. */
+            TenantId: v.optional(v.string()),
+            /** The URL of the public signing key that is used to verify the identity token issued by the device trust provider. */
+            PublicSigningKeyUrl: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Indicates whether device posture evaluation is enabled for the Client VPN endpoint. */
+      Enabled: v.optional(v.boolean()),
+    }),
+  },
+  /** The current state of the Client VPN endpoint. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The state of the Client VPN endpoint. */
+      Code: v.optional(v.picklist(values["Status.Code"])),
+      /** A message about the status of the Client VPN endpoint. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The DNS name to be used by clients when establishing their VPN session. */
+  DnsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time the Client VPN endpoint was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time the Client VPN endpoint was deleted, if applicable. */
+  DeletionTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The protocol used by the VPN session. */
+  VpnProtocol: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.VpnProtocol),
+  },
+  /** Information about the associated target networks. */
+  AssociatedTargetNetworks: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the subnet. */
+        NetworkId: v.optional(v.string()),
+        /** The target network type. */
+        NetworkType: v.optional(
+          v.picklist(values["AssociatedTargetNetworks[].NetworkType"]),
+        ),
+      }),
+    ),
+  },
+  /** The URL of the self-service portal. */
+  SelfServicePortalUrl: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2ClientVpnEndpointCreateParams,
+): CreateClientVpnEndpointInput => ({
+  ClientCidrBlock: params.ClientCidrBlock,
+  ServerCertificateArn: params.ServerCertificateArn,
+  AuthenticationOptions: params.AuthenticationOptions,
+  ConnectionLogOptions: params.ConnectionLogOptions,
+  DnsServers: params.DnsServers,
+  TransportProtocol: params.TransportProtocol,
+  VpnPort: params.VpnPort,
+  Description: params.Description,
+  SplitTunnel: params.SplitTunnel,
+  SecurityGroupIds: params.SecurityGroupIds,
+  VpcId: params.VpcId,
+  SelfServicePortal: params.SelfServicePortal,
+  ClientConnectOptions: params.ClientConnectOptions,
+  SessionTimeoutHours: params.SessionTimeoutHours,
+  ClientLoginBannerOptions: params.ClientLoginBannerOptions,
+  ClientRouteEnforcementOptions: params.ClientRouteEnforcementOptions,
+  DisconnectOnSessionTimeout: params.DisconnectOnSessionTimeout,
+  EndpointIpAddressType: params.EndpointIpAddressType,
+  TrafficIpAddressType: params.TrafficIpAddressType,
+  TransitGatewayConfiguration: params.TransitGatewayConfiguration,
+  DevicePostureOptions: params.DevicePostureOptions,
+});
+
+const updateRequest = (
+  key: EC2ClientVpnEndpointKey,
+  params: EC2ClientVpnEndpointUpdateParams,
+): ModifyClientVpnEndpointInput => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+  ServerCertificateArn: params.ServerCertificateArn,
+  ConnectionLogOptions: params.ConnectionLogOptions,
+  VpnPort: params.VpnPort,
+  Description: params.Description,
+  SplitTunnel: params.SplitTunnel,
+  SecurityGroupIds: params.SecurityGroupIds,
+  VpcId: params.VpcId,
+  SelfServicePortal: params.SelfServicePortal,
+  ClientConnectOptions: params.ClientConnectOptions,
+  SessionTimeoutHours: params.SessionTimeoutHours,
+  ClientLoginBannerOptions: params.ClientLoginBannerOptions,
+  ClientRouteEnforcementOptions: params.ClientRouteEnforcementOptions,
+  DisconnectOnSessionTimeout: params.DisconnectOnSessionTimeout,
+  TransitGatewayConfiguration: params.TransitGatewayConfiguration,
+  DevicePostureOptions: params.DevicePostureOptions,
+  DnsServers: { CustomDnsServers: params.DnsServers },
+});
+
+const readRequest = (key: EC2ClientVpnEndpointKey) => ({});
+
+const deleteRequest = (key: EC2ClientVpnEndpointKey) => ({
+  ClientVpnEndpointId: key.ClientVpnEndpointId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeClientVpnEndpointsOutput["ClientVpnEndpoints"]
+  >[number],
+) => ({
+  ClientCidrBlock: output.ClientCidrBlock,
+  ServerCertificateArn: output.ServerCertificateArn,
+  ConnectionLogOptions: output.ConnectionLogOptions,
+  DnsServers: output.DnsServers,
+  TransportProtocol: output.TransportProtocol,
+  VpnPort: output.VpnPort,
+  Description: output.Description,
+  SplitTunnel: output.SplitTunnel,
+  SecurityGroupIds: output.SecurityGroupIds,
+  VpcId: output.VpcId,
+  ClientConnectOptions: output.ClientConnectOptions,
+  SessionTimeoutHours: output.SessionTimeoutHours,
+  ClientLoginBannerOptions: output.ClientLoginBannerOptions,
+  ClientRouteEnforcementOptions: output.ClientRouteEnforcementOptions,
+  DisconnectOnSessionTimeout: output.DisconnectOnSessionTimeout,
+  EndpointIpAddressType: output.EndpointIpAddressType,
+  TrafficIpAddressType: output.TrafficIpAddressType,
+  TransitGatewayConfiguration: output.TransitGatewayConfiguration,
+  DevicePostureOptions: output.DevicePostureOptions,
+  Status: output.Status,
+  DnsName: output.DnsName,
+  CreationTime: output.CreationTime,
+  DeletionTime: output.DeletionTime,
+  VpnProtocol: output.VpnProtocol,
+  AssociatedTargetNetworks: output.AssociatedTargetNetworks,
+  SelfServicePortalUrl: output.SelfServicePortalUrl,
+});
+
+/**
+ * Manages client VPN endpoint in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/client-vpn-endpoint` at version 1.1.0.
+ */
+export const EC2ClientVpnEndpoint = ec2ClientVpnEndpoint
+  .defineSchema(ec2ClientVpnEndpointItems)
+  .defineOperations({
+    // TODO: The client CIDR must have a prefix length between /12 and /22 and
+    //   must not overlap the VPC or networks routed to the endpoint. The endpoint
+    //   cannot accept connections until it has a target network.
+    // TODO: the request of CreateClientVpnEndpoint leaves out ClientToken,
+    //   which no field maps. Unique, case-sensitive identifier that you provide
+    //   to ensure the idempotency of the request.
+    // TODO: the request of CreateClientVpnEndpoint leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: the request of CreateClientVpnEndpoint leaves out
+    //   TagSpecifications, which no field maps. The tags to apply to the Client
+    //   VPN endpoint during creation.
+    // TODO: the request of CreateClientVpnEndpoint leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateClientVpnEndpoint leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateClientVpnEndpoint leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateClientVpnEndpoint leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createClientVpnEndpoint(createRequest(params));
+        return { ClientVpnEndpointId: output.ClientVpnEndpointId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match ClientVpnEndpointId in the results. Follow pagination when
+    //   the request can return more than one page.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out
+    //   ClientVpnEndpointIds, which no field maps. The ID of the Client VPN
+    //   endpoint.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out MaxResults,
+    //   which no field maps. The maximum number of results to return for the
+    //   request in a single page.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out NextToken,
+    //   which no field maps. The token to retrieve the next page of results.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out Filters, which
+    //   no field maps. One or more filters.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeClientVpnEndpoints leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: DescribeClientVpnEndpoints sends no field of the key, so the
+    //   request doesn't name the resource.
+    // TODO: DescribeClientVpnEndpoints returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeClientVpnEndpointsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeClientVpnEndpoints(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeClientVpnEndpoints);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.ClientVpnEndpoints?.find(
+        (entry) => entry.ClientVpnEndpointId === key.ClientVpnEndpointId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2ClientVpnEndpoint was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make ModifyClientVpnEndpoint only when The request changes the
+    //   settings or state managed by ModifyClientVpnEndpoint.
+    // TODO: after ModifyClientVpnEndpoint, make
+    //   ApplySecurityGroupsToClientVpnTargetNetwork when The request changes the
+    //   settings or state managed by ApplySecurityGroupsToClientVpnTargetNetwork.
+    // TODO: after ModifyClientVpnEndpoint, make
+    //   ModifyClientVpnEndpointAuthorizationPolicy when The request changes the
+    //   settings or state managed by ModifyClientVpnEndpointAuthorizationPolicy.
+    // TODO: after ModifyClientVpnEndpoint, make
+    //   ImportClientVpnClientCertificateRevocationList when The request changes
+    //   the settings or state managed by
+    //   ImportClientVpnClientCertificateRevocationList.
+    // TODO: Changing supported endpoint settings can reset existing
+    //   connections. AWS uses ApplySecurityGroupsToClientVpnTargetNetwork to
+    //   change its security groups.
+    // TODO: the request of ModifyClientVpnEndpoint leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: the request of ModifyClientVpnEndpoint leaves out
+    //   DnsServers.Enabled, which no field maps. Set to false to remove the
+    //   configured DNS servers.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyClientVpnEndpoint(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disassociate target networks before deleting the endpoint.
+    // TODO: the request of DeleteClientVpnEndpoint leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteClientVpnEndpoint(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteClientVpnEndpoint);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2ClientVpnEndpointDependencies>()
+  .deriveParams(async () => ({}));
+
+export type EC2ClientVpnEndpointInstance = InstanceType<
+  typeof EC2ClientVpnEndpoint
+>;
