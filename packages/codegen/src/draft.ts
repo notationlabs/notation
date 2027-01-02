@@ -694,7 +694,7 @@ export function generate(
   }
   if (!chosenKey && createsAnotherWay(creation) && !spec.newKeyEvidence) {
     unsupported(
-      `The service creates this resource in several ways. Set newKeyEvidence to the evidence that ${create.call.name} always makes a new resource and changes no other one`,
+      `The service creates this resource in several ways. Set newKeyEvidence to the evidence that ${create.call.name} always makes a new resource and changes no other one${single}`,
     );
   }
   if (

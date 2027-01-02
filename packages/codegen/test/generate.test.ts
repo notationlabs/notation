@@ -802,6 +802,24 @@ describe("a create that answers with a list", () => {
     expect(change((b) => delete b.identity.lookups)).toThrow(
       `it fails or returns a new key${one}`,
     );
+
+    const b = structuredClone(trustStore);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const copy = b.calls.find((call) => call.name === "CreateTrustStore")!;
+    b.calls.push({ ...structuredClone(copy), name: "CopyTrustStore" });
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    create.steps = [
+      { oneOfCalls: ["CreateTrustStore"], when: "the store is empty" },
+      { oneOfCalls: ["CopyTrustStore"], when: "the store is a copy" },
+    ];
+    expect(() =>
+      generate(b, { ...spec, createCall: "CreateTrustStore" }),
+    ).toThrow(
+      `in several ways. Set newKeyEvidence to the evidence that CreateTrustStore always makes a new resource and changes no other one${one}`,
+    );
   });
 });
 

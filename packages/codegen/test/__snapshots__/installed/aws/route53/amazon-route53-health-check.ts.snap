@@ -170,7 +170,6 @@ const amazonRoute53HealthCheckItems = {
   //   HealthCheckConfig.EndpointType is PRIVATE, which the schema may not check.
   // TODO: HealthCheckConfig.HealthCheckSourceId: accepted only when
   //   HealthCheckConfig.EndpointType is PRIVATE.
-  // TODO: GetHealthCheck doesn't return it.
   HealthCheckConfig: {
     propertyType: "param",
     presence: "optional",
@@ -243,7 +242,6 @@ const amazonRoute53HealthCheckItems = {
   //   255.
   // TODO: CloudWatchAlarmConfiguration.Dimensions[].Value: check: Length 1 to
   //   255.
-  // TODO: GetHealthCheck doesn't return it.
   CloudWatchAlarmConfiguration: {
     propertyType: "computed",
     presence: "optional",
@@ -319,7 +317,10 @@ const keyRequest = (key: AmazonRoute53HealthCheckKey) => ({
 const readParams = (output: GetHealthCheckOutput) => ({
   CallerReference: output.HealthCheck?.CallerReference,
   LinkedService: output.HealthCheck?.LinkedService,
+  HealthCheckConfig: output.HealthCheck?.HealthCheckConfig,
   HealthCheckVersion: output.HealthCheck?.HealthCheckVersion,
+  CloudWatchAlarmConfiguration:
+    output.HealthCheck?.CloudWatchAlarmConfiguration,
 });
 
 /**
