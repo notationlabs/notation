@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/securityhub/aggregator-v2",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "LinkedRegions": {
+      "rejectClear": "AWS doesn't document how an update removes LinkedRegions. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "outputs": ["AggregationRegion"]
+}

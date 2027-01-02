@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/workspaces-web/trust-store",
+  "level": "untested",
+  "name": "WorkSpacesWebTrustStore",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "certificateList": {
+      "text": true,
+      "rejectReplace": "Notation can't change the certificates of a trust store after it exists. Set CertificateList back to its previous value, or declare a new trust store with another ID."
+    }
+  }
+}

@@ -10,8 +10,11 @@ AWS IoT Core connects devices to AWS over MQTT and HTTPS. These resources manage
 | [`IoTAuthorizer`](#authorizer) | A Lambda function that decides which devices can connect | **Untested** |
 | [`IoTCertificateProvider`](#certificate-provider) | A Lambda function that signs the certificates of new devices | **Untested** |
 | [`IoTPolicyVersion`](#policy-version) | A version of an IoT policy | **Untested** |
+| [`IoTProvisioningTemplate`](#provisioning-template) | A template that registers new devices | **Untested** |
 | [`IoTProvisioningTemplateVersion`](#provisioning-template-version) | A version of a template that registers new devices | **Untested** |
 | [`IoTJobTemplate`](#job-template) | The settings of jobs that run on devices | **Untested** |
+| [`IoTCommand`](#command) | An instruction that you can send to a device | **Untested** |
+| [`IoTPackageVersion`](#package-version) | A version of the software on your devices | **Untested** |
 | [`IoTStream`](#stream) | Files in S3 that devices download over MQTT | **Untested** |
 | [`IoTFleetMetric`](#fleet-metric) | A CloudWatch metric about many devices | **Untested** |
 | [`IoTScheduledAudit`](#scheduled-audit) | When Device Defender checks your settings | **Untested** |
@@ -19,6 +22,7 @@ AWS IoT Core connects devices to AWS over MQTT and HTTPS. These resources manage
 | [`IoTMitigationAction`](#mitigation-action) | What to do about a finding | **Untested** |
 | [`IoTCustomMetric`](#custom-metric-and-dimension) | A metric that your devices report to Device Defender | **Untested** |
 | [`IoTDimension`](#custom-metric-and-dimension) | The MQTT topics that a Device Defender metric counts | **Untested** |
+| [`IoTSecurityProfileAttachment`](#security-profile-attachment) | The things that a security profile watches | **Untested** |
 
 AWS IoT is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -26,7 +30,7 @@ AWS IoT is an [optional service](./overview.md#optional-services), so install it
 @pm.add("@notation/blueprints-aws-iot")
 ```
 
-Notation doesn't manage things, certificates, policies, provisioning templates, domain configurations or security profiles. Create them outside Notation and use their names in your code.
+Notation doesn't manage things, certificates, policies, software packages, domain configurations or security profiles. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -34,7 +38,7 @@ Import the classes from the path of the service, `@notation/aws/resources/iot`.
 
 - **Names are fixed.** Deploy refuses a change of a name, and fails if the name already exists in the account and region.
 - **Descriptions and some other settings are required.** AWS doesn't document whether an update that leaves out a setting also clears it.
-- **`Tags` is an object**, such as `{ team: "fleet" }`. Deploy removes a tag that isn't in your code. Policy versions, provisioning template versions and audit suppressions have no tags.
+- **`Tags` is an object**, such as `{ team: "fleet" }`. Deploy removes a tag that isn't in your code. Policy versions, provisioning template versions, audit suppressions and security profile attachments have no tags.
 - **Roles and Lambda functions are set by ARN.** Deploy doesn't check that AWS IoT can use them. A Lambda function needs a permission that lets `iot.amazonaws.com` invoke it.
 
 ## Role alias
@@ -133,9 +137,39 @@ A version can't change. To change the policy, declare another version with a new
 
 Deploy only checks that the version still exists. It doesn't compare the document.
 
+## Provisioning template
+
+A provisioning template says what AWS IoT creates when a new device registers:
+
+```ts [infra/iot.ts]
+import { IoTProvisioningTemplate } from "@notation/aws/resources/iot";
+
+export const sensorTemplate = new IoTProvisioningTemplate("iot:template", {
+  config: {
+    TemplateName: "sensor",
+    Description: "Registers a sensor",
+    TemplateBody: JSON.stringify({
+      Parameters: { SerialNumber: { Type: "String" } },
+      Resources: {
+        thing: {
+          Type: "AWS::IoT::Thing",
+          Properties: { ThingName: { Ref: "SerialNumber" } },
+        },
+      },
+    }),
+    Enabled: true,
+    ProvisioningRoleArn: "arn:aws:iam::123456789012:role/iot-provisioning",
+  },
+});
+```
+
+**`TemplateBody` is the first version and can't change.** For another body, add a [version](#provisioning-template-version) and make it the default. Deploy doesn't notice which version is the default.
+
+`PreProvisioningHook` names a Lambda function that checks each device first. Deploy refuses to remove the hook after you set it. `Type` can't change. After a delete, new devices can't register with the template, and registered devices stay.
+
 ## Provisioning template version
 
-A provisioning template says what AWS IoT creates when a new device registers. This adds a version to a template that already exists:
+This adds a version to a template that already exists:
 
 ```ts [infra/iot.ts]
 import { IoTProvisioningTemplateVersion } from "@notation/aws/resources/iot";
@@ -179,6 +213,57 @@ export const restart = new IoTJobTemplate("iot:restart", {
 Set the instructions with `Document`, with `DocumentSource` (a link to S3), or with `JobArn` to copy an existing job. The other settings are `PresignedUrlConfig`, `AbortConfig`, `JobExecutionsRetryConfig`, `MaintenanceWindows` and `DestinationPackageVersions`.
 
 **Only `Tags` can change.** For other changes, declare a template with a new resource ID and `JobTemplateId`. Deploy doesn't notice if the live template differs from your code.
+
+## Command
+
+A command is an instruction that you can send to a device at any time:
+
+```ts [infra/iot.ts]
+import { IoTCommand } from "@notation/aws/resources/iot";
+
+export const unlock = new IoTCommand("iot:unlock", {
+  config: {
+    CommandId: `${app}--${stage}--unlock`,
+    Namespace: "AWS-IoT",
+    DisplayName: "Unlock",
+    Description: "Opens the lock for 10 seconds",
+    Payload: {
+      content: JSON.stringify({ action: "unlock", seconds: 10 }),
+      contentType: "application/json",
+    },
+  },
+});
+```
+
+Set the instruction with `Payload`, or with `PayloadTemplate` and `MandatoryParameters`. **`content` and the `BIN` values of parameters must be text**, which deploy sends as UTF-8. Don't encode them as base64. `RoleArn` is only for the namespace `"AWS-IoT-FleetWise"`.
+
+Only `DisplayName`, `Description` and `Tags` can change. Deploy doesn't manage whether a command is deprecated.
+
+AWS IoT deletes a command at once only if it has been deprecated for more than 12 hours. Otherwise it schedules the deletion, and deploy doesn't wait for it. Until then, you can't create a command with the same `CommandId`.
+
+## Package version
+
+This adds a version to a software package that already exists:
+
+```ts [infra/iot.ts]
+import { IoTPackageVersion } from "@notation/aws/resources/iot";
+
+export const firmware210 = new IoTPackageVersion("iot:firmware:2.1.0", {
+  config: {
+    PackageName: "sensor-firmware",
+    VersionName: "2.1.0",
+    Description: "Saves power at night",
+    Attributes: { board: "esp32" },
+    Artifact: {
+      s3Location: { bucket: "sensor-firmware", key: "2.1.0.bin" },
+    },
+  },
+});
+```
+
+**A new version is a draft, and deploy never publishes it.** Publish it in the AWS console before you use it in a job. AWS IoT only accepts changes of `Attributes` while the version is a draft. Each update sends all settings, so a change of the description of a published version can fail too.
+
+Deploy refuses to remove `Description`, `Attributes`, `Artifact` or `Recipe` after you set it. Notation doesn't manage the software bill of materials. If the version is the default of its package, remove that setting before you delete it. A delete leaves the file in S3.
 
 ## Stream
 
@@ -316,6 +401,26 @@ export const alarms = new IoTDimension("iot:alarms", {
 
 `MetricType` is `"number"`, `"number-list"`, `"string-list"` or `"ip-address-list"`, and can't change. Remove a custom metric from every security profile before you delete it.
 
+## Security profile attachment
+
+A security profile of Device Defender Detect says which behaviour of a device is normal. This applies a profile to the devices of a thing group:
+
+```ts [infra/iot.ts]
+import { IoTSecurityProfileAttachment } from "@notation/aws/resources/iot";
+
+export const watchSensors = new IoTSecurityProfileAttachment("iot:watch-sensors", {
+  config: {
+    SecurityProfileName: "sensor-behaviour",
+    SecurityProfileTargetArn:
+      "arn:aws:iot:eu-west-1:123456789012:thinggroup/sensors",
+  },
+});
+```
+
+The target must be a thing group, so you can't attach a profile to all devices of the account. A thing group can have five profiles.
+
+An attachment can't change. Deploy refuses one that already exists. If someone else attaches the profile between that check and the create, deploy takes the attachment over, and destroy later removes it.
+
 ## Permissions
 
 Deploy needs the permissions of `iot` to create, describe, update and delete each resource that you declare, such as `iot:CreateRoleAlias`, `iot:DescribeRoleAlias`, `iot:UpdateRoleAlias` and `iot:DeleteRoleAlias`. These are the exceptions and additions:
@@ -324,5 +429,8 @@ Deploy needs the permissions of `iot` to create, describe, update and delete eac
 | :--- | :--- |
 | Policy version | `iot:CreatePolicyVersion`, `iot:GetPolicyVersion` and `iot:DeletePolicyVersion` |
 | Provisioning template version, job template | No update permission |
+| Provisioning template | `iot:CreateProvisioningTemplate`, `iot:DescribeProvisioningTemplate`, `iot:UpdateProvisioningTemplate` and `iot:DeleteProvisioningTemplate` |
+| Command, package version | `iot:GetCommand` and `iot:GetPackageVersion` in place of a describe permission |
+| Security profile attachment | `iot:AttachSecurityProfile`, `iot:ListTargetsForSecurityProfile` and `iot:DetachSecurityProfile` |
 | Every resource with `Tags` | `iot:ListTagsForResource`, `iot:TagResource` and `iot:UntagResource` |
-| Role alias, stream, mitigation action, job template with `PresignedUrlConfig` | `iam:PassRole` for the role |
+| Role alias, stream, mitigation action, provisioning template, command with `RoleArn`, job template with `PresignedUrlConfig` | `iam:PassRole` for the role |

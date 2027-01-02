@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/directory-service/directory-data-access",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "EnableDirectoryDataAccess takes only DirectoryId, and turns on a single setting of that directory. If access is already on, its documented answer is DirectoryInDesiredStateException.",
+    "readEvidence": "DescribeDirectoryDataAccess takes the same DirectoryId. The model only accepts the form d- with 10 hexadecimal digits, so an ID has one form."
+  },
+  "deletedStates": {
+    "DataAccessStatus": ["Disabled"]
+  },
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    }
+  }
+}
