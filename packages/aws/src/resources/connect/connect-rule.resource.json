@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/connect/rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateRule to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint lists ResourceConflictException, with the kind refused, for CreateRule. It describes the name as unique.",
+  "outputs": ["RuleArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "PreEvaluationFilters": {
+      "rejectClear": "Connect might keep the old filters. Set other ones instead."
+    },
+    "TriggerEventSource": {
+      "external": true
+    },
+    "Actions": {
+      "external": true
+    }
+  }
+}
