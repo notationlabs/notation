@@ -24,6 +24,7 @@ import {
   plainText,
   readTags,
   setTags,
+  textsOfOthers,
   withLiveMembers,
 } from "./shared";
 
@@ -342,15 +343,12 @@ const glueConnectionOperations = glueConnectionSchema.defineOperations({
             ConnectionInput,
           });
         } catch (error) {
-          // Glue can quote a value that the update sends back.
+          const { Password, ...config } = params;
           throw hideSentBack(mapToStandardError(error), [
-            params.Password,
+            Password,
+            // A password can be the same as another setting.
             secretsOf(live),
-            live.SparkProperties,
-            live.AthenaProperties,
-            live.PythonProperties,
-            live.AuthenticationConfiguration?.OAuth2Properties
-              ?.TokenUrlParametersMap,
+            textsOfOthers(live, { ...key, ...config }),
           ]);
         }
       }

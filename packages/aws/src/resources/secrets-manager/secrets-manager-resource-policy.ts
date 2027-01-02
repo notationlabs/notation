@@ -13,6 +13,7 @@ import {
 import { resourcePolicy } from "src/resources/utils/resource-policy";
 import { secretsManagerClient } from "./client";
 import { SecretsManagerSecret } from "./secrets-manager-secret";
+import { secretArn } from "./shared";
 
 /** A policy document has the same form as that of an S3 bucket. */
 export type SecretsManagerResourcePolicyDocument = BucketPolicyDocument;
@@ -51,13 +52,7 @@ const secretsManagerResourcePolicySchema =
       presence: "required",
       primaryKey: true,
       immutable: true,
-      value: v.pipe(
-        v.string(),
-        v.regex(
-          /^arn:[^:]+:secretsmanager:[^:]+:\d{12}:secret:.+$/,
-          "Expected the ARN of a secret",
-        ),
-      ),
+      value: secretArn,
     },
     /** The whole policy of the secret. */
     ResourcePolicy: {

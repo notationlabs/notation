@@ -125,7 +125,7 @@ Existing partitions keep their own columns when the columns of the table change.
 
 `CatalogId` must be an account ID. In another catalog, such as one of Amazon S3 Tables, a delete could also remove the data.
 
-Notation leaves out `ViewDefinition`, `FederatedTable`, `PartitionIndexes` and the settings of an Iceberg table in `CreateIcebergTableInput`. For an index, use a [partition index](#partition-index). `Parameters` refuses names that stand for a secret, such as `password`, because Notation stores them in its state.
+Notation leaves out `ViewDefinition`, `FederatedTable`, `PartitionIndexes` and the settings of an Iceberg table in `CreateIcebergTableInput`. For an index, use a [partition index](#partition-index). `Parameters` refuses names that stand for a secret, such as `password`, because Notation stores them in its state. If someone puts such a secret into a setting of your code, a plan shows `(hidden)`, and deploy sets it back.
 
 ### Iceberg tables
 
@@ -661,6 +661,8 @@ Notation leaves out everything that could hold a secret as plain text:
 - `SparkProperties`, `AthenaProperties` and `PythonProperties`, and a part of `AuthenticationConfiguration`: the credentials, `TokenUrlParametersMap` and the grant type `AUTHORIZATION_CODE`.
 
 If someone sets one of these in Glue, an update sends it back unchanged, unless `ConnectionType` changes.
+
+If someone changes a setting of your code to a value with a password in it, a plan shows `(hidden)`, and deploy sets it back.
 
 Deploy waits until the connection is ready, but doesn't test whether it reaches the database.
 

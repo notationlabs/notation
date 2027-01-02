@@ -24,6 +24,7 @@ import {
   observed,
   plainMap,
   plainText,
+  textsOfOthers,
   withLiveMembers,
 } from "./shared";
 
@@ -273,11 +274,12 @@ const glueTableOperations = glueTableSchema.defineOperations({
         VersionId: live.VersionId,
       } as UpdateTableInput);
     } catch (error) {
-      // Glue can quote a parameter of someone else, which can be a secret.
-      const others = Object.entries(TableInput.Parameters ?? {}).filter(
-        ([name]) => params.Parameters?.[name] === undefined,
+      // A version such as 1 isn't a secret, and can be any number in the text.
+      const { VersionId: _version, ...rest } = live;
+      throw hideSentBack(
+        mapToStandardError(error),
+        textsOfOthers(rest, { ...key, ...params }),
       );
-      throw hideSentBack(mapToStandardError(error), Object.fromEntries(others));
     }
   },
 
@@ -405,6 +407,12 @@ function refusedUpdate(
 }
 
 /**
+ * These only make sense as a whole. When config drops one, an update can't keep
+ * the members that someone else added.
+ */
+const WHOLE = ["SchemaReference", "SkewedInfo"] as const;
+
+/**
  * Returns the whole table, because an update removes what it leaves out.
  * Settings that config never had keep their live values.
  */
@@ -426,6 +434,16 @@ function tableInput(
       params[name],
     );
   }
+  const storage = input.StorageDescriptor as
+    Record<string, unknown> | undefined;
+  for (const name of WHOLE) {
+    if (
+      previous.StorageDescriptor?.[name] &&
+      !params.StorageDescriptor?.[name]
+    ) {
+      delete storage?.[name];
+    }
+  }
   if (isIceberg(live)) {
     input.StorageDescriptor = live.StorageDescriptor;
     input.PartitionKeys = live.PartitionKeys;
@@ -436,13 +454,10 @@ function tableInput(
     }
     input.Parameters = parameters;
   } else if (params.StorageDescriptor?.SchemaReference) {
-    const { Columns, ...storage } = input.StorageDescriptor as Record<
-      string,
-      unknown
-    >;
+    const { Columns, ...rest } = storage ?? {};
     // Glue returns the columns of the schema, which aren't part of config.
     input.StorageDescriptor = {
-      ...storage,
+      ...rest,
       ...(params.StorageDescriptor.Columns && { Columns }),
       SchemaReference: params.StorageDescriptor.SchemaReference,
     };

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sources } from "@notation/std/resources";
 import {
@@ -214,6 +216,24 @@ const lastInput = (name: string) =>
   aws.calls.filter(([call]) => call === name).at(-1)?.[1];
 /** All that a plan or a log could show. */
 const shown = () => JSON.stringify(aws.events);
+/** Also what the files of the state have. */
+const recorded = () =>
+  shown() +
+  readdirSync(aws.dir)
+    .map((file) => readFileSync(join(aws.dir, file), "latin1"))
+    .join("");
+const LEAK = "LEAKED4711";
+/** Deploys while Glue refuses the update and quotes the value of LEAK. */
+const refusedWith = async (call: string, deploy: () => Promise<void>) => {
+  failures[call] = [refusal("InvalidInputException", 400, `Bad value ${LEAK}`)];
+  const error = await deploy().then(
+    () => undefined,
+    (error) => error,
+  );
+  expect(String(error?.message)).toContain("Bad value");
+  expect(String(error.message)).not.toContain(LEAK);
+  expect(recorded()).not.toContain(LEAK);
+};
 
 beforeEach(() => {
   registry = schema = classifier = policy = connection = table = undefined;
@@ -542,6 +562,73 @@ describe("GlueConnection", () => {
     expect(shown()).not.toContain("someone-elses-secret");
   });
 
+  it.each([
+    { ConnectionProperties: { API_TOKEN: LEAK } },
+    { ConnectionProperties: { KAFKA_CLIENT_KEY_PASSWORD: LEAK } },
+    { AthenaProperties: { any: LEAK } },
+    {
+      AuthenticationConfiguration: {
+        AuthenticationType: "OAUTH2",
+        OAuth2Properties: { TokenUrlParametersMap: { any: LEAK } },
+      },
+    },
+  ])("hides what an update sends back: %o", async (theirs) => {
+    await deploy({ Description: "Shop" });
+    for (const [name, value] of Object.entries(theirs)) {
+      connection![name] = { ...connection![name], ...value };
+    }
+    await refusedWith("RefuseConnection", () => deploy({ Description: "New" }));
+    await deploy({ Description: "New" });
+    expect(connection).toMatchObject(theirs);
+  });
+
+  it("hides a live password that is the same as another setting", async () => {
+    const ConnectionProperties = {
+      ...jdbc.ConnectionProperties,
+      USERNAME: PASSWORD,
+    };
+    await deploy({ ConnectionProperties }, one);
+    failures.RefuseConnection = [
+      refusal("InvalidInputException", 400, `Bad value ${PASSWORD}`),
+    ];
+    const error = await deploy(
+      { ConnectionProperties, Description: "New" },
+      one,
+    ).catch((e) => e);
+    expect(String(error.message)).toContain("Bad value");
+    expect(String(error.message)).not.toContain(PASSWORD);
+  });
+
+  it("repairs a secret that someone set, and never records it", async () => {
+    const config = {
+      AuthenticationConfiguration: {
+        AuthenticationType: "OAUTH2" as const,
+        SecretArn: "arn:aws:secretsmanager:us-west-2:123456789012:secret:shop",
+        OAuth2Properties: {
+          OAuth2GrantType: "CLIENT_CREDENTIALS" as const,
+          TokenUrl: "https://example.com/token",
+        },
+      },
+    };
+    await deploy(config);
+    const wanted = structuredClone(connection);
+    connection!.ConnectionProperties.JDBC_CONNECTION_URL += `?password=${LEAK}`;
+    connection!.AuthenticationConfiguration.OAuth2Properties.TokenUrl = `https://ana:${LEAK}@example.com/token`;
+    await deploy(config);
+    expect(connection).toEqual(wanted);
+    expect(recorded()).toContain("(hidden)");
+    expect(recorded()).not.toContain(LEAK);
+  });
+
+  it("shows another SECRET_ID, which isn't a secret", async () => {
+    const config = { ConnectionProperties: { SECRET_ID: "shop-db" } };
+    await deploy(config);
+    connection!.ConnectionProperties.SECRET_ID = "other-db";
+    await deploy(config);
+    expect(connection!.ConnectionProperties.SECRET_ID).toBe("shop-db");
+    expect(recorded()).toContain("other-db");
+  });
+
   it("drops the zone of the old subnet", async () => {
     const physical = (SubnetId: string) => ({
       PhysicalConnectionRequirements: {
@@ -739,6 +826,27 @@ describe("GlueTable", () => {
     expect(table!.StorageDescriptor.Columns).toBeUndefined();
   });
 
+  it.each([
+    [
+      "SchemaReference",
+      { SchemaId: { RegistryName: "shop", SchemaName: "orders" } },
+      { SchemaVersionNumber: 3 },
+    ],
+    [
+      "SkewedInfo",
+      { SkewedColumnNames: ["id"] },
+      { SkewedColumnValues: ["1"] },
+    ],
+  ])("removes a whole %s", async (name, settings, added) => {
+    const { StorageDescriptor } = storage();
+    await deploy({
+      StorageDescriptor: { ...StorageDescriptor, [name]: settings },
+    });
+    Object.assign(table!.StorageDescriptor[name], added);
+    await deploy();
+    expect(table!.StorageDescriptor).toEqual(StorageDescriptor);
+  });
+
   describe("of Iceberg", () => {
     const state = (file: number) => ({
       table_type: "ICEBERG",
@@ -839,5 +947,87 @@ describe("GlueTable", () => {
     const error = await deploy({ Description: "x" }).catch((e) => e);
     expect(String(error.message)).toContain("Bad value");
     expect(String(error.message)).not.toContain("someone-elses-secret");
+  });
+
+  const url = `jdbc:mysql://h:1/shop?password=${LEAK}`;
+  it.each<[string, (live: Entry) => void]>([
+    ["a parameter", (live) => (live.Parameters.source = url)],
+    [
+      "a parameter for the ARN of a secret",
+      (live) => (live.Parameters["secret.arn"] = LEAK),
+    ],
+    ["the location", (live) => (live.StorageDescriptor.Location = url)],
+    [
+      "a parameter of the format",
+      (live) => (live.StorageDescriptor.SerdeInfo.Parameters.source = url),
+    ],
+    [
+      "a parameter of a column",
+      (live) => (live.StorageDescriptor.Columns[0].Parameters.source = url),
+    ],
+    [
+      "a new column",
+      (live) =>
+        live.StorageDescriptor.Columns.push({
+          Name: "new",
+          Parameters: { any: LEAK },
+        }),
+    ],
+    [
+      "a column next to a new one",
+      (live) => {
+        live.StorageDescriptor.Columns[1].Parameters = { any: LEAK };
+        live.StorageDescriptor.Columns.push({ Name: "new" });
+      },
+    ],
+  ])("never records a secret that someone set in %s", async (_, change) => {
+    const Parameters = { source: "s3://shop/a" };
+    const config = {
+      Parameters: {
+        ...Parameters,
+        "secret.arn": "arn:aws:secretsmanager:us-west-2:123456789012:secret:a",
+      },
+      StorageDescriptor: {
+        Columns: [{ ...columns[0]!, Parameters }, columns[1]!],
+        Location: "s3://shop/orders/",
+        SerdeInfo: { Parameters },
+      },
+    };
+    await deploy(config);
+    change(table!);
+    takeWrites();
+    await deploy(config);
+    expect(takeWrites()).toEqual(["UpdateTable"]);
+    expect(recorded()).not.toContain(LEAK);
+    await deploy(config);
+    expect(takeWrites()).toEqual([]);
+  });
+
+  it.each<[string, (live: Entry) => void]>([
+    [
+      "the format",
+      (live) =>
+        (live.StorageDescriptor.SerdeInfo = { Parameters: { password: LEAK } }),
+    ],
+    [
+      "the storage",
+      (live) => (live.StorageDescriptor.Parameters = { any: LEAK }),
+    ],
+    [
+      "a column",
+      (live) => (live.StorageDescriptor.Columns[0].Parameters = { any: LEAK }),
+    ],
+    [
+      "a partition key",
+      (live) => (live.PartitionKeys[0].Parameters = { any: LEAK }),
+    ],
+  ])("hides the live parameters of %s from errors", async (_, change) => {
+    await deploy(day);
+    change(table!);
+    await refusedWith("RefuseTable", () =>
+      deploy({ ...day, Description: "x" }),
+    );
+    await deploy({ ...day, Description: "x" });
+    expect(JSON.stringify(table)).toContain(LEAK);
   });
 });

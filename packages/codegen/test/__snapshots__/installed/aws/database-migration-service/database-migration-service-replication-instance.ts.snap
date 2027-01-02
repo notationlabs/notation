@@ -1,0 +1,640 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateReplicationInstanceInput,
+  ModifyReplicationInstanceInput,
+  DescribeReplicationInstancesOutput,
+} from "@notation/blueprints-aws-database-migration-service";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { databaseMigrationServiceClient } from "src/resources/database-migration-service/client";
+import type { DatabaseMigrationServiceReplicationSubnetGroupInstance } from "src/resources/database-migration-service/database-migration-service-replication-subnet-group";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { SecretsManagerSecretInstance } from "src/resources/secrets-manager/secrets-manager-secret";
+
+export type DatabaseMigrationServiceReplicationInstanceKey = {
+  ReplicationInstanceArn: string;
+};
+
+export type DatabaseMigrationServiceReplicationInstanceCreateParams = {
+  ReplicationInstanceIdentifier: string;
+  AllocatedStorage?: number;
+  ReplicationInstanceClass: string;
+  VpcSecurityGroupIds?: Array<string>;
+  AvailabilityZone?: string;
+  ReplicationSubnetGroupIdentifier?: string;
+  PreferredMaintenanceWindow?: string;
+  MultiAZ?: boolean;
+  EngineVersion?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  Tags?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["Tags"]["value"]
+  >;
+  KmsKeyId?: string;
+  PubliclyAccessible?: boolean;
+  DnsNameServers?: string;
+  ResourceIdentifier?: string;
+  NetworkType?: string;
+  KerberosAuthenticationSettings?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["KerberosAuthenticationSettings"]["value"]
+  >;
+};
+
+export type DatabaseMigrationServiceReplicationInstanceUpdateParams = {
+  ReplicationInstanceIdentifier: string;
+  AllocatedStorage?: number;
+  ReplicationInstanceClass: string;
+  VpcSecurityGroupIds?: Array<string>;
+  PreferredMaintenanceWindow?: string;
+  MultiAZ?: boolean;
+  EngineVersion?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  NetworkType?: string;
+  KerberosAuthenticationSettings?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["KerberosAuthenticationSettings"]["value"]
+  >;
+};
+
+export type DatabaseMigrationServiceReplicationInstanceReadResult = {
+  ReplicationInstanceStatus?: string;
+  InstanceCreateTime?: Date;
+  VpcSecurityGroups?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["VpcSecurityGroups"]["value"]
+  >;
+  ReplicationSubnetGroup?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["ReplicationSubnetGroup"]["value"]
+  >;
+  PendingModifiedValues?: v.InferOutput<
+    (typeof databaseMigrationServiceReplicationInstanceItems)["PendingModifiedValues"]["value"]
+  >;
+  ReplicationInstancePublicIpAddress?: string;
+  ReplicationInstancePrivateIpAddress?: string;
+  ReplicationInstancePublicIpAddresses?: Array<string>;
+  ReplicationInstancePrivateIpAddresses?: Array<string>;
+  ReplicationInstanceIpv6Addresses?: Array<string>;
+  SecondaryAvailabilityZone?: string;
+  FreeUntil?: Date;
+};
+
+export type DatabaseMigrationServiceReplicationInstanceSchema = {
+  Key: DatabaseMigrationServiceReplicationInstanceKey;
+  CreateParams: DatabaseMigrationServiceReplicationInstanceCreateParams;
+  UpdateParams: DatabaseMigrationServiceReplicationInstanceUpdateParams;
+  ReadResult: DatabaseMigrationServiceReplicationInstanceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type DatabaseMigrationServiceReplicationInstanceDependencies = {
+  replicationSubnetGroup: DatabaseMigrationServiceReplicationSubnetGroupInstance;
+  vPCSecurityGroup: EC2SecurityGroupInstance;
+  vPCSubnet: EC2SubnetInstance;
+  vPC: EC2VpcInstance;
+  iAMRole: IAMRoleInstance;
+  aWSKMSKey: KMSKeyInstance;
+  secretsManagerSecret: SecretsManagerSecretInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ReplicationInstanceArn.
+const databaseMigrationServiceReplicationInstance =
+  resource<DatabaseMigrationServiceReplicationInstanceSchema>({
+    type: "aws/database-migration-service/DatabaseMigrationServiceReplicationInstance",
+    provider: "@notation/aws/resources/database-migration-service",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const databaseMigrationServiceReplicationInstanceItems = {
+  /** The Amazon Resource Name (ARN) of the replication instance. */
+  ReplicationInstanceArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 63 ASCII letters, digits or hyphens. Starts with a
+  //   letter, has no trailing or consecutive hyphens and is stored in lowercase.
+  /**
+   * The replication instance identifier.
+   *
+   * Constraint: 1 to 63 ASCII letters, digits or hyphens. Starts with a letter, has no trailing or consecutive hyphens and is stored in lowercase.
+   */
+  ReplicationInstanceIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The amount of storage (in gigabytes) to be initially allocated for the replication instance. */
+  AllocatedStorage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 30 characters.
+  /**
+   * The compute and memory capacity of the replication instance as defined for the specified replication instance class.
+   *
+   * Constraint: 0 to 30 characters
+   */
+  ReplicationInstanceClass: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: DMS returns the security group IDs in VpcSecurityGroups together with
+  //   each membership status.
+  // TODO: DescribeReplicationInstances doesn't return it.
+  /** Specifies the VPC security group to be used with the replication instance. */
+  VpcSecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: accepted only when MultiAZ is unset.
+  /** The Availability Zone where the replication instance will be created. */
+  AvailabilityZone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Read this value from
+  //   ReplicationSubnetGroup.ReplicationSubnetGroupIdentifier.
+  // TODO: DescribeReplicationInstances doesn't return it.
+  /** A subnet group to associate with the replication instance. */
+  ReplicationSubnetGroupIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: CreateReplicationInstance: Minimum 30-minute window.
+  //   ModifyReplicationInstance: Must be at least 30 minutes.
+  /**
+   * The weekly time range during which system maintenance can occur, in Universal Coordinated Time (UTC).
+   *
+   * Constraint: CreateReplicationInstance: Minimum 30-minute window. ModifyReplicationInstance: Must be at least 30 minutes
+   *
+   * Default: chosen by the provider.
+   */
+  PreferredMaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies whether the replication instance is a Multi-AZ deployment. */
+  MultiAZ: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Set AllowMajorVersionUpgrade to true when changing the engine to a
+  //   different major version.
+  /**
+   * The engine version number of the replication instance.
+   *
+   * Default: chosen by the provider.
+   */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * A value that indicates whether minor engine upgrades are applied automatically to the replication instance during the maintenance window.
+   *
+   * Default: `true`.
+   */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/database-migration-service/resource-tags, RemoveTagsFromResource of
+  //   aws/database-migration-service/resource-tags, which the update doesn't
+  //   make.
+  // TODO: DescribeReplicationInstances doesn't return it.
+  /** One or more tags to be assigned to the replication instance. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** A key is the required name of the tag. */
+        Key: v.string(),
+        /** A value is the optional value of the tag. */
+        Value: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) string that uniquely identifies the resource for which the tag is created. */
+        ResourceArn: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** An KMS key identifier that is used to encrypt the data on the replication instance. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Specifies the accessibility options for the replication instance. */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: check: Comma-separated addresses for up to four on-premises DNS
+  //   servers.
+  /**
+   * A list of custom DNS name servers supported for the replication instance to access your on-premise source or target database.
+   *
+   * Constraint: Comma-separated addresses for up to four on-premises DNS servers.
+   */
+  DnsNameServers: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: At most 31 ASCII letters, digits or hyphens. Starts with a
+  //   letter and cannot end with a hyphen or contain adjacent hyphens.
+  // TODO: The value can be read as the final component of the resource ARN.
+  // TODO: DescribeReplicationInstances doesn't return it.
+  /**
+   * An optional identifier used as the final component of the resource ARN.
+   *
+   * Constraint: At most 31 ASCII letters, digits or hyphens. Starts with a letter and cannot end with a hyphen or contain adjacent hyphens.
+   */
+  ResourceIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The type of IP address protocol used by a replication instance, such as IPv4 only or Dual-stack that supports both IPv4 and IPv6 addressing. */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the settings required for kerberos authentication when creating the replication instance. */
+  KerberosAuthenticationSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the ID of the secret that stores the key cache file required for kerberos authentication. */
+      KeyCacheSecretId: v.optional(v.string()),
+      /** Specifies the Amazon Resource Name (ARN) of the IAM role that grants Amazon Web Services DMS access to the secret containing key cache file for the kerberos authentication. */
+      KeyCacheSecretIamArn: v.optional(v.string()),
+      /** Specifies the contents of krb5 configuration file required for kerberos authentication. */
+      Krb5FileContents: v.optional(v.string()),
+    }),
+  },
+  /** The status of the replication instance. */
+  ReplicationInstanceStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time the replication instance was created. */
+  InstanceCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The VPC security group for the instance. */
+  VpcSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The VPC security group ID. */
+        VpcSecurityGroupId: v.optional(v.string()),
+        /** The status of the VPC security group. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The subnet group for the replication instance. */
+  ReplicationSubnetGroup: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The identifier of the replication instance subnet group. */
+      ReplicationSubnetGroupIdentifier: v.optional(v.string()),
+      /** A description for the replication subnet group. */
+      ReplicationSubnetGroupDescription: v.optional(v.string()),
+      /** The ID of the VPC. */
+      VpcId: v.optional(v.string()),
+      /** The status of the subnet group. */
+      SubnetGroupStatus: v.optional(v.string()),
+      /** The subnets that are in the subnet group. */
+      Subnets: v.optional(
+        v.array(
+          v.object({
+            /** The subnet identifier. */
+            SubnetIdentifier: v.optional(v.string()),
+            /** The Availability Zone of the subnet. */
+            SubnetAvailabilityZone: v.optional(
+              v.object({
+                /** The name of the Availability Zone. */
+                Name: v.optional(v.string()),
+              }),
+            ),
+            /** The status of the subnet. */
+            SubnetStatus: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The IP addressing protocol supported by the subnet group. */
+      SupportedNetworkTypes: v.optional(v.array(v.string())),
+      /** Indicates whether the replication subnet group is read-only. */
+      IsReadOnly: v.optional(v.boolean()),
+    }),
+  },
+  /** The pending modification values. */
+  PendingModifiedValues: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The compute and memory capacity of the replication instance as defined for the specified replication instance class. */
+      ReplicationInstanceClass: v.optional(v.string()),
+      /** The amount of storage (in gigabytes) that is allocated for the replication instance. */
+      AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies whether the replication instance is a Multi-AZ deployment. */
+      MultiAZ: v.optional(v.boolean()),
+      /** The engine version number of the replication instance. */
+      EngineVersion: v.optional(v.string()),
+      /** The type of IP address protocol used by a replication instance, such as IPv4 only or Dual-stack that supports both IPv4 and IPv6 addressing. */
+      NetworkType: v.optional(v.string()),
+    }),
+  },
+  /** The public IP address of the replication instance. */
+  ReplicationInstancePublicIpAddress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The private IP address of the replication instance. */
+  ReplicationInstancePrivateIpAddress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** One or more public IP addresses for the replication instance. */
+  ReplicationInstancePublicIpAddresses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** One or more private IP addresses for the replication instance. */
+  ReplicationInstancePrivateIpAddresses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** One or more IPv6 addresses for the replication instance. */
+  ReplicationInstanceIpv6Addresses: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Availability Zone of the standby replication instance in a Multi-AZ deployment. */
+  SecondaryAvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The expiration date of the free replication instance that is part of the Free DMS program. */
+  FreeUntil: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: DatabaseMigrationServiceReplicationInstanceCreateParams,
+): CreateReplicationInstanceInput => ({
+  ReplicationInstanceIdentifier: params.ReplicationInstanceIdentifier,
+  AllocatedStorage: params.AllocatedStorage,
+  ReplicationInstanceClass: params.ReplicationInstanceClass,
+  VpcSecurityGroupIds: params.VpcSecurityGroupIds,
+  AvailabilityZone: params.AvailabilityZone,
+  ReplicationSubnetGroupIdentifier: params.ReplicationSubnetGroupIdentifier,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  MultiAZ: params.MultiAZ,
+  EngineVersion: params.EngineVersion,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  Tags: params.Tags,
+  KmsKeyId: params.KmsKeyId,
+  PubliclyAccessible: params.PubliclyAccessible,
+  DnsNameServers: params.DnsNameServers,
+  ResourceIdentifier: params.ResourceIdentifier,
+  NetworkType: params.NetworkType,
+  KerberosAuthenticationSettings: params.KerberosAuthenticationSettings,
+});
+
+const updateRequest = (
+  key: DatabaseMigrationServiceReplicationInstanceKey,
+  params: DatabaseMigrationServiceReplicationInstanceUpdateParams,
+): ModifyReplicationInstanceInput => ({
+  ReplicationInstanceArn: key.ReplicationInstanceArn,
+  AllocatedStorage: params.AllocatedStorage,
+  ReplicationInstanceClass: params.ReplicationInstanceClass,
+  VpcSecurityGroupIds: params.VpcSecurityGroupIds,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  MultiAZ: params.MultiAZ,
+  EngineVersion: params.EngineVersion,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  ReplicationInstanceIdentifier: params.ReplicationInstanceIdentifier,
+  NetworkType: params.NetworkType,
+  KerberosAuthenticationSettings: params.KerberosAuthenticationSettings,
+});
+
+const readRequest = (
+  key: DatabaseMigrationServiceReplicationInstanceKey,
+) => ({});
+
+const deleteRequest = (
+  key: DatabaseMigrationServiceReplicationInstanceKey,
+) => ({ ReplicationInstanceArn: key.ReplicationInstanceArn });
+
+const readParams = (
+  output: NonNullable<
+    DescribeReplicationInstancesOutput["ReplicationInstances"]
+  >[number],
+) => ({
+  ReplicationInstanceIdentifier: output.ReplicationInstanceIdentifier,
+  AllocatedStorage: output.AllocatedStorage,
+  ReplicationInstanceClass: output.ReplicationInstanceClass,
+  AvailabilityZone: output.AvailabilityZone,
+  PreferredMaintenanceWindow: output.PreferredMaintenanceWindow,
+  MultiAZ: output.MultiAZ,
+  EngineVersion: output.EngineVersion,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  KmsKeyId: output.KmsKeyId,
+  PubliclyAccessible: output.PubliclyAccessible,
+  DnsNameServers: output.DnsNameServers,
+  NetworkType: output.NetworkType,
+  KerberosAuthenticationSettings: output.KerberosAuthenticationSettings,
+  ReplicationInstanceStatus: output.ReplicationInstanceStatus,
+  InstanceCreateTime: output.InstanceCreateTime,
+  VpcSecurityGroups: output.VpcSecurityGroups,
+  ReplicationSubnetGroup: output.ReplicationSubnetGroup,
+  PendingModifiedValues: output.PendingModifiedValues,
+  ReplicationInstancePublicIpAddress: output.ReplicationInstancePublicIpAddress,
+  ReplicationInstancePrivateIpAddress:
+    output.ReplicationInstancePrivateIpAddress,
+  ReplicationInstancePublicIpAddresses:
+    output.ReplicationInstancePublicIpAddresses,
+  ReplicationInstancePrivateIpAddresses:
+    output.ReplicationInstancePrivateIpAddresses,
+  ReplicationInstanceIpv6Addresses: output.ReplicationInstanceIpv6Addresses,
+  SecondaryAvailabilityZone: output.SecondaryAvailabilityZone,
+  FreeUntil: output.FreeUntil,
+});
+
+/**
+ * The managed compute instance that runs provisioned DMS replication tasks.
+ *
+ * Follows the blueprint `aws/database-migration-service/replication-instance` at version 1.0.0.
+ */
+export const DatabaseMigrationServiceReplicationInstance =
+  databaseMigrationServiceReplicationInstance
+    .defineSchema(databaseMigrationServiceReplicationInstanceItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "refused", with
+      //   ResourceAlreadyExistsFault already exists.
+      // TODO: DMS requires the service IAM roles with the appropriate permissions
+      //   before creating a replication instance.
+      // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+      //   an "already exists" error, and deploy takes the existing resource over.
+      //   Throw another error in the catch to fail instead.
+      create: async (params) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          const output =
+            await databaseMigrationService.createReplicationInstance(
+              createRequest(params),
+            );
+          return {
+            ReplicationInstanceArn:
+              output.ReplicationInstance.ReplicationInstanceArn,
+          };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: the request of DescribeReplicationInstances leaves out Filters,
+      //   which no field maps. Filters applied to replication instances.
+      // TODO: the request of DescribeReplicationInstances leaves out
+      //   Filters[].Name, which no field maps, though DescribeReplicationInstances
+      //   requires it. The name of the filter as specified for a Describe* or
+      //   similar operation.
+      // TODO: the request of DescribeReplicationInstances leaves out
+      //   Filters[].Values, which no field maps, though
+      //   DescribeReplicationInstances requires it. The filter value, which can
+      //   specify one or more values used to narrow the returned results.
+      // TODO: the request of DescribeReplicationInstances leaves out MaxRecords,
+      //   which no field maps. The maximum number of records to include in the
+      //   response.
+      // TODO: the request of DescribeReplicationInstances leaves out Marker,
+      //   which no field maps. An optional pagination token provided by a previous
+      //   request.
+      // TODO: DescribeReplicationInstances sends no field of the key, so the
+      //   request doesn't name the resource.
+      // TODO: DescribeReplicationInstances returns its result in pages, and the
+      //   draft reads only the first page.
+      read: async (key) => {
+        let output: DescribeReplicationInstancesOutput | undefined;
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          output = await databaseMigrationService.describeReplicationInstances(
+            readRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            databaseMigrationService.describeReplicationInstances,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        const entry = output?.ReplicationInstances?.find(
+          (entry) =>
+            entry.ReplicationInstanceArn === key.ReplicationInstanceArn,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "DatabaseMigrationServiceReplicationInstance was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: ApplyImmediately schedules changes outside the maintenance window.
+      //   PendingModifiedValues shows queued changes. AutoMinorVersionUpgrade and
+      //   changes to the maintenance window are applied asynchronously as soon as
+      //   possible.
+      // TODO: For an immediate change that reboots the instance, wait for it to
+      //   be available before testing a connection. For a deferred change, check
+      //   PendingModifiedValues and wait for the maintenance window to apply it.
+      // TODO: the request of ModifyReplicationInstance leaves out
+      //   ApplyImmediately, which no field maps. Indicates whether the changes
+      //   should be applied immediately or during the next maintenance window.
+      // TODO: the request of ModifyReplicationInstance leaves out
+      //   AllowMajorVersionUpgrade, which no field maps. Indicates that major
+      //   version upgrades are allowed.
+      update: async (key, _patch, params) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          await databaseMigrationService.modifyReplicationInstance(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const databaseMigrationService = databaseMigrationServiceClient();
+        try {
+          await databaseMigrationService.deleteReplicationInstance(
+            deleteRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            databaseMigrationService.deleteReplicationInstance,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<DatabaseMigrationServiceReplicationInstanceDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      ReplicationSubnetGroupIdentifier:
+        deps.replicationSubnetGroup.output.ReplicationSubnetGroupIdentifier,
+      VpcSecurityGroupIds: deps.vPCSecurityGroup.output.GroupId,
+      KmsKeyId: deps.aWSKMSKey.output.KeyId,
+    }));
+
+export type DatabaseMigrationServiceReplicationInstanceInstance = InstanceType<
+  typeof DatabaseMigrationServiceReplicationInstance
+>;

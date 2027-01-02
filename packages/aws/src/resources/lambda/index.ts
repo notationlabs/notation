@@ -12,3 +12,7 @@ export * from "./lambda-code-signing-config";
 export * from "./lambda-function-url";
 export * from "./lambda-layer-version";
 export * from "./lambda-version";
+export * from "./lambda-function-event-invoke-config";
+export * from "./lambda-layer-version-permission";
+export * from "./lambda-provisioned-concurrency-config";
+export * from "./lambda-resource-policy";

@@ -353,6 +353,10 @@ Import these low-level classes from `lambda` in `@notation/aws/resources`.
 | [`LambdaFunctionUrl`](#function-url) | An HTTPS endpoint of an alias | **Untested** |
 | [`LambdaCodeSigningConfig`](#code-signing-configuration) | Which signatures a function's code must have | **Untested** |
 | [`LambdaCapacityProvider`](#capacity-provider) | The EC2 capacity of Lambda Managed Instances | **Untested** |
+| [`LambdaFunctionEventInvokeConfig`](#asynchronous-calls) | Retries and destinations of asynchronous calls | **Untested** |
+| [`LambdaProvisionedConcurrencyConfig`](#provisioned-concurrency) | Instances that Lambda keeps ready | **Untested** |
+| [`LambdaResourcePolicy`](#resource-policy) | The whole policy that says who else can use a function | **Untested** |
+| [`LambdaLayerVersionPermission`](#layer-version-permission) | Another account's access to a layer version | **Untested** |
 
 Names are fixed. Deploy never takes over a resource that it didn't create.
 
@@ -387,7 +391,7 @@ Deploy refuses a change of `FunctionName` or `Description`, because it would del
 | `FunctionName` | Required. The name of the function, not its ARN |
 | `Description` | Up to 256 characters. Defaults to the function's description |
 
-The outputs are `Version`, `FunctionArn`, which ends with the version, and `CodeSha256`. Notation doesn't manage the version's runtime updates or its provisioned concurrency.
+The outputs are `Version`, `FunctionArn`, which ends with the version, and `CodeSha256`. Notation doesn't manage the version's runtime updates. To keep instances of it ready, add [provisioned concurrency](#provisioned-concurrency).
 
 Deploy needs the permissions `PublishVersion`, `GetFunctionConfiguration`, `ListVersionsByFunction` and `DeleteFunction` of `lambda`.
 
@@ -435,7 +439,7 @@ To publish an archive from S3, leave out `zipFile` and set `Content`. **Set `S3O
 | `CompatibleRuntimes`, `CompatibleArchitectures` | Labels to filter lists by. Functions with another runtime can still use the layer |
 | `LicenseInfo` | An SPDX identifier, a URL or the text of the license, up to 512 characters |
 
-The outputs are `Version`, `LayerArn` and `LayerVersionArn`. Notation doesn't manage who else can use the layer.
+The outputs are `Version`, `LayerArn` and `LayerVersionArn`. To let another account use the layer, add a [layer version permission](#layer-version-permission).
 
 If a deploy was interrupted while it published, check the layer for a version that nothing uses. The next deploy publishes another one.
 
@@ -541,6 +545,142 @@ export const capacity = new lambda.LambdaCapacityProvider("capacity", {
 - Delete the function versions that use the provider first. Deploy waits until the provider is gone.
 
 Deploy needs the permissions `CreateCapacityProvider`, `GetCapacityProvider`, `UpdateCapacityProvider` and `DeleteCapacityProvider` of `lambda`, and `iam:PassRole` for the role.
+
+### Asynchronous calls
+
+Services such as S3 and SNS call a function asynchronously: Lambda puts the event in a queue and tries again after an error. This sends the events that failed to an SQS queue:
+
+```ts [infra/release.ts]
+export const async = new resources.LambdaFunctionEventInvokeConfig("shop:async", {
+  config: {
+    FunctionName: live.outputRef("FunctionName"),
+    Qualifier: live.outputRef("Name"),
+    MaximumRetryAttempts: 1,
+    DestinationConfig: {
+      OnFailure: { Destination: "arn:aws:sqs:eu-north-1:123456789012:shop-failed" },
+    },
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `FunctionName` | Required and fixed. The name of the function, not its ARN |
+| `Qualifier` | Required and fixed. The name of an alias or the number of a version. Use `"$LATEST"` for calls that name neither |
+| `MaximumRetryAttempts` | How often Lambda tries again after an error, from 0 to 2. Defaults to 2 |
+| `MaximumEventAgeInSeconds` | How long Lambda keeps an event, from 60 to 21,600. Defaults to 21,600, which is 6 hours |
+| `DestinationConfig` | `OnSuccess` and `OnFailure`, each with the ARN of a standard SQS queue, a standard SNS topic, a function or an event bus as `Destination`. `OnFailure` also takes an S3 bucket |
+
+- **Lambda loses an event that fails for good if `OnFailure` has no destination** and the function has no dead-letter queue.
+- The function's role needs permission for the destination, such as `sqs:SendMessage`.
+- Deploy fails if a configuration exists. **Don't let another tool write one during a deploy**, because Lambda can't refuse the second write.
+- Deploy removes a setting that isn't in your code. Destroy brings back the defaults.
+- If a deploy is interrupted during the create, the next one refuses the configuration that it finds. Delete it if it is yours, then deploy again.
+
+Deploy needs the permissions `PutFunctionEventInvokeConfig`, `GetFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` of `lambda`.
+
+### Provisioned concurrency
+
+Lambda keeps this number of instances started, so that calls don't wait for a cold start:
+
+```ts [infra/release.ts]
+export const ready = new resources.LambdaProvisionedConcurrencyConfig("shop:ready", {
+  config: {
+    FunctionName: live.outputRef("FunctionName"),
+    Qualifier: live.outputRef("Name"),
+    ProvisionedConcurrentExecutions: 5,
+  },
+});
+```
+
+**AWS bills the instances all the time, even without calls**, until you remove the resource.
+
+| Parameter | Description |
+| :--- | :--- |
+| `FunctionName` | Required and fixed. The name of the function, not its ARN |
+| `Qualifier` | Required and fixed. The name of an alias or the number of a published version, but not `$LATEST`. Use an alias, so that you can release a new version |
+| `ProvisionedConcurrentExecutions` | Required. At least 1. Deploy can change it |
+
+- The total for a function can't be more than its reserved concurrency. Without a reservation, the account must keep 100 unreserved.
+- A version with SnapStart can't have provisioned concurrency.
+- Deploy waits until the instances are ready. **If Lambda can't start them all, deploy fails with its reason, and the configuration stays.** AWS can bill the instances that did start. The next deploy asks for the whole number again.
+- Deploy fails if a configuration exists. Don't let another tool write one during a deploy.
+- If a deploy is interrupted before Lambda answers the create, the next one refuses the configuration that it finds. Delete it if it is yours, because it costs money.
+
+Deploy needs the permissions `PutProvisionedConcurrencyConfig`, `GetProvisionedConcurrencyConfig` and `DeleteProvisionedConcurrencyConfig` of `lambda`.
+
+### Resource policy
+
+This policy lets another AWS account call the alias:
+
+```ts [infra/release.ts]
+export const access = new resources.LambdaResourcePolicy("shop:access", {
+  config: {
+    ResourceArn: "arn:aws:lambda:eu-north-1:123456789012:function:shop:live",
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Sid: "partner",
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::210987654321:root" },
+          Action: "lambda:InvokeFunction",
+          Resource: "arn:aws:lambda:eu-north-1:123456789012:function:shop:live",
+        },
+      ],
+    },
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `ResourceArn` | Required and fixed. The whole ARN of a function, a version or an alias. Each has a policy of its own |
+| `Policy` | Required. The policy as an object, up to 20,480 characters. Each statement needs a different `Sid` |
+
+**Don't use this for a function that has a trigger in Notation.** API Gateway, EventBridge and other triggers add their statements to the policy of the function without a qualifier. So do the AWS console and `aws lambda add-permission`.
+
+- Deploy fails if there is a policy already. It can't protect a statement that someone adds at the same moment.
+- Deploy puts back a statement that someone changed or removed. It never removes a statement that it didn't write. **If it finds one, an update and a destroy fail and name it.** Add the statement to your code, or remove it from the function.
+- If a deploy is interrupted during an update, a later update or destroy can also name a statement that the interrupted one added. Remove it from the function if it is yours and you don't need it.
+- Lambda refuses a policy that gives access to everyone.
+- If a deploy is interrupted during the create, the next one refuses the policy that it finds. Delete it if it is yours, then deploy again.
+
+The output `StatementIds` lists the `Sid` of each statement that deploy wrote.
+
+Deploy needs the permissions `PutResourcePolicy`, `AddPermission`, `RemovePermission`, `GetResourcePolicy`, `GetPolicy` and `DeleteResourcePolicy` of `lambda`.
+
+### Layer version permission
+
+This lets another AWS account add a version of a layer to its functions:
+
+```ts [infra/invoices.ts]
+export const shareFonts = new lambda.LambdaLayerVersionPermission("fonts:partner", {
+  config: {
+    LayerName: "shop-fonts",
+    VersionNumber: 3,
+    StatementId: "partner",
+    Principal: "210987654321",
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `LayerName` | Required. The name of the layer, not its ARN |
+| `VersionNumber` | Required. The number of the version. A new version isn't shared |
+| `StatementId` | Required. 1 to 100 letters, digits, `-` and `_`. It must be unique for the version |
+| `Principal` | Required. The ID of an account, or `"*"` |
+| `OrganizationId` | With the principal `"*"`, only the accounts of this organization can use the version |
+
+- **`"*"` without `OrganizationId` shares the version with every AWS account.**
+- All parameters are fixed. To share another version or to change who can use it, add a permission with a new ID and a new `StatementId`, then remove the old one.
+- **Don't take `VersionNumber` from a `LambdaLayerVersion` whose archive changes.** Each change publishes a new version, and deploy then refuses to replace the permission.
+- After you remove the permission, functions that already use the version keep it.
+- Deploy fails if the version has a statement with the same ID. It can't see whether someone else changed who the statement is for.
+- If a deploy is interrupted during the create, the next one refuses the statement that it finds. Remove it if it is yours, then deploy again.
+
+Deploy needs the permissions `AddLayerVersionPermission`, `GetLayerVersionPolicy` and `RemoveLayerVersionPermission` of `lambda`.
 
 ## Reference
 

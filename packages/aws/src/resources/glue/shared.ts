@@ -73,6 +73,9 @@ export const plainText = v.pipe(
   ),
 );
 
+const isArn = (value: unknown) =>
+  typeof value === "string" && value.startsWith("arn:");
+
 /** Free-form settings. Refuses a name that stands for a secret. */
 export const plainMap = v.pipe(
   v.record(v.string(), plainText),
@@ -80,7 +83,7 @@ export const plainMap = v.pipe(
     (map) =>
       Object.entries(map).every(
         // The ARN of a secret isn't a secret.
-        ([name, value]) => !SECRET_NAME.test(name) || /^arn:/.test(value),
+        ([name, value]) => !SECRET_NAME.test(name) || isArn(value),
       ),
     "Expected no secrets, because Notation would store them in its state. Keep them in AWS Secrets Manager",
   ),
@@ -163,7 +166,9 @@ const isEmpty = (value: unknown): boolean =>
 /**
  * Returns the live values of the settings that config sets, without the members
  * that Glue, a crawler or a query engine added. Lists keep their order, because
- * that of columns has a meaning.
+ * that of columns has a meaning. A value that `plainText` or `plainMap` would
+ * refuse is hidden, because the state records what a read returns. It still
+ * differs from config, so deploy repairs it.
  */
 export function observed<Settings extends object>(
   names: readonly (keyof Settings)[],
@@ -176,7 +181,7 @@ export function observed<Settings extends object>(
       // A value that is null is a difference. An undefined one isn't.
       return isMissing(wanted)
         ? []
-        : [[name, observedValue(live[name], wanted) ?? null]];
+        : [[name, masked(observedValue(live[name], wanted), wanted) ?? null]];
     }),
   ) as Partial<Settings>;
 }
@@ -186,7 +191,7 @@ function observedValue(live: unknown, wanted: unknown): unknown {
   if (Array.isArray(live) && Array.isArray(wanted)) {
     return live.length === wanted.length
       ? live.map((entry, index) => observedValue(entry, wanted[index]))
-      : live;
+      : live.map((entry) => observedEntry(entry, wanted));
   }
   if (!isPlainObject(live) || !isPlainObject(wanted)) return live;
   return Object.fromEntries(
@@ -196,6 +201,64 @@ function observedValue(live: unknown, wanted: unknown): unknown {
     }),
   );
 }
+
+/** An entry of a list that has more or fewer entries than that of config. */
+function observedEntry(live: unknown, wanted: unknown[]): unknown {
+  if (!isPlainObject(live)) return live;
+  const own =
+    typeof live.Name === "string" ? named(wanted, live.Name) : undefined;
+  if (own) return observedValue(live, own);
+  // Config can't say which Parameters of this entry it knows.
+  return Object.fromEntries(
+    Object.entries(live).filter(([, member]) => !isPlainObject(member)),
+  );
+}
+
+const HIDDEN = "(hidden)";
+
+/** Hides the live values that could be a secret, unless config has them. */
+function masked(live: unknown, wanted: unknown, name = ""): unknown {
+  if (typeof live === "string") {
+    if (live === wanted) return live;
+    // Config can have plain text under a name such as SECRET_ID only if the
+    // schema knows that the setting isn't a secret.
+    const knownName = typeof wanted === "string" && !isArn(wanted);
+    return hasPassword(live) ||
+      (SECRET_NAME.test(name) && !knownName && !isArn(live))
+      ? HIDDEN
+      : live;
+  }
+  if (Array.isArray(live)) {
+    const entries = Array.isArray(wanted) ? wanted : [];
+    return live.map((entry, index) => masked(entry, entries[index], name));
+  }
+  if (!isPlainObject(live)) return live;
+  const members = isPlainObject(wanted) ? wanted : {};
+  return Object.fromEntries(
+    Object.entries(live).map(([member, value]) => [
+      member,
+      masked(value, members[member], member),
+    ]),
+  );
+}
+
+/**
+ * Returns the texts of a live resource that config doesn't have. An update can
+ * send them back, and Glue can quote them in an error.
+ */
+export function textsOfOthers(live: unknown, config: unknown): string[] {
+  const own = new Set(textsIn(config));
+  return textsIn(live).filter((text) => !own.has(text));
+}
+
+const textsIn = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value]
+    : Array.isArray(value)
+      ? value.flatMap(textsIn)
+      : isPlainObject(value)
+        ? Object.values(value).flatMap(textsIn)
+        : [];
 
 /**
  * Returns a value to send with an update that removes what it leaves out: that
