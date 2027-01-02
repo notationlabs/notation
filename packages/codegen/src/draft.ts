@@ -948,6 +948,15 @@ function generatedParams(
       ({ call }) =>
         call.onOmittedFields !== "kept" && !unchangedBy(field, call),
     );
+  // An update can require a field that the config leaves out. It then sends the
+  // value that clears the field, or is made only when this field changes.
+  const alwaysSent = (path: string, call: Call) =>
+    spec.fields[path]?.clear !== undefined ||
+    (spec.fields[path]?.rejectClear !== undefined &&
+      sentFields(index, call).every(
+        (other) =>
+          other === path || keys.includes(other) || !inputs.includes(other),
+      ));
   const steps = context.operations.get("update")?.steps ?? [];
   const updateCalls = blueprint.calls.filter((call) =>
     steps.some((step) => namesCall(step.oneOfCalls, call.name)),
@@ -1114,7 +1123,11 @@ function generatedParams(
       propertyType: "param",
       required:
         isRequiredBy(field, create.call.name) ||
-        updates.some((op) => isRequiredBy(field, op.call.name)),
+        updates.some(
+          (op) =>
+            isRequiredBy(field, op.call.name) &&
+            !(changes.includes(op) && alwaysSent(path, op.call)),
+        ),
       immutable,
       update: changes[0],
       todos: [],
@@ -1223,8 +1236,14 @@ function refusedMember(
   create: Call,
   update: Call | undefined,
 ): string | undefined {
-  const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
-    index.get(member);
+  const {
+    acceptedBy,
+    cannotClear,
+    createOnly,
+    neverReturned,
+    sensitive,
+    updatedBy,
+  } = index.get(member);
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
@@ -1236,6 +1255,13 @@ function refusedMember(
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
     return `${update.name} does not change ${member}`;
+  }
+  // The config could remove the member, and the service would keep it.
+  const isAlwaysSent = [create, update].some((call) =>
+    isRequiredBy(index.get(member), call.name),
+  );
+  if (cannotClear && !isAlwaysSent) {
+    return `No call removes ${member} once it is set`;
   }
   // Deploy compares the whole object, so it would update it every time.
   if (neverReturned && !sensitive) {
@@ -1657,6 +1683,29 @@ function applyFieldChoices(
     ) {
       unsupported(`${path} cannot have a default`);
     }
+    const clear = field.clearRequest?.value;
+    const clearsUnset =
+      update &&
+      ((clear !== undefined && field.clearedBy?.includes(update.call.name)) ||
+        (!field.cannotClear &&
+          (update.call.onOmittedFields === "removed" ||
+            (field.clearRequest?.omit &&
+              field.clearedBy?.includes(update.call.name)))));
+    if (choice?.rejectClear) {
+      if (
+        !update ||
+        param.required ||
+        param.immutable ||
+        clearsUnset ||
+        choice.default !== undefined ||
+        choice.clear !== undefined ||
+        choice.clearByOmission
+      ) {
+        unsupported(`Leave out rejectClear for ${path}`);
+      }
+      // Deploy never compares the value of a field that isn't set.
+      continue;
+    }
     if (choice?.clear !== undefined || choice?.clearByOmission) {
       if (
         param.required ||
@@ -1668,18 +1717,12 @@ function applyFieldChoices(
         unsupported(`Invalid clear operation for ${path}`);
       }
     } else if (update && !param.required && !param.immutable) {
-      const clear = field.clearRequest?.value;
       if (clear !== undefined && field.clearedBy?.includes(update.call.name)) {
         spec.fields[path] = { ...choice, clear: JSON.parse(clear) };
-      } else if (
-        field.cannotClear ||
-        (update.call.onOmittedFields !== "removed" &&
-          !(
-            field.clearRequest?.omit &&
-            field.clearedBy?.includes(update.call.name)
-          ))
-      ) {
-        unsupported(`Specify required, clear or clearByOmission for ${path}`);
+      } else if (!clearsUnset) {
+        unsupported(
+          `Specify required, clear, clearByOmission or rejectClear for ${path}`,
+        );
       }
     }
     if (
@@ -3359,7 +3402,22 @@ function resourceModule(
       );
     }
     const rejection = replacementRejection(name, spec);
-    if (rejection) {
+    const kept = params.filter((param) => spec.fields[param.path]?.rejectClear);
+    if (kept.length) {
+      body.code.push(
+        `    rejectChange: (previous, desired, { replace }) => {
+      if (replace) return ${JSON.stringify(rejection || undefined)};
+      if (!desired || isUnknownAfterApply(desired)) return undefined;
+${kept
+  .map(
+    (param) =>
+      `      if (previous.${param.name} !== undefined && desired.${param.name} === undefined) return ${JSON.stringify(spec.fields[param.path]!.rejectClear)};`,
+  )
+  .join("\n")}
+      return undefined;
+    },`,
+      );
+    } else if (rejection) {
       body.code.push(
         `    rejectChange: (_previous, _desired, { replace }) => replace ? ${JSON.stringify(rejection)} : undefined,`,
       );
@@ -3510,6 +3568,11 @@ function resourceImports(
         "ResourceNotFoundError",
         ...(context.spec?.deletionRefused
           ? ["ResourceDeletionRefusedError"]
+          : []),
+        ...(Object.values(context.spec?.fields ?? {}).some(
+          (field) => field.rejectClear,
+        )
+          ? ["isUnknownAfterApply"]
           : []),
       ],
     },
@@ -4255,6 +4318,9 @@ function updateSource(
       if (choice?.clear !== undefined) {
         return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
       }
+      if (choice?.rejectClear && isRequiredBy(param.field, update.call.name)) {
+        return `params.${param.name}!`;
+      }
       return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
     }
     const unset = param.field.clearRequest?.value;
@@ -4852,6 +4918,19 @@ ${failed ? checkState(failed) : ""}        throw waiting("the service to delete 
 `;
   }
 
+  // `rejectChange` compares the config with the params of the last finished
+  // deploy. They lack a value that an interrupted update might have set, but
+  // the next patch contains its field.
+  function refusedRemovals(): string {
+    return params
+      .filter((param) => spec?.fields[param.path]?.rejectClear)
+      .map(
+        ({ path, name }) =>
+          `      if (${JSON.stringify(name)} in patch && params.${name} === undefined) throw new Error(${JSON.stringify(spec!.fields[path]!.rejectClear)});`,
+      )
+      .join("\n");
+  }
+
   function updateOperation(): string {
     if (operations.laterUpdates?.length) return updateOperations();
     const wait = update && waits?.updates[0];
@@ -4873,11 +4952,13 @@ ${sent}
       }`
       : sent;
     const last = wait ? ", _state, context" : "";
+    const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => ${body(wait)}\n${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(main
         ? [
@@ -4896,6 +4977,7 @@ ${sent}
   function updateOperations(): string {
     const updates = updatesOf(operations);
     const waiting = updates.some((_, i) => waits?.updates[i]);
+    const refused = refusedRemovals();
     const steps = updates.map((op, i) => {
       const names = params
         .filter((param) => param.update?.call.name === op.call.name)
@@ -4924,6 +5006,7 @@ ${checkState(wait)}        }`
     });
     return [
       `    update: async (key, patch, params${waiting ? ", _state, context" : ""}) => ${body(waiting)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(waiting
         ? [
