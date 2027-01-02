@@ -1,0 +1,214 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutInlinePolicyToPermissionSetInput,
+  GetInlinePolicyForPermissionSetOutput,
+} from "@notation/blueprints-aws-sso-admin";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamIdentityCenterClient } from "src/resources/sso-admin/client";
+import type { IAMIdentityCenterPermissionSetInstance } from "src/resources/sso-admin/iam-identity-center-permission-set";
+
+export type IAMIdentityCenterPermissionSetInlinePolicyKey = {
+  InstanceArn: string;
+  PermissionSetArn: string;
+};
+
+export type IAMIdentityCenterPermissionSetInlinePolicyCreateParams = {
+  InstanceArn: string;
+  PermissionSetArn: string;
+  InlinePolicy: string;
+};
+
+export type IAMIdentityCenterPermissionSetInlinePolicyUpdateParams = {
+  InlinePolicy: string;
+};
+
+export type IAMIdentityCenterPermissionSetInlinePolicyReadResult = {};
+
+export type IAMIdentityCenterPermissionSetInlinePolicySchema = {
+  Key: IAMIdentityCenterPermissionSetInlinePolicyKey;
+  CreateParams: IAMIdentityCenterPermissionSetInlinePolicyCreateParams;
+  UpdateParams: IAMIdentityCenterPermissionSetInlinePolicyUpdateParams;
+  ReadResult: IAMIdentityCenterPermissionSetInlinePolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMIdentityCenterPermissionSetInlinePolicyDependencies = {
+  permissionSet: IAMIdentityCenterPermissionSetInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const iamIdentityCenterPermissionSetInlinePolicy =
+  resource<IAMIdentityCenterPermissionSetInlinePolicySchema>({
+    type: "aws/sso-admin/IAMIdentityCenterPermissionSetInlinePolicy",
+    provider: "@notation/aws/resources/sso-admin",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const iamIdentityCenterPermissionSetInlinePolicyItems = {
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$.
+  /**
+   * The ARN of the IAM Identity Center instance under which the operation will be executed.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$
+   */
+  InstanceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 10 to 1224 characters, matching
+  //   ^arn:aws(-[a-z]{1,5}){0,3}:sso:::permissionSet/(sso)?ins-[a-zA-Z0-9-.]{16}/ps-[a-zA-Z0-9-./]{16}$.
+  /**
+   * The ARN of the permission set.
+   *
+   * Constraint: 10 to 1224 characters, matching ^arn:aws(-[a-z]{1,5}){0,3}:sso:::permissionSet/(sso)?ins-[a-zA-Z0-9-.]{16}/ps-[a-zA-Z0-9-./]{16}$
+   */
+  PermissionSetArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 32768 characters, matching
+  //   ^[\u0009\u000A\u000D\u0020-\u00FF]+$.
+  /**
+   * The inline policy to attach to a PermissionSet.
+   *
+   * Constraint: 1 to 32768 characters, matching ^[\u0009\u000A\u000D\u0020-\u00FF]+$
+   */
+  InlinePolicy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMIdentityCenterPermissionSetInlinePolicyCreateParams,
+): PutInlinePolicyToPermissionSetInput => ({
+  InstanceArn: params.InstanceArn,
+  PermissionSetArn: params.PermissionSetArn,
+  InlinePolicy: params.InlinePolicy,
+});
+
+const updateRequest = (
+  key: IAMIdentityCenterPermissionSetInlinePolicyKey,
+  params: IAMIdentityCenterPermissionSetInlinePolicyUpdateParams,
+): PutInlinePolicyToPermissionSetInput => ({
+  InstanceArn: key.InstanceArn,
+  PermissionSetArn: key.PermissionSetArn,
+  InlinePolicy: params.InlinePolicy,
+});
+
+const keyRequest = (key: IAMIdentityCenterPermissionSetInlinePolicyKey) => ({
+  InstanceArn: key.InstanceArn,
+  PermissionSetArn: key.PermissionSetArn,
+});
+
+const readParams = (output: GetInlinePolicyForPermissionSetOutput) => ({
+  InlinePolicy: output.InlinePolicy,
+});
+
+/**
+ * Attaches an inline policy to a permission set.
+ *
+ * Follows the blueprint `aws/sso-admin/permission-set-inline-policy` at version 1.0.0.
+ */
+export const IAMIdentityCenterPermissionSetInlinePolicy =
+  iamIdentityCenterPermissionSetInlinePolicy
+    .defineSchema(iamIdentityCenterPermissionSetInlinePolicyItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "unknown" and one with other input with "changed".
+      // TODO: If the permission set already has account assignments, use
+      //   ProvisionPermissionSet to apply the policy change to the corresponding
+      //   IAM roles.
+      create: async (params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.putInlinePolicyToPermissionSet(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetInlinePolicyForPermissionSetOutput | undefined;
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          output = await iamIdentityCenter.getInlinePolicyForPermissionSet(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.getInlinePolicyForPermissionSet,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "IAMIdentityCenterPermissionSetInlinePolicy was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: Use PutInlinePolicyToPermissionSet to set the policy document, then
+      //   provision the permission set if it already has account assignments.
+      update: async (key, _patch, params) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.putInlinePolicyToPermissionSet(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: After removing the policy configuration, provision the permission
+      //   set again to apply its changed IAM role configuration to previously
+      //   assigned accounts.
+      delete: async (key) => {
+        const iamIdentityCenter = iamIdentityCenterClient();
+        try {
+          await iamIdentityCenter.deleteInlinePolicyFromPermissionSet(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            iamIdentityCenter.deleteInlinePolicyFromPermissionSet,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<IAMIdentityCenterPermissionSetInlinePolicyDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      InstanceArn: deps.permissionSet.output.InstanceArn,
+      PermissionSetArn: deps.permissionSet.output.PermissionSetArn,
+    }));
+
+export type IAMIdentityCenterPermissionSetInlinePolicyInstance = InstanceType<
+  typeof IAMIdentityCenterPermissionSetInlinePolicy
+>;

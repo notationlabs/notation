@@ -1,0 +1,342 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTransitGatewayVpcAttachmentInput,
+  ModifyTransitGatewayVpcAttachmentInput,
+  DescribeTransitGatewayVpcAttachmentsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2TransitGatewayInstance } from "src/resources/ec2/ec2-transit-gateway";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/transit-gateway-vpc-attachment"),
+  )
+).values;
+
+export type EC2TransitGatewayVpcAttachmentKey = {
+  TransitGatewayAttachmentId: string;
+};
+
+export type EC2TransitGatewayVpcAttachmentCreateParams = {
+  TransitGatewayId: string;
+  VpcId: string;
+  SubnetIds: Array<string>;
+  Options?: v.InferOutput<
+    (typeof ec2TransitGatewayVpcAttachmentItems)["Options"]["value"]
+  >;
+};
+
+export type EC2TransitGatewayVpcAttachmentUpdateParams = {
+  SubnetIds: Array<string>;
+  Options?: v.InferOutput<
+    (typeof ec2TransitGatewayVpcAttachmentItems)["Options"]["value"]
+  >;
+};
+
+export type EC2TransitGatewayVpcAttachmentReadResult = {
+  VpcOwnerId?: string;
+  State?: (typeof values)["State"][number];
+  CreationTime?: Date;
+};
+
+export type EC2TransitGatewayVpcAttachmentSchema = {
+  Key: EC2TransitGatewayVpcAttachmentKey;
+  CreateParams: EC2TransitGatewayVpcAttachmentCreateParams;
+  UpdateParams: EC2TransitGatewayVpcAttachmentUpdateParams;
+  ReadResult: EC2TransitGatewayVpcAttachmentReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2TransitGatewayVpcAttachmentDependencies = {
+  transitGateway: EC2TransitGatewayInstance;
+  subnet: EC2SubnetInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns TransitGatewayAttachmentId.
+// TODO: NatSystemRouteSupport is not a param, since
+//   CreateTransitGatewayVpcAttachment doesn't send it. It is set by
+//   ModifyTransitGatewayAttachmentNatConfiguration.
+// TODO: NatGatewayRules is not a param, since CreateTransitGatewayVpcAttachment
+//   doesn't send it. It is set by ModifyTransitGatewayAttachmentNatConfiguration.
+// TODO: Tags is not a param, since CreateTransitGatewayVpcAttachment doesn't
+//   send it. It is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: NatGatewaySupport is not a param, since
+//   CreateTransitGatewayVpcAttachment doesn't send it. It is set by
+//   ModifyTransitGatewayAttachmentNatConfiguration.
+const ec2TransitGatewayVpcAttachment =
+  resource<EC2TransitGatewayVpcAttachmentSchema>({
+    type: "aws/ec2/EC2TransitGatewayVpcAttachment",
+    provider: "@notation/aws/resources/ec2",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const ec2TransitGatewayVpcAttachmentItems = {
+  /** The ID of the attachment. */
+  TransitGatewayAttachmentId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the transit gateway. */
+  TransitGatewayId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The IDs of one or more subnets. */
+  SubnetIds: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  /** The VPC attachment options. */
+  Options: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Enable or disable DNS support. */
+      DnsSupport: v.optional(v.picklist(values["Options.DnsSupport"])),
+      /** Enables you to reference a security group across VPCs attached to a transit gateway to simplify security group management. */
+      SecurityGroupReferencingSupport: v.optional(
+        v.picklist(values["Options.SecurityGroupReferencingSupport"]),
+      ),
+      /** Specifies whether IPv6 support is enabled for the attachment. */
+      Ipv6Support: v.optional(v.picklist(values["Options.Ipv6Support"])),
+      /** Enable or disable support for appliance mode. */
+      ApplianceModeSupport: v.optional(
+        v.picklist(values["Options.ApplianceModeSupport"]),
+      ),
+    }),
+  },
+  /** The ID of the Amazon Web Services account that owns the VPC. */
+  VpcOwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of the VPC attachment. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The creation time. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2TransitGatewayVpcAttachmentCreateParams,
+): CreateTransitGatewayVpcAttachmentInput => ({
+  TransitGatewayId: params.TransitGatewayId,
+  VpcId: params.VpcId,
+  SubnetIds: params.SubnetIds,
+  Options: params.Options,
+});
+
+const updateRequest = (
+  key: EC2TransitGatewayVpcAttachmentKey,
+  params: EC2TransitGatewayVpcAttachmentUpdateParams,
+): ModifyTransitGatewayVpcAttachmentInput => ({
+  TransitGatewayAttachmentId: key.TransitGatewayAttachmentId,
+  Options: params.Options,
+  AddSubnetIds: params.SubnetIds,
+  RemoveSubnetIds: params.SubnetIds,
+});
+
+const readRequest = (key: EC2TransitGatewayVpcAttachmentKey) => ({});
+
+const deleteRequest = (key: EC2TransitGatewayVpcAttachmentKey) => ({
+  TransitGatewayAttachmentId: key.TransitGatewayAttachmentId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeTransitGatewayVpcAttachmentsOutput["TransitGatewayVpcAttachments"]
+  >[number],
+) => ({
+  TransitGatewayId: output.TransitGatewayId,
+  VpcId: output.VpcId,
+  SubnetIds: output.SubnetIds,
+  Options: output.Options,
+  VpcOwnerId: output.VpcOwnerId,
+  State: output.State,
+  CreationTime: output.CreationTime,
+});
+
+/**
+ * Manages transit gateway VPC attachment in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/transit-gateway-vpc-attachment` at version 1.1.0.
+ */
+export const EC2TransitGatewayVpcAttachment = ec2TransitGatewayVpcAttachment
+  .defineSchema(ec2TransitGatewayVpcAttachmentItems)
+  .defineOperations({
+    // TODO: Select one subnet per Availability Zone that should use the
+    //   attachment. A shared transit gateway can require acceptance before the
+    //   attachment becomes available.
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out
+    //   TagSpecifications, which no field maps. The tags to apply to the VPC
+    //   attachment.
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    // TODO: the request of CreateTransitGatewayVpcAttachment leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createTransitGatewayVpcAttachment(
+          createRequest(params),
+        );
+        return {
+          TransitGatewayAttachmentId:
+            output.TransitGatewayVpcAttachment.TransitGatewayAttachmentId,
+        };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match TransitGatewayAttachmentId in the results. Follow pagination
+    //   when the request can return more than one page.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   TransitGatewayAttachmentIds, which no field maps. The IDs of the
+    //   attachments.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   Filters, which no field maps. One or more filters.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   MaxResults, which no field maps. The maximum number of results to return
+    //   with a single call.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   NextToken, which no field maps. The token for the next page of results.
+    // TODO: the request of DescribeTransitGatewayVpcAttachments leaves out
+    //   DryRun, which no field maps. Checks whether you have the required
+    //   permissions for the action, without actually making the request, and
+    //   provides an error response.
+    // TODO: DescribeTransitGatewayVpcAttachments sends no field of the key, so
+    //   the request doesn't name the resource.
+    // TODO: DescribeTransitGatewayVpcAttachments returns its result in pages,
+    //   and the draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeTransitGatewayVpcAttachmentsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeTransitGatewayVpcAttachments(
+          readRequest(key),
+        );
+      } catch (error) {
+        const known = matchError(
+          error,
+          ec2.describeTransitGatewayVpcAttachments,
+        );
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.TransitGatewayVpcAttachments?.find(
+        (entry) =>
+          entry.TransitGatewayAttachmentId === key.TransitGatewayAttachmentId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "EC2TransitGatewayVpcAttachment was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make ModifyTransitGatewayVpcAttachment only when The request
+    //   changes the settings or state managed by
+    //   ModifyTransitGatewayVpcAttachment.
+    // TODO: after ModifyTransitGatewayVpcAttachment, make
+    //   AcceptTransitGatewayVpcAttachment when The request changes the settings
+    //   or state managed by AcceptTransitGatewayVpcAttachment.
+    // TODO: after ModifyTransitGatewayVpcAttachment, make
+    //   ModifyTransitGatewayAttachmentNatConfiguration when The request changes
+    //   the settings or state managed by
+    //   ModifyTransitGatewayAttachmentNatConfiguration.
+    // TODO: Use AddSubnetIds and RemoveSubnetIds to change the attachment's
+    //   Availability Zones.
+    // TODO: the request of ModifyTransitGatewayVpcAttachment leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifyTransitGatewayVpcAttachment(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteTransitGatewayVpcAttachment leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteTransitGatewayVpcAttachment(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteTransitGatewayVpcAttachment);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2TransitGatewayVpcAttachmentDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    TransitGatewayId: deps.transitGateway.output.TransitGatewayId,
+    SubnetIds: deps.subnet.output.SubnetId,
+  }));
+
+export type EC2TransitGatewayVpcAttachmentInstance = InstanceType<
+  typeof EC2TransitGatewayVpcAttachment
+>;

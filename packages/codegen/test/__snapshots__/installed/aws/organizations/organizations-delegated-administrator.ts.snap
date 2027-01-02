@@ -1,0 +1,272 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  RegisterDelegatedAdministratorInput,
+  ListDelegatedServicesForAccountOutput,
+} from "@notation/blueprints-aws-organizations";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { organizationsClient } from "src/resources/organizations/client";
+import type { OrganizationsAccountInstance } from "src/resources/organizations/organizations-account";
+
+const values = (
+  await optionalPackage(
+    "organizations",
+    () =>
+      import("@notation/blueprints-aws-organizations/delegated-administrator"),
+  )
+).values;
+
+export type OrganizationsDelegatedAdministratorKey = {
+  AccountId: string;
+  ServicePrincipal: string;
+};
+
+export type OrganizationsDelegatedAdministratorCreateParams = {
+  AccountId: string;
+  ServicePrincipal: string;
+};
+
+export type OrganizationsDelegatedAdministratorUpdateParams = {};
+
+export type OrganizationsDelegatedAdministratorReadResult = {
+  DelegationEnabledDate?: Date;
+  Arn?: string;
+  Email?: string;
+  Name?: string;
+  Status?: (typeof values)["Status"][number];
+  State?: (typeof values)["State"][number];
+  JoinedMethod?: (typeof values)["JoinedMethod"][number];
+  JoinedTimestamp?: Date;
+};
+
+export type OrganizationsDelegatedAdministratorSchema = {
+  Key: OrganizationsDelegatedAdministratorKey;
+  CreateParams: OrganizationsDelegatedAdministratorCreateParams;
+  UpdateParams: OrganizationsDelegatedAdministratorUpdateParams;
+  ReadResult: OrganizationsDelegatedAdministratorReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type OrganizationsDelegatedAdministratorDependencies = {
+  organizationAccount: OrganizationsAccountInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: The maximum number of delegated administrators depends on the service
+//   principal.
+// TODO: depend on aws/organizations/trusted-service-access, which has no
+//   resource in the package yet.
+const organizationsDelegatedAdministrator =
+  resource<OrganizationsDelegatedAdministratorSchema>({
+    type: "aws/organizations/OrganizationsDelegatedAdministrator",
+    provider: "@notation/aws/resources/organizations",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const organizationsDelegatedAdministratorItems = {
+  // TODO: check: 0 to 12 characters, matching ^\d{12}$.
+  /**
+   * The account ID number of the member account in the organization to register as a delegated administrator.
+   *
+   * Constraint: 0 to 12 characters, matching ^\d{12}$
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]*$.
+  /**
+   * The service principal of the Amazon Web Services service for which you want to make the member account a delegated administrator.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]*$
+   */
+  ServicePrincipal: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The date that the account became a delegated administrator for this service. */
+  DelegationEnabledDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: ListDelegatedServicesForAccount doesn't return it.
+  /** The Amazon Resource Name (ARN) of the delegated administrator's account. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The email address that is associated with the delegated administrator's Amazon Web Services account. */
+  Email: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  /** The friendly name of the delegated administrator's account. */
+  Name: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: ListDelegatedServicesForAccount doesn't return it.
+  /** The status of the delegated administrator's account in the organization. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  // TODO: ListDelegatedServicesForAccount doesn't return it.
+  /** Each state represents a specific phase in the account lifecycle. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  // TODO: ListDelegatedServicesForAccount doesn't return it.
+  /** The method by which the delegated administrator's account joined the organization. */
+  JoinedMethod: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.JoinedMethod),
+  },
+  // TODO: ListDelegatedServicesForAccount doesn't return it.
+  /** The date when the delegated administrator's account became a part of the organization. */
+  JoinedTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: OrganizationsDelegatedAdministratorCreateParams,
+): RegisterDelegatedAdministratorInput => ({
+  AccountId: params.AccountId,
+  ServicePrincipal: params.ServicePrincipal,
+});
+
+const readRequest = (key: OrganizationsDelegatedAdministratorKey) => ({
+  AccountId: key.AccountId,
+});
+
+const deleteRequest = (key: OrganizationsDelegatedAdministratorKey) => ({
+  AccountId: key.AccountId,
+  ServicePrincipal: key.ServicePrincipal,
+});
+
+const readParams = (
+  output: NonNullable<
+    ListDelegatedServicesForAccountOutput["DelegatedServices"]
+  >[number],
+) => ({
+  DelegationEnabledDate: output.DelegationEnabledDate,
+});
+
+/**
+ * Makes an organization member account a delegated administrator for a
+ * supported AWS service.
+ *
+ * Follows the blueprint `aws/organizations/delegated-administrator` at version 1.0.0.
+ */
+export const OrganizationsDelegatedAdministrator =
+  organizationsDelegatedAdministrator
+    .defineSchema(organizationsDelegatedAdministratorItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "unknown", with
+      //   AccountAlreadyRegisteredException already exists.
+      // TODO: The service must support delegated administration and have trusted
+      //   access enabled. Only the management account can register an eligible
+      //   member. The member still needs the IAM permissions of the integrated
+      //   service.
+      // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+      //   an "already exists" error, and deploy takes the existing resource over.
+      //   Throw another error in the catch to fail instead.
+      create: async (params) => {
+        const organizations = organizationsClient();
+        try {
+          await organizations.registerDelegatedAdministrator(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: the request of ListDelegatedServicesForAccount leaves out
+      //   NextToken, which no field maps. The parameter for receiving additional
+      //   results if you receive a NextToken response in a previous request.
+      // TODO: the request of ListDelegatedServicesForAccount leaves out
+      //   MaxResults, which no field maps. The maximum number of items to return in
+      //   the response.
+      // TODO: ListDelegatedServicesForAccount returns its result in pages, and
+      //   the draft reads only the first page.
+      read: async (key) => {
+        let output: ListDelegatedServicesForAccountOutput | undefined;
+        const organizations = organizationsClient();
+        try {
+          output = await organizations.listDelegatedServicesForAccount(
+            readRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            organizations.listDelegatedServicesForAccount,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        const entry = output?.DelegatedServices?.find(
+          (entry) => entry.ServicePrincipal === key.ServicePrincipal,
+        );
+        if (!entry) {
+          throw new ResourceNotFoundError(
+            "OrganizationsDelegatedAdministrator was not found",
+          );
+        }
+        return { ...key, ...readParams(entry) };
+      },
+
+      // TODO: Deregister before removing the account from the organization.
+      //   Deregistration can affect the integrated service’s operation.
+      delete: async (key) => {
+        const organizations = organizationsClient();
+        try {
+          await organizations.deregisterDelegatedAdministrator(
+            deleteRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            organizations.deregisterDelegatedAdministrator,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<OrganizationsDelegatedAdministratorDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      AccountId: deps.organizationAccount.output.Id,
+    }));
+
+export type OrganizationsDelegatedAdministratorInstance = InstanceType<
+  typeof OrganizationsDelegatedAdministrator
+>;
