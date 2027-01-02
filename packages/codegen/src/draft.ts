@@ -853,7 +853,7 @@ export function generate(
     );
     if (state && !spec.waitStates) {
       unsupported(
-        `${name} returns ${state.field}, which shows that the service is still changing the resource, but deploy can wait only for a state that ${read.call.name} returns. Remove ${name} from laterReadCalls, or set waitStates to {} if deploy doesn't need to wait`,
+        `${name} returns ${state.field}, which shows that the service is still changing the resource, but deploy can wait only for a state that ${read.call.name} returns. Remove ${name} from laterReadCalls, or set waitStates to the values of a state that ${read.call.name} returns, or to {} if deploy doesn't need to wait`,
       );
     }
     for (const param of found.keys()) values.missing.delete(param);
