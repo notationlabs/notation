@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/mediapackage/channel",
+  "level": "untested",
+  "deletes": "ingest URLs and credentials",
+  "createCall": "CreateChannel",
+  "updateCalls": ["UpdateChannel"],
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS does not document how to remove the description. Set it to another value instead."
+    }
+  }
+}
