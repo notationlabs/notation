@@ -94,7 +94,14 @@ Create fails if a web ACL with the name exists in the scope, and deploy never ta
 
 ### Secrets in rules
 
-**State keeps the rules as plain text, and everyone who can read the web ACL sees them.** A text in a rule can be a secret, such as the value of a header that only your CDN knows. Notation therefore refuses a `SearchString` or a `RegexString` for a cookie or for a header other than the usual ones, such as `Host` and `User-Agent`. Put such a text in a regex pattern set outside Notation, and refer to the set by its ARN:
+**State keeps the rules as plain text, and everyone who can read the web ACL sees them.** A text in a rule can be a secret, such as the value of a header that only your CDN knows. Notation therefore refuses a `SearchString` or a `RegexString` for these parts of a request:
+
+- Cookies
+- Query arguments and the query string
+- The body, also as JSON
+- Headers other than the usual ones, such as `Host` and `User-Agent`
+
+Put such a text in a regex pattern set outside Notation, and refer to the set by its ARN:
 
 ```ts
 Statement: {
@@ -106,7 +113,11 @@ Statement: {
 },
 ```
 
-Don't use a secret for other parts of the request either, such as the path, and don't put a credential in a rule. If someone adds such a text outside Notation, deploy shows it as `[undeclared]` and doesn't store it.
+If someone adds a text for one of these parts outside Notation, deploy shows it as `[undeclared]` and doesn't store it.
+
+**Don't use a secret for any other part of the request, such as the path.** Notation accepts a text for it and stores it in state as plain text, also if someone added it outside Notation.
+
+A web ACL takes no [credential](../../core/secrets.md) in any parameter, and deploy refuses one before it makes the web ACL.
 
 ### Parameters
 

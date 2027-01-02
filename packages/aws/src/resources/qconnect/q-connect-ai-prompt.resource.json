@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/qconnect/ai-prompt",
+  "level": "untested",
+  "name": "QConnectAIPrompt",
+  "deletes": "ID, which AI agents use",
+  "newKeyEvidence": "The blueprint describes clientToken as the idempotency token of CreateAIPrompt, and says that a request that conflicts with a resource of the same name fails with ConflictException. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "clientToken"
+  ],
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "inferenceConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the inference settings. Set another value instead."
+    }
+  }
+}

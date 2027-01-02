@@ -502,6 +502,27 @@ describe("CloudFrontDistribution", () => {
     });
   });
 
+  it.each([
+    ["Comment", (value: any) => ({ Comment: value })],
+    [
+      "Origins",
+      (OriginPath: any) => ({
+        Origins: [{ ...config.Origins[0]!, OriginPath }],
+      }),
+    ],
+  ])("refuses a credential in %s before any call", async (name, changes) => {
+    await expect(
+      fake.deploy(() => {
+        const secret = new Secret("secret", { config: { Name: "secret" } });
+        new CloudFrontDistribution("site", {
+          config: { ...config, ...changes(secret.credentials.Value) } as any,
+        });
+      }),
+    ).rejects.toThrow(`${name} of`);
+    expect(fake.calls()).toEqual([]);
+    expect(fake.reported()).not.toContain(secretText);
+  });
+
   it("disables, waits and then deletes", async () => {
     await deploy({}, declaredHeader);
     fake.writes.length = 0;

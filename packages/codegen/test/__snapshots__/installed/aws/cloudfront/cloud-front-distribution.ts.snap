@@ -13,10 +13,13 @@ import {
 import { cloudFrontClient } from "src/resources/cloudfront/client";
 import type { CloudFrontCachePolicyInstance } from "src/resources/cloudfront/cloud-front-cache-policy";
 import type { CloudFrontOriginRequestPolicyInstance } from "src/resources/cloudfront/cloud-front-origin-request-policy";
+import type { CloudFrontResponseHeadersPolicyInstance } from "src/resources/cloudfront/cloud-front-response-headers-policy";
 import type { CloudFrontOriginAccessControlInstance } from "src/resources/cloudfront/cloud-front-origin-access-control";
 import type { CloudFrontRealtimeLogConfigInstance } from "src/resources/cloudfront/cloud-front-realtime-log-config";
 import type { CloudFrontKeyGroupInstance } from "src/resources/cloudfront/cloud-front-key-group";
 import type { CloudFrontContinuousDeploymentPolicyInstance } from "src/resources/cloudfront/cloud-front-continuous-deployment-policy";
+import type { CloudFrontVpcOriginInstance } from "src/resources/cloudfront/cloud-front-vpc-origin";
+import type { CloudFrontTrustStoreInstance } from "src/resources/cloudfront/cloud-front-trust-store";
 
 const values = (
   await optionalPackage(
@@ -114,10 +117,13 @@ export type CloudFrontDistributionSchema = {
 export type CloudFrontDistributionDependencies = {
   cachePolicy: CloudFrontCachePolicyInstance;
   originRequestPolicy: CloudFrontOriginRequestPolicyInstance;
+  responseHeadersPolicy: CloudFrontResponseHeadersPolicyInstance;
   originAccessControl: CloudFrontOriginAccessControlInstance;
   realtimeLogConfig: CloudFrontRealtimeLogConfigInstance;
   keyGroup: CloudFrontKeyGroupInstance;
   continuousDeploymentPolicy: CloudFrontContinuousDeploymentPolicyInstance;
+  vpcOrigin: CloudFrontVpcOriginInstance;
+  trustStore: CloudFrontTrustStoreInstance;
 };
 
 // TODO: write the update. The draft has none, since no step of the blueprint's
@@ -129,20 +135,14 @@ export type CloudFrontDistributionDependencies = {
 // TODO: Tags is not a param, since CreateDistribution doesn't send it. It is
 //   set by CreateDistributionWithTags, TagResource of aws/cloudfront/tag,
 //   UntagResource of aws/cloudfront/tag.
-// TODO: depend on aws/cloudfront/response-headers-policy, which has no resource
-//   in the package yet.
 // TODO: depend on aws/cloudfront/field-level-encryption-config, which has no
 //   resource in the package yet.
 // TODO: depend on aws/cloudfront/anycast-ip-list, which has no resource in the
 //   package yet.
 // TODO: depend on aws/cloudfront/connection-function, which has no resource in
 //   the package yet.
-// TODO: depend on aws/cloudfront/vpc-origin, which has no resource in the
-//   package yet.
 // TODO: depend on aws/cloudfront/origin-access-identity, which has no resource
 //   in the package yet.
-// TODO: depend on aws/cloudfront/trust-store, which has no resource in the
-//   package yet.
 // TODO: depend on aws/cloudfront/function, which has no resource in the package
 //   yet.
 // TODO: DefaultCacheBehavior.ForwardedValues: optional, since the validator

@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/ec2/ipam-external-resource-verification-token",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "IpamExternalResourceVerificationTokenIds"
+  ],
+  "fields": {
+    "IpamId": {
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "State": ["create-in-progress", "delete-in-progress"]
+  },
+  "deletedStates": {
+    "State": ["delete-complete"]
+  },
+  "outputs": ["TokenName"]
+}

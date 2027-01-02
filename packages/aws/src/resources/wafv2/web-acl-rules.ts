@@ -172,33 +172,43 @@ const publicHeaders = new Set([
 const isPublic = (header: unknown) =>
   typeof header === "string" && publicHeaders.has(header.toLowerCase());
 
+/** Parts that say what a client asks for or how it connects, without a secret. */
+const publicParts = new Set([
+  "HeaderOrder",
+  "JA3Fingerprint",
+  "JA4Fingerprint",
+  "Method",
+  "UriFragment",
+  "UriPath",
+]);
+
 /**
  * Whether a text that is compared with this part of the request can be a
- * secret, such as a header that only CloudFront knows, or a cookie of a
- * session. State keeps the rules as plain text.
+ * secret, such as a header that only CloudFront knows, or an API key in a query
+ * argument or a body. State keeps the rules as plain text. A part that isn't
+ * known to be public counts as one that can hold a secret.
  */
-function comparesSecret(field: unknown): boolean {
-  if (!isPlainObject(field)) return false;
-  if (field.Cookies) return true;
-  if (isPlainObject(field.SingleHeader)) {
-    return !isPublic(field.SingleHeader.Name);
-  }
-  if (!isPlainObject(field.Headers)) return false;
-  const { MatchPattern } = field.Headers;
-  const included = isPlainObject(MatchPattern)
-    ? MatchPattern.IncludedHeaders
-    : undefined;
-  return !(Array.isArray(included) && included.every(isPublic));
+function comparesSecret(field: Record<string, unknown>): boolean {
+  return Object.entries(field).some(([part, value]) => {
+    if (value === undefined || publicParts.has(part)) return false;
+    if (!isPlainObject(value)) return true;
+    if (part === "SingleHeader") return !isPublic(value.Name);
+    if (part !== "Headers") return true;
+    const included = isPlainObject(value.MatchPattern)
+      ? value.MatchPattern.IncludedHeaders
+      : undefined;
+    return !(Array.isArray(included) && included.every(isPublic));
+  });
 }
 
-const noSecret = <T extends v.GenericSchema<{ FieldToMatch: unknown }>>(
+const noSecret = <T extends v.GenericSchema<{ FieldToMatch: object }>>(
   schema: T,
 ) =>
   v.pipe(
     schema,
     v.check(
-      ({ FieldToMatch }) => !comparesSecret(FieldToMatch),
-      "Expected a part of the request that holds no secret. The text for a custom header or a cookie can be one, and state would keep it as plain text. Put it in a regex pattern set outside Notation, and use a RegexPatternSetReferenceStatement",
+      ({ FieldToMatch }) => !comparesSecret({ ...FieldToMatch }),
+      "Expected a part of the request that holds no secret. The text for a custom header, a cookie, the query string or the body can be one, and state would keep it as plain text. Put it in a regex pattern set outside Notation, and use a RegexPatternSetReferenceStatement",
     ),
   );
 
@@ -668,7 +678,13 @@ export const fromWaf = (
   mapMembers(live ?? [], (key, value, parent) => {
     if (key === "InsertHeaders") return HIDDEN;
     if (key !== "SearchString" && key !== "RegexString") return undefined;
-    if (comparesSecret(parent.FieldToMatch)) return HIDDEN;
+    // A regular expression for exempt paths has no FieldToMatch.
+    if (
+      isPlainObject(parent.FieldToMatch) &&
+      comparesSecret(parent.FieldToMatch)
+    ) {
+      return HIDDEN;
+    }
     return value instanceof Uint8Array
       ? Buffer.from(value).toString("utf8")
       : undefined;

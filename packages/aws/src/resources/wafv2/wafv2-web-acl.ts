@@ -27,6 +27,7 @@ import {
   tagsOfList,
   type Tags,
 } from "src/resources/utils/tags";
+import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { keepContext, waiting } from "src/resources/utils/wait";
 import { wafv2Client } from "./client";
 import {
@@ -306,115 +307,114 @@ const settingsWithDefault = [
  *
  * Follows the blueprint `aws/wafv2/web-acl` at version 1.0.0.
  */
-export const WAFV2WebACL = wafv2WebACLSchema.defineOperations({
-  create: async (params) => {
-    const waf = wafv2Client();
-    try {
-      const { Summary } = await waf.createWebACL({
-        Name: params.Name,
-        Scope: params.Scope,
-        ...managedSettings(params),
-        ...Object.fromEntries(
-          settingsWithDefault.map((name) => [name, params[name]]),
-        ),
-        Tags: tagList(params.Tags, "Key", "Value"),
-      });
-      if (!Summary?.Id) {
-        throw new ResourceCreationUnknownError(
-          "Create did not return Id. Check AWS WAF before retrying.",
-        );
-      }
-      return { Id: Summary.Id };
-    } catch (error) {
-      if (ResourceCreationUnknownError.is(error)) throw error;
-      const known = matchError(error, waf.createWebACL);
-      // A plain error, because deploy must not take the web ACL over.
-      if (known?.code === "WAFDuplicateItemException") {
-        throw new Error(
-          `A web ACL named ${params.Name} already exists, and Notation can't confirm that this deployment created it. If an earlier deploy was interrupted, it may have made the web ACL. Check it in AWS WAF. Delete it and deploy again only if it is yours and nothing uses it.`,
-          { cause: error },
-        );
-      }
-      throw mapToStandardCreateError(error, { known });
-    }
-  },
-
-  read: async (key, _context, params) => {
-    const { WebACL } = await getWebACL(key);
-    const live = readSettings(WebACL, params);
-    return {
-      ...key,
-      ARN: WebACL.ARN,
-      ...live,
-      Tags: await readTags(WebACL.ARN),
-    };
-  },
-
-  update: async (key, patch, params) => {
-    const waf = wafv2Client();
-    const { WebACL, LockToken } = await getWebACL(key);
-    if (Object.keys(patch).some((name) => name !== "Tags")) {
-      try {
-        await waf.updateWebACL({
-          ...key,
-          // AWS WAF refuses the token if someone made a change after the read.
-          // The next attempt then starts with another read.
-          LockToken,
-          ...managedSettings(params),
-          ...(Object.fromEntries(
-            settingsWithDefault.map((name) => [
-              name,
-              name in patch ? params[name] : (params[name] ?? WebACL[name]),
-            ]),
-          ) as Partial<UpdateWebACLInput>),
-          // AWS WAF removes what an update leaves out, except for
-          // ApplicationConfig.
-          MonetizationConfig: WebACL.MonetizationConfig,
-        });
-      } catch (error) {
-        throw mapToStandardError(error, {
-          known: matchError(error, waf.updateWebACL),
-        });
-      }
-    }
-    if ("Tags" in patch) await writeTags(WebACL.ARN, params.Tags ?? {});
-  },
-
-  delete: async (key, _state, context) =>
-    keepContext(context, async () => {
+export const WAFV2WebACL = refuseCredentials(
+  wafv2WebACLSchema.defineOperations({
+    create: async (params) => {
       const waf = wafv2Client();
       try {
-        const { LockToken } = await getWebACL(key);
-        await waf.deleteWebACL({ ...key, LockToken });
-      } catch (error) {
-        if (ResourceNotFoundError.is(error)) return;
-        const known = matchError(error, waf.deleteWebACL);
-        if (known?.kind === "not found") return;
-        if (known?.code !== "WAFAssociatedItemException") {
-          throw mapToStandardError(error, { known });
+        const { Summary } = await waf.createWebACL({
+          Name: params.Name,
+          Scope: params.Scope,
+          ...managedSettings(params),
+          ...Object.fromEntries(
+            settingsWithDefault.map((name) => [name, params[name]]),
+          ),
+          Tags: tagList(params.Tags, "Key", "Value"),
+        });
+        if (!Summary?.Id) {
+          throw new ResourceCreationUnknownError(
+            "Create did not return Id. Check AWS WAF before retrying.",
+          );
         }
-        // The same destroy can have removed an association a moment ago, so
-        // wait for some minutes before giving up.
-        const inUse = typeof context?.inUse === "number" ? context.inUse : 0;
-        if (inUse < 8) {
-          throw waiting("other resources to release the web ACL", context, {
-            inUse: inUse + 1,
+        return { Id: Summary.Id };
+      } catch (error) {
+        if (ResourceCreationUnknownError.is(error)) throw error;
+        const known = matchError(error, waf.createWebACL);
+        // A plain error, because deploy must not take the web ACL over.
+        if (known?.code === "WAFDuplicateItemException") {
+          throw new Error(
+            `A web ACL named ${params.Name} already exists, and Notation can't confirm that this deployment created it. If an earlier deploy was interrupted, it may have made the web ACL. Check it in AWS WAF. Delete it and deploy again only if it is yours and nothing uses it.`,
+            { cause: error },
+          );
+        }
+        throw mapToStandardCreateError(error, { known });
+      }
+    },
+
+    read: async (key, _context, params) => {
+      const { WebACL } = await getWebACL(key);
+      const live = readSettings(WebACL, params);
+      return {
+        ...key,
+        ARN: WebACL.ARN,
+        ...live,
+        Tags: await readTags(WebACL.ARN),
+      };
+    },
+
+    update: async (key, patch, params) => {
+      const waf = wafv2Client();
+      const { WebACL, LockToken } = await getWebACL(key);
+      if (Object.keys(patch).some((name) => name !== "Tags")) {
+        try {
+          await waf.updateWebACL({
+            ...key,
+            // AWS WAF refuses the token if someone made a change after the read.
+            // The next attempt then starts with another read.
+            LockToken,
+            ...managedSettings(params),
+            ...(Object.fromEntries(
+              settingsWithDefault.map((name) => [
+                name,
+                name in patch ? params[name] : (params[name] ?? WebACL[name]),
+              ]),
+            ) as Partial<UpdateWebACLInput>),
+            // AWS WAF removes what an update leaves out, except for
+            // ApplicationConfig.
+            MonetizationConfig: WebACL.MonetizationConfig,
+          });
+        } catch (error) {
+          throw mapToStandardError(error, {
+            known: matchError(error, waf.updateWebACL),
           });
         }
-        throw new ResourceDeletionRefusedError(
-          `The web ACL ${key.Name} still protects a resource. Remove it from the resources and CloudFront distributions that use it, then try again.`,
-          { cause: error },
-        );
       }
-    }),
+      if ("Tags" in patch) await writeTags(WebACL.ARN, params.Tags ?? {});
+    },
 
-  // An update gets undefined in place of a credential that didn't change, so it
-  // would drop the credential from the rules.
-  rejectChange: (_previous, desired) =>
-    findCredentialMarkers(desired).length > 0
-      ? "A web ACL can't hold a credential, because everyone who can read the web ACL sees it. Put the text in a regex pattern set outside Notation, and refer to the set instead."
-      : undefined,
-});
+    delete: async (key, _state, context) =>
+      keepContext(context, async () => {
+        const waf = wafv2Client();
+        try {
+          const { LockToken } = await getWebACL(key);
+          await waf.deleteWebACL({ ...key, LockToken });
+        } catch (error) {
+          if (ResourceNotFoundError.is(error)) return;
+          const known = matchError(error, waf.deleteWebACL);
+          if (known?.kind === "not found") return;
+          if (known?.code !== "WAFAssociatedItemException") {
+            throw mapToStandardError(error, { known });
+          }
+          // The same destroy can have removed an association a moment ago, so
+          // wait for some minutes before giving up.
+          const inUse = typeof context?.inUse === "number" ? context.inUse : 0;
+          if (inUse < 8) {
+            throw waiting("other resources to release the web ACL", context, {
+              inUse: inUse + 1,
+            });
+          }
+          throw new ResourceDeletionRefusedError(
+            `The web ACL ${key.Name} still protects a resource. Remove it from the resources and CloudFront distributions that use it, then try again.`,
+            { cause: error },
+          );
+        }
+      }),
+  }),
+  {
+    reason:
+      "Everyone who can read the web ACL would see it. Put the text in a regex pattern set outside Notation, and refer to the set instead.",
+  },
+);
 
 export type WAFV2WebACLInstance = InstanceType<typeof WAFV2WebACL>;
 

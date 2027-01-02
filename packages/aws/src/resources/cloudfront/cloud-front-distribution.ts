@@ -17,6 +17,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
+import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import {
   replaceTags,
   tagList,
@@ -252,7 +253,7 @@ const cloudFrontDistributionSchema = cloudFrontDistribution.defineSchema({
  *
  * Follows the blueprint `aws/cloudfront/distribution` at version 2.0.0.
  */
-export const CloudFrontDistribution =
+export const CloudFrontDistribution = refuseCredentials(
   cloudFrontDistributionSchema.defineOperations({
     create: async (params) => {
       assertHeaderOrigins(params);
@@ -368,7 +369,14 @@ export const CloudFrontDistribution =
           throw mapToStandardError(error, { known });
         }
       }),
-  });
+  }),
+  {
+    // A read returns all other settings as plain text, and it goes into state.
+    reason:
+      "Everyone who can read the distribution would see it. Only the values in OriginCustomHeaders can be credentials.",
+    allowed: ["OriginCustomHeaders"],
+  },
+);
 
 export type CloudFrontDistributionInstance = InstanceType<
   typeof CloudFrontDistribution

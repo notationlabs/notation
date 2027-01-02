@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as v from "valibot";
 import {
   credentialMarker,
+  resource,
   ResourceDeletionRefusedError,
   ResourceOperationPendingError,
   type ResourceOperationContext,
@@ -18,6 +20,30 @@ let acls: Map<string, { settings: any; lock: number; tags: Map<string, any> }>;
 let associations: Map<string, string>;
 let refuse: { call: string; code: string; times: number } | undefined;
 let fake: ReturnType<typeof fakeDeploys>;
+
+/** A source of a credential, which can also take one. */
+const Secret = resource<{
+  Key: { Name: string };
+  CreateParams: { Name: string; Note?: string };
+  UpdateParams: { Note?: string };
+  ReadResult: {};
+}>({ type: "test/fake/secret", deletes: false, provider: "test" })
+  .defineSchema({
+    Name: {
+      propertyType: "param",
+      presence: "required",
+      immutable: true,
+      primaryKey: true,
+      value: v.string(),
+    },
+    Note: { propertyType: "param", presence: "optional", value: v.string() },
+    Value: { propertyType: "credential", value: v.string() },
+  })
+  .defineOperations({
+    create: async () => ({ Value: "hunter2" }),
+    update: async () => undefined,
+    delete: async () => undefined,
+  });
 
 const refuseOnce = (call: string) => {
   if (refuse?.call === call && refuse.times-- > 0) throw refusal(refuse.code);
@@ -116,6 +142,7 @@ beforeEach(() => {
   fake = fakeDeploys("wafv2", "WAFV2Client", answers, [
     WAFV2WebACL,
     WAFV2WebACLAssociation,
+    Secret,
   ]);
 });
 afterEach(() => fake.close());
@@ -338,6 +365,20 @@ describe("WAFV2WebACL", () => {
   });
 
   describe("secrets", () => {
+    const valuesOfClients = [
+      { SingleQueryArgument: { Name: "api_key" } },
+      { AllQueryArguments: {} },
+      { QueryString: {} },
+      { Body: { OversizeHandling: "MATCH" } },
+      {
+        JsonBody: {
+          MatchPattern: { All: {} },
+          MatchScope: "VALUE",
+          OversizeHandling: "MATCH",
+        },
+      },
+    ];
+
     it.each([
       { SingleHeader: { Name: "X-Origin-Verify" } },
       {
@@ -354,6 +395,7 @@ describe("WAFV2WebACL", () => {
           OversizeHandling: "MATCH",
         },
       },
+      ...valuesOfClients,
     ])("refuses a text for %j", async (field) => {
       await expect(
         deploy({ Rules: byteMatch(field, "hunter2") }),
@@ -361,18 +403,46 @@ describe("WAFV2WebACL", () => {
       expect(fake.calls()).toEqual([]);
     });
 
-    it("accepts a text for a header that every client sends", async () => {
-      await deploy({ Rules: byteMatch({ SingleHeader: { Name: "Host" } }) });
+    it.each([
+      { SingleHeader: { Name: "Host" } },
+      { Method: {} },
+      { UriPath: {} },
+    ])("accepts a text for %j, and then sees no difference", async (field) => {
+      const Rules = byteMatch(field);
+      await deploy({ Rules });
       expect(fake.calls()).toEqual(["CreateWebACL"]);
+      fake.writes.length = 0;
+      await deploy({ Rules });
+      expect(fake.calls()).toEqual([]);
     });
 
-    it("never reads a secret that someone else put in a rule", async () => {
+    it.each([
+      { SingleHeader: { Name: "X-Origin-Verify" } },
+      ...valuesOfClients,
+      // A part that AWS WAF might add later.
+      { SomethingNew: {} },
+    ])("never reads a text that someone else added for %j", async (field) => {
       await deploy();
-      const live = acls.get("shop")!.settings;
-      live.Rules = byteMatch(
-        { SingleHeader: { Name: "X-Origin-Verify" } },
+      acls.get("shop")!.settings.Rules = byteMatch(
+        field,
         Buffer.from("hunter2"),
       );
+      for (const params of [config, undefined]) {
+        const read = await acl().read!(key, undefined, params as never);
+        expect(JSON.stringify(read)).not.toContain("hunter2");
+        expect(JSON.stringify(read)).toContain("[undeclared]");
+      }
+      await deploy();
+      expect(JSON.stringify(await fake.record("shop"))).not.toContain(
+        "hunter2",
+      );
+      expect(fake.reported()).not.toContain("hunter2");
+      expect(acls.get("shop")!.settings.Rules).toHaveLength(2);
+    });
+
+    it("never reads a header that someone else makes AWS WAF add", async () => {
+      await deploy();
+      const live = acls.get("shop")!.settings;
       live.DefaultAction = {
         Allow: {
           CustomRequestHandling: {
@@ -400,10 +470,40 @@ describe("WAFV2WebACL", () => {
       );
       const read = await acl().read!(key, undefined, params);
       expect(JSON.stringify(read)).not.toContain("hunter2");
-      expect(
-        (acl() as any).rejectChange(config, params, { replace: false }),
-      ).toContain("can't hold a credential");
     });
+
+    const source = () => new Secret("secret", { config: { Name: "secret" } });
+    it.each([
+      [
+        "a rule",
+        () => ({
+          Rules: byteMatch({ UriPath: {} }, source().credentials.Value),
+        }),
+      ],
+      ["another setting", () => ({ Description: source().credentials.Value })],
+      [
+        "a param of another resource",
+        () => {
+          const copy = new Secret("copy", {
+            config: { Name: "copy", Note: source().credentials.Value as any },
+          });
+          return { Description: copy.outputRef("Note") };
+        },
+      ],
+    ])(
+      "refuses a credential in %s before the first create",
+      async (_name, changes) => {
+        await expect(
+          fake.deploy(() => {
+            new WAFV2WebACL("shop", {
+              config: { ...config, ...changes() } as any,
+            });
+          }),
+        ).rejects.toThrow("can't take a credential");
+        expect(fake.calls()).toEqual([]);
+        expect(await fake.record("shop")).toBeUndefined();
+      },
+    );
   });
 
   it.each([

@@ -1,0 +1,38 @@
+{
+  "blueprint": "aws/cloudfront/connection-group",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetConnectionGroup",
+  "fields": {
+    "AnycastIpListId": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the list. Set the value that you want instead."
+    },
+    "ViewerFallback": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the fallback. Set the value that you want instead."
+    },
+    "Tags": {
+      "rejectReplace": "Notation sets the tags only when it creates the resource. Change them in CloudFront instead."
+    },
+    "Ipv6Enabled": {
+      "clear": true
+    },
+    "Enabled": {
+      "clear": true
+    }
+  },
+  "deleteCall": "DeleteConnectionGroup",
+  "newKeyEvidence": "The blueprint's test created a connection group with the name of another one. CloudFront refused it with EntityAlreadyExists.",
+  "beforeDelete": {
+    "call": "UpdateConnectionGroup",
+    "when": {
+      "Enabled": ["true"]
+    },
+    "send": {
+      "Enabled": false
+    },
+    "evidence": "The request names only this group and keeps its other settings. The blueprint's tests deleted a group right after this call, while its status was still InProgress. CloudFront refuses the call with ResourceInUse if a distribution tenant uses the group, so it can't stop traffic of a tenant."
+  },
+  "outputs": ["Arn", "RoutingEndpoint"]
+}
