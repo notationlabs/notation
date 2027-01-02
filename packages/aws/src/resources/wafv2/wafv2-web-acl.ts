@@ -133,8 +133,7 @@ const NAME = "WAFV2WebACL";
 const wafv2WebACL = resource<WAFV2WebACLSchema>({
   type: "aws/wafv2/WAFV2WebACL",
   provider: "@notation/aws/resources/wafv2",
-  // It holds only settings, and AWS WAF deletes it only while nothing uses it.
-  deletes: false,
+  deletes: "protection of the resources that use it",
   readLagsCreate: true,
 });
 

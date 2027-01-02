@@ -215,6 +215,8 @@ The output is `VpcId`.
 | `Ipv6CidrBlock`, `Ipv6Pool`, `Ipv6CidrBlockNetworkBorderGroup` | Fixed. An IPv6 range of your own |
 | `Ipv4IpamPoolId`, `Ipv4NetmaskLength`, `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | Fixed. Ranges from an IPAM pool |
 
+**Deploy asks you to approve a replacement, because other resources run in the VPC.** It refuses to replace the VPC only because an IPv6 input changed. To replace it anyway, pass `--replace` with its ID.
+
 EC2 creates a default security group, network ACL and route table with the VPC, and deletes them with it. Notation doesn't manage them, and neither DHCP options nor encryption controls.
 
 ### Subnet
@@ -233,6 +235,8 @@ The output is `SubnetId`.
 | `EnableDns64` | Whether DNS returns IPv6 addresses for services that only have IPv4. Default `false` |
 | `PrivateDnsHostnameTypeOnLaunch` | `"ip-name"` or `"resource-name"`. Default `"ip-name"` |
 | `EnableResourceNameDnsARecordOnLaunch`, `EnableResourceNameDnsAAAARecordOnLaunch` | Whether DNS answers for the resource names of instances. Default `false` |
+
+Deploy asks you to approve a replacement, and refuses to replace the subnet only because an IPv6 input changed, as for a [VPC](#vpc).
 
 Notation can't manage subnets with only IPv6, or those on an Outpost.
 

@@ -65,7 +65,7 @@ export type EC2NatGatewaySchema = {
 const ec2NatGateway = resource<EC2NatGatewaySchema>({
   type: "aws/ec2/EC2NatGateway",
   provider: "@notation/aws/resources/ec2",
-  deletes: false,
+  deletes: "internet access, which its subnets use",
 });
 
 const ec2NatGatewayItems = {

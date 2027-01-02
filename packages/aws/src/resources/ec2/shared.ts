@@ -5,6 +5,7 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type RejectChangeContext,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { ec2Client } from "src/resources/ec2/client";
@@ -286,3 +287,22 @@ export async function configureNew(
 /** The ID of the resource that an earlier attempt of this create made. */
 export const createdId = (context: ResourceOperationContext | undefined) =>
   typeof context?.id === "string" ? context.id : undefined;
+
+/**
+ * The reason not to replace a network only because its IPv6 inputs changed. EC2
+ * can change them in place, which deploy can't do yet. `others` are the other
+ * inputs that force a replace, such as the VPC of a subnet.
+ */
+export function ipv6ReplaceReason<Params extends object>(
+  kind: string,
+  previous: Partial<Params>,
+  desired: Params | undefined,
+  { replace, requested }: RejectChangeContext,
+  inputs: { ipv6: (keyof Params)[]; others: (keyof Params)[] },
+): string | undefined {
+  if (!desired || !replace || requested) return undefined;
+  const isChanged = (name: keyof Params) => previous[name] !== desired[name];
+  const changed = inputs.ipv6.filter(isChanged);
+  if (!changed.length || inputs.others.some(isChanged)) return undefined;
+  return `Deploy can't change ${changed.join(" and ")} of a ${kind} in place, and a replace would delete the ${kind}. Set it back to the old value in your code. To replace the ${kind} anyway, pass --replace with its ID.`;
+}

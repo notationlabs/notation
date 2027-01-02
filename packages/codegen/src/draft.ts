@@ -1932,9 +1932,13 @@ function generatedParams(
         `The config can't give the ID of an entry of ${lost}, so ${sender!.call.name} might make the entries again with new IDs`,
       );
     }
-    if (immutable && field === tagsField(blueprint) && !field.createOnly) {
+    if (
+      immutable &&
+      field === tagsField(blueprint) &&
+      !(field.createOnly && choice?.rejectReplace)
+    ) {
       unsupported(
-        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out${field.createOnly ? `, or set rejectReplace in fields.${path} to a message that refuses the change` : ""}`,
       );
     }
     const overwriting = updates.find((op) =>

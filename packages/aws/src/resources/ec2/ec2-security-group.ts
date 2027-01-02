@@ -31,7 +31,7 @@ const ec2SecurityGroup = resource<EC2SecurityGroupSchema>({
   type: "aws/ec2/EC2SecurityGroup",
   provider: "@notation/aws/resources/ec2",
   // EC2 refuses to delete a group that is in use.
-  deletes: false,
+  deletes: "firewall rules of the resources that use it",
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,
 });

@@ -47,7 +47,7 @@ export type EFSAccessPointSchema = {
 const efsAccessPoint = resource<EFSAccessPointSchema>({
   type: "aws/efs/EFSAccessPoint",
   provider: "@notation/aws/resources/efs",
-  deletes: false,
+  deletes: "ID, which clients use to mount the file system",
 });
 
 const efsAccessPointItems = {
@@ -301,6 +301,11 @@ export const EFSAccessPoint = efsAccessPoint
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EFSAccessPoint would delete its ID, which clients use to mount the file system."
+        : undefined,
   });
 
 export type EFSAccessPointInstance = InstanceType<typeof EFSAccessPoint>;

@@ -7,6 +7,7 @@ import {
   configureNew,
   createdId,
   createError,
+  ipv6ReplaceReason,
   readOne,
   removeWhenFree,
   setTags,
@@ -60,7 +61,7 @@ const ec2Subnet = resource<EC2SubnetSchema>({
   type: "aws/ec2/EC2Subnet",
   provider: "@notation/aws/resources/ec2",
   // EC2 refuses to delete a subnet that is in use.
-  deletes: false,
+  deletes: "subnet that other resources run in",
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,
 });
@@ -221,6 +222,19 @@ export const EC2Subnet = ec2SubnetSchema.defineOperations({
 
   delete: (key, _state, context) =>
     removeWhenFree(key.SubnetId, context, () => ec2Client().deleteSubnet(key)),
+
+  rejectChange: (previous, desired, context) =>
+    ipv6ReplaceReason("subnet", previous, desired, context, {
+      ipv6: ["Ipv6CidrBlock", "Ipv6IpamPoolId", "Ipv6NetmaskLength"],
+      others: [
+        "VpcId",
+        "CidrBlock",
+        "AvailabilityZone",
+        "AvailabilityZoneId",
+        "Ipv4IpamPoolId",
+        "Ipv4NetmaskLength",
+      ],
+    }),
 });
 
 export type EC2SubnetInstance = InstanceType<typeof EC2Subnet>;
