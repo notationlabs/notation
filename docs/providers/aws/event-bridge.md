@@ -255,7 +255,7 @@ export const handler: LambdaHandler<typeof lambda> = async (event) => {
 };
 ```
 
-## Archives and global endpoints
+## Archives, global endpoints and API destinations
 
 Import these low-level classes from `eventBridge` in `@notation/aws/resources`.
 
@@ -265,8 +265,9 @@ Import these low-level classes from `eventBridge` in `@notation/aws/resources`.
 | :--- | :--- | :--- |
 | [`EventBridgeArchive`](#archive) | Events of a bus that you can replay later | **Untested** |
 | [`EventBridgeEndpoint`](#global-endpoint) | An endpoint that fails over between two regions | **Untested** |
+| [`EventBridgeApiDestination`](#api-destination) | A URL that rules and pipes can send events to | **Untested** |
 
-Names are fixed, and deploy refuses a name that already exists. `Description` and some other fields are required, because AWS doesn't document how an update clears them. Use a description that isn't empty.
+Names are fixed, and deploy refuses a name that already exists. AWS doesn't document how an update clears `Description` and some other fields. An archive and an endpoint therefore require them, and need a description that isn't empty.
 
 ### Archive
 
@@ -325,6 +326,41 @@ Create the health check, the role and the bus of the second region outside this 
 **Deleting the endpoint loses its ID and URL**, so senders that use them stop working. Read both in the AWS console, because the resource has no outputs for them.
 
 Deploy needs the permissions `CreateEndpoint`, `DescribeEndpoint`, `UpdateEndpoint` and `DeleteEndpoint` of `events`, and `iam:PassRole` for the role.
+
+### API destination
+
+An API destination is an HTTP endpoint that a rule or a pipe can send events to. Set the environment variable `CRM_WEBHOOK_URL` to its URL:
+
+```ts [infra/crm.ts]
+import { eventBridge } from "@notation/aws/resources";
+import { sources } from "@notation/std/resources";
+
+const crmUrl = new sources.Env("crm-url", {
+  config: { key: "CRM_WEBHOOK_URL" },
+});
+
+export const crm = new eventBridge.EventBridgeApiDestination("crm", {
+  config: {
+    Name: "crm",
+    Description: "Sends new orders to the CRM",
+    ConnectionArn:
+      "arn:aws:events:eu-north-1:123456789012:connection/crm/11111111-2222-3333-4444-555555555555",
+    InvocationEndpoint: crmUrl.credentials.value, // <- stays out of state
+    HttpMethod: "POST",
+    InvocationRateLimitPerSecond: 50,
+  },
+});
+```
+
+The output `ApiDestinationArn` is the ARN for the target of a rule or a pipe.
+
+- **The URL can be a secret.** Anyone who has the URL of a webhook with a token can often send to it. Plans, logs and errors never show `InvocationEndpoint`, but **the state stores a URL that you write as plain text in your code**. Always pass the URL of a webhook from a [credential source](../../core/secrets.md#external-sources), as above.
+- Deploy can't see that someone changed the URL outside Notation.
+- Create the connection, which holds the credentials for the endpoint, outside Notation.
+- `Description` and `InvocationRateLimitPerSecond` are optional. Once set, they can change but not be removed.
+- **Deleting the API destination loses its ARN**, and the rules and pipes that use the ARN can't send to it any more. Deploy and destroy ask you to approve this loss first.
+
+Deploy needs the permissions `CreateApiDestination`, `DescribeApiDestination`, `UpdateApiDestination` and `DeleteApiDestination` of `events`.
 
 ## Reference
 

@@ -1,11 +1,13 @@
 # Amazon SES
 
-Amazon Simple Email Service (SES) sends email for your app. These resources manage the templates of the email, the lists of people who get it, and how SES sends it and reports on it. They use version 2 of the SES API.
+Amazon Simple Email Service (SES) sends email for your app. These resources manage the domains that you send from, the templates of the email, the lists of people who get it, and how SES sends it and reports on it. They use version 2 of the SES API.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage that doesn't send production email first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| [`SESv2EmailIdentity`](#email-identity) | A domain or an address that you send from | **Untested** |
+| [`SESv2EmailIdentityPolicy`](#email-identity-policy) | Who else can send from it | **Untested** |
 | [`SESv2EmailTemplate`](#email-template) | The subject and body of an email | **Untested** |
 | [`SESv2CustomVerificationEmailTemplate`](#custom-verification-email-template) | The email that asks someone to verify their address | **Untested** |
 | [`SESv2ContactList`](#contact-list) | A list of recipients and the topics they can choose | **Untested** |
@@ -20,14 +22,90 @@ SES is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-sesv2")
 ```
 
-Notation doesn't manage email identities, configuration sets, tenants or the contacts in a list. Create them outside Notation and use their names in your code.
+Notation doesn't manage configuration sets, tenants or the contacts in a list. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
 Import the classes from the path of the service, `@notation/aws/resources/sesv2`.
 
 - **Names are fixed.** Deploy refuses a change of a name, and fails if the name already exists in the account and region.
-- **Notation doesn't manage their tags.** Tags that you add in AWS stay as they are.
+- **Notation manages the tags of an email identity only.** Tags that you add to the other resources in AWS stay as they are.
+
+## Email identity
+
+An email identity is a domain or an email address that you send from. SES sends nothing from it until you prove that it is yours. This declares a domain:
+
+```ts [infra/email.ts]
+import { SESv2EmailIdentity } from "@notation/aws/resources/sesv2";
+
+export const domain = new SESv2EmailIdentity("email:domain", {
+  config: {
+    EmailIdentity: "example.com",
+    NextSigningKeyLength: "RSA_2048_BIT",
+    Tags: { team: "shop" },
+  },
+});
+```
+
+SES makes the keys with which it signs your email (DKIM), and finds the public keys through three CNAME records. **Deploy doesn't wait for the verification, because you have to publish the records first.** Each text in the output `DkimTokens` makes one record, whose value ends with the output `SigningHostedZone`:
+
+| Name | Value |
+| :--- | :--- |
+| `<token>._domainkey.example.com` | `<token>.<SigningHostedZone>` |
+
+SES also shows the records of your domain in its console. Once it finds them, which can take up to 72 hours, the output `VerifiedForSendingStatus` is `true`. For an email address, SES sends an email with a link instead, and someone has to follow it.
+
+These parameters are optional:
+
+| Parameter | Description |
+| :--- | :--- |
+| `NextSigningKeyLength` | The length of the DKIM keys that SES makes, `"RSA_1024_BIT"` or `"RSA_2048_BIT"` |
+| `DomainSigningSelector`, `DomainSigningPrivateKey` | A DKIM key of your own, in place of the ones that SES makes. Publish the public key at `<selector>._domainkey.<domain>` |
+| `SigningEnabled` | Whether SES signs your email with DKIM |
+| `ConfigurationSetName` | The configuration set for email that names no other |
+| `FeedbackForwardingStatus` | Whether SES forwards bounces and complaints by email. Before you turn it off, send these events to an [event destination](#event-destination) |
+| `MailFromAttributes` | `MailFromDomain`, a subdomain that receiving servers see as the sender, and `BehaviorOnMxFailure`, which is `"USE_DEFAULT_VALUE"` or `"REJECT_MESSAGE"`. The subdomain needs the MX record of SES |
+| `Tags` | All the tags of the identity. Deploy removes a tag that someone else added |
+
+- **Deploy leaves a setting alone that your code never had.** AWS doesn't document how to remove a setting, so deploy refuses to remove one from your code. Set the value that you want instead.
+- **`DomainSigningPrivateKey` must be a credential.** Deploy refuses a plain string, because it would end up in the state. Use a [credential source](../../core/secrets.md#external-sources), with the key in base64 and without the lines around it. To change the selector, give the source a new version in the same deploy. SES never returns the key or the selector, so deploy can't see that someone changed them outside Notation.
+- If you change the DKIM key, publish the new public key first. SES can't sign your email until it finds the key.
+- Write a domain in lowercase. An email address can have uppercase letters only before the `@`.
+- Notation can't copy the DKIM keys of an identity in another region.
+
+**Deleting the identity stops all email from it, and you have to verify it again.** Deploy and destroy ask you to approve this loss first.
+
+Deploy refuses an identity that the account already has in the region, such as one that an interrupted deploy made. Delete it in SES and deploy again only if nobody sends with it.
+
+## Email identity policy
+
+A policy lets another AWS account or user send from your identity. This allows one account to use the domain:
+
+```ts [infra/email.ts]
+import { SESv2EmailIdentityPolicy } from "@notation/aws/resources/sesv2";
+
+new SESv2EmailIdentityPolicy("email:domain:partner", {
+  config: {
+    EmailIdentity: domain.outputRef("EmailIdentity"),
+    PolicyName: "partner",
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::210987654321:root" },
+          Action: ["ses:SendEmail", "ses:SendRawEmail"],
+          Resource: "arn:aws:ses:eu-west-1:123456789012:identity/example.com",
+        },
+      ],
+    },
+  },
+});
+```
+
+An identity can have up to 20 policies, each with its own name. One resource manages one policy and leaves the others alone. A policy has at most 4,096 characters as JSON.
+
+After a delete, the other account can no longer send from the identity. If you delete the identity, SES deletes its policies too.
 
 ## Email template
 
@@ -196,6 +274,8 @@ Deploy needs these permissions of `ses`:
 
 | Resource | Permissions |
 | :--- | :--- |
+| Email identity | `CreateEmailIdentity`, `GetEmailIdentity`, `DeleteEmailIdentity`, `PutEmailIdentityDkimSigningAttributes`, `PutEmailIdentityDkimAttributes`, `PutEmailIdentityConfigurationSetAttributes`, `PutEmailIdentityFeedbackAttributes`, `PutEmailIdentityMailFromAttributes`, `ListTagsForResource`, `TagResource` and `UntagResource` |
+| Email identity policy | `CreateEmailIdentityPolicy`, `GetEmailIdentityPolicies`, `UpdateEmailIdentityPolicy` and `DeleteEmailIdentityPolicy` |
 | Email template | `CreateEmailTemplate`, `GetEmailTemplate`, `UpdateEmailTemplate` and `DeleteEmailTemplate` |
 | Custom verification email template | `CreateCustomVerificationEmailTemplate`, `GetCustomVerificationEmailTemplate`, `UpdateCustomVerificationEmailTemplate` and `DeleteCustomVerificationEmailTemplate` |
 | Contact list | `CreateContactList`, `GetContactList`, `UpdateContactList` and `DeleteContactList` |
