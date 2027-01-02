@@ -570,6 +570,50 @@ it("takes an AWS resource in a deleted state for missing", () => {
   expect(generate(b, groupSpec).code).toContain(deleted);
 });
 
+it("finds an AWS resource by a key that the request and the list share", () => {
+  const b = structuredClone(scheduleGroup);
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  const read = b.operations.find((op) => op.name === "read")!;
+  read.steps[0]!.oneOfCalls = ["ListScheduleGroups"];
+  const list = call("ListScheduleGroups");
+  // The key is an account and the name of a group in it.
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const account = { ...structuredClone(name), name: "Account" };
+  delete account.requiredBy;
+  b.fields.push(account);
+  b.identity.fields = ["Account", "Name"];
+  const mapping = { path: "Account", field: "Account" };
+  for (const sender of ["CreateScheduleGroup", "DeleteScheduleGroup"]) {
+    call(sender).sends.push(mapping);
+  }
+  list.sends = [mapping, { path: "NextToken", type: "string", text: "" }];
+  const token = list.returns.find((entry) => entry.path === "NextToken")!;
+  const spec = {
+    ...groupSpec,
+    tags: false,
+    omitRequests: ["ClientToken"],
+  };
+
+  // A list of bare names, next to the account that the request has sent.
+  list.returns = [mapping, { path: "Names[]", field: "Name" }, token];
+  const { code } = generate(b, spec);
+  expect(code).toContain("entries: page.Names, next: page.NextToken");
+  expect(code).toContain("(entry) => [entry], [key.Name]");
+
+  // The entries have only the name, so the request has to decide the account.
+  b.identity.fields = ["Name", "Account"];
+  list.returns = [{ path: "Groups[].Name", field: "Name" }, token];
+  expect(() => generate(b, spec)).toThrow("entries of the read lack Account");
+  account.requiredBy = [{ call: "ListScheduleGroups", claims: {} }] as never;
+  expect(generate(b, spec).code).toContain(
+    "(entry) => [entry.Name], [key.Name]",
+  );
+
+  // Entries without any of the key could be anything that the account has.
+  list.returns = [{ path: "Groups[].Arn", field: "Arn" }, token];
+  expect(() => generate(b, spec)).toThrow("entries of the read lack");
+});
+
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
@@ -948,6 +992,64 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("fails if a call answers with a list of failures", () => {
+    const b = withField({});
+    for (const name of [
+      "CreateScheduleGroup",
+      "UpdateGroup",
+      "DeleteScheduleGroup",
+    ]) {
+      called(b, name).returns.push({ path: "Failures" } as never);
+    }
+    const code = choose(b, required);
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      expect(code).toContain(`checkFailures("${name}", output.Failures);`);
+    }
+    // A failed delete is fine if the resource is already gone.
+    expect(code).toMatch(
+      /checkFailures\("DeleteScheduleGroup", output.Failures\);\s+\} catch \(error\) \{\s+await readOutput\(key\);\s+throw error;[^]+if \(ResourceNotFoundError.is\(error\)\) return;/,
+    );
+
+    // A list that the read returns too is a part of the group's state.
+    const remove = called(b, "DeleteScheduleGroup");
+    const check = 'checkFailures("DeleteScheduleGroup"';
+    remove.returns = [{ path: "Failures", field: "Config" }];
+    expect(choose(b, required)).not.toContain(check);
+    b.fields.push({ ...named(b, "Arn"), name: "Failures" });
+    remove.returns = [{ path: "Failures", field: "Failures" }];
+    expect(choose(b, required)).toContain(check);
+    // The failures of the read aren't about the delete.
+    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
+    remove.returns = [{ path: "Failures" } as never];
+    expect(choose(b, required)).toContain(check);
+    // Some blueprints have only the members of the list's entries. One of them
+    // can be the key, which the read returns too.
+    remove.returns = [
+      { path: "Failures[].Name", field: "Name" },
+      { path: "Failures[].Reason" } as never,
+    ];
+    expect(choose(b, required)).toContain(`${check}, output.Failures);`);
+  });
+
+  it("refuses a create that can answer with a new ID and failures", () => {
+    const b = structuredClone(scheduleGroup);
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    const create = called(b, "CreateScheduleGroup");
+    create.returns = [{ path: "Arn", field: "Arn" }];
+    const choice = { newKeyEvidence: "A conflict is an error." };
+    expect(choose(b, choice)).toContain("Create did not return Arn");
+    for (const path of ["FailedItems[]", "FailedItems[].Reason"]) {
+      create.returns[1] = { path } as never;
+      expect(() => choose(b, choice)).toThrow(
+        "can make the resource and list what it failed for in FailedItems",
+      );
+    }
+  });
+
   it("asks whether an update finishes later", () => {
     const b = withField({});
     const create = b.operations.find((op) => op.name === "create")!;
@@ -985,6 +1087,184 @@ describe("what an AWS service does without a word", () => {
     expect(later).toContain("A change can wait for the maintenance window.");
     expect(() => choose(scheduleGroup, { applyImmediately: true })).toThrow(
       "No call takes applyImmediately",
+    );
+  });
+
+  it("reads the key before a create that overwrites or returns an existing resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const race = {
+      acceptCreateRace: {
+        createEvidence: "The name is the whole key.",
+        readEvidence: "Both calls accept only a name.",
+      },
+    };
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, race)).toThrow("Leave out acceptCreateRace");
+
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    expect(() => choose(b)).toThrow(
+      /can adopt or change an existing resource. If .+ set acceptCreateRace/,
+    );
+    const code = choose(b, race);
+    expect(code).toMatch(
+      /const existing = await readOutput\(params\)[^]+Refusing to take over an existing[^]+createScheduleGroup\(createRequest/,
+    );
+    expect(code).toContain("requireCreateResult: true");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the read and the create, deploy overwrites it or takes it over.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created in the last 45 seconds",
+    );
+
+    const lagging = { ...race, readLagsCreate: true };
+    create.readLag = undefined;
+    expect(choose(b, lagging).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created a short time before.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(
+      choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
+    ).toContain("created in the last 60 seconds");
+
+    // The read can't find a resource with another key.
+    const lookup = { fields: ["State"], unique: true };
+    b.identity.lookups = [lookup as never];
+    expect(() => choose(b, race)).toThrow("another key and the same State");
+    delete b.identity.lookups;
+    create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
+    expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
+
+    // The blueprint doesn't say what a repeated create does.
+    create.onCreateIfExists = { differentInput: "refused" };
+    create.notes = [];
+    called(b, "CreateScheduleGroup").notes = [];
+    expect(choose(b)).not.toContain("takes it over");
+    expect(choose(b, race)).toContain("requireCreateResult: true");
+    create.notes = [
+      { behaviour: "It may be idempotent.", conflicts: ["S1, S2"] } as never,
+    ];
+    expect(() => choose(b)).toThrow("set acceptCreateRace.createEvidence");
+    create.notes = [];
+
+    delete create.onCreateIfExists;
+    called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
+    create.steps[0]!.oneOfCalls = ["PutScheduleGroup"];
+    expect(() => choose(b)).toThrow(
+      /with an upsert. If .+ set acceptCreateRace/,
+    );
+    expect(choose(b, race)).toContain("Refusing to take over an existing");
+
+    b.identity.fields = ["Arn"];
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    expect(() => choose(b, race)).toThrow(
+      "needs a key that the config contains",
+    );
+  });
+
+  it("refuses to overwrite a setting of a whole account, or to delete by creating", () => {
+    const acceptCreateRace = { createEvidence: "One.", readEvidence: "Two." };
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    const account: typeof b = JSON.parse(
+      JSON.stringify(b).replaceAll('"Name"', '"AccountId"'),
+    );
+    expect(() => choose(account, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership of a shared setting",
+    );
+    b.operations.find((op) => op.name === "delete")!.steps = create.steps;
+    expect(() => choose(b, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership with an upsert.",
+    );
+  });
+
+  it("sends a new token if a create returns a resource only for a repeated token", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const choice = {
+      replayToken: "ClientToken",
+      newKeyEvidence: "The reference lists a conflict error.",
+      omitRequests: groupSpec.omitRequests.filter(
+        (path) => path !== "ClientToken",
+      ),
+    };
+    const answer = (statement: string, outcome: object = {}) => {
+      create.onCreateIfExists = {
+        sameInput: "kept",
+        ...outcome,
+        claims: { same: { statement, provider: ["S1"] } },
+      } as never;
+    };
+    const token = "The same client token returns the first group.";
+    answer(token);
+    // The user chooses the key, so a read decides who owns the resource.
+    expect(() => choose(b, choice)).toThrow(
+      "replayToken needs a key that the service assigns",
+    );
+
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    called(b, "CreateScheduleGroup").returns = [{ path: "Arn", field: "Arn" }];
+    expect(() => choose(b)).toThrow(
+      "only for a repeated ClientToken, set replayToken to ClientToken",
+    );
+    expect(choose(b, choice)).toMatch(
+      /createRequest = [^;]+ClientToken: randomUUID\(\)/,
+    );
+    const { newKeyEvidence: _, ...unproven } = choice;
+    expect(() => choose(b, unproven)).toThrow("newKeyEvidence");
+    expect(() => choose(b, { ...choice, replayToken: "Name" })).toThrow(
+      "CreateScheduleGroup has no idempotency token Name",
+    );
+
+    // The create might return an existing group for another reason.
+    const other = "The blueprint doesn't say that CreateScheduleGroup keeps";
+    answer("The same name returns the existing group.");
+    expect(() => choose(b, choice)).toThrow(other);
+    expect(() => choose(b)).toThrow(/change an existing resource\.$/);
+    answer(token, { differentInput: "changed" });
+    expect(() => choose(b, choice)).toThrow(other);
+    answer(token);
+    b.identity.conflicts = ["A name belongs to one group."] as never;
+    expect(() => choose(b, choice)).toThrow(/change an existing resource\.$/);
+  });
+
+  it("requires evidence that a create with another verb makes a new resource", () => {
+    const withVerb = (verb: string) => {
+      const b = structuredClone(scheduleGroup);
+      const create = b.operations.find((op) => op.name === "create")!;
+      delete create.onCreateIfExists;
+      b.identity.fields = ["Arn"];
+      delete b.identity.lookups;
+      for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+        called(b, name).sends = [{ path: "Name", field: "Arn" }];
+      }
+      const call = called(b, "CreateScheduleGroup");
+      call.returns = [{ path: "Arn", field: "Arn" }];
+      call.name = `${verb}ScheduleGroup`;
+      create.steps[0]!.oneOfCalls = [call.name];
+      return b;
+    };
+    const newKeyEvidence = "Each call makes a group.";
+    expect(() => choose(withVerb("Allocate"))).toThrow(
+      "AllocateScheduleGroup might return or change an existing resource. Set newKeyEvidence",
+    );
+    expect(choose(withVerb("Allocate"), { newKeyEvidence })).toContain(
+      "Create did not return Arn",
+    );
+    expect(() => choose(withVerb("Put"), { newKeyEvidence })).toThrow(
+      "Cannot establish ownership with an upsert.",
     );
   });
 
@@ -1036,6 +1316,99 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(ordinary, field({ replace: true }))).toThrow(
       "Leave out replace for Config",
     );
+  });
+
+  it("asks before a change replaces a resource if the blueprint doesn't say how its call changes the field", () => {
+    const b = withField({});
+    b.fields.push({
+      ...named(b, "Config"),
+      name: "Zones",
+      updatedBy: ["AddZone", "RemoveZone"],
+    });
+    const send = { path: "Zones", field: "Zones" };
+    called(b, "CreateScheduleGroup").sends.push(send);
+    const choice = (zones: object) => ({
+      fields: { ...required.fields, Zones: zones },
+    });
+    expect(() => choose(b, required)).toThrow(
+      "Only AddZone and RemoveZone can change Zones, so a change would replace",
+    );
+    expect(choose(b, choice({ replace: true }))).toMatch(
+      /Zones: \{\s+propertyType: "param",\s+presence: "optional",\s+immutable: true/,
+    );
+    expect(choose(b, choice({ rejectReplace: "Keep the zones." }))).toContain(
+      "Keep the zones.",
+    );
+
+    // The update that the resource makes for Config might clear the zones.
+    const zones = named(b, "Zones") as { updatedBy: string[] };
+    const update = called(b, "UpdateGroup") as { onOmittedFields?: string };
+    zones.updatedBy = ["UpdateGroup"];
+    expect(() => choose(b, required)).toThrow(
+      "First check that UpdateGroup keeps Zones when a request leaves it out",
+    );
+    update.onOmittedFields = "removed";
+    expect(() => choose(b, choice({ replace: true }))).toThrow(
+      "UpdateGroup clears Zones",
+    );
+    delete update.onOmittedFields;
+    zones.updatedBy = ["AddZone", "RemoveZone"];
+
+    // The decisions could choose this call instead.
+    const add = { ...called(b, "UpdateGroup"), name: "AddZone" };
+    b.calls.push({ ...add, sends: [...add.sends, send] });
+    b.operations
+      .find((op) => op.name === "update")!
+      .steps.push({ oneOfCalls: ["AddZone"], when: "the zones differ" });
+    const updateCalls = ["UpdateGroup"];
+    expect(() =>
+      choose(b, { ...choice({ replace: true }), updateCalls }),
+    ).toThrow("AddZone and RemoveZone can change it");
+  });
+
+  it("repeats a fixed field that the update requires", () => {
+    const b = withField({});
+    const kind = {
+      ...named(b, "Config"),
+      name: "Kind",
+      updatedBy: undefined,
+      requiredBy: [{ call: "UpdateGroup" }],
+    };
+    b.fields.push(kind as never);
+    const send = { path: "Kind", field: "Kind" };
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(b, name).sends.push(send);
+    }
+    const code = choose(b, required);
+    expect(code).toMatch(
+      /const updateRequest = [^;]+ScheduleGroupUpdateParams & Pick<\w+CreateParams, "Kind">[^;]+Kind: params.Kind/,
+    );
+    expect(code).toMatch(
+      /Kind: \{[^}]+presence: "required",\s+immutable: true/,
+    );
+    const member = { ...kind, name: "Hue", updatedBy: ["UpdateGroup"] };
+    Object.assign(named(b, "Kind"), { type: "object", fields: [member] });
+    expect(() => choose(b, required)).toThrow("how to update Kind");
+    Object.assign(named(b, "Kind"), { type: "string", fields: undefined });
+    delete named(b, "Kind").requiredBy;
+    expect(() => choose(b, required)).toThrow("how to update Kind");
+  });
+
+  it("doesn't compare a value that the read returns in the entries of a list", () => {
+    const b = withField({});
+    called(b, "GetScheduleGroup").returns = called(
+      b,
+      "GetScheduleGroup",
+    ).returns.map((entry) =>
+      entry.path === "Config"
+        ? { path: "Members[].Config", field: "Config" }
+        : entry,
+    );
+    expect(() => choose(b, required)).toThrow(
+      "It returns Config in the entries of a list",
+    );
+    const fields = { Config: { required: true, writeOnly: true } };
+    expect(choose(b, { fields })).not.toContain("Members");
   });
 
   describe("an object with a member that the resource can't manage", () => {
