@@ -4,7 +4,7 @@
 
 Add Amazon ECS as an optional service. Install `@notation/blueprints-aws-ecs` and import `ECSTaskDefinition` and `ECSService` from `@notation/aws/resources/ecs`. Deploy registers a new revision when a task definition changes, and moves the service to it.
 
-`ECSTaskDefinition` refuses `environment`, the `options` of `logConfiguration` and the `driverOpts` of a Docker volume, because Notation would store their secrets in its state. Use `secrets` for values from Secrets Manager or SSM. `ECSService` doesn't manage Service Connect, EBS volumes, VPC Lattice, gateway connectors or the resolution of metrics. The resources have no Blood version.
+Set environment variables and log options on the containers of `ECSTaskDefinition` and `ECSDaemonTaskDefinition`, and refer to values in Secrets Manager or SSM with `secrets` and `secretOptions`. State, plans and errors contain a hash in place of each value, and a changed value registers a new revision of an `ECSTaskDefinition`. The `driverOpts` of a Docker volume are refused, because Notation would store their secrets in its state. `ECSService` doesn't manage Service Connect, EBS volumes, VPC Lattice, gateway connectors or the resolution of metrics.
 
 The same path also exports:
 

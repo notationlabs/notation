@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/ec2/capacity-manager-data-export",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "CapacityManagerDataExportIds"],
+  "newKeyEvidence": "AWS assigns CapacityManagerDataExportId, the ID of the created data export. The request takes no name, and the blueprint records no unique lookup. The only recorded link to an earlier request is ClientToken, with IdempotentParameterMismatch as its error."
+}

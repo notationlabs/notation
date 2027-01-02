@@ -7,6 +7,7 @@ Amazon ECR stores container images in private repositories. Notation manages a r
 | [`ECRRepository`](#repository)              | A private repository with its settings and tags    |
 | [`ECRLifecyclePolicy`](#lifecycle-policy)   | The rules by which ECR archives and deletes images |
 | [`ECRRepositoryPolicy`](#repository-policy) | Who can push and pull the images                   |
+| [`ECRPullTimeUpdateExclusion`](#pull-time-exclusion) | Who can pull images without changing their last pull time. **Untested** |
 
 ECR is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -137,6 +138,22 @@ Deploy also refuses a repository name that is taken, so Notation never takes ove
 
 **Don't change the ID of these resources in your code**, such as `"images"`. To Notation, the new ID is a new resource, so deploy fails because the repository or the policy exists.
 
+## Pull time exclusion
+
+ECR records when an image was last pulled, and a lifecycle policy can use this time. An exclusion keeps the pulls of one role or user, such as a scanner, out of it.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production images first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+
+```ts [infra/images.ts]
+import { ECRPullTimeUpdateExclusion } from "@notation/aws/resources/ecr";
+
+export const scanner = new ECRPullTimeUpdateExclusion("scanner", {
+  config: { PrincipalArn: "arn:aws:iam::123456789012:role/image-scanner" },
+});
+```
+
+**The exclusion applies to all repositories of the account in the Region.** If a lifecycle policy deletes images by their last pull time, it can delete images that only this principal pulls. `PrincipalArn` is fixed. Deploy refuses a principal that already has an exclusion.
+
 ## AWS permissions
 
 The identity that deploys needs these actions on `arn:aws:ecr:<region>:<account>:repository/<name>`:
@@ -147,3 +164,5 @@ The identity that deploys needs these actions on `arn:aws:ecr:<region>:<account>
 | A repository with a KMS key of your own | `kms:CreateGrant`, `kms:DescribeKey` and `kms:RetireGrant` on the key                                                                                                                                           |
 | `ECRLifecyclePolicy`                    | `ecr:GetLifecyclePolicy`, `ecr:PutLifecyclePolicy`, `ecr:DeleteLifecyclePolicy`                                                                                                                                 |
 | `ECRRepositoryPolicy`                   | `ecr:GetRepositoryPolicy`, `ecr:SetRepositoryPolicy`, `ecr:DeleteRepositoryPolicy`                                                                                                                              |
+
+`ECRPullTimeUpdateExclusion` needs `ecr:RegisterPullTimeUpdateExclusion`, `ecr:ListPullTimeUpdateExclusions` and `ecr:DeregisterPullTimeUpdateExclusion`. They don't belong to one repository, so allow them on `*`.

@@ -1,0 +1,49 @@
+{
+  "blueprint": "aws/network-firewall/firewall-policy-v2",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that FirewallPolicyV2Name is unique in the account and Region, and CreateFirewallPolicyV2 names no other policy.",
+    "readEvidence": "ListFirewallPoliciesV2 returns the name of each policy in the account and Region. The resource sends no filter, and goes through every page. A name has only letters, digits and hyphens, so there is no second form of it such as an ARN."
+  },
+  "keyFields": ["FirewallPolicyV2Name"],
+  "omitRequests": ["DryRun", "RuleOutputFormat"],
+  "waitForDelete": true,
+  "fields": {
+    "PolicyMode": {
+      "rejectClear": "AWS doesn't say how an update removes PolicyMode. Set it to another value instead."
+    },
+    "FirewallDefaultAction": {
+      "rejectClear": "AWS doesn't say how an update removes FirewallDefaultAction. Set it to another value instead."
+    },
+    "StatefulEngineOptions": {
+      "rejectClear": "AWS doesn't say how an update removes StatefulEngineOptions. Set it to another value instead."
+    },
+    "PolicyVariables": {
+      "rejectClear": "AWS doesn't say how an update removes PolicyVariables. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "FirewallRuleGroupEntries": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes FirewallRuleGroupEntries. Set it to another value instead."
+    },
+    "IpsRuleGroupEntries": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes IpsRuleGroupEntries. Set it to another value instead."
+    },
+    "TLSInspectionConfigurationArn": {
+      "external": true,
+      "rejectClear": "AWS can't add a TLS inspection configuration to a policy or remove it. It can only exchange one for another."
+    },
+    "Route53ResolvedIPValidation": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Route53ResolvedIPValidation. Set it to another value instead."
+    },
+    "EncryptionConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionConfiguration. Set it to another value instead."
+    }
+  }
+}

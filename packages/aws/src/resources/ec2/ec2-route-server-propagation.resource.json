@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ec2/route-server-propagation",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request has only RouteServerId and RouteTableId, which are the whole key in the blueprint's identity.",
+    "readEvidence": "GetRouteServerPropagations takes the same RouteServerId and RouteTableId as the create, and returns both."
+  },
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "RouteServerId": {
+      "external": true
+    },
+    "RouteTableId": {
+      "external": true
+    }
+  },
+  "waitForDelete": true
+}
