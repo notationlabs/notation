@@ -590,6 +590,10 @@ describe("a provider without a layout of its own", () => {
     update.sends.push(map("policy") as never);
     update.onOmittedFields = "removed";
     expect(() => generate(source, decisions)).toThrow("might reset policy");
+    const omitEvidence = { policy: "It applies to a single request." };
+    expect(generate(source, { ...decisions, omitEvidence }).code).not.toMatch(
+      /policy/i,
+    );
   });
 
   it.each(["string", "json"])("hides a map of secret %s values", (value) => {
