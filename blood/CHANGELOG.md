@@ -1,5 +1,9 @@
 # Blood release notes
 
+## Unreleased
+
+Declare an AI Gateway's dynamic routes with `ai_gateway_dynamic_route`, and its provider keys with `ai_gateway_provider_key`, of `notation.cloudflare`. `ai_gateway_provider_key` is **Untested**, so deploy refuses to replace it. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
+
 ## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
