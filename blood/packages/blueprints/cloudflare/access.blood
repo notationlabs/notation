@@ -57,6 +57,138 @@ pub fn delete_certificate(input: blueprints.cloudflare.access.DeleteCertificateI
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.DeleteCertificateOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/access/custom_pages`
+pub fn create_custom_page(input: blueprints.cloudflare.access.CreateCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.CreateCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "app_count", input.app_count)
+    blueprints.runtime.put(mut body, "contract_version", input.contract_version)
+    blueprints.runtime.put(mut body, "created_at", input.created_at)
+    blueprints.runtime.put(mut body, "custom_html", input.custom_html)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "type", input.type)
+    blueprints.runtime.put(mut body, "uid", input.uid)
+    blueprints.runtime.put(mut body, "updated_at", input.updated_at)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/access/custom_pages",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(422) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.CreateCustomPageOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn get_custom_page(input: blueprints.cloudflare.access.GetCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.GetCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.GetCustomPageOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn update_custom_page(input: blueprints.cloudflare.access.UpdateCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.UpdateCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "app_count", input.app_count)
+    blueprints.runtime.put(mut body, "contract_version", input.contract_version)
+    blueprints.runtime.put(mut body, "created_at", input.created_at)
+    blueprints.runtime.put(mut body, "custom_html", input.custom_html)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "type", input.type)
+    blueprints.runtime.put(mut body, "updated_at", input.updated_at)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(422) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.UpdateCustomPageOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/access/custom_pages/{custom_page_id}`
+pub fn delete_custom_page(input: blueprints.cloudflare.access.DeleteCustomPageInput) -> blueprints.Reply<blueprints.cloudflare.access.DeleteCustomPageOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/access/custom_pages/{custom_page_id}",
+        path: [
+            ("custom_page_id", blueprints.runtime.Encode.encode(input.custom_page_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.DeleteCustomPageOutput>(answer, true)
+}
+
+/// `POST /accounts/{account_id}/access/identity_providers`
+pub fn create_identity_provider(input: blueprints.cloudflare.access.CreateIdentityProviderInput) -> blueprints.Reply<blueprints.cloudflare.access.CreateIdentityProviderOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "config", input.config)
+    blueprints.runtime.put(mut body, "id", input.id)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "saml_certificate_set_id", input.saml_certificate_set_id)
+    blueprints.runtime.put(mut body, "scim_config", input.scim_config)
+    blueprints.runtime.put(mut body, "type", input.type)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/access/identity_providers",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.CreateIdentityProviderOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/access/identity_providers/{identity_provider_id}`
+pub fn get_identity_provider(input: blueprints.cloudflare.access.GetIdentityProviderInput) -> blueprints.Reply<blueprints.cloudflare.access.GetIdentityProviderOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+        path: [
+            ("identity_provider_id", blueprints.runtime.Encode.encode(input.identity_provider_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.GetIdentityProviderOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/access/identity_providers/{identity_provider_id}`
+pub fn replace_identity_provider(input: blueprints.cloudflare.access.ReplaceIdentityProviderInput) -> blueprints.Reply<blueprints.cloudflare.access.ReplaceIdentityProviderOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "config", input.config)
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "saml_certificate_set_id", input.saml_certificate_set_id)
+    blueprints.runtime.put(mut body, "scim_config", input.scim_config)
+    blueprints.runtime.put(mut body, "type", input.type)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+        path: [
+            ("identity_provider_id", blueprints.runtime.Encode.encode(input.identity_provider_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.ReplaceIdentityProviderOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/access/identity_providers/{identity_provider_id}`
+pub fn delete_identity_provider(input: blueprints.cloudflare.access.DeleteIdentityProviderInput) -> blueprints.Reply<blueprints.cloudflare.access.DeleteIdentityProviderOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+        path: [
+            ("identity_provider_id", blueprints.runtime.Encode.encode(input.identity_provider_id)),
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.access.DeleteIdentityProviderOutput>(answer, true)
+}
+
 /// `POST /accounts/{account_id}/access/idp_federation_grants`
 pub fn create_idp_federation_grant(input: blueprints.cloudflare.access.CreateIdpFederationGrantInput) -> blueprints.Reply<blueprints.cloudflare.access.CreateIdpFederationGrantOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
     let body = std.json.object()
@@ -261,6 +393,1220 @@ impl blueprints.runtime.Decode for DeleteCertificateOutput {
     fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeleteCertificateOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum CustomPageType {
+    IdentityDenied
+    Forbidden
+    Login
+    Interstitial
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn CustomPageType.text(x: CustomPageType) -> str {
+    match x {
+        .IdentityDenied => "identity_denied",
+        .Forbidden => "forbidden",
+        .Login => "login",
+        .Interstitial => "interstitial",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn CustomPageType.of(text: str) -> CustomPageType {
+    match text {
+        "identity_denied" => .IdentityDenied,
+        "forbidden" => .Forbidden,
+        "login" => .Login,
+        "interstitial" => .Interstitial,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for CustomPageType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for CustomPageType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(CustomPageType.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateCustomPageInput {
+    pub account_id: str
+    pub app_count: Option<i64> = .None
+    pub contract_version: Option<i64> = .None
+    pub created_at: Option<str> = .None
+    pub custom_html: str
+    pub name: str
+    pub type: blueprints.cloudflare.access.CustomPageType
+    pub uid: Option<str> = .None
+    pub updated_at: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct CreateCustomPageOutputWarnings {
+    pub message: Option<str>
+    pub ref: Option<str>
+    pub tier: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateCustomPageOutputWarnings {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateCustomPageOutputWarnings {
+            message: blueprints.runtime.expected<str>(value, "message", path, mut unexpected),
+            ref: blueprints.runtime.expected<str>(value, "ref", path, mut unexpected),
+            tier: blueprints.runtime.expected<str>(value, "tier", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+    pub warnings: Option<Vec<blueprints.cloudflare.access.CreateCustomPageOutputWarnings>>
+}
+
+impl blueprints.runtime.Decode for CreateCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+            warnings: blueprints.runtime.expected<Vec<blueprints.cloudflare.access.CreateCustomPageOutputWarnings>>(value, "warnings", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct GetCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub custom_html: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            custom_html: blueprints.runtime.expected<str>(value, "custom_html", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+    pub app_count: Option<i64> = .None
+    pub contract_version: Option<i64> = .None
+    pub created_at: Option<str> = .None
+    pub custom_html: str
+    pub name: str
+    pub type: blueprints.cloudflare.access.CustomPageType
+    pub updated_at: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateCustomPageOutputWarnings {
+    pub message: Option<str>
+    pub ref: Option<str>
+    pub tier: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateCustomPageOutputWarnings {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateCustomPageOutputWarnings {
+            message: blueprints.runtime.expected<str>(value, "message", path, mut unexpected),
+            ref: blueprints.runtime.expected<str>(value, "ref", path, mut unexpected),
+            tier: blueprints.runtime.expected<str>(value, "tier", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateCustomPageOutput {
+    pub app_count: Option<i64>
+    pub contract_version: Option<i64>
+    pub created_at: Option<str>
+    pub name: Option<str>
+    pub type: Option<blueprints.cloudflare.access.CustomPageType>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+    pub warnings: Option<Vec<blueprints.cloudflare.access.UpdateCustomPageOutputWarnings>>
+}
+
+impl blueprints.runtime.Decode for UpdateCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateCustomPageOutput {
+            app_count: blueprints.runtime.expected<i64>(value, "app_count", path, mut unexpected),
+            contract_version: blueprints.runtime.optional<i64>(value, "contract_version", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.CustomPageType>(value, "type", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+            warnings: blueprints.runtime.expected<Vec<blueprints.cloudflare.access.UpdateCustomPageOutputWarnings>>(value, "warnings", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteCustomPageInput {
+    pub custom_page_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct DeleteCustomPageOutput {
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteCustomPageOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteCustomPageOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum IdentityProviderConfigPrompt {
+    Login
+    SelectAccount
+    None
+    Consent
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn IdentityProviderConfigPrompt.text(x: IdentityProviderConfigPrompt) -> str {
+    match x {
+        .Login => "login",
+        .SelectAccount => "select_account",
+        .None => "none",
+        .Consent => "consent",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn IdentityProviderConfigPrompt.of(text: str) -> IdentityProviderConfigPrompt {
+    match text {
+        "login" => .Login,
+        "select_account" => .SelectAccount,
+        "none" => .None,
+        "consent" => .Consent,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for IdentityProviderConfigPrompt {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for IdentityProviderConfigPrompt {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(IdentityProviderConfigPrompt.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateIdentityProviderInputConfigHeaderAttributes {
+    pub attribute_name: Option<str> = .None
+    pub header_name: Option<str> = .None
+}
+
+impl blueprints.runtime.Encode for CreateIdentityProviderInputConfigHeaderAttributes {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "attribute_name", x.attribute_name)
+        blueprints.runtime.put(mut out, "header_name", x.header_name)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateIdentityProviderInputConfig {
+    pub client_id: Option<str> = .None
+    pub client_secret: Option<str> = .None
+    pub scopes: Option<Vec<str>> = .None
+    pub claims: Option<Vec<str>> = .None
+    pub email_claim_name: Option<str> = .None
+    pub conditional_access_enabled: Option<bool> = .None
+    pub directory_id: Option<str> = .None
+    pub prompt: Option<blueprints.cloudflare.access.IdentityProviderConfigPrompt> = .None
+    pub support_groups: Option<bool> = .None
+    pub centrify_account: Option<str> = .None
+    pub centrify_app_id: Option<str> = .None
+    pub apps_domain: Option<str> = .None
+    pub use_login_hint: Option<bool> = .None
+    pub auth_url: Option<str> = .None
+    pub certs_url: Option<str> = .None
+    pub pkce_enabled: Option<bool> = .None
+    pub public_client: Option<bool> = .None
+    pub token_url: Option<str> = .None
+    pub issuer_url: Option<str> = .None
+    pub authorization_server_id: Option<str> = .None
+    pub okta_account: Option<str> = .None
+    pub onelogin_account: Option<str> = .None
+    pub ping_env_id: Option<str> = .None
+    pub attributes: Option<Vec<str>> = .None
+    pub email_attribute_name: Option<str> = .None
+    pub enable_encryption: Option<bool> = .None
+    pub force_authn: Option<bool> = .None
+    pub header_attributes: Option<Vec<blueprints.cloudflare.access.CreateIdentityProviderInputConfigHeaderAttributes>> = .None
+    pub idp_public_certs: Option<Vec<str>> = .None
+    pub max_sso_url_length: Option<i64> = .None
+    pub metadata_url: Option<str> = .None
+    pub sign_request: Option<bool> = .None
+    pub sso_target_url: Option<str> = .None
+    pub restrict_to_account_members: Option<bool> = .None
+    pub login_page_auto_prompt: Option<bool> = .None
+}
+
+impl blueprints.runtime.Encode for CreateIdentityProviderInputConfig {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "client_id", x.client_id)
+        blueprints.runtime.put(mut out, "client_secret", x.client_secret)
+        blueprints.runtime.put(mut out, "scopes", x.scopes)
+        blueprints.runtime.put(mut out, "claims", x.claims)
+        blueprints.runtime.put(mut out, "email_claim_name", x.email_claim_name)
+        blueprints.runtime.put(mut out, "conditional_access_enabled", x.conditional_access_enabled)
+        blueprints.runtime.put(mut out, "directory_id", x.directory_id)
+        blueprints.runtime.put(mut out, "prompt", x.prompt)
+        blueprints.runtime.put(mut out, "support_groups", x.support_groups)
+        blueprints.runtime.put(mut out, "centrify_account", x.centrify_account)
+        blueprints.runtime.put(mut out, "centrify_app_id", x.centrify_app_id)
+        blueprints.runtime.put(mut out, "apps_domain", x.apps_domain)
+        blueprints.runtime.put(mut out, "use_login_hint", x.use_login_hint)
+        blueprints.runtime.put(mut out, "auth_url", x.auth_url)
+        blueprints.runtime.put(mut out, "certs_url", x.certs_url)
+        blueprints.runtime.put(mut out, "pkce_enabled", x.pkce_enabled)
+        blueprints.runtime.put(mut out, "public_client", x.public_client)
+        blueprints.runtime.put(mut out, "token_url", x.token_url)
+        blueprints.runtime.put(mut out, "issuer_url", x.issuer_url)
+        blueprints.runtime.put(mut out, "authorization_server_id", x.authorization_server_id)
+        blueprints.runtime.put(mut out, "okta_account", x.okta_account)
+        blueprints.runtime.put(mut out, "onelogin_account", x.onelogin_account)
+        blueprints.runtime.put(mut out, "ping_env_id", x.ping_env_id)
+        blueprints.runtime.put(mut out, "attributes", x.attributes)
+        blueprints.runtime.put(mut out, "email_attribute_name", x.email_attribute_name)
+        blueprints.runtime.put(mut out, "enable_encryption", x.enable_encryption)
+        blueprints.runtime.put(mut out, "force_authn", x.force_authn)
+        blueprints.runtime.put(mut out, "header_attributes", x.header_attributes)
+        blueprints.runtime.put(mut out, "idp_public_certs", x.idp_public_certs)
+        blueprints.runtime.put(mut out, "max_sso_url_length", x.max_sso_url_length)
+        blueprints.runtime.put(mut out, "metadata_url", x.metadata_url)
+        blueprints.runtime.put(mut out, "sign_request", x.sign_request)
+        blueprints.runtime.put(mut out, "sso_target_url", x.sso_target_url)
+        blueprints.runtime.put(mut out, "restrict_to_account_members", x.restrict_to_account_members)
+        blueprints.runtime.put(mut out, "login_page_auto_prompt", x.login_page_auto_prompt)
+        .Some(out.finish())
+    }
+}
+
+@derive(Eq)
+pub enum IdentityProviderScimConfigIdentityUpdateBehavior {
+    Automatic
+    Reauth
+    NoAction
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn IdentityProviderScimConfigIdentityUpdateBehavior.text(x: IdentityProviderScimConfigIdentityUpdateBehavior) -> str {
+    match x {
+        .Automatic => "automatic",
+        .Reauth => "reauth",
+        .NoAction => "no_action",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn IdentityProviderScimConfigIdentityUpdateBehavior.of(text: str) -> IdentityProviderScimConfigIdentityUpdateBehavior {
+    match text {
+        "automatic" => .Automatic,
+        "reauth" => .Reauth,
+        "no_action" => .NoAction,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for IdentityProviderScimConfigIdentityUpdateBehavior {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for IdentityProviderScimConfigIdentityUpdateBehavior {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(IdentityProviderScimConfigIdentityUpdateBehavior.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateIdentityProviderInputScimConfig {
+    pub enabled: Option<bool> = .None
+    pub identity_update_behavior: Option<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior> = .None
+    pub seat_deprovision: Option<bool> = .None
+    pub user_deprovision: Option<bool> = .None
+}
+
+impl blueprints.runtime.Encode for CreateIdentityProviderInputScimConfig {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "enabled", x.enabled)
+        blueprints.runtime.put(mut out, "identity_update_behavior", x.identity_update_behavior)
+        blueprints.runtime.put(mut out, "seat_deprovision", x.seat_deprovision)
+        blueprints.runtime.put(mut out, "user_deprovision", x.user_deprovision)
+        .Some(out.finish())
+    }
+}
+
+@derive(Eq)
+pub enum IdentityProviderType {
+    Onetimepin
+    AzureAD
+    Saml
+    Centrify
+    Facebook
+    Github
+    GoogleApps
+    Google
+    Linkedin
+    Oidc
+    Duo
+    Okta
+    Onelogin
+    Pingone
+    Yandex
+    Cloudflare
+    Passkeys
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn IdentityProviderType.text(x: IdentityProviderType) -> str {
+    match x {
+        .Onetimepin => "onetimepin",
+        .AzureAD => "azureAD",
+        .Saml => "saml",
+        .Centrify => "centrify",
+        .Facebook => "facebook",
+        .Github => "github",
+        .GoogleApps => "google-apps",
+        .Google => "google",
+        .Linkedin => "linkedin",
+        .Oidc => "oidc",
+        .Duo => "duo",
+        .Okta => "okta",
+        .Onelogin => "onelogin",
+        .Pingone => "pingone",
+        .Yandex => "yandex",
+        .Cloudflare => "cloudflare",
+        .Passkeys => "passkeys",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn IdentityProviderType.of(text: str) -> IdentityProviderType {
+    match text {
+        "onetimepin" => .Onetimepin,
+        "azureAD" => .AzureAD,
+        "saml" => .Saml,
+        "centrify" => .Centrify,
+        "facebook" => .Facebook,
+        "github" => .Github,
+        "google-apps" => .GoogleApps,
+        "google" => .Google,
+        "linkedin" => .Linkedin,
+        "oidc" => .Oidc,
+        "duo" => .Duo,
+        "okta" => .Okta,
+        "onelogin" => .Onelogin,
+        "pingone" => .Pingone,
+        "yandex" => .Yandex,
+        "cloudflare" => .Cloudflare,
+        "passkeys" => .Passkeys,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for IdentityProviderType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for IdentityProviderType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(IdentityProviderType.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateIdentityProviderInput {
+    pub account_id: str
+    pub config: blueprints.cloudflare.access.CreateIdentityProviderInputConfig
+    pub id: Option<str> = .None
+    pub name: str
+    pub saml_certificate_set_id: Option<str> = .None
+    pub scim_config: Option<blueprints.cloudflare.access.CreateIdentityProviderInputScimConfig> = .None
+    pub type: blueprints.cloudflare.access.IdentityProviderType
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutputConfigHeaderAttributes {
+    pub attribute_name: Option<str>
+    pub header_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutputConfigHeaderAttributes {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutputConfigHeaderAttributes {
+            attribute_name: blueprints.runtime.optional<str>(value, "attribute_name", path, mut unexpected),
+            header_name: blueprints.runtime.optional<str>(value, "header_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutputConfig {
+    pub client_id: Option<str>
+    pub client_secret: Option<str>
+    pub scopes: Option<Vec<str>>
+    pub claims: Option<Vec<str>>
+    pub email_claim_name: Option<str>
+    pub conditional_access_enabled: Option<bool>
+    pub directory_id: Option<str>
+    pub prompt: Option<blueprints.cloudflare.access.IdentityProviderConfigPrompt>
+    pub support_groups: Option<bool>
+    pub centrify_account: Option<str>
+    pub centrify_app_id: Option<str>
+    pub apps_domain: Option<str>
+    pub use_login_hint: Option<bool>
+    pub auth_url: Option<str>
+    pub certs_url: Option<str>
+    pub pkce_enabled: Option<bool>
+    pub public_client: Option<bool>
+    pub token_url: Option<str>
+    pub issuer_url: Option<str>
+    pub authorization_server_id: Option<str>
+    pub okta_account: Option<str>
+    pub onelogin_account: Option<str>
+    pub ping_env_id: Option<str>
+    pub attributes: Option<Vec<str>>
+    pub email_attribute_name: Option<str>
+    pub enable_encryption: Option<bool>
+    pub force_authn: Option<bool>
+    pub header_attributes: Option<Vec<blueprints.cloudflare.access.CreateIdentityProviderOutputConfigHeaderAttributes>>
+    pub idp_public_certs: Option<Vec<str>>
+    pub max_sso_url_length: Option<i64>
+    pub metadata_url: Option<str>
+    pub sign_request: Option<bool>
+    pub sso_target_url: Option<str>
+    pub restrict_to_account_members: Option<bool>
+    pub login_page_auto_prompt: Option<bool>
+    pub redirect_url: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutputConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutputConfig {
+            client_id: blueprints.runtime.optional<str>(value, "client_id", path, mut unexpected),
+            client_secret: blueprints.runtime.optional<str>(value, "client_secret", path, mut unexpected),
+            scopes: blueprints.runtime.optional<Vec<str>>(value, "scopes", path, mut unexpected),
+            claims: blueprints.runtime.optional<Vec<str>>(value, "claims", path, mut unexpected),
+            email_claim_name: blueprints.runtime.optional<str>(value, "email_claim_name", path, mut unexpected),
+            conditional_access_enabled: blueprints.runtime.optional<bool>(value, "conditional_access_enabled", path, mut unexpected),
+            directory_id: blueprints.runtime.optional<str>(value, "directory_id", path, mut unexpected),
+            prompt: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderConfigPrompt>(value, "prompt", path, mut unexpected),
+            support_groups: blueprints.runtime.optional<bool>(value, "support_groups", path, mut unexpected),
+            centrify_account: blueprints.runtime.optional<str>(value, "centrify_account", path, mut unexpected),
+            centrify_app_id: blueprints.runtime.optional<str>(value, "centrify_app_id", path, mut unexpected),
+            apps_domain: blueprints.runtime.optional<str>(value, "apps_domain", path, mut unexpected),
+            use_login_hint: blueprints.runtime.optional<bool>(value, "use_login_hint", path, mut unexpected),
+            auth_url: blueprints.runtime.optional<str>(value, "auth_url", path, mut unexpected),
+            certs_url: blueprints.runtime.optional<str>(value, "certs_url", path, mut unexpected),
+            pkce_enabled: blueprints.runtime.optional<bool>(value, "pkce_enabled", path, mut unexpected),
+            public_client: blueprints.runtime.optional<bool>(value, "public_client", path, mut unexpected),
+            token_url: blueprints.runtime.optional<str>(value, "token_url", path, mut unexpected),
+            issuer_url: blueprints.runtime.optional<str>(value, "issuer_url", path, mut unexpected),
+            authorization_server_id: blueprints.runtime.optional<str>(value, "authorization_server_id", path, mut unexpected),
+            okta_account: blueprints.runtime.optional<str>(value, "okta_account", path, mut unexpected),
+            onelogin_account: blueprints.runtime.optional<str>(value, "onelogin_account", path, mut unexpected),
+            ping_env_id: blueprints.runtime.optional<str>(value, "ping_env_id", path, mut unexpected),
+            attributes: blueprints.runtime.optional<Vec<str>>(value, "attributes", path, mut unexpected),
+            email_attribute_name: blueprints.runtime.optional<str>(value, "email_attribute_name", path, mut unexpected),
+            enable_encryption: blueprints.runtime.optional<bool>(value, "enable_encryption", path, mut unexpected),
+            force_authn: blueprints.runtime.optional<bool>(value, "force_authn", path, mut unexpected),
+            header_attributes: blueprints.runtime.optional<Vec<blueprints.cloudflare.access.CreateIdentityProviderOutputConfigHeaderAttributes>>(value, "header_attributes", path, mut unexpected),
+            idp_public_certs: blueprints.runtime.optional<Vec<str>>(value, "idp_public_certs", path, mut unexpected),
+            max_sso_url_length: blueprints.runtime.optional<i64>(value, "max_sso_url_length", path, mut unexpected),
+            metadata_url: blueprints.runtime.optional<str>(value, "metadata_url", path, mut unexpected),
+            sign_request: blueprints.runtime.optional<bool>(value, "sign_request", path, mut unexpected),
+            sso_target_url: blueprints.runtime.optional<str>(value, "sso_target_url", path, mut unexpected),
+            restrict_to_account_members: blueprints.runtime.optional<bool>(value, "restrict_to_account_members", path, mut unexpected),
+            login_page_auto_prompt: blueprints.runtime.optional<bool>(value, "login_page_auto_prompt", path, mut unexpected),
+            redirect_url: blueprints.runtime.expected<str>(value, "redirect_url", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    pub is_current: Option<bool>
+    pub not_after: Option<str>
+    pub public_certificate: Option<str>
+    pub uid: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+            is_current: blueprints.runtime.expected<bool>(value, "is_current", path, mut unexpected),
+            not_after: blueprints.runtime.expected<str>(value, "not_after", path, mut unexpected),
+            public_certificate: blueprints.runtime.expected<str>(value, "public_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutputSamlCertificateSet {
+    pub created_at: Option<str>
+    pub current_certificate: Option<blueprints.cloudflare.access.CreateIdentityProviderOutputSamlCertificateSetCurrentCertificate>
+    pub previous_certificate: Option<std.json.Value>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutputSamlCertificateSet {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutputSamlCertificateSet {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            current_certificate: blueprints.runtime.expected<blueprints.cloudflare.access.CreateIdentityProviderOutputSamlCertificateSetCurrentCertificate>(value, "current_certificate", path, mut unexpected),
+            previous_certificate: blueprints.runtime.expected<std.json.Value>(value, "previous_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutputScimConfig {
+    pub enabled: Option<bool>
+    pub identity_update_behavior: Option<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>
+    pub seat_deprovision: Option<bool>
+    pub user_deprovision: Option<bool>
+    pub scim_base_url: Option<str>
+    pub secret: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutputScimConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutputScimConfig {
+            enabled: blueprints.runtime.optional<bool>(value, "enabled", path, mut unexpected),
+            identity_update_behavior: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>(value, "identity_update_behavior", path, mut unexpected),
+            seat_deprovision: blueprints.runtime.optional<bool>(value, "seat_deprovision", path, mut unexpected),
+            user_deprovision: blueprints.runtime.optional<bool>(value, "user_deprovision", path, mut unexpected),
+            scim_base_url: blueprints.runtime.expected<str>(value, "scim_base_url", path, mut unexpected),
+            secret: blueprints.runtime.expected<str>(value, "secret", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateIdentityProviderOutput {
+    pub config: Option<blueprints.cloudflare.access.CreateIdentityProviderOutputConfig>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub read_only: Option<bool>
+    pub saml_certificate_set: Option<blueprints.cloudflare.access.CreateIdentityProviderOutputSamlCertificateSet>
+    pub saml_certificate_set_id: Option<str>
+    pub scim_config: Option<blueprints.cloudflare.access.CreateIdentityProviderOutputScimConfig>
+    pub type: Option<blueprints.cloudflare.access.IdentityProviderType>
+}
+
+impl blueprints.runtime.Decode for CreateIdentityProviderOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateIdentityProviderOutput {
+            config: blueprints.runtime.expected<blueprints.cloudflare.access.CreateIdentityProviderOutputConfig>(value, "config", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            read_only: blueprints.runtime.expected<bool>(value, "read_only", path, mut unexpected),
+            saml_certificate_set: blueprints.runtime.expected<blueprints.cloudflare.access.CreateIdentityProviderOutputSamlCertificateSet>(value, "saml_certificate_set", path, mut unexpected),
+            saml_certificate_set_id: blueprints.runtime.optional<str>(value, "saml_certificate_set_id", path, mut unexpected),
+            scim_config: blueprints.runtime.optional<blueprints.cloudflare.access.CreateIdentityProviderOutputScimConfig>(value, "scim_config", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.IdentityProviderType>(value, "type", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetIdentityProviderInput {
+    pub identity_provider_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutputConfigHeaderAttributes {
+    pub attribute_name: Option<str>
+    pub header_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutputConfigHeaderAttributes {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutputConfigHeaderAttributes {
+            attribute_name: blueprints.runtime.optional<str>(value, "attribute_name", path, mut unexpected),
+            header_name: blueprints.runtime.optional<str>(value, "header_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutputConfig {
+    pub client_id: Option<str>
+    pub client_secret: Option<str>
+    pub scopes: Option<Vec<str>>
+    pub claims: Option<Vec<str>>
+    pub email_claim_name: Option<str>
+    pub conditional_access_enabled: Option<bool>
+    pub directory_id: Option<str>
+    pub prompt: Option<blueprints.cloudflare.access.IdentityProviderConfigPrompt>
+    pub support_groups: Option<bool>
+    pub centrify_account: Option<str>
+    pub centrify_app_id: Option<str>
+    pub apps_domain: Option<str>
+    pub use_login_hint: Option<bool>
+    pub auth_url: Option<str>
+    pub certs_url: Option<str>
+    pub pkce_enabled: Option<bool>
+    pub public_client: Option<bool>
+    pub token_url: Option<str>
+    pub issuer_url: Option<str>
+    pub authorization_server_id: Option<str>
+    pub okta_account: Option<str>
+    pub onelogin_account: Option<str>
+    pub ping_env_id: Option<str>
+    pub attributes: Option<Vec<str>>
+    pub email_attribute_name: Option<str>
+    pub enable_encryption: Option<bool>
+    pub force_authn: Option<bool>
+    pub header_attributes: Option<Vec<blueprints.cloudflare.access.GetIdentityProviderOutputConfigHeaderAttributes>>
+    pub idp_public_certs: Option<Vec<str>>
+    pub max_sso_url_length: Option<i64>
+    pub metadata_url: Option<str>
+    pub sign_request: Option<bool>
+    pub sso_target_url: Option<str>
+    pub restrict_to_account_members: Option<bool>
+    pub login_page_auto_prompt: Option<bool>
+    pub redirect_url: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutputConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutputConfig {
+            client_id: blueprints.runtime.optional<str>(value, "client_id", path, mut unexpected),
+            client_secret: blueprints.runtime.optional<str>(value, "client_secret", path, mut unexpected),
+            scopes: blueprints.runtime.optional<Vec<str>>(value, "scopes", path, mut unexpected),
+            claims: blueprints.runtime.optional<Vec<str>>(value, "claims", path, mut unexpected),
+            email_claim_name: blueprints.runtime.optional<str>(value, "email_claim_name", path, mut unexpected),
+            conditional_access_enabled: blueprints.runtime.optional<bool>(value, "conditional_access_enabled", path, mut unexpected),
+            directory_id: blueprints.runtime.optional<str>(value, "directory_id", path, mut unexpected),
+            prompt: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderConfigPrompt>(value, "prompt", path, mut unexpected),
+            support_groups: blueprints.runtime.optional<bool>(value, "support_groups", path, mut unexpected),
+            centrify_account: blueprints.runtime.optional<str>(value, "centrify_account", path, mut unexpected),
+            centrify_app_id: blueprints.runtime.optional<str>(value, "centrify_app_id", path, mut unexpected),
+            apps_domain: blueprints.runtime.optional<str>(value, "apps_domain", path, mut unexpected),
+            use_login_hint: blueprints.runtime.optional<bool>(value, "use_login_hint", path, mut unexpected),
+            auth_url: blueprints.runtime.optional<str>(value, "auth_url", path, mut unexpected),
+            certs_url: blueprints.runtime.optional<str>(value, "certs_url", path, mut unexpected),
+            pkce_enabled: blueprints.runtime.optional<bool>(value, "pkce_enabled", path, mut unexpected),
+            public_client: blueprints.runtime.optional<bool>(value, "public_client", path, mut unexpected),
+            token_url: blueprints.runtime.optional<str>(value, "token_url", path, mut unexpected),
+            issuer_url: blueprints.runtime.optional<str>(value, "issuer_url", path, mut unexpected),
+            authorization_server_id: blueprints.runtime.optional<str>(value, "authorization_server_id", path, mut unexpected),
+            okta_account: blueprints.runtime.optional<str>(value, "okta_account", path, mut unexpected),
+            onelogin_account: blueprints.runtime.optional<str>(value, "onelogin_account", path, mut unexpected),
+            ping_env_id: blueprints.runtime.optional<str>(value, "ping_env_id", path, mut unexpected),
+            attributes: blueprints.runtime.optional<Vec<str>>(value, "attributes", path, mut unexpected),
+            email_attribute_name: blueprints.runtime.optional<str>(value, "email_attribute_name", path, mut unexpected),
+            enable_encryption: blueprints.runtime.optional<bool>(value, "enable_encryption", path, mut unexpected),
+            force_authn: blueprints.runtime.optional<bool>(value, "force_authn", path, mut unexpected),
+            header_attributes: blueprints.runtime.optional<Vec<blueprints.cloudflare.access.GetIdentityProviderOutputConfigHeaderAttributes>>(value, "header_attributes", path, mut unexpected),
+            idp_public_certs: blueprints.runtime.optional<Vec<str>>(value, "idp_public_certs", path, mut unexpected),
+            max_sso_url_length: blueprints.runtime.optional<i64>(value, "max_sso_url_length", path, mut unexpected),
+            metadata_url: blueprints.runtime.optional<str>(value, "metadata_url", path, mut unexpected),
+            sign_request: blueprints.runtime.optional<bool>(value, "sign_request", path, mut unexpected),
+            sso_target_url: blueprints.runtime.optional<str>(value, "sso_target_url", path, mut unexpected),
+            restrict_to_account_members: blueprints.runtime.optional<bool>(value, "restrict_to_account_members", path, mut unexpected),
+            login_page_auto_prompt: blueprints.runtime.optional<bool>(value, "login_page_auto_prompt", path, mut unexpected),
+            redirect_url: blueprints.runtime.expected<str>(value, "redirect_url", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    pub is_current: Option<bool>
+    pub not_after: Option<str>
+    pub public_certificate: Option<str>
+    pub uid: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+            is_current: blueprints.runtime.expected<bool>(value, "is_current", path, mut unexpected),
+            not_after: blueprints.runtime.expected<str>(value, "not_after", path, mut unexpected),
+            public_certificate: blueprints.runtime.expected<str>(value, "public_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutputSamlCertificateSet {
+    pub created_at: Option<str>
+    pub current_certificate: Option<blueprints.cloudflare.access.GetIdentityProviderOutputSamlCertificateSetCurrentCertificate>
+    pub previous_certificate: Option<std.json.Value>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutputSamlCertificateSet {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutputSamlCertificateSet {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            current_certificate: blueprints.runtime.expected<blueprints.cloudflare.access.GetIdentityProviderOutputSamlCertificateSetCurrentCertificate>(value, "current_certificate", path, mut unexpected),
+            previous_certificate: blueprints.runtime.expected<std.json.Value>(value, "previous_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutputScimConfig {
+    pub enabled: Option<bool>
+    pub identity_update_behavior: Option<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>
+    pub seat_deprovision: Option<bool>
+    pub user_deprovision: Option<bool>
+    pub scim_base_url: Option<str>
+    pub secret: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutputScimConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutputScimConfig {
+            enabled: blueprints.runtime.optional<bool>(value, "enabled", path, mut unexpected),
+            identity_update_behavior: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>(value, "identity_update_behavior", path, mut unexpected),
+            seat_deprovision: blueprints.runtime.optional<bool>(value, "seat_deprovision", path, mut unexpected),
+            user_deprovision: blueprints.runtime.optional<bool>(value, "user_deprovision", path, mut unexpected),
+            scim_base_url: blueprints.runtime.expected<str>(value, "scim_base_url", path, mut unexpected),
+            secret: blueprints.runtime.expected<str>(value, "secret", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetIdentityProviderOutput {
+    pub config: Option<blueprints.cloudflare.access.GetIdentityProviderOutputConfig>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub read_only: Option<bool>
+    pub saml_certificate_set: Option<blueprints.cloudflare.access.GetIdentityProviderOutputSamlCertificateSet>
+    pub saml_certificate_set_id: Option<str>
+    pub scim_config: Option<blueprints.cloudflare.access.GetIdentityProviderOutputScimConfig>
+    pub type: Option<blueprints.cloudflare.access.IdentityProviderType>
+}
+
+impl blueprints.runtime.Decode for GetIdentityProviderOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetIdentityProviderOutput {
+            config: blueprints.runtime.expected<blueprints.cloudflare.access.GetIdentityProviderOutputConfig>(value, "config", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            read_only: blueprints.runtime.expected<bool>(value, "read_only", path, mut unexpected),
+            saml_certificate_set: blueprints.runtime.expected<blueprints.cloudflare.access.GetIdentityProviderOutputSamlCertificateSet>(value, "saml_certificate_set", path, mut unexpected),
+            saml_certificate_set_id: blueprints.runtime.optional<str>(value, "saml_certificate_set_id", path, mut unexpected),
+            scim_config: blueprints.runtime.optional<blueprints.cloudflare.access.GetIdentityProviderOutputScimConfig>(value, "scim_config", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.IdentityProviderType>(value, "type", path, mut unexpected),
+        })
+    }
+}
+
+pub struct ReplaceIdentityProviderInputConfigHeaderAttributes {
+    pub attribute_name: Option<str> = .None
+    pub header_name: Option<str> = .None
+}
+
+impl blueprints.runtime.Encode for ReplaceIdentityProviderInputConfigHeaderAttributes {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "attribute_name", x.attribute_name)
+        blueprints.runtime.put(mut out, "header_name", x.header_name)
+        .Some(out.finish())
+    }
+}
+
+pub struct ReplaceIdentityProviderInputConfig {
+    pub client_id: Option<str> = .None
+    pub client_secret: Option<str> = .None
+    pub scopes: Option<Vec<str>> = .None
+    pub claims: Option<Vec<str>> = .None
+    pub email_claim_name: Option<str> = .None
+    pub conditional_access_enabled: Option<bool> = .None
+    pub directory_id: Option<str> = .None
+    pub prompt: Option<blueprints.cloudflare.access.IdentityProviderConfigPrompt> = .None
+    pub support_groups: Option<bool> = .None
+    pub centrify_account: Option<str> = .None
+    pub centrify_app_id: Option<str> = .None
+    pub apps_domain: Option<str> = .None
+    pub use_login_hint: Option<bool> = .None
+    pub auth_url: Option<str> = .None
+    pub certs_url: Option<str> = .None
+    pub pkce_enabled: Option<bool> = .None
+    pub public_client: Option<bool> = .None
+    pub token_url: Option<str> = .None
+    pub issuer_url: Option<str> = .None
+    pub authorization_server_id: Option<str> = .None
+    pub okta_account: Option<str> = .None
+    pub onelogin_account: Option<str> = .None
+    pub ping_env_id: Option<str> = .None
+    pub attributes: Option<Vec<str>> = .None
+    pub email_attribute_name: Option<str> = .None
+    pub enable_encryption: Option<bool> = .None
+    pub force_authn: Option<bool> = .None
+    pub header_attributes: Option<Vec<blueprints.cloudflare.access.ReplaceIdentityProviderInputConfigHeaderAttributes>> = .None
+    pub idp_public_certs: Option<Vec<str>> = .None
+    pub max_sso_url_length: Option<i64> = .None
+    pub metadata_url: Option<str> = .None
+    pub sign_request: Option<bool> = .None
+    pub sso_target_url: Option<str> = .None
+    pub restrict_to_account_members: Option<bool> = .None
+    pub login_page_auto_prompt: Option<bool> = .None
+}
+
+impl blueprints.runtime.Encode for ReplaceIdentityProviderInputConfig {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "client_id", x.client_id)
+        blueprints.runtime.put(mut out, "client_secret", x.client_secret)
+        blueprints.runtime.put(mut out, "scopes", x.scopes)
+        blueprints.runtime.put(mut out, "claims", x.claims)
+        blueprints.runtime.put(mut out, "email_claim_name", x.email_claim_name)
+        blueprints.runtime.put(mut out, "conditional_access_enabled", x.conditional_access_enabled)
+        blueprints.runtime.put(mut out, "directory_id", x.directory_id)
+        blueprints.runtime.put(mut out, "prompt", x.prompt)
+        blueprints.runtime.put(mut out, "support_groups", x.support_groups)
+        blueprints.runtime.put(mut out, "centrify_account", x.centrify_account)
+        blueprints.runtime.put(mut out, "centrify_app_id", x.centrify_app_id)
+        blueprints.runtime.put(mut out, "apps_domain", x.apps_domain)
+        blueprints.runtime.put(mut out, "use_login_hint", x.use_login_hint)
+        blueprints.runtime.put(mut out, "auth_url", x.auth_url)
+        blueprints.runtime.put(mut out, "certs_url", x.certs_url)
+        blueprints.runtime.put(mut out, "pkce_enabled", x.pkce_enabled)
+        blueprints.runtime.put(mut out, "public_client", x.public_client)
+        blueprints.runtime.put(mut out, "token_url", x.token_url)
+        blueprints.runtime.put(mut out, "issuer_url", x.issuer_url)
+        blueprints.runtime.put(mut out, "authorization_server_id", x.authorization_server_id)
+        blueprints.runtime.put(mut out, "okta_account", x.okta_account)
+        blueprints.runtime.put(mut out, "onelogin_account", x.onelogin_account)
+        blueprints.runtime.put(mut out, "ping_env_id", x.ping_env_id)
+        blueprints.runtime.put(mut out, "attributes", x.attributes)
+        blueprints.runtime.put(mut out, "email_attribute_name", x.email_attribute_name)
+        blueprints.runtime.put(mut out, "enable_encryption", x.enable_encryption)
+        blueprints.runtime.put(mut out, "force_authn", x.force_authn)
+        blueprints.runtime.put(mut out, "header_attributes", x.header_attributes)
+        blueprints.runtime.put(mut out, "idp_public_certs", x.idp_public_certs)
+        blueprints.runtime.put(mut out, "max_sso_url_length", x.max_sso_url_length)
+        blueprints.runtime.put(mut out, "metadata_url", x.metadata_url)
+        blueprints.runtime.put(mut out, "sign_request", x.sign_request)
+        blueprints.runtime.put(mut out, "sso_target_url", x.sso_target_url)
+        blueprints.runtime.put(mut out, "restrict_to_account_members", x.restrict_to_account_members)
+        blueprints.runtime.put(mut out, "login_page_auto_prompt", x.login_page_auto_prompt)
+        .Some(out.finish())
+    }
+}
+
+pub struct ReplaceIdentityProviderInputScimConfig {
+    pub enabled: Option<bool> = .None
+    pub identity_update_behavior: Option<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior> = .None
+    pub seat_deprovision: Option<bool> = .None
+    pub user_deprovision: Option<bool> = .None
+}
+
+impl blueprints.runtime.Encode for ReplaceIdentityProviderInputScimConfig {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "enabled", x.enabled)
+        blueprints.runtime.put(mut out, "identity_update_behavior", x.identity_update_behavior)
+        blueprints.runtime.put(mut out, "seat_deprovision", x.seat_deprovision)
+        blueprints.runtime.put(mut out, "user_deprovision", x.user_deprovision)
+        .Some(out.finish())
+    }
+}
+
+pub struct ReplaceIdentityProviderInput {
+    pub identity_provider_id: str
+    pub account_id: str
+    pub config: blueprints.cloudflare.access.ReplaceIdentityProviderInputConfig
+    pub name: str
+    pub saml_certificate_set_id: Option<str> = .None
+    pub scim_config: Option<blueprints.cloudflare.access.ReplaceIdentityProviderInputScimConfig> = .None
+    pub type: blueprints.cloudflare.access.IdentityProviderType
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutputConfigHeaderAttributes {
+    pub attribute_name: Option<str>
+    pub header_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutputConfigHeaderAttributes {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutputConfigHeaderAttributes {
+            attribute_name: blueprints.runtime.optional<str>(value, "attribute_name", path, mut unexpected),
+            header_name: blueprints.runtime.optional<str>(value, "header_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutputConfig {
+    pub client_id: Option<str>
+    pub client_secret: Option<str>
+    pub scopes: Option<Vec<str>>
+    pub claims: Option<Vec<str>>
+    pub email_claim_name: Option<str>
+    pub conditional_access_enabled: Option<bool>
+    pub directory_id: Option<str>
+    pub prompt: Option<blueprints.cloudflare.access.IdentityProviderConfigPrompt>
+    pub support_groups: Option<bool>
+    pub centrify_account: Option<str>
+    pub centrify_app_id: Option<str>
+    pub apps_domain: Option<str>
+    pub use_login_hint: Option<bool>
+    pub auth_url: Option<str>
+    pub certs_url: Option<str>
+    pub pkce_enabled: Option<bool>
+    pub public_client: Option<bool>
+    pub token_url: Option<str>
+    pub issuer_url: Option<str>
+    pub authorization_server_id: Option<str>
+    pub okta_account: Option<str>
+    pub onelogin_account: Option<str>
+    pub ping_env_id: Option<str>
+    pub attributes: Option<Vec<str>>
+    pub email_attribute_name: Option<str>
+    pub enable_encryption: Option<bool>
+    pub force_authn: Option<bool>
+    pub header_attributes: Option<Vec<blueprints.cloudflare.access.ReplaceIdentityProviderOutputConfigHeaderAttributes>>
+    pub idp_public_certs: Option<Vec<str>>
+    pub max_sso_url_length: Option<i64>
+    pub metadata_url: Option<str>
+    pub sign_request: Option<bool>
+    pub sso_target_url: Option<str>
+    pub restrict_to_account_members: Option<bool>
+    pub login_page_auto_prompt: Option<bool>
+    pub redirect_url: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutputConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutputConfig {
+            client_id: blueprints.runtime.optional<str>(value, "client_id", path, mut unexpected),
+            client_secret: blueprints.runtime.optional<str>(value, "client_secret", path, mut unexpected),
+            scopes: blueprints.runtime.optional<Vec<str>>(value, "scopes", path, mut unexpected),
+            claims: blueprints.runtime.optional<Vec<str>>(value, "claims", path, mut unexpected),
+            email_claim_name: blueprints.runtime.optional<str>(value, "email_claim_name", path, mut unexpected),
+            conditional_access_enabled: blueprints.runtime.optional<bool>(value, "conditional_access_enabled", path, mut unexpected),
+            directory_id: blueprints.runtime.optional<str>(value, "directory_id", path, mut unexpected),
+            prompt: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderConfigPrompt>(value, "prompt", path, mut unexpected),
+            support_groups: blueprints.runtime.optional<bool>(value, "support_groups", path, mut unexpected),
+            centrify_account: blueprints.runtime.optional<str>(value, "centrify_account", path, mut unexpected),
+            centrify_app_id: blueprints.runtime.optional<str>(value, "centrify_app_id", path, mut unexpected),
+            apps_domain: blueprints.runtime.optional<str>(value, "apps_domain", path, mut unexpected),
+            use_login_hint: blueprints.runtime.optional<bool>(value, "use_login_hint", path, mut unexpected),
+            auth_url: blueprints.runtime.optional<str>(value, "auth_url", path, mut unexpected),
+            certs_url: blueprints.runtime.optional<str>(value, "certs_url", path, mut unexpected),
+            pkce_enabled: blueprints.runtime.optional<bool>(value, "pkce_enabled", path, mut unexpected),
+            public_client: blueprints.runtime.optional<bool>(value, "public_client", path, mut unexpected),
+            token_url: blueprints.runtime.optional<str>(value, "token_url", path, mut unexpected),
+            issuer_url: blueprints.runtime.optional<str>(value, "issuer_url", path, mut unexpected),
+            authorization_server_id: blueprints.runtime.optional<str>(value, "authorization_server_id", path, mut unexpected),
+            okta_account: blueprints.runtime.optional<str>(value, "okta_account", path, mut unexpected),
+            onelogin_account: blueprints.runtime.optional<str>(value, "onelogin_account", path, mut unexpected),
+            ping_env_id: blueprints.runtime.optional<str>(value, "ping_env_id", path, mut unexpected),
+            attributes: blueprints.runtime.optional<Vec<str>>(value, "attributes", path, mut unexpected),
+            email_attribute_name: blueprints.runtime.optional<str>(value, "email_attribute_name", path, mut unexpected),
+            enable_encryption: blueprints.runtime.optional<bool>(value, "enable_encryption", path, mut unexpected),
+            force_authn: blueprints.runtime.optional<bool>(value, "force_authn", path, mut unexpected),
+            header_attributes: blueprints.runtime.optional<Vec<blueprints.cloudflare.access.ReplaceIdentityProviderOutputConfigHeaderAttributes>>(value, "header_attributes", path, mut unexpected),
+            idp_public_certs: blueprints.runtime.optional<Vec<str>>(value, "idp_public_certs", path, mut unexpected),
+            max_sso_url_length: blueprints.runtime.optional<i64>(value, "max_sso_url_length", path, mut unexpected),
+            metadata_url: blueprints.runtime.optional<str>(value, "metadata_url", path, mut unexpected),
+            sign_request: blueprints.runtime.optional<bool>(value, "sign_request", path, mut unexpected),
+            sso_target_url: blueprints.runtime.optional<str>(value, "sso_target_url", path, mut unexpected),
+            restrict_to_account_members: blueprints.runtime.optional<bool>(value, "restrict_to_account_members", path, mut unexpected),
+            login_page_auto_prompt: blueprints.runtime.optional<bool>(value, "login_page_auto_prompt", path, mut unexpected),
+            redirect_url: blueprints.runtime.expected<str>(value, "redirect_url", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    pub is_current: Option<bool>
+    pub not_after: Option<str>
+    pub public_certificate: Option<str>
+    pub uid: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutputSamlCertificateSetCurrentCertificate {
+            is_current: blueprints.runtime.expected<bool>(value, "is_current", path, mut unexpected),
+            not_after: blueprints.runtime.expected<str>(value, "not_after", path, mut unexpected),
+            public_certificate: blueprints.runtime.expected<str>(value, "public_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutputSamlCertificateSet {
+    pub created_at: Option<str>
+    pub current_certificate: Option<blueprints.cloudflare.access.ReplaceIdentityProviderOutputSamlCertificateSetCurrentCertificate>
+    pub previous_certificate: Option<std.json.Value>
+    pub uid: Option<str>
+    pub updated_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutputSamlCertificateSet {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutputSamlCertificateSet {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            current_certificate: blueprints.runtime.expected<blueprints.cloudflare.access.ReplaceIdentityProviderOutputSamlCertificateSetCurrentCertificate>(value, "current_certificate", path, mut unexpected),
+            previous_certificate: blueprints.runtime.expected<std.json.Value>(value, "previous_certificate", path, mut unexpected),
+            uid: blueprints.runtime.expected<str>(value, "uid", path, mut unexpected),
+            updated_at: blueprints.runtime.expected<str>(value, "updated_at", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutputScimConfig {
+    pub enabled: Option<bool>
+    pub identity_update_behavior: Option<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>
+    pub seat_deprovision: Option<bool>
+    pub user_deprovision: Option<bool>
+    pub scim_base_url: Option<str>
+    pub secret: Option<str>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutputScimConfig {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutputScimConfig {
+            enabled: blueprints.runtime.optional<bool>(value, "enabled", path, mut unexpected),
+            identity_update_behavior: blueprints.runtime.optional<blueprints.cloudflare.access.IdentityProviderScimConfigIdentityUpdateBehavior>(value, "identity_update_behavior", path, mut unexpected),
+            seat_deprovision: blueprints.runtime.optional<bool>(value, "seat_deprovision", path, mut unexpected),
+            user_deprovision: blueprints.runtime.optional<bool>(value, "user_deprovision", path, mut unexpected),
+            scim_base_url: blueprints.runtime.expected<str>(value, "scim_base_url", path, mut unexpected),
+            secret: blueprints.runtime.expected<str>(value, "secret", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct ReplaceIdentityProviderOutput {
+    pub config: Option<blueprints.cloudflare.access.ReplaceIdentityProviderOutputConfig>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub read_only: Option<bool>
+    pub saml_certificate_set: Option<blueprints.cloudflare.access.ReplaceIdentityProviderOutputSamlCertificateSet>
+    pub saml_certificate_set_id: Option<str>
+    pub scim_config: Option<blueprints.cloudflare.access.ReplaceIdentityProviderOutputScimConfig>
+    pub type: Option<blueprints.cloudflare.access.IdentityProviderType>
+}
+
+impl blueprints.runtime.Decode for ReplaceIdentityProviderOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(ReplaceIdentityProviderOutput {
+            config: blueprints.runtime.expected<blueprints.cloudflare.access.ReplaceIdentityProviderOutputConfig>(value, "config", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            read_only: blueprints.runtime.expected<bool>(value, "read_only", path, mut unexpected),
+            saml_certificate_set: blueprints.runtime.expected<blueprints.cloudflare.access.ReplaceIdentityProviderOutputSamlCertificateSet>(value, "saml_certificate_set", path, mut unexpected),
+            saml_certificate_set_id: blueprints.runtime.optional<str>(value, "saml_certificate_set_id", path, mut unexpected),
+            scim_config: blueprints.runtime.optional<blueprints.cloudflare.access.ReplaceIdentityProviderOutputScimConfig>(value, "scim_config", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.access.IdentityProviderType>(value, "type", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteIdentityProviderInput {
+    pub identity_provider_id: str
+    pub account_id: str
+}
+
+@derive(Eq)
+pub struct DeleteIdentityProviderOutput {
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteIdentityProviderOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteIdentityProviderOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
         })
     }

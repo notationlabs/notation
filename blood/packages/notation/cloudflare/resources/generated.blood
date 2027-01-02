@@ -6,10 +6,13 @@ namespace notation.cloudflare.generated
 pub fn kind_of(kind: str) -> Option<notation.Kind> {
     match kind {
         "cloudflare/access/AccessCertificate" => .Some(notation.cloudflare.access_certificate.kind()),
+        "cloudflare/access/AccessCustomPage" => .Some(notation.cloudflare.access_custom_page.kind()),
+        "cloudflare/access/AccessIdentityProvider" => .Some(notation.cloudflare.access_identity_provider.kind()),
         "cloudflare/access/AccessIdpFederationGrant" => .Some(notation.cloudflare.access_idp_federation_grant.kind()),
         "cloudflare/access/AccessUserPopulation" => .Some(notation.cloudflare.access_user_population.kind()),
         "cloudflare/accounts/AccountOauthClient" => .Some(notation.cloudflare.account_oauth_client.kind()),
         "cloudflare/accounts/AccountResourceGroup" => .Some(notation.cloudflare.account_resource_group.kind()),
+        "cloudflare/accounts/AccountUserGroup" => .Some(notation.cloudflare.account_user_group.kind()),
         "cloudflare/addressing/AddressingServiceBinding" => .Some(notation.cloudflare.addressing_service_binding.kind()),
         "cloudflare/ai-gateway/AiGatewayDataset" => .Some(notation.cloudflare.ai_gateway_dataset.kind()),
         "cloudflare/ai-gateway/AiGatewayDynamicRoute" => .Some(notation.cloudflare.ai_gateway_dynamic_route.kind()),
@@ -86,10 +89,13 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
             "cloudflare/access/AccessCertificate" => notation.cloudflare.access_certificate.create(i)?,
+            "cloudflare/access/AccessCustomPage" => notation.cloudflare.access_custom_page.create(i)?,
+            "cloudflare/access/AccessIdentityProvider" => notation.cloudflare.access_identity_provider.create(i)?,
             "cloudflare/access/AccessIdpFederationGrant" => notation.cloudflare.access_idp_federation_grant.create(i)?,
             "cloudflare/access/AccessUserPopulation" => notation.cloudflare.access_user_population.create(i)?,
             "cloudflare/accounts/AccountOauthClient" => notation.cloudflare.account_oauth_client.create(i)?,
             "cloudflare/accounts/AccountResourceGroup" => notation.cloudflare.account_resource_group.create(i)?,
+            "cloudflare/accounts/AccountUserGroup" => notation.cloudflare.account_user_group.create(i)?,
             "cloudflare/addressing/AddressingServiceBinding" => notation.cloudflare.addressing_service_binding.create(i)?,
             "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.create(i)?,
             "cloudflare/ai-gateway/AiGatewayDynamicRoute" => notation.cloudflare.ai_gateway_dynamic_route.create(i)?,
@@ -167,10 +173,13 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
             "cloudflare/access/AccessCertificate" => notation.cloudflare.access_certificate.read(i)?,
+            "cloudflare/access/AccessCustomPage" => notation.cloudflare.access_custom_page.read(i)?,
+            "cloudflare/access/AccessIdentityProvider" => notation.cloudflare.access_identity_provider.read(i)?,
             "cloudflare/access/AccessIdpFederationGrant" => notation.cloudflare.access_idp_federation_grant.read(i)?,
             "cloudflare/access/AccessUserPopulation" => notation.cloudflare.access_user_population.read(i)?,
             "cloudflare/accounts/AccountOauthClient" => notation.cloudflare.account_oauth_client.read(i)?,
             "cloudflare/accounts/AccountResourceGroup" => notation.cloudflare.account_resource_group.read(i)?,
+            "cloudflare/accounts/AccountUserGroup" => notation.cloudflare.account_user_group.read(i)?,
             "cloudflare/addressing/AddressingServiceBinding" => notation.cloudflare.addressing_service_binding.read(i)?,
             "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.read(i)?,
             "cloudflare/ai-gateway/AiGatewayDynamicRoute" => notation.cloudflare.ai_gateway_dynamic_route.read(i)?,
@@ -248,9 +257,12 @@ pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
             "cloudflare/access/AccessCertificate" => notation.cloudflare.access_certificate.update(i)?,
+            "cloudflare/access/AccessCustomPage" => notation.cloudflare.access_custom_page.update(i)?,
+            "cloudflare/access/AccessIdentityProvider" => notation.cloudflare.access_identity_provider.update(i)?,
             "cloudflare/access/AccessUserPopulation" => notation.cloudflare.access_user_population.update(i)?,
             "cloudflare/accounts/AccountOauthClient" => notation.cloudflare.account_oauth_client.update(i)?,
             "cloudflare/accounts/AccountResourceGroup" => notation.cloudflare.account_resource_group.update(i)?,
+            "cloudflare/accounts/AccountUserGroup" => notation.cloudflare.account_user_group.update(i)?,
             "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.update(i)?,
             "cloudflare/ai-gateway/AiGatewayDynamicRoute" => notation.cloudflare.ai_gateway_dynamic_route.update(i)?,
             "cloudflare/ai-gateway/AiGatewayPolicy" => notation.cloudflare.ai_gateway_policy.update(i)?,
@@ -322,10 +334,13 @@ pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails {
     provide { notation.cloudflare.Client.Blueprints } {
         match i.kind {
             "cloudflare/access/AccessCertificate" => notation.cloudflare.access_certificate.delete(i)?,
+            "cloudflare/access/AccessCustomPage" => notation.cloudflare.access_custom_page.delete(i)?,
+            "cloudflare/access/AccessIdentityProvider" => notation.cloudflare.access_identity_provider.delete(i)?,
             "cloudflare/access/AccessIdpFederationGrant" => notation.cloudflare.access_idp_federation_grant.delete(i)?,
             "cloudflare/access/AccessUserPopulation" => notation.cloudflare.access_user_population.delete(i)?,
             "cloudflare/accounts/AccountOauthClient" => notation.cloudflare.account_oauth_client.delete(i)?,
             "cloudflare/accounts/AccountResourceGroup" => notation.cloudflare.account_resource_group.delete(i)?,
+            "cloudflare/accounts/AccountUserGroup" => notation.cloudflare.account_user_group.delete(i)?,
             "cloudflare/addressing/AddressingServiceBinding" => notation.cloudflare.addressing_service_binding.delete(i)?,
             "cloudflare/ai-gateway/AiGatewayDataset" => notation.cloudflare.ai_gateway_dataset.delete(i)?,
             "cloudflare/ai-gateway/AiGatewayDynamicRoute" => notation.cloudflare.ai_gateway_dynamic_route.delete(i)?,
