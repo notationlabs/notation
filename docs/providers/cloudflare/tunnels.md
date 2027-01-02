@@ -132,7 +132,7 @@ The first rule that matches a request applies. The last rule must have no `hostn
 - **A tunnel that already has a configuration** isn't taken over, and the create fails. Move its hostnames to your code and reset it with [Cloudflare's API](https://developers.cloudflare.com/api/), with the request in the error. The tunnel serves no hostname until the next deploy. Don't change the configuration in the dashboard during the first deploy, which could replace that change.
 - **A tunnel with a local configuration** is refused too, because Cloudflare would change it to `"cloudflare"` for good, and `cloudflared` would no longer use its file.
 - **When you remove the configuration from your code**, deploy makes it empty, and the tunnel serves none of its hostnames. The tunnel stays. The same happens to the old tunnel if you change `TunnelId`, after deploy configured the new one.
-- **A password in the URL of a `service`** is refused, because Notation would save it in the state. Keep the password in the service, or use a service that needs none.
+- **A password in the URL of a `service`** is refused, because Notation would save it in the state. Keep the password in the service, or use a service that needs none. If someone sets one in the dashboard, deploy removes it and doesn't save it.
 - **WARP routing** isn't managed. Deploy doesn't show the setting, and a change of the configuration could turn it off.
 
 ## Virtual network

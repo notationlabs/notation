@@ -1,0 +1,281 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutFunctionEventInvokeConfigInput,
+  UpdateFunctionEventInvokeConfigInput,
+  GetFunctionEventInvokeConfigOutput,
+} from "@notation/blueprints-aws-lambda";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaFunctionEventInvokeConfigKey = {
+  FunctionName: string;
+  Qualifier: string;
+};
+
+export type LambdaFunctionEventInvokeConfigCreateParams = {
+  FunctionName: string;
+  Qualifier: string;
+  MaximumRetryAttempts?: number;
+  MaximumEventAgeInSeconds?: number;
+  DestinationConfig?: v.InferOutput<
+    (typeof lambdaFunctionEventInvokeConfigItems)["DestinationConfig"]["value"]
+  >;
+};
+
+export type LambdaFunctionEventInvokeConfigUpdateParams = {
+  MaximumRetryAttempts?: number;
+  MaximumEventAgeInSeconds?: number;
+  DestinationConfig?: v.InferOutput<
+    (typeof lambdaFunctionEventInvokeConfigItems)["DestinationConfig"]["value"]
+  >;
+};
+
+export type LambdaFunctionEventInvokeConfigReadResult = {
+  LastModified?: Date;
+  FunctionArn?: string;
+};
+
+export type LambdaFunctionEventInvokeConfigSchema = {
+  Key: LambdaFunctionEventInvokeConfigKey;
+  CreateParams: LambdaFunctionEventInvokeConfigCreateParams;
+  UpdateParams: LambdaFunctionEventInvokeConfigUpdateParams;
+  ReadResult: LambdaFunctionEventInvokeConfigReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Supply a version or alias as Qualifier or append it to FunctionName.
+//   The unqualified function can have its own configuration.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+const lambdaFunctionEventInvokeConfig =
+  resource<LambdaFunctionEventInvokeConfigSchema>({
+    type: "aws/lambda/LambdaFunctionEventInvokeConfig",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const lambdaFunctionEventInvokeConfigItems = {
+  // TODO: check: 1 to 256 characters, matching
+  //   ^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$.
+  // TODO: derive FunctionName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the Lambda function, version, or alias.
+   *
+   * Constraint: 1 to 256 characters, matching ^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_\.]+)(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_]+))?$
+   */
+  FunctionName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching
+  //   ^\$(LATEST(\.PUBLISHED)?)|[a-zA-Z0-9-_$]+$.
+  /**
+   * A version number or alias name.
+   *
+   * Constraint: 1 to 128 characters, matching ^\$(LATEST(\.PUBLISHED)?)|[a-zA-Z0-9-_$]+$
+   */
+  Qualifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2.
+  // TODO: Lambda retries twice by default when the function returns an error.
+  /**
+   * The maximum number of times to retry when the function returns an error.
+   *
+   * Constraint: 0 to 2
+   */
+  MaximumRetryAttempts: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 60 to 21600.
+  // TODO: Lambda retains queued asynchronous events for up to six hours by
+  //   default.
+  /**
+   * The maximum age of a request that Lambda sends to a function for processing.
+   *
+   * Constraint: 60 to 21600
+   */
+  MaximumEventAgeInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DestinationConfig.OnSuccess.Destination: check: 0 to 350 characters,
+  //   matching
+  //   ^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$.
+  // TODO: DestinationConfig.OnSuccess.Destination: Supported destination ARNs
+  //   include standard SQS queues, standard SNS topics, Lambda functions and
+  //   EventBridge event buses. The function execution role needs sqs:SendMessage,
+  //   sns:Publish, lambda:InvokeFunction or events:PutEvents for the selected
+  //   target.
+  // TODO: DestinationConfig.OnFailure.Destination: check: 0 to 350 characters,
+  //   matching
+  //   ^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$.
+  // TODO: DestinationConfig.OnFailure.Destination: Supported destination ARNs
+  //   include standard SQS queues, standard SNS topics, Lambda functions and
+  //   EventBridge event buses. The function execution role needs sqs:SendMessage,
+  //   sns:Publish, lambda:InvokeFunction or events:PutEvents for the selected
+  //   target. For failure destinations, S3 is also supported and requires
+  //   s3:PutObject and s3:ListBucket. If the bucket uses a KMS key for
+  //   encryption, the role also needs kms:GenerateDataKey.
+  /** A destination for events after they have been sent to a function for processing. */
+  DestinationConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The destination configuration for successful invocations. */
+      OnSuccess: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the destination resource.
+           *
+           * Constraint: 0 to 350 characters, matching ^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$
+           */
+          Destination: v.optional(v.string()),
+        }),
+      ),
+      /** The destination configuration for failed invocations. */
+      OnFailure: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the destination resource.
+           *
+           * Constraint: 0 to 350 characters, matching ^$|kafka://([^.]([a-zA-Z0-9\-_.]{0,248}))|arn:(aws[a-zA-Z0-9-]*):([a-zA-Z0-9\-])+:((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1})?:(\d{12})?:(.*)$
+           */
+          Destination: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The date and time that the configuration was last updated. */
+  LastModified: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) of the function. */
+  FunctionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaFunctionEventInvokeConfigCreateParams,
+): PutFunctionEventInvokeConfigInput => ({
+  FunctionName: params.FunctionName,
+  Qualifier: params.Qualifier,
+  MaximumRetryAttempts: params.MaximumRetryAttempts,
+  MaximumEventAgeInSeconds: params.MaximumEventAgeInSeconds,
+  DestinationConfig: params.DestinationConfig,
+});
+
+const updateRequest = (
+  key: LambdaFunctionEventInvokeConfigKey,
+  params: LambdaFunctionEventInvokeConfigUpdateParams,
+): UpdateFunctionEventInvokeConfigInput => ({
+  FunctionName: key.FunctionName,
+  Qualifier: key.Qualifier,
+  MaximumRetryAttempts: params.MaximumRetryAttempts,
+  MaximumEventAgeInSeconds: params.MaximumEventAgeInSeconds,
+  DestinationConfig: params.DestinationConfig,
+});
+
+const keyRequest = (key: LambdaFunctionEventInvokeConfigKey) => ({
+  FunctionName: key.FunctionName,
+  Qualifier: key.Qualifier,
+});
+
+const readParams = (output: GetFunctionEventInvokeConfigOutput) => ({
+  MaximumRetryAttempts: output.MaximumRetryAttempts,
+  MaximumEventAgeInSeconds: output.MaximumEventAgeInSeconds,
+  DestinationConfig: output.DestinationConfig,
+  LastModified: output.LastModified,
+  FunctionArn: output.FunctionArn,
+});
+
+/**
+ * Sets retry, event retention and result destinations for asynchronous
+ * invocations of a Lambda function, version or alias.
+ *
+ * Follows the blueprint `aws/lambda/function-event-invoke-config` at version 1.0.0.
+ */
+export const LambdaFunctionEventInvokeConfig = lambdaFunctionEventInvokeConfig
+  .defineSchema(lambdaFunctionEventInvokeConfigItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.putFunctionEventInvokeConfig(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetFunctionEventInvokeConfigOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getFunctionEventInvokeConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getFunctionEventInvokeConfig);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "LambdaFunctionEventInvokeConfig was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PutFunctionEventInvokeConfig can make the step instead of
+    //   UpdateFunctionEventInvokeConfig.
+    update: async (key, _patch, params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.updateFunctionEventInvokeConfig(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteFunctionEventInvokeConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.deleteFunctionEventInvokeConfig);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaFunctionEventInvokeConfigInstance = InstanceType<
+  typeof LambdaFunctionEventInvokeConfig
+>;

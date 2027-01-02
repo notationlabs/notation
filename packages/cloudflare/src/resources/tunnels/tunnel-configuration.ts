@@ -22,6 +22,10 @@ const text = v.pipe(
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
 const seconds = count;
 
+// Everything up to the last `@` counts, because the dashboard could hold a
+// password that isn't encoded.
+const loginPattern = /(?<=:\/\/).*(?=@)/s;
+
 const originRequestSchema = v.strictObject({
   /** Lets in only requests with a valid token from Cloudflare Access. */
   access: optional(
@@ -86,8 +90,8 @@ const ruleSchema = v.strictObject({
   service: v.pipe(
     text,
     v.check(
-      (service) => !/^[^:/?#]+:\/\/[^/?#]*@/.test(service),
-      "A service can't have a user name or password in its URL, because Notation would save it in the state.",
+      (service) => !loginPattern.test(service),
+      "A service can't have an @ after ://, because Notation would save a user name or password there in the state.",
     ),
   ),
   /** Settings for this rule, which override those in `OriginRequest`. */
@@ -190,6 +194,16 @@ const putRequest = (
 const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
 
 /**
+ * Hides a user name and password that someone set outside Notation, because
+ * deploy saves what a read returns. Config can't have them, so the rule still
+ * differs from config, and deploy repairs it.
+ */
+const hideLogin = (rule: Rule): Rule => ({
+  ...rule,
+  service: rule.service?.replace(loginPattern, "hidden"),
+});
+
+/**
  * Returns the configuration, or `undefined` if it is empty, as it is for a new
  * tunnel and after a delete.
  */
@@ -212,8 +226,9 @@ async function readConfiguration(
   ) {
     return undefined;
   }
+  const rules = readSettings(ingressSchema, ingress, desired?.Ingress) ?? [];
   return {
-    Ingress: readSettings(ingressSchema, ingress, desired?.Ingress) ?? [],
+    Ingress: rules.map(hideLogin),
     OriginRequest: readSettings(
       originRequestSchema,
       originRequest,

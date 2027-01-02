@@ -563,7 +563,7 @@ The class has no `find`, because rules can share a name.
 - `create` reads the tunnel and its configuration first. It refuses a configuration with a setting in it. A new tunnel already has an empty one, and so has a tunnel after the `DELETE`, so `read` counts an empty configuration as missing.
 - `create` also refuses a tunnel without `remote_config`, because the `PUT` changes a locally managed tunnel for good.
 - After a create with an unknown outcome, the next deploy finds the configuration and refuses it. The error names the request that resets it.
-- The schema refuses a `service` with a user name or password in its URL, which would get into the state.
+- The schema refuses a `service` with a user name or password in its URL, which would get into the state. `read` replaces one that someone set outside Notation with `hidden`, so deploy still repairs the rule.
 - The class doesn't manage `warp-routing`, which the blueprint lists only as an output.
 
 ## Infrastructure Targets

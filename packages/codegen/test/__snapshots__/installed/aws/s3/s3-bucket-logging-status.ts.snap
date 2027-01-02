@@ -1,0 +1,299 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketLoggingInput,
+  GetBucketLoggingOutput,
+} from "@notation/blueprints-aws-s3";
+import { values } from "@notation/blueprints-aws-s3/logging";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3BucketLoggingStatusKey = {
+  Bucket: string;
+};
+
+export type S3BucketLoggingStatusCreateParams = {
+  Bucket: string;
+  LoggingEnabled?: v.InferOutput<
+    (typeof s3BucketLoggingStatusItems)["LoggingEnabled"]["value"]
+  >;
+};
+
+export type S3BucketLoggingStatusUpdateParams = {
+  LoggingEnabled?: v.InferOutput<
+    (typeof s3BucketLoggingStatusItems)["LoggingEnabled"]["value"]
+  >;
+};
+
+export type S3BucketLoggingStatusReadResult = {};
+
+export type S3BucketLoggingStatusSchema = {
+  Key: S3BucketLoggingStatusKey;
+  CreateParams: S3BucketLoggingStatusCreateParams;
+  UpdateParams: S3BucketLoggingStatusUpdateParams;
+  ReadResult: S3BucketLoggingStatusReadResult;
+};
+
+// TODO: Directory buckets don't support the configuration. Their calls are
+//   refused.
+// TODO: Every general purpose bucket has a logging status. It is off until it
+//   is set, and can't be deleted, only turned off.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3BucketLoggingStatus = resource<S3BucketLoggingStatusSchema>({
+  type: "aws/s3/S3BucketLoggingStatus",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3BucketLoggingStatusItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** Name of the bucket that the configuration belongs to. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: S3 delivers logs on a best-effort basis, usually within a few hours.
+  //   A change of the setting can take an hour to apply, and records can be lost
+  //   or repeated.
+  // TODO: There's no charge for delivery, but the log objects cost storage.
+  // TODO: Log records are delivered on a best-effort basis, usually within a
+  //   few hours, and some may not arrive.
+  // TODO: LoggingEnabled.TargetBucket: AWS refuses in PutBucketLogging with
+  //   CrossLocationLoggingProhibitted invalid input: A bucket in another Region.
+  // TODO: LoggingEnabled.TargetBucket: when the aws/s3/bucket doesn't exist,
+  //   AWS refuses the call with InvalidTargetBucketForLogging invalid input.
+  // TODO: LoggingEnabled.TargetBucket: The target must be in the same account
+  //   and Region as the source. It can be the source itself, but AWS advises
+  //   against it because the logs are then logged too.
+  // TODO: LoggingEnabled.TargetBucket: PutBucketLogging doesn't check that S3
+  //   can write to the target. Grant s3:PutObject to logging.s3.amazonaws.com in
+  //   the target's policy, or no logs arrive.
+  // TODO: LoggingEnabled.TargetBucket: A target with ACLs enabled can grant the
+  //   log delivery group WRITE and READ_ACP instead of using a policy. AWS
+  //   recommends the policy.
+  // TODO: LoggingEnabled.TargetBucket: A target with Object Lock is accepted,
+  //   but AWS says it gets no logs.
+  // TODO: LoggingEnabled.TargetBucket: A target with Requester Pays is
+  //   accepted, but AWS says delivery to it isn't supported. A Requester Pays
+  //   bucket can be a source.
+  // TODO: LoggingEnabled.TargetBucket: Use SSE-S3 on the target. With SSE-KMS
+  //   default encryption, delivered logs may be unreadable.
+  // TODO: LoggingEnabled.TargetBucket: Later changes to the target leave the
+  //   source's setting as it was. Object Lock, Requester Pays and SSE-KMS can be
+  //   turned on.
+  // TODO: LoggingEnabled.TargetPrefix: The prefix can be empty. S3 adds no
+  //   slash, so end the prefix with one to make a folder.
+  // TODO: LoggingEnabled.TargetGrants: a change removes the entries that it
+  //   leaves out.
+  // TODO: LoggingEnabled.TargetGrants: Grants need a target with ACLs enabled.
+  //   A new bucket has them disabled, so use a bucket policy instead.
+  // TODO: LoggingEnabled.TargetGrants[].Grantee.Type: AWS refuses in
+  //   PutBucketLogging with MethodNotAllowed refused: AmazonCustomerByEmail.
+  // TODO: LoggingEnabled.TargetGrants[].Grantee.DisplayName: S3 accepts
+  //   DisplayName and ignores it.
+  // TODO: LoggingEnabled.TargetGrants[].Permission: S3 doesn't check the value
+  //   against the documented list.
+  // TODO: LoggingEnabled.TargetObjectKeyFormat: AWS refuses in PutBucketLogging
+  //   with MalformedXML invalid input: Neither member, or both.
+  // TODO: LoggingEnabled.TargetObjectKeyFormat: Without a key format, reads
+  //   omit it. A put without one removes the previous format.
+  // TODO: LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix: Without
+  //   PartitionDateSource, S3 partitions by EventTime, and reads return an empty
+  //   PartitionedPrefix.
+  // TODO:
+  //   LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource:
+  //   AWS refuses in PutBucketLogging with MalformedXML invalid input: Any other
+  //   value.
+  /**
+   * The logging setting. Its absence means that logging is off.
+   *
+   * Default: the read leaves it out.
+   */
+  LoggingEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Bucket that receives the logs. */
+      TargetBucket: v.string(),
+      /** Prefix of the log object keys. */
+      TargetPrefix: v.string(),
+      /** ACL grants on the log objects. */
+      TargetGrants: v.optional(
+        v.array(
+          v.object({
+            /** Who gets the permission. */
+            Grantee: v.optional(
+              v.object({
+                /** Kind of grantee. */
+                Type: v.picklist(
+                  values["LoggingEnabled.TargetGrants[].Grantee.Type"],
+                ),
+                /** Ignored in requests. */
+                DisplayName: v.optional(v.string()),
+                /** Email address of an AmazonCustomerByEmail grantee. */
+                EmailAddress: v.optional(v.string()),
+                /** Canonical user ID of a CanonicalUser grantee. */
+                ID: v.optional(v.string()),
+                /** URI of a Group grantee. */
+                URI: v.optional(v.string()),
+              }),
+            ),
+            /** Permission on the logs. */
+            Permission: v.optional(
+              v.picklist(values["LoggingEnabled.TargetGrants[].Permission"]),
+            ),
+          }),
+        ),
+      ),
+      /** Layout of the log object keys. Exactly one of the two members. */
+      TargetObjectKeyFormat: v.optional(
+        v.union([
+          v.strictObject({
+            /** Keys without partitions. An empty object. */
+            SimplePrefix: v.object({}),
+          }),
+          v.strictObject({
+            /** Keys partitioned by account, Region, bucket and date. */
+            PartitionedPrefix: v.object({
+              /** Which date partitions the keys. */
+              PartitionDateSource: v.optional(
+                v.picklist(
+                  values[
+                    "LoggingEnabled.TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource"
+                  ],
+                ),
+              ),
+            }),
+          }),
+        ]),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: S3BucketLoggingStatusCreateParams,
+): PutBucketLoggingInput => ({
+  Bucket: params.Bucket,
+  BucketLoggingStatus: { LoggingEnabled: params.LoggingEnabled },
+});
+
+const updateRequest = (
+  key: S3BucketLoggingStatusKey,
+  params: S3BucketLoggingStatusUpdateParams,
+): PutBucketLoggingInput => ({
+  Bucket: key.Bucket,
+  BucketLoggingStatus: { LoggingEnabled: params.LoggingEnabled },
+});
+
+const keyRequest = (key: S3BucketLoggingStatusKey) => ({ Bucket: key.Bucket });
+
+const readParams = (output: GetBucketLoggingOutput) => ({
+  LoggingEnabled: output.LoggingEnabled,
+});
+
+/**
+ * Where S3 writes the access logs of a bucket.
+ *
+ * Follows the blueprint `aws/s3/logging` at version 1.3.0.
+ */
+export const S3BucketLoggingStatus = s3BucketLoggingStatus
+  .defineSchema(s3BucketLoggingStatusItems)
+  .defineOperations({
+    // TODO: Delivery to CloudWatch Logs is set up with the CloudWatch Logs
+    //   delivery calls, not with PutBucketLogging. GetBucketLogging doesn't show
+    //   it, an empty status doesn't remove it, and its CloudWatch Logs objects
+    //   remain after the bucket is deleted.
+    // TODO: Setting up delivery to CloudWatch Logs needs
+    //   s3:AllowVendedLogDeliveryForResource on the source bucket, besides the
+    //   CloudWatch Logs permissions.
+    // TODO: the request of PutBucketLogging leaves out ContentMD5, which no
+    //   field maps. Digest of the request body. The SDK sets an integrity header
+    //   itself.
+    // TODO: the request of PutBucketLogging leaves out ChecksumAlgorithm, which
+    //   no field maps. Algorithm of the checksum that the SDK sends.
+    // TODO: the request of PutBucketLogging leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or S3 refuses the
+    //   call.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketLogging(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetBucketLogging leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or S3 refuses the
+    //   call.
+    read: async (key) => {
+      let output: GetBucketLoggingOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getBucketLogging(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getBucketLogging);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("S3BucketLoggingStatus was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutBucketLogging leaves out ContentMD5, which no
+    //   field maps. Digest of the request body. The SDK sets an integrity header
+    //   itself.
+    // TODO: the request of PutBucketLogging leaves out ChecksumAlgorithm, which
+    //   no field maps. Algorithm of the checksum that the SDK sends.
+    // TODO: the request of PutBucketLogging leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or S3 refuses the
+    //   call.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketLogging(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Send an empty BucketLoggingStatus to turn logging off.
+    // TODO: the request of PutBucketLogging leaves out ContentMD5, which no
+    //   field maps. Digest of the request body. The SDK sets an integrity header
+    //   itself.
+    // TODO: the request of PutBucketLogging leaves out ChecksumAlgorithm, which
+    //   no field maps. Algorithm of the checksum that the SDK sends.
+    // TODO: the request of PutBucketLogging leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or S3 refuses the
+    //   call.
+    // TODO: the request of PutBucketLogging leaves out
+    //   BucketLoggingStatus.LoggingEnabled, since the request is built from the
+    //   key.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketLogging(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.putBucketLogging);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3BucketLoggingStatusInstance = InstanceType<
+  typeof S3BucketLoggingStatus
+>;

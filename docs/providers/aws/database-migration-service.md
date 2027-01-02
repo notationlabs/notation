@@ -1,6 +1,6 @@
 # AWS Database Migration Service
 
-AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and replication tasks, which also copy between different kinds. They can test the connection of a replication instance to a database, and send notifications about DMS.
+AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and replications, which also copy between different kinds. They can test the connection of a replication instance to a database, and send notifications about DMS.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -14,6 +14,8 @@ AWS Database Migration Service (DMS) copies data between databases. These resour
 | [`DatabaseMigrationServiceConnection`](#connection)                           | A tested connection to a database                            | **Untested** |
 | [`DatabaseMigrationServiceEndpoint`](#endpoint)                               | The address and login of a database                          | **Untested** |
 | [`DatabaseMigrationServiceReplicationTask`](#replication-task)                | A copy between two endpoints                                 | **Untested** |
+| [`DatabaseMigrationServiceReplicationInstance`](#replication-instance)        | The server that runs replication tasks                       | **Untested** |
+| [`DatabaseMigrationServiceReplicationConfig`](#replication-config)            | A serverless copy between two endpoints                      | **Untested** |
 
 DMS is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -21,7 +23,7 @@ DMS is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-database-migration-service")
 ```
 
-Notation doesn't manage certificates, data providers, replication instances or serverless replications. Create them outside Notation and use their ARNs in your code.
+Notation doesn't manage certificates or data providers. Create them outside Notation and use their ARNs in your code.
 
 ## What the resources have in common
 
@@ -299,6 +301,107 @@ export const copyOrders = new DatabaseMigrationServiceReplicationTask(
 
 **Destroying a task loses its progress and statistics.** It leaves the data in both databases.
 
+## Replication instance
+
+A replication instance is the server that runs [replication tasks](#replication-task):
+
+```ts [infra/dms.ts]
+import { DatabaseMigrationServiceReplicationInstance } from "@notation/aws/resources/database-migration-service";
+
+export const server = new DatabaseMigrationServiceReplicationInstance(
+  "dms:server",
+  {
+    config: {
+      ReplicationInstanceIdentifier: `${app}-${stage}-dms`,
+      ReplicationInstanceClass: "dms.t3.medium",
+      AllocatedStorage: 50,
+      PubliclyAccessible: false,
+      ReplicationSubnetGroupIdentifier: subnets.outputRef(
+        "ReplicationSubnetGroupIdentifier",
+      ),
+      VpcSecurityGroupIds: ["sg-0a1b2c3d4e5f60001"],
+      Tags: { team: "data" },
+    },
+  },
+);
+```
+
+**You pay for the instance all the time**, also while no task runs. The outputs are `ReplicationInstanceArn`, `ReplicationInstancePrivateIpAddress` and `ReplicationInstancePublicIpAddress`.
+
+DMS needs its service roles, such as `dms-vpc-role`, before you create an instance. Notation doesn't make them for you.
+
+**Deploy applies each change at once, and not in the maintenance window.** A change of the class, the engine or `MultiAZ` can restart the instance and interrupt its tasks.
+
+| Parameter                                                                                                  | Description                                                               |
+| :--------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
+| `ReplicationInstanceIdentifier`, `ReplicationInstanceClass`                                                | Required. The identifier has lowercase letters, digits and single hyphens |
+| `PubliclyAccessible`                                                                                       | Required. Fixed. With `true`, the instance gets a public IP address       |
+| `AllocatedStorage`                                                                                         | In GB. It can only grow                                                   |
+| `EngineVersion`, `AllowMajorVersionUpgrade`                                                                | The second is needed for another major version                            |
+| `AutoMinorVersionUpgrade`                                                                                  | On by default                                                             |
+| `VpcSecurityGroupIds`, `NetworkType`, `MultiAZ`, `PreferredMaintenanceWindow`, `Tags`                      | These can change                                                          |
+| `ReplicationSubnetGroupIdentifier`, `AvailabilityZone`, `KmsKeyId`, `DnsNameServers`, `ResourceIdentifier` | Fixed. `AvailabilityZone` can't go with `MultiAZ`                         |
+
+- **Upgrades** – Deploy accepts a newer engine than `EngineVersion`, such as after an upgrade by AWS. It refuses an older one.
+- **Removal** – Deploy refuses to remove an optional setting other than `Tags` and `AllowMajorVersionUpgrade`, because AWS doesn't say how. Set another value instead.
+- **Fixed settings** – Declare another instance with a new ID and name, and move the tasks to it in AWS.
+- **Names** – Deploy fails if the identifier is taken. After an interrupted create, check the instance in DMS, and delete it only if it is yours.
+
+**Destroy deletes the logs and cached changes of the tasks.** AWS refuses it while the instance has tasks, so delete these first. Deploy never deletes tasks that aren't in your code.
+
+Kerberos isn't supported, because its configuration file is free text that state would store.
+
+## Replication config
+
+A replication config describes a serverless replication. DMS then chooses the capacity itself, within limits:
+
+```ts [infra/dms.ts]
+import { DatabaseMigrationServiceReplicationConfig } from "@notation/aws/resources/database-migration-service";
+
+export const serverless = new DatabaseMigrationServiceReplicationConfig(
+  "dms:serverless",
+  {
+    config: {
+      ReplicationConfigIdentifier: `${app}-${stage}-orders`,
+      SourceEndpointArn: source.outputRef("EndpointArn"),
+      TargetEndpointArn:
+        "arn:aws:dms:eu-west-1:123456789012:endpoint:NEWORDERS",
+      ReplicationType: "full-load-and-cdc",
+      ComputeConfig: {
+        MinCapacityUnits: 1,
+        MaxCapacityUnits: 4,
+        ReplicationSubnetGroupId: subnets.outputRef(
+          "ReplicationSubnetGroupIdentifier",
+        ),
+      },
+      TableMappings: JSON.stringify({
+        rules: [
+          {
+            "rule-type": "selection",
+            "rule-id": "1",
+            "rule-name": "orders",
+            "object-locator": { "schema-name": "shop", "table-name": "%" },
+            "rule-action": "include",
+          },
+        ],
+      }),
+    },
+  },
+);
+```
+
+**Deploy doesn't start or stop the replication.** Start it in the DMS console. You pay for its capacity from then on. AWS refuses an update or a destroy while it runs, so stop it there first.
+
+AWS's pages disagree on what can change after the first start. Deploy sends your change, and AWS might refuse it. Declare another config with a new ID and identifier then.
+
+- `MaxCapacityUnits` is required, because it limits the price. `AvailabilityZone` can't go with `MultiAZ`.
+- Each update sends all settings from your code, and the members of `ComputeConfig` that AWS chose. **AWS doesn't say whether it keeps `ReplicationSettings` or `SupplementalSettings` that someone set outside Notation.** An update could reset them.
+- Deploy compares `ReplicationSettings` only for the settings in your code, because AWS fills in the others.
+- Deploy refuses to remove an optional setting, also one inside `ComputeConfig` or `ReplicationSettings`. Set another value instead. `ResourceIdentifier` is fixed.
+- `SupplementalSettings` isn't supported, because AWS doesn't say what it can contain.
+
+**Destroy removes the progress, the statistics and the detailed logs of the replication**, and its capacity at once. It leaves the data in both databases.
+
 ## Permissions
 
 | Resource                                                      | Permissions                                                                                                                                       |
@@ -311,5 +414,7 @@ export const copyOrders = new DatabaseMigrationServiceReplicationTask(
 | Connection                                                    | `dms:TestConnection`, `dms:DescribeConnections`, `dms:DeleteConnection`                                                                           |
 | Endpoint                                                      | `dms:CreateEndpoint`, `dms:DescribeEndpoints`, `dms:ModifyEndpoint`, `dms:DeleteEndpoint`                                                         |
 | Replication task                                              | `dms:CreateReplicationTask`, `dms:DescribeReplicationTasks`, `dms:ModifyReplicationTask`, `dms:DeleteReplicationTask`                             |
+| Replication instance                                          | `dms:CreateReplicationInstance`, `dms:DescribeReplicationInstances`, `dms:ModifyReplicationInstance`, `dms:DeleteReplicationInstance`             |
+| Replication config                                            | `dms:CreateReplicationConfig`, `dms:DescribeReplicationConfigs`, `dms:ModifyReplicationConfig`, `dms:DeleteReplicationConfig`                     |
 | Every resource with `Tags`                                    | `dms:ListTagsForResource`, `dms:AddTagsToResource`, `dms:RemoveTagsFromResource`                                                                  |
 | Instance profile, migration project, data migration, endpoint | `iam:PassRole` for the roles                                                                                                                      |

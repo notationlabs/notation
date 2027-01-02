@@ -1,0 +1,532 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBSnapshotInput,
+  DescribeDBSnapshotsOutput,
+} from "@notation/blueprints-aws-rds";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { rdsClient } from "src/resources/rds/client";
+import type { RDSDBInstanceInstance } from "src/resources/rds/rdsdb-instance";
+import type { RDSDBSnapshotInstance } from "src/resources/rds/rdsdb-snapshot";
+import type { RDSOptionGroupInstance } from "src/resources/rds/rds-option-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "rds",
+    () => import("@notation/blueprints-aws-rds/db-snapshot"),
+  )
+).values;
+
+export type RDSDBSnapshotKey = {
+  DBSnapshotIdentifier: string;
+};
+
+export type RDSDBSnapshotCreateParams = {
+  DBSnapshotIdentifier: string;
+  DBInstanceIdentifier: string;
+  TagList?: v.InferOutput<(typeof rdsdbSnapshotItems)["TagList"]["value"]>;
+};
+
+export type RDSDBSnapshotUpdateParams = {};
+
+export type RDSDBSnapshotReadResult = {
+  DBSnapshotArn?: string;
+  DbiResourceId?: string;
+  Status?: string;
+  SnapshotType?: string;
+  PercentProgress?: number;
+  SnapshotCreateTime?: Date;
+  OriginalSnapshotCreateTime?: Date;
+  SnapshotDatabaseTime?: Date;
+  SourceRegion?: string;
+  Engine?: string;
+  AllocatedStorage?: number;
+  Port?: number;
+  AvailabilityZone?: string;
+  VpcId?: string;
+  InstanceCreateTime?: Date;
+  MasterUsername?: string;
+  LicenseModel?: string;
+  Iops?: number;
+  StorageThroughput?: number;
+  StorageType?: string;
+  TdeCredentialArn?: string;
+  Encrypted?: boolean;
+  StorageEncryptionType?: (typeof values)["StorageEncryptionType"][number];
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+  Timezone?: string;
+  IAMDatabaseAuthenticationEnabled?: boolean;
+  ProcessorFeatures?: v.InferOutput<
+    (typeof rdsdbSnapshotItems)["ProcessorFeatures"]["value"]
+  >;
+  MultiTenant?: boolean;
+  DedicatedLogVolume?: boolean;
+  DBSystemId?: string;
+  AdditionalStorageVolumes?: v.InferOutput<
+    (typeof rdsdbSnapshotItems)["AdditionalStorageVolumes"]["value"]
+  >;
+  FullSnapshotSizeInBytes?: number;
+};
+
+export type RDSDBSnapshotSchema = {
+  Key: RDSDBSnapshotKey;
+  CreateParams: RDSDBSnapshotCreateParams;
+  UpdateParams: RDSDBSnapshotUpdateParams;
+  ReadResult: RDSDBSnapshotReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RDSDBSnapshotDependencies = {
+  dBInstance: RDSDBInstanceInstance;
+  dBSnapshot: RDSDBSnapshotInstance;
+  optionGroup: RDSOptionGroupInstance;
+  key: KMSKeyInstance;
+  vpc: EC2VpcInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyDBSnapshot, ModifyDBSnapshotAttribute.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: SourceDBSnapshotIdentifier is not a param, since CreateDBSnapshot
+//   doesn't send it. It is set by CopyDBSnapshot.
+// TODO: EngineVersion is not a param, since CreateDBSnapshot doesn't send it.
+//   It is set by ModifyDBSnapshot.
+// TODO: OptionGroupName is not a param, since CreateDBSnapshot doesn't send it.
+//   It is set by CopyDBSnapshot, ModifyDBSnapshot.
+// TODO: KmsKeyId is not a param, since CreateDBSnapshot doesn't send it. It is
+//   set by CopyDBSnapshot.
+// TODO: SnapshotTarget is not a param, since CreateDBSnapshot doesn't send it.
+//   It is set by CopyDBSnapshot.
+// TODO: SnapshotAvailabilityZone is not a param, since CreateDBSnapshot doesn't
+//   send it. It is set by CopyDBSnapshot.
+// TODO: DBSnapshotAttributes is not a param, since CreateDBSnapshot doesn't
+//   send it. It is set by ModifyDBSnapshotAttribute.
+const rdsdbSnapshot = resource<RDSDBSnapshotSchema>({
+  type: "aws/rds/RDSDBSnapshot",
+  provider: "@notation/aws/resources/rds",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const rdsdbSnapshotItems = {
+  // TODO: check: 1 to 255 letters, digits or hyphens. It starts with a letter,
+  //   doesn't end with a hyphen and has no two hyphens in a row.
+  /**
+   * The name of the snapshot.
+   *
+   * Constraint: 1 to 255 letters, digits or hyphens. It starts with a letter, doesn't end with a hyphen and has no two hyphens in a row.
+   */
+  DBSnapshotIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The DB instance that the snapshot was taken from. */
+  DBInstanceIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/rds/tags,
+  //   RemoveTagsFromResource of aws/rds/tags, which the update doesn't make.
+  /** The tags on the resource. */
+  TagList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The tag key. */
+        Key: v.optional(v.string()),
+        /** The tag value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The ARN of the snapshot. */
+  DBSnapshotArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The resource ID of the source DB instance. */
+  DbiResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while creating or pending or upgrading or failed or unavailable,
+  //   blocks CopyDBSnapshot.
+  /** The state of the snapshot. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** How the snapshot was made, such as `manual` or `automated`. */
+  SnapshotType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The share of the data that has been transferred. */
+  PercentProgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** When the snapshot was taken. A copy has its own time. */
+  SnapshotCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** When the original snapshot was taken. Copies keep it. */
+  OriginalSnapshotCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The time of the latest transaction in the snapshot. */
+  SnapshotDatabaseTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Region that the snapshot was created in or copied from. */
+  SourceRegion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The database engine. */
+  Engine: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The allocated storage in GiB. */
+  AllocatedStorage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The port of the DB instance at the time of the snapshot. */
+  Port: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Availability Zone of the DB instance at the time of the snapshot. */
+  AvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The VPC of the DB instance. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the source DB instance was created. */
+  InstanceCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The master username. */
+  MasterUsername: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The license model. */
+  LicenseModel: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The provisioned IOPS. */
+  Iops: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The storage throughput. */
+  StorageThroughput: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The storage type. */
+  StorageType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The TDE credential. */
+  TdeCredentialArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether the snapshot is encrypted. */
+  Encrypted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** How the data is encrypted at rest. */
+  StorageEncryptionType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.StorageEncryptionType),
+  },
+  /** The DB instance's backup retention in days. */
+  BackupRetentionPeriod: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The DB instance's backup window. */
+  PreferredBackupWindow: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time zone, for SQL Server. */
+  Timezone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether IAM database authentication is on. */
+  IAMDatabaseAuthenticationEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The CPU cores and threads of the DB instance class. */
+  ProcessorFeatures: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The feature. */
+        Name: v.optional(v.string()),
+        /** Its value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Whether the DB instance uses the multi-tenant configuration. */
+  MultiTenant: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Whether the DB instance has a dedicated log volume. */
+  DedicatedLogVolume: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The Oracle system identifier. */
+  DBSystemId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The additional storage volumes. */
+  AdditionalStorageVolumes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The volume. */
+        VolumeName: v.optional(v.string()),
+        /** Size in GiB. */
+        AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+        /** Provisioned IOPS. */
+        IOPS: v.optional(v.pipe(v.number(), v.integer())),
+        /** Autoscaling limit. */
+        MaxAllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+        /** Throughput. */
+        StorageThroughput: v.optional(v.pipe(v.number(), v.integer())),
+        /** Storage type. */
+        StorageType: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The full size of the snapshot, not the incremental size. */
+  FullSnapshotSizeInBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: RDSDBSnapshotCreateParams,
+): CreateDBSnapshotInput => ({
+  DBSnapshotIdentifier: params.DBSnapshotIdentifier,
+  DBInstanceIdentifier: params.DBInstanceIdentifier,
+  Tags: params.TagList?.map((entry) => ({
+    Key: entry.Key,
+    Value: entry.Value,
+  })),
+});
+
+const keyRequest = (key: RDSDBSnapshotKey) => ({
+  DBSnapshotIdentifier: key.DBSnapshotIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<DescribeDBSnapshotsOutput["DBSnapshots"]>[number],
+) => ({
+  DBInstanceIdentifier: output.DBInstanceIdentifier,
+  TagList: output.TagList,
+  DBSnapshotArn: output.DBSnapshotArn,
+  DbiResourceId: output.DbiResourceId,
+  Status: output.Status,
+  SnapshotType: output.SnapshotType,
+  PercentProgress: output.PercentProgress,
+  SnapshotCreateTime: output.SnapshotCreateTime,
+  OriginalSnapshotCreateTime: output.OriginalSnapshotCreateTime,
+  SnapshotDatabaseTime: output.SnapshotDatabaseTime,
+  SourceRegion: output.SourceRegion,
+  Engine: output.Engine,
+  AllocatedStorage: output.AllocatedStorage,
+  Port: output.Port,
+  AvailabilityZone: output.AvailabilityZone,
+  VpcId: output.VpcId,
+  InstanceCreateTime: output.InstanceCreateTime,
+  MasterUsername: output.MasterUsername,
+  LicenseModel: output.LicenseModel,
+  Iops: output.Iops,
+  StorageThroughput: output.StorageThroughput,
+  StorageType: output.StorageType,
+  TdeCredentialArn: output.TdeCredentialArn,
+  Encrypted: output.Encrypted,
+  StorageEncryptionType: output.StorageEncryptionType,
+  BackupRetentionPeriod: output.BackupRetentionPeriod,
+  PreferredBackupWindow: output.PreferredBackupWindow,
+  Timezone: output.Timezone,
+  IAMDatabaseAuthenticationEnabled: output.IAMDatabaseAuthenticationEnabled,
+  ProcessorFeatures: output.ProcessorFeatures,
+  MultiTenant: output.MultiTenant,
+  DedicatedLogVolume: output.DedicatedLogVolume,
+  DBSystemId: output.DBSystemId,
+  AdditionalStorageVolumes: output.AdditionalStorageVolumes,
+  FullSnapshotSizeInBytes: output.FullSnapshotSizeInBytes,
+});
+
+/**
+ * A stored copy of the storage volume of an RDS DB instance, which a new
+ * instance can be restored from.
+ *
+ * Follows the blueprint `aws/rds/db-snapshot` at version 1.1.0.
+ */
+export const RDSDBSnapshot = rdsdbSnapshot
+  .defineSchema(rdsdbSnapshotItems)
+  .defineOperations({
+    // TODO: CopyDBSnapshot can make the step instead of CreateDBSnapshot.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBSnapshotAlreadyExists already exists.
+    // TODO: Deleting a DB instance with DeleteDBInstance also creates a
+    //   snapshot, named by FinalDBSnapshotIdentifier, unless SkipFinalSnapshot is
+    //   enabled.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const rds = rdsClient();
+      try {
+        await rds.createDBSnapshot(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDBSnapshots, make DescribeDBSnapshotAttributes when
+    //   the snapshot is manual and its sharing is needed.
+    // TODO: the request of DescribeDBSnapshots leaves out IncludeShared, which
+    //   no field maps. Also return snapshots shared with this account.
+    // TODO: the request of DescribeDBSnapshots leaves out IncludePublic, which
+    //   no field maps. Also return public snapshots.
+    // TODO: the request of DescribeDBSnapshots leaves out Filters, which no
+    //   field maps. Filters on the results.
+    // TODO: the request of DescribeDBSnapshots leaves out Filters[].Name, which
+    //   no field maps, though DescribeDBSnapshots requires it.
+    // TODO: the request of DescribeDBSnapshots leaves out Filters[].Values,
+    //   which no field maps, though DescribeDBSnapshots requires it.
+    // TODO: the request of DescribeDBSnapshots leaves out MaxRecords, which no
+    //   field maps. Page size.
+    // TODO: the request of DescribeDBSnapshots leaves out Marker, which no
+    //   field maps. Token of the next page.
+    // TODO: the request of DescribeDBSnapshots leaves out DBInstanceIdentifier,
+    //   since the request is built from the key.
+    // TODO: the request of DescribeDBSnapshots leaves out DbiResourceId, since
+    //   the request is built from the key.
+    // TODO: the request of DescribeDBSnapshots leaves out SnapshotType, since
+    //   the request is built from the key.
+    // TODO: DescribeDBSnapshots returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBSnapshotsOutput | undefined;
+      const rds = rdsClient();
+      try {
+        output = await rds.describeDBSnapshots(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.describeDBSnapshots);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBSnapshots?.find(
+        (entry) => entry.DBSnapshotIdentifier === key.DBSnapshotIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("RDSDBSnapshot was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: DeleteDBSnapshot asks for an `available` snapshot, but a `failed`
+    //   one can be deleted too, and deleting a snapshot that is being copied ends
+    //   the copy. A snapshot that is being upgraded accepts no action.
+    // TODO: Manual snapshots don't expire, and aren't deleted with their DB
+    //   instance.
+    delete: async (key) => {
+      const rds = rdsClient();
+      try {
+        await rds.deleteDBSnapshot(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.deleteDBSnapshot);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RDSDBSnapshotDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBInstanceIdentifier: deps.dBInstance.output.DBInstanceIdentifier,
+    DBSnapshotIdentifier: deps.dBSnapshot.output.DBSnapshotIdentifier,
+  }));
+
+export type RDSDBSnapshotInstance = InstanceType<typeof RDSDBSnapshot>;

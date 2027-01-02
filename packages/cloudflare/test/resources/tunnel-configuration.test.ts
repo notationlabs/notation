@@ -61,6 +61,17 @@ it("reads an empty configuration as missing", async () => {
   await expect(instance().read(key)).rejects.toThrow(ResourceNotFoundError);
 });
 
+it.each([
+  ["http://me:pw@localhost:8000", "http://hidden@localhost:8000"],
+  ["http://me:p/w@1@localhost", "http://hidden@localhost"],
+  ["http://localhost:8000", "http://localhost:8000"],
+])("reads the service %j as %j", async (service, expected) => {
+  live = { ingress: [{ ...rule, service }, last] };
+  expect(await instance().read(key)).toMatchObject({
+    Ingress: [{ ...rule, service: expected }, last],
+  });
+});
+
 const validate = (Ingress: any) => () =>
   new TunnelConfiguration("hostnames", { config: { TunnelId: "t1", Ingress } });
 
@@ -68,6 +79,7 @@ it.each([
   [[rule], "must match every request"],
   [[last, last], "Only the last rule"],
   [[{ ...rule, service: "http://me:pw@localhost" }, last], "password"],
+  [[{ ...rule, service: "http://me:p/w@localhost" }, last], "password"],
   [[{ ...rule, hostname: "App.example.com" }, last], "lowercase"],
 ])("refuses the ingress %j", (ingress, message) => {
   expect(validate(ingress)).toThrow(message);

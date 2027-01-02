@@ -1,0 +1,299 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AddLayerVersionPermissionInput,
+  GetLayerVersionPolicyOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/layer-version-permission";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+import {
+  LambdaLayerVersion,
+  type LambdaLayerVersionInstance,
+} from "src/resources/lambda/lambda-layer-version";
+
+export type LambdaLayerVersionPermissionKey = {
+  LayerName: string;
+  VersionNumber: number;
+  StatementId: string;
+};
+
+export type LambdaLayerVersionPermissionCreateParams = {
+  LayerName: string;
+  VersionNumber: number;
+  StatementId: string;
+  Action: (typeof values)["Action"][number];
+  Principal: string;
+  OrganizationId?: string;
+};
+
+export type LambdaLayerVersionPermissionUpdateParams = {};
+
+export type LambdaLayerVersionPermissionReadResult = {
+  Statement?: string;
+  RevisionId?: string;
+};
+
+export type LambdaLayerVersionPermissionSchema = {
+  Key: LambdaLayerVersionPermissionKey;
+  CreateParams: LambdaLayerVersionPermissionCreateParams;
+  UpdateParams: LambdaLayerVersionPermissionUpdateParams;
+  ReadResult: LambdaLayerVersionPermissionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type LambdaLayerVersionPermissionDependencies = {
+  layerVersion: LambdaLayerVersionInstance;
+};
+
+// TODO: A statement ID is unique within the policy of one layer version. Each
+//   version has a policy of its own, so a new version isn't shared until
+//   statements are added to it.
+// TODO: No call changes a statement. To change one, a program removes it and
+//   adds it again.
+// TODO: Only the account that owns the layer can manage it. Sharing a version
+//   lets other accounts add it to their functions, which also needs a permission
+//   in their own identity policy.
+// TODO: Removing a statement doesn't affect functions that already use the
+//   version.
+// TODO: Layers and layer versions don't support PutResourcePolicy, so
+//   AddLayerVersionPermission is the only way to add a statement.
+const lambdaLayerVersionPermission =
+  resource<LambdaLayerVersionPermissionSchema>({
+    type: "aws/lambda/LambdaLayerVersionPermission",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+    // Deleting the layer version deletes its policy: GetLayerVersionPolicy,
+    // AddLayerVersionPermission and RemoveLayerVersionPermission then answer that
+    // the version doesn't exist, and the next version published has no policy.
+    blocksDeleteOf: [LambdaLayerVersion.type],
+  });
+
+const lambdaLayerVersionPermissionItems = {
+  // TODO: check: The layer's name, of 1 to 140 letters, numbers, hyphens and
+  //   underscores, or its ARN.
+  // TODO: The layer's ARN works in place of its name.
+  /**
+   * The name or ARN of the layer whose version has the statement.
+   *
+   * Constraint: The layer's name, of 1 to 140 letters, numbers, hyphens and underscores, or its ARN.
+   */
+  LayerName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the aws/lambda/layer-version doesn't exist, AWS refuses the call
+  //   with ResourceNotFoundException not found.
+  /** The number of the layer version whose policy has the statement. */
+  VersionNumber: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 100 characters of a-z, A-Z, 0-9, - and _.
+  // TODO: AWS refuses in AddLayerVersionPermission with ValidationException
+  //   invalid input: more than 100 characters.
+  // TODO: AWS refuses in AddLayerVersionPermission,
+  //   RemoveLayerVersionPermission with ValidationException invalid input: a
+  //   character other than a-z, A-Z, 0-9, - and _, such as a space or a dot.
+  /**
+   * An identifier that distinguishes the statement from others in the same layer version's policy.
+   *
+   * Constraint: 1 to 100 characters of a-z, A-Z, 0-9, - and _.
+   */
+  StatementId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in AddLayerVersionPermission with ValidationException
+  //   invalid input: an action other than `lambda:GetLayerVersion`, such as
+  //   `lambda:InvokeFunction` or `lambda:*`.
+  // TODO: GetLayerVersionPolicy doesn't return it.
+  /** The action that the statement allows on the layer version. */
+  Action: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Action),
+  },
+  // TODO: check: Matches `\d{12}|\*|arn:(aws[a-zA-Z-]*):iam::\d{12}:root`. The
+  //   account must exist.
+  // TODO: AWS refuses in AddLayerVersionPermission with
+  //   InvalidParameterValueException invalid input: a 12-digit account ID, or a
+  //   root ARN, of an account that doesn't exist, or a root ARN in another
+  //   partition.
+  // TODO: AWS refuses in AddLayerVersionPermission with ValidationException
+  //   invalid input: a service principal, the ARN of a role, or a number that
+  //   isn't 12 digits.
+  // TODO: An account ID is stored as `{"AWS": "arn:aws:iam::{account}:root"}`,
+  //   a root ARN as `{"AWS": "{arn}"}` and `*` as `"*"`.
+  // TODO: `*` without an OrganizationId shares the version with every account,
+  //   and the account accepts it without any further setting.
+  // TODO: GetLayerVersionPolicy doesn't return it.
+  /**
+   * An account ID, an account's root ARN, or `*` for every account or, with OrganizationId, every account of an organization.
+   *
+   * Constraint: Matches `\d{12}|\*|arn:(aws[a-zA-Z-]*):iam::\d{12}:root`. The account must exist.
+   */
+  Principal: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Matches `o-[a-z0-9]{10,32}`. Only with Principal `*`.
+  // TODO: AWS refuses in AddLayerVersionPermission with ValidationException
+  //   invalid input: a value that doesn't match `o-[a-z0-9]{10,32}`.
+  // TODO: accepted only when Principal is *.
+  // TODO: Stored as the condition `StringEquals` `aws:PrincipalOrgID`. The ID
+  //   of an organization that the account isn't in is accepted.
+  // TODO: GetLayerVersionPolicy doesn't return it.
+  /**
+   * With Principal `*`, limits the statement to the accounts of this organization.
+   *
+   * Constraint: Matches `o-[a-z0-9]{10,32}`. Only with Principal `*`.
+   */
+  OrganizationId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The statement is JSON with the keys `Sid`, `Effect` (`Allow`),
+  //   `Principal`, `Action`, `Resource` (the layer version's ARN) and, with an
+  //   OrganizationId, `Condition`.
+  // TODO: GetLayerVersionPolicy doesn't return it.
+  /** The statement that AddLayerVersionPermission added, as JSON. */
+  Statement: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a precondition of AddLayerVersionPermission,
+  //   RemoveLayerVersionPermission.
+  // TODO: A version that never had a statement accepts any RevisionId on
+  //   AddLayerVersionPermission.
+  // TODO: After the last statement is removed, GetLayerVersionPolicy gives no
+  //   RevisionId, and AddLayerVersionPermission refuses the RevisionId that the
+  //   policy had before the removal. A program adds the next statement without a
+  //   RevisionId.
+  /** The identifier of the policy's current revision. */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaLayerVersionPermissionCreateParams,
+): AddLayerVersionPermissionInput => ({
+  LayerName: params.LayerName,
+  VersionNumber: params.VersionNumber,
+  StatementId: params.StatementId,
+  Action: params.Action,
+  Principal: params.Principal,
+  OrganizationId: params.OrganizationId,
+});
+
+const readRequest = (key: LambdaLayerVersionPermissionKey) => ({
+  LayerName: key.LayerName,
+  VersionNumber: key.VersionNumber,
+});
+
+const deleteRequest = (key: LambdaLayerVersionPermissionKey) => ({
+  LayerName: key.LayerName,
+  VersionNumber: key.VersionNumber,
+  StatementId: key.StatementId,
+});
+
+const readParams = (output: GetLayerVersionPolicyOutput) => ({
+  RevisionId: output.RevisionId,
+});
+
+/**
+ * A statement in the resource-based policy of one version of a layer, that lets
+ * an account, an organization or every account use the version.
+ *
+ * Follows the blueprint `aws/lambda/layer-version-permission` at version 1.0.0.
+ */
+export const LambdaLayerVersionPermission = lambdaLayerVersionPermission
+  .defineSchema(lambdaLayerVersionPermissionItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceConflictException already exists.
+    // TODO: Two concurrent adds with different StatementIds and no RevisionId
+    //   both took effect in 20 tries. This is an observation, not a guarantee.
+    // TODO: the request of AddLayerVersionPermission leaves out RevisionId,
+    //   since RevisionId is an output, which the params don't have.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.addLayerVersionPermission(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: No call reads one statement. GetLayerVersionPolicy returns the
+    //   whole policy as JSON, and the program finds the statement whose `Sid` is
+    //   the StatementId. The permission doesn't exist when no statement has it,
+    //   or when the call is refused with `ResourceNotFoundException`.
+    read: async (key) => {
+      let output: GetLayerVersionPolicyOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getLayerVersionPolicy(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getLayerVersionPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "LambdaLayerVersionPermission was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of RemoveLayerVersionPermission leaves out RevisionId,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.removeLayerVersionPermission(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.removeLayerVersionPermission);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<LambdaLayerVersionPermissionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    LayerName: deps.layerVersion.output.LayerName,
+    VersionNumber: deps.layerVersion.output.Version,
+  }));
+
+export type LambdaLayerVersionPermissionInstance = InstanceType<
+  typeof LambdaLayerVersionPermission
+>;
