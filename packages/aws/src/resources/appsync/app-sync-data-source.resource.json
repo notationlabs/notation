@@ -1,21 +1,23 @@
 {
   "blueprint": "aws/appsync/data-source",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "fields": {
     "description": {
-      "required": true
+      "clearByOmission": true
     },
     "serviceRoleArn": {
       "external": true,
-      "clearByOmission": true
+      "clearByOmission": true,
+      "sentBackWith": "type"
     },
     "metricsConfig": {
-      "required": true
+      "clearByOmission": true
     },
     "dynamodbConfig": {
       "external": true,
-      "clearByOmission": true
+      "clearByOmission": true,
+      "filledIn": "The live test shows that GetDataSource returns false for useCallerCredentials and versioned if the create left them out."
     },
     "lambdaConfig": {
       "external": true,
@@ -40,5 +42,6 @@
     "httpConfig": {
       "clearByOmission": true
     }
-  }
+  },
+  "rejectReplacement": "Replacing this AppSyncDataSource would stop the resolvers, functions and channel namespaces that use it. Declare another one with its own ID and name, move them to it, then remove this one."
 }

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { change, orMissing, readOrMissing } from "src/resources/utils/calls";
@@ -35,16 +35,15 @@ const graphqlSchema = resource<AppSyncGraphqlSchemaSchema>({
   provider: "@notation/aws/resources/appsync",
   // AppSync has no call that deletes a schema.
   deletes: false,
-  untested: true,
   requireCreateResult: true,
   // AppSync deletes the schema with the API.
   blocksDeleteOf: [AppSyncGraphqlApi.type],
 });
 
 /**
- * Untested. Replacement is disabled. The schema of a GraphQL API. Create fails
- * if the API already has a schema, unless `OverwriteExisting` is `true`. Deploy
- * can't see a change that someone makes to the schema outside Notation.
+ * The schema of a GraphQL API. Create fails if the API already has a schema,
+ * unless `OverwriteExisting` is `true`. Deploy can't see a change that someone
+ * makes to the schema outside Notation.
  *
  * AppSync can't delete a schema. After a delete, the API keeps it.
  *
@@ -135,6 +134,12 @@ export const AppSyncGraphqlSchema = graphqlSchema
       }),
 
     delete: async () => {},
+
+    // With another ApiId, the old API keeps its schema, so nothing is lost.
+    rejectChange: (previous, desired, { replace }) =>
+      replace && desired?.ApiId === previous.ApiId
+        ? "AppSync can't delete a schema, so a replacement would find the old one in the way. Change the Definition instead, which replaces the whole schema."
+        : undefined,
   });
 
 export type AppSyncGraphqlSchemaInstance = InstanceType<

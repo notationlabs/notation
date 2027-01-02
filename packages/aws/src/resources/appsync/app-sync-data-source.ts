@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appSyncClient } from "src/resources/appsync/client";
+import { withoutFilledIn } from "src/resources/utils/only-configured";
 import {
   explainUnsetSettings,
   unsetSettings,
@@ -33,7 +34,7 @@ export type AppSyncDataSourceKey = {
 export type AppSyncDataSourceCreateParams = {
   ApiId: string;
   DataSourceName: string;
-  Description: string;
+  Description?: string;
   Type: (typeof values)["type"][number];
   ServiceRoleArn?: string;
   DynamodbConfig?: v.InferOutput<
@@ -57,11 +58,11 @@ export type AppSyncDataSourceCreateParams = {
   EventBridgeConfig?: v.InferOutput<
     (typeof appSyncDataSourceItems)["EventBridgeConfig"]["value"]
   >;
-  MetricsConfig: (typeof values)["metricsConfig"][number];
+  MetricsConfig?: (typeof values)["metricsConfig"][number];
 };
 
 export type AppSyncDataSourceUpdateParams = {
-  Description: string;
+  Description?: string;
   Type: (typeof values)["type"][number];
   ServiceRoleArn?: string;
   DynamodbConfig?: v.InferOutput<
@@ -85,7 +86,7 @@ export type AppSyncDataSourceUpdateParams = {
   EventBridgeConfig?: v.InferOutput<
     (typeof appSyncDataSourceItems)["EventBridgeConfig"]["value"]
   >;
-  MetricsConfig: (typeof values)["metricsConfig"][number];
+  MetricsConfig?: (typeof values)["metricsConfig"][number];
 };
 
 export type AppSyncDataSourceReadResult = {};
@@ -102,7 +103,6 @@ const appSyncDataSource = resource<AppSyncDataSourceSchema>({
   provider: "@notation/aws/resources/appsync",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const appSyncDataSourceItems = {
@@ -129,7 +129,7 @@ const appSyncDataSourceItems = {
   /** A description of the DataSource. */
   Description: {
     propertyType: "param",
-    presence: "required",
+    presence: "optional",
     value: v.string(),
   },
   /** The type of the DataSource. */
@@ -268,7 +268,7 @@ const appSyncDataSourceItems = {
   /** Enables or disables enhanced data source metrics for specified data sources. */
   MetricsConfig: {
     propertyType: "param",
-    presence: "required",
+    presence: "optional",
     value: v.picklist(values.metricsConfig),
   },
 } as const;
@@ -347,8 +347,9 @@ const readOutput = async (key: AppSyncDataSourceKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. An integration between an AppSync API and
- * a backend used by resolvers or event handlers.
+ * An integration between an AppSync API and a backend used by resolvers or
+ * event handlers. An update that changes Type removes a value that someone sets
+ * outside deploy for ServiceRoleArn, if the config leaves it out.
  *
  * Follows the blueprint `aws/appsync/data-source` at version 1.0.0.
  */
@@ -373,9 +374,11 @@ export const AppSyncDataSource = appSyncDataSource
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return withoutFilledIn({ ...key, ...readParams(output) }, params, [
+        "DynamodbConfig",
+      ]);
     },
 
     update: async (key, patch, params) => {
@@ -383,8 +386,9 @@ export const AppSyncDataSource = appSyncDataSource
       const unset = unsetSettings(
         patch,
         params,
-        readParams(current),
+        withoutFilledIn(readParams(current), params, ["DynamodbConfig"]),
         [
+          "Description",
           "ServiceRoleArn",
           "DynamodbConfig",
           "LambdaConfig",
@@ -393,9 +397,11 @@ export const AppSyncDataSource = appSyncDataSource
           "HttpConfig",
           "RelationalDatabaseConfig",
           "EventBridgeConfig",
+          "MetricsConfig",
         ],
         [],
         {
+          ServiceRoleArn: ["Type", null],
           DynamodbConfig: ["Type", ["AMAZON_DYNAMODB"]],
           LambdaConfig: ["Type", ["AWS_LAMBDA"]],
           ElasticsearchConfig: ["Type", ["AMAZON_ELASTICSEARCH"]],
@@ -425,6 +431,11 @@ export const AppSyncDataSource = appSyncDataSource
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this AppSyncDataSource would stop the resolvers, functions and channel namespaces that use it. Declare another one with its own ID and name, move them to it, then remove this one."
+        : undefined,
   });
 
 export type AppSyncDataSourceInstance = InstanceType<typeof AppSyncDataSource>;
