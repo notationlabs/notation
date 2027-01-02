@@ -84,7 +84,7 @@ These settings can't change: `SubnetGroupName`, `Port`, `TLSEnabled`, `KmsKeyId`
 
 - `EngineVersion` has no patch number. MemoryDB can't go back to an earlier version. If AWS upgrades the cluster itself, change the version in your code too.
 - Deploy doesn't notice if someone changes `NumReplicasPerShard` or `SecurityGroupIds` in AWS.
-- AWS might refuse a deploy that changes several settings at once, such as the node type and the number of shards. Deploy them one after the other.
+- MemoryDB accepts only some changes together. Deploy makes the others one after the other, such as a new ACL, node type and number of replicas, so a deploy with several changes can take longer.
 
 **Leave out `MultiRegionClusterName`.** It adds the cluster to a multi-region cluster, but deploy can't delete such a cluster again, because AWS asks for this name in the delete.
 
