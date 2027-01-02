@@ -25,6 +25,9 @@ export const decisions = z.strictObject({
   blood: z.literal(true).optional(),
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
+  acceptCreateRace: z
+    .strictObject({ createEvidence: text, readEvidence: text })
+    .optional(),
   tags: z
     .union([
       z.literal(false),
@@ -45,6 +48,7 @@ export const decisions = z.strictObject({
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),
+  completeList: text.optional(),
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
   waitStates: z.record(text, z.array(text)).optional(),

@@ -283,6 +283,9 @@ describe("a provider without a layout of its own", () => {
     ["per_page", [{ path: "per_page" }], []],
     ["a token header", [], [{ path: "X-Next-Token", in: "header" }]],
     ["a total", [], [{ path: "meta.total" }]],
+    ["an unfamiliar parameter", [{ path: "$top" }], []],
+    ["an unfamiliar member", [], [{ path: "isLast" }]],
+    ["a cursor in each entry", [], [{ path: "items[].cursor" }]],
   ])("refuses a list whose pages it can't follow: %s", (_, sends, returns) => {
     const source = withCall(milestone, calls.read, {
       sends: [...repo, ...sends],
@@ -294,9 +297,44 @@ describe("a provider without a layout of its own", () => {
         ...returns,
       ],
     } as Partial<Call>);
-    expect(() =>
-      generate(source, { blueprint: source.id, deletes: false }),
-    ).toThrow("Cannot tell how to read every page");
+    const decisions = {
+      blueprint: source.id,
+      deletes: false as const,
+      omitRequests: sends.map((entry) => (entry as { path: string }).path),
+    };
+    expect(() => generate(source, structuredClone(decisions))).toThrow(
+      "Cannot tell how to read every page",
+    );
+    const { code } = generate(source, {
+      ...decisions,
+      completeList: "The docs say that the list is whole.",
+    });
+    expect(code).toContain("return { entries: page");
+  });
+
+  it("follows the next cursor, and not the one that the answer repeats", () => {
+    const list = (...returns: object[]) =>
+      withCall(milestone, calls.read, {
+        pageParameter: "cursor",
+        sends: [...repo, { path: "cursor" }],
+        returns: [
+          ...["number", "title"].map((name) => ({
+            path: `items[].${name}`,
+            field: name,
+          })),
+          { path: "cursor" },
+          ...returns,
+        ],
+      } as Partial<Call>);
+    const code = (source: Blueprint) =>
+      generate(source, { blueprint: source.id, deletes: false }).code;
+    expect(() => code(list())).toThrow("Cannot tell how to read every page");
+    expect(code(list({ path: "next_cursor" }))).toContain(
+      "next: page.next_cursor",
+    );
+    expect(
+      code(list({ path: "next_cursor" }, { path: "X-Id", in: "header" })),
+    ).toContain("next: page.body.next_cursor");
   });
 
   it("uses the page info of the resource's own connection", () => {
@@ -431,7 +469,7 @@ describe("a provider without a layout of its own", () => {
       const source = JSON.parse(text) as Blueprint;
       expect(() =>
         generate(source, { blueprint: source.id, deletes: "issues" }),
-      ).toThrow("upsert");
+      ).toThrow("might return or change an existing resource");
     },
   );
 
