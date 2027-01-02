@@ -368,7 +368,7 @@ const readOutput = async (key: AccessMcpPortalKey) => {
  * Untested. Replacement is disabled. One endpoint on a hostname of the account
  * through which MCP clients reach the tools of several MCP servers. An update
  * might remove a value that someone sets outside deploy for AllowCodeMode, if
- * the config leaves it out. An update that changes AllowCodeMode removes a
+ * the config leaves it out. An update that changes AllowCodeMode might remove a
  * value that someone sets outside deploy for CodeMode, if the config leaves it
  * out.
  *

@@ -12,6 +12,8 @@ Declare more Cloudflare resources with functions of `notation.cloudflare`. They 
 - `dns_nameserver_set` gives the domains of an account name servers with names of your own. See [DNS](docs/providers/cloudflare/dns.md#nameserver-set).
 - `load_balancer_monitor_group` lets several monitors decide whether a server is down. See [Load Balancers](docs/providers/cloudflare/load-balancers.md#monitor-group).
 
+A load balancer monitor without a `monitor_type` now has the type `http`, which is Cloudflare's default. The plan shows it if someone has changed the type in the dashboard.
+
 ## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.

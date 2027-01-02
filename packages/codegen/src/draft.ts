@@ -2937,7 +2937,7 @@ function lostSettings(
   }
   const dropped = [...dependents].map(
     ([decider, settings]) =>
-      ` An update that changes ${decider} removes a value that someone sets outside deploy for ${settings.join(", ")}, if the config leaves it out.`,
+      ` An update that changes ${decider} might remove a value that someone sets outside deploy for ${settings.join(", ")}, if the config leaves it out.`,
   );
   return [lost, ...dropped].join("");
 }
