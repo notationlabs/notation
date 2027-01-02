@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/redshift/integration",
+  "level": "untested",
+  "deletes": false,
+  "tags": { "resource": "IntegrationArn" },
+  "fields": {
+    "KMSKeyId": { "external": true },
+    "Description": { "required": true }
+  }
+}

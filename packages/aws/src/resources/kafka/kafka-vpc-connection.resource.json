@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/kafka/vpc-connection",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "TargetClusterArn": {
+      "external": true
+    },
+    "VpcId": {
+      "external": true
+    },
+    "ClientSubnets": {
+      "external": true
+    },
+    "SecurityGroups": {
+      "external": true
+    }
+  }
+}

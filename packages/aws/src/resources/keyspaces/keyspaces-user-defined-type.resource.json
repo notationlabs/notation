@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/keyspaces/user-defined-type",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "fields": {
+    "keyspaceName": {
+      "external": true
+    },
+    "typeName": {
+      "pattern": "^[a-z][a-z0-9_]{0,47}$"
+    }
+  }
+}

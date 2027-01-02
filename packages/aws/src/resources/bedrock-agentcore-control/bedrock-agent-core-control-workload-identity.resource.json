@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/workload-identity",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "allowedResourceOauth2ReturnUrls": {
+      "required": true
+    }
+  }
+}

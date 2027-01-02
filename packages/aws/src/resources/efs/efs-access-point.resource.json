@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/efs/access-point",
+  "deletes": false,
+  "deletedStates": { "LifeCycleState": ["deleted"] },
+  "fields": { "FileSystemId": { "external": true } },
+  "outputs": ["AccessPointArn"]
+}

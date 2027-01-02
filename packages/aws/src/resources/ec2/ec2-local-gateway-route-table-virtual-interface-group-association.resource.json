@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/ec2/local-gateway-route-table-virtual-interface-group-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "LocalGatewayRouteTableVirtualInterfaceGroupAssociationIds"
+  ],
+  "fields": {
+    "LocalGatewayRouteTableId": {
+      "external": true
+    },
+    "LocalGatewayVirtualInterfaceGroupId": {
+      "external": true
+    }
+  }
+}

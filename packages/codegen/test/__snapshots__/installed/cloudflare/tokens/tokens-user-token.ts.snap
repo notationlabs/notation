@@ -185,7 +185,6 @@ const tokensUserTokenItems = {
   //   `API Tokens Read`, is granted on the user's own resource. Another user,
   //   `com.cloudflare.api.user.*`, or a group scoped to accounts on the user, is
   //   refused with code 1001.
-  // TODO: GET /user/tokens/{token_id} doesn't return it.
   /** The access policies of the token. Each one allows or denies the permission groups on the resources. */
   Policies: {
     propertyType: "param",
@@ -424,6 +423,7 @@ const keyRequest = (key: TokensUserTokenKey) => ({ token_id: key.UserTokenId });
 
 const readParams = (output: GetUserTokenOutput) => ({
   UserTokenName: output.name,
+  Policies: output.policies,
   Condition: output.condition,
   ExpiresOn: output.expires_on,
   NotBefore: output.not_before,

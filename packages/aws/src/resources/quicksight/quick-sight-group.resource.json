@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/quicksight/group",
+  "level": "untested",
+  "deletes": "members, and the access that they have through it",
+  "outputs": ["Arn"],
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "Namespace": {
+      "external": true
+    }
+  }
+}

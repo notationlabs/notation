@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/schemas/discoverer",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateDiscoverer"],
+  "fields": {
+    "SourceArn": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    },
+    "CrossAccount": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "blueprint": "aws/memorydb/cluster",
+  "level": "untested",
+  "deletes": "data and automatic snapshots",
+  "omitRequests": [
+    "ShowShardDetails",
+    "FinalSnapshotName",
+    "MultiRegionClusterName"
+  ],
+  "waitStates": {
+    "Status": ["creating", "updating"]
+  },
+  "fields": {
+    "ClusterName": {
+      "pattern": "^[a-z](-?[a-z0-9])*$"
+    },
+    "MultiRegionClusterName": {
+      "external": true
+    },
+    "ParameterGroupName": {
+      "external": true,
+      "required": true
+    },
+    "SnsTopicArn": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "NumShards": {
+      "required": true
+    },
+    "NumReplicasPerShard": {
+      "required": true,
+      "writeOnly": true
+    },
+    "SubnetGroupName": {
+      "external": true
+    },
+    "SecurityGroupIds": {
+      "external": true,
+      "required": true,
+      "writeOnly": true
+    },
+    "MaintenanceWindow": {
+      "required": true
+    },
+    "KmsKeyId": {
+      "external": true
+    },
+    "SnapshotArns": {
+      "external": true
+    },
+    "SnapshotName": {
+      "external": true
+    },
+    "SnapshotRetentionLimit": {
+      "required": true
+    },
+    "SnapshotWindow": {
+      "required": true
+    },
+    "ACLName": {
+      "external": true
+    },
+    "Engine": {
+      "required": true
+    },
+    "EngineVersion": {
+      "required": true
+    },
+    "IpDiscovery": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/route53/query-logging-config",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "HostedZoneId": { "external": true },
+    "CloudWatchLogsLogGroupArn": { "external": true }
+  }
+}

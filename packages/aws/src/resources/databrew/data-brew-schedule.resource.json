@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/databrew/schedule",
+  "level": "untested",
+  "tags": {
+    "resource": "ResourceArn"
+  },
+  "deletes": false,
+  "fields": {
+    "JobNames": {
+      "external": true,
+      "required": true
+    }
+  }
+}

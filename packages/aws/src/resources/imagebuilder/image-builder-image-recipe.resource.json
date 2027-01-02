@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/imagebuilder/image-recipe",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "imageRecipeArn"
+  },
+  "fields": {
+    "components": {
+      "external": true
+    },
+    "blockDeviceMappings": {
+      "external": true
+    }
+  },
+  "name": "ImageBuilderImageRecipe"
+}

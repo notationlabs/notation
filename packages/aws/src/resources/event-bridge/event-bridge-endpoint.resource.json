@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/eventbridge/endpoint",
+  "level": "untested",
+  "deletes": "ID and URL",
+  "fields": {
+    "RoutingConfig": {
+      "external": true
+    },
+    "EventBuses": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "ReplicationConfig": {
+      "required": true
+    }
+  },
+  "omitRequests": ["HomeRegion"]
+}

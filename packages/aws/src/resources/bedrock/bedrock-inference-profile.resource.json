@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/bedrock/inference-profile",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientRequestToken", "projectIdentifier"],
+  "fields": {
+    "modelSource": {
+      "external": true
+    },
+    "tagsConfig": {
+      "name": "Tags"
+    }
+  }
+}

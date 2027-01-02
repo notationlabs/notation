@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/transfer/workflow",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Steps": {
+      "external": true
+    },
+    "OnExceptionSteps": {
+      "external": true
+    },
+    "StructuredLogDestinations": {
+      "external": true
+    }
+  }
+}

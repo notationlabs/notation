@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/harness-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "harnessId": {
+      "external": true
+    },
+    "targetVersion": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}

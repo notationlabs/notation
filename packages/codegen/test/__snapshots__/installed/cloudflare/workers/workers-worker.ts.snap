@@ -189,8 +189,6 @@ const workersWorkerItems = {
   //   above 1.
   // TODO: observability.traces.head_sampling_rate: check: 0 to 1, such as 0.1
   //   for 10%.
-  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
-  //   it.
   /** Observability settings for the Worker. */
   Observability: {
     propertyType: "param",
@@ -307,8 +305,6 @@ const workersWorkerItems = {
   // TODO: tail_consumers[].name: when the cloudflare/workers/worker doesn't
   //   exist, Cloudflare refuses the call with 10203 invalid input.
   // TODO: tail_consumers[].service: an output inside an input value, left out.
-  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
-  //   it.
   /**
    * Other Workers that should consume logs from the Worker.
    *
@@ -349,8 +345,6 @@ const workersWorkerItems = {
   //   to 1, such as 0.1 for 10%.
   // TODO: previews_base_config.observability.traces.head_sampling_rate: check:
   //   0 to 1, such as 0.1 for 10%.
-  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
-  //   it.
   /**
    * Template configuration used when creating new Previews for this Worker.
    *
@@ -498,8 +492,6 @@ const workersWorkerItems = {
   // TODO: references.durable_objects: There is one entry for each Worker that
   //   binds a namespace of the Worker, the Worker itself included when it binds
   //   its own class. A class that no Worker binds has no entry.
-  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
-  //   it.
   /** Other resources that reference the Worker and depend on it existing. */
   References: {
     propertyType: "computed",
@@ -643,7 +635,11 @@ const readParams = (output: GetWorkerOutput) => ({
   WorkerName: output.name,
   Subdomain: output.subdomain,
   Logpush: output.logpush,
+  Observability: output.observability,
+  TailConsumers: output.tail_consumers,
   Tags: output.tags,
+  PreviewsBaseConfig: output.previews_base_config,
+  References: output.references,
   CreatedOn: output.created_on,
   UpdatedOn: output.updated_on,
   DeployedOn: output.deployed_on,

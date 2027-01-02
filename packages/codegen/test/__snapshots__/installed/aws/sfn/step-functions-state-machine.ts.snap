@@ -1,0 +1,517 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateStateMachineInput,
+  UpdateStateMachineInput,
+  DescribeStateMachineOutput,
+} from "@notation/blueprints-aws-sfn";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { stepFunctionsClient } from "src/resources/sfn/client";
+
+const values = (
+  await optionalPackage(
+    "sfn",
+    () => import("@notation/blueprints-aws-sfn/state-machine"),
+  )
+).values;
+
+export type StepFunctionsStateMachineKey = {
+  StateMachineArn: string;
+};
+
+export type StepFunctionsStateMachineCreateParams = {
+  StateMachineName: string;
+  Definition: string;
+  RoleArn: string;
+  Type?: (typeof values)["type"][number];
+  LoggingConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["LoggingConfiguration"]["value"]
+  >;
+  Tags?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["Tags"]["value"]
+  >;
+  TracingConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["TracingConfiguration"]["value"]
+  >;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["EncryptionConfiguration"]["value"]
+  >;
+};
+
+export type StepFunctionsStateMachineUpdateParams = {
+  Definition: string;
+  RoleArn: string;
+  LoggingConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["LoggingConfiguration"]["value"]
+  >;
+  TracingConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["TracingConfiguration"]["value"]
+  >;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof stepFunctionsStateMachineItems)["EncryptionConfiguration"]["value"]
+  >;
+};
+
+export type StepFunctionsStateMachineReadResult = {
+  Status?: (typeof values)["status"][number];
+  CreationDate?: Date;
+  Label?: string;
+  RevisionId?: string;
+  Description?: string;
+  UpdateDate?: Date;
+};
+
+export type StepFunctionsStateMachineSchema = {
+  Key: StepFunctionsStateMachineKey;
+  CreateParams: StepFunctionsStateMachineCreateParams;
+  UpdateParams: StepFunctionsStateMachineUpdateParams;
+  ReadResult: StepFunctionsStateMachineReadResult;
+};
+
+// TODO: A name identifies one state machine within the account and Region. A
+//   replacement can have the same ARN and a later creationDate.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns StateMachineArn.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const stepFunctionsStateMachine = resource<StepFunctionsStateMachineSchema>({
+  type: "aws/sfn/StepFunctionsStateMachine",
+  provider: "@notation/aws/resources/sfn",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const stepFunctionsStateMachineItems = {
+  // TODO: check: ARN of 1 to 256 characters.
+  /** Constraint: ARN of 1 to 256 characters. */
+  StateMachineArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 80 characters. Exclude whitespace, U+0000–U+001F,
+  //   U+007F–U+009F, U+D800–U+DFFF, U+FFFE, U+FFFF, U+10FFFF and these symbols
+  //   <>[]{}?*"#%\^|~`$&,;:/. For CloudWatch Logs use ASCII letters, digits,
+  //   hyphens and underscores.
+  /** Constraint: 1 to 80 characters. Exclude whitespace, U+0000–U+001F, U+007F–U+009F, U+D800–U+DFFF, U+FFFE, U+FFFF, U+10FFFF and these symbols <>[]{}?*"#%\^|~`$&,;:/. For CloudWatch Logs use ASCII letters, digits, hyphens and underscores. */
+  StateMachineName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Send the complete Amazon States Language definition, including
+  //   unchanged states. The text may be up to 1 MiB.
+  /**
+   * An Amazon States Language document serialized as a JSON string.
+   *
+   * Constraint: Send the complete Amazon States Language definition, including unchanged states. The text may be up to 1 MiB.
+   */
+  Definition: {
+    propertyType: "param",
+    presence: "required",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: IAM role ARN of 1 to 256 characters.
+  // TODO: when the aws/iam/role doesn't exist, AWS accepts the call.
+  // TODO: An accepted ARN does not establish that Step Functions can assume the
+  //   role or use its permissions. The trust policy must allow the Step Functions
+  //   service principal.
+  // TODO: For creation, updates and TestState, restrict iam:PassRole to the
+  //   intended roles with iam:PassedToService set to states.amazonaws.com.
+  /** Constraint: IAM role ARN of 1 to 256 characters. */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Standard has exactly-once execution semantics. Explicit retries can
+  //   repeat a task. Asynchronous Express workflows run at least once and
+  //   synchronous Express workflows at most once per request.
+  /** Default: `STANDARD`. */
+  Type: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+  // TODO: A new logging object replaces previous settings. Sending only a new
+  //   level and destination reset includeExecutionData to false. An empty object
+  //   disabled logging.
+  // TODO: loggingConfiguration.level: ALL includes each event. ERROR and FATAL
+  //   filter the event types. OFF stops delivery. Delivery is best effort.
+  // TODO: loggingConfiguration.includeExecutionData: When enabled, log delivery
+  //   can include the execution payload.
+  // TODO: loggingConfiguration.destinations: check: Provide exactly one
+  //   CloudWatch Logs destination when the logging level is ALL, ERROR or FATAL.
+  // TODO: loggingConfiguration.destinations: AWS refuses when
+  //   loggingConfiguration.level is ALL or ERROR or FATAL in every call that sets
+  //   it with InvalidLoggingConfiguration invalid input: Zero or two
+  //   destinations.
+  // TODO: loggingConfiguration.destinations: AWS refuses when
+  //   loggingConfiguration.level is ALL or ERROR or FATAL in every call that sets
+  //   it with InvalidLoggingConfiguration invalid input: An entry with no log
+  //   group or no logGroupArn.
+  // TODO: loggingConfiguration.destinations: With level OFF a destination can
+  //   remain in the stored configuration even if the group does not exist.
+  // TODO:
+  //   loggingConfiguration.destinations[].cloudWatchLogsLogGroup.logGroupArn:
+  //   check: The log group ARN with a trailing :*.
+  // TODO:
+  //   loggingConfiguration.destinations[].cloudWatchLogsLogGroup.logGroupArn: AWS
+  //   refuses when loggingConfiguration.level is ALL or ERROR or FATAL in every
+  //   call that sets it with InvalidLoggingConfiguration invalid input: A log
+  //   group ARN without the trailing :*.
+  LoggingConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Default: `OFF`. */
+      level: v.optional(v.picklist(values["loggingConfiguration.level"])),
+      /** Default: `false`. */
+      includeExecutionData: v.optional(v.boolean()),
+      /**
+       * Constraint: Provide exactly one CloudWatch Logs destination when the logging level is ALL, ERROR or FATAL.
+       *
+       * Default: the read leaves it out.
+       */
+      destinations: v.optional(
+        v.array(
+          v.object({
+            /** CloudWatch Logs group for the workflow. */
+            cloudWatchLogsLogGroup: v.optional(
+              v.object({
+                /**
+                 * Destination for log delivery.
+                 *
+                 * Constraint: The log group ARN with a trailing :*.
+                 */
+                logGroupArn: v.optional(v.string()),
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource, UntagResource, which
+  //   the update doesn't make.
+  // TODO: check: Keys and values accept Unicode letters, digits, whitespace and
+  //   _ . : / = + - @. The aws: prefix is reserved on keys.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: When a request repeats a key, the last value wins. TagResource
+  //   updates just the submitted keys. Removing a key that is already absent
+  //   succeeds.
+  // TODO: TagResource and UntagResource returned ResourceNotFound for version
+  //   and alias ARNs, including those of a tagged machine. Both calls accepted
+  //   empty lists without changing any tags.
+  // TODO: tags[].key: check: 1 to 128 Unicode characters. Keys are
+  //   case-sensitive.
+  // TODO: tags[].key: AWS refuses in CreateStateMachine, TagResource with
+  //   AccessDeniedException permission: A key starting with aws:.
+  // TODO: tags[].key: AWS refuses in CreateStateMachine, TagResource with
+  //   InvalidParameterValueException invalid input: A key containing !
+  // TODO: tags[].value: check: Up to 256 Unicode characters.
+  // TODO: tags[].value: AWS refuses in CreateStateMachine, TagResource with
+  //   InvalidParameterValueException invalid input: A value containing !
+  // TODO: tags[].value: Both creation and subsequent tag writes stored values
+  //   beginning with aws:.
+  // TODO: DescribeStateMachine doesn't return it.
+  /**
+   * Constraint: Keys and values accept Unicode letters, digits, whitespace and _ . : / = + - @. The aws: prefix is reserved on keys.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 Unicode characters. Keys are case-sensitive. */
+        key: v.string(),
+        /** Constraint: Up to 256 Unicode characters. */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: An empty tracing object disables X-Ray tracing.
+  TracingConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Default: `false`. */
+      enabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: Switching back to an AWS owned key removes the key identifier and
+  //   reuse period from the current configuration. A published version and its
+  //   executions retain the previous configuration.
+  // TODO: For the execution itself, grant the Step Functions role
+  //   kms:GenerateDataKey and kms:Decrypt on the configured key. The caller
+  //   permissions on the management APIs are separate.
+  // TODO: Creating or updating a machine with a customer managed key requires
+  //   the caller to have kms:DescribeKey and kms:GenerateDataKey on that key.
+  // TODO: encryptionConfiguration.kmsKeyId: check: A symmetric KMS key ID, key
+  //   ARN, alias name or alias ARN. For a cross-account key supply the key ARN or
+  //   alias ARN.
+  // TODO: encryptionConfiguration.kmsKeyId: AWS refuses when
+  //   encryptionConfiguration.type is AWS_OWNED_KEY in every call that sets it
+  //   with InvalidEncryptionConfiguration invalid input: A supplied value with
+  //   AWS owned encryption.
+  // TODO: encryptionConfiguration.kmsKeyId: required when
+  //   encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY, which the schema
+  //   may not check.
+  // TODO: encryptionConfiguration.kmsKeyId: accepted only when
+  //   encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY.
+  // TODO: encryptionConfiguration.kmsKeyId: when the aws/kms/key doesn't exist,
+  //   AWS refuses the call with InvalidEncryptionConfiguration invalid input.
+  // TODO: encryptionConfiguration.kmsKeyId: A read identifies the key by its
+  //   full ARN.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: check: 60 to
+  //   900 seconds.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: AWS refuses
+  //   when encryptionConfiguration.type is AWS_OWNED_KEY in every call that sets
+  //   it with InvalidEncryptionConfiguration invalid input: A supplied value with
+  //   AWS owned encryption.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: accepted only
+  //   when encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY.
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.variant("type", [
+      v.object({
+        /** Default: `AWS_OWNED_KEY`. */
+        type: v.literal("AWS_OWNED_KEY"),
+      }),
+      v.object({
+        /** Constraint: A symmetric KMS key ID, key ARN, alias name or alias ARN. For a cross-account key supply the key ARN or alias ARN. */
+        kmsKeyId: v.string(),
+        /**
+         * Constraint: 60 to 900 seconds.
+         *
+         * Default: `300`.
+         */
+        kmsDataKeyReusePeriodSeconds: v.optional(
+          v.pipe(v.number(), v.integer()),
+        ),
+        /** Default: `AWS_OWNED_KEY`. */
+        type: v.literal("CUSTOMER_MANAGED_KMS_KEY"),
+      }),
+    ]),
+  },
+  // TODO: while DELETING, blocks CreateStateMachine.
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  // TODO: creationDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The label in a Distributed Map ARN. */
+  Label: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Opaque identifier for the latest change to the workflow settings.
+   *
+   * Default: the read leaves it out.
+   */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The publication description when a read selects a version. */
+  Description: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: DescribeStateMachine doesn't return it.
+  /** Timestamp of the last effective change. An unchanged initial revision returns its creation time. */
+  UpdateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: StepFunctionsStateMachineCreateParams,
+): CreateStateMachineInput => ({
+  name: params.StateMachineName,
+  definition: params.Definition,
+  roleArn: params.RoleArn,
+  type: params.Type,
+  loggingConfiguration: params.LoggingConfiguration,
+  tags: params.Tags,
+  tracingConfiguration: params.TracingConfiguration,
+  encryptionConfiguration: params.EncryptionConfiguration,
+});
+
+const updateRequest = (
+  key: StepFunctionsStateMachineKey,
+  params: StepFunctionsStateMachineUpdateParams,
+): UpdateStateMachineInput => ({
+  stateMachineArn: key.StateMachineArn,
+  definition: params.Definition,
+  roleArn: params.RoleArn,
+  loggingConfiguration: params.LoggingConfiguration,
+  tracingConfiguration: params.TracingConfiguration,
+  encryptionConfiguration: params.EncryptionConfiguration,
+});
+
+const readRequest = (key: StepFunctionsStateMachineKey) => ({});
+
+const deleteRequest = (key: StepFunctionsStateMachineKey) => ({
+  stateMachineArn: key.StateMachineArn,
+});
+
+const readParams = (output: DescribeStateMachineOutput) => ({
+  StateMachineName: output.name,
+  RoleArn: output.roleArn,
+  Type: output.type,
+  LoggingConfiguration: output.loggingConfiguration,
+  TracingConfiguration: output.tracingConfiguration,
+  EncryptionConfiguration: output.encryptionConfiguration,
+  Status: output.status,
+  CreationDate: output.creationDate,
+  Label: output.label,
+  RevisionId: output.revisionId,
+});
+
+/**
+ * An Amazon States Language workflow with an execution role, logging, tracing
+ * and encryption settings.
+ *
+ * Follows the blueprint `aws/sfn/state-machine` at version 1.1.1.
+ */
+export const StepFunctionsStateMachine = stepFunctionsStateMachine
+  .defineSchema(stepFunctionsStateMachineItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "unknown".
+    // TODO: Replaying CreateStateMachine with a different role keeps the
+    //   original role. AWS compares the current definition byte for byte,
+    //   including whitespace. A difference in definition, type, logging, tracing,
+    //   encryption, publication or the version description returns
+    //   StateMachineAlreadyExists.
+    // TODO: the request of CreateStateMachine leaves out publish, which no
+    //   field maps. Publish the resulting revision as a state machine version.
+    //   Defaults to false.
+    // TODO: the request of CreateStateMachine leaves out versionDescription,
+    //   which no field maps. Description of up to 256 characters. Supplying this
+    //   without publish set to true returns ValidationException.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        const output = await stepFunctions.createStateMachine(
+          createRequest(params),
+        );
+        return { StateMachineArn: output.stateMachineArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeStateMachine, make ListTagsForResource when Read the
+    //   tags of the unqualified state machine.
+    // TODO: Recent changes can take time to appear in DescribeStateMachine.
+    // TODO: the request of DescribeStateMachine leaves out stateMachineArn,
+    //   which no field maps, though DescribeStateMachine requires it. Use an
+    //   unqualified ARN for the current revision, a version ARN for the snapshot
+    //   or the parent ARN followed by / and a Distributed Map label for the child
+    //   definition.
+    // TODO: the request of DescribeStateMachine leaves out includedData, which
+    //   no field maps. ALL_DATA is the default. METADATA_ONLY replaces the
+    //   definition of a machine or version with the string "{}" and does not
+    //   require kms:Decrypt. For a labelled Map ARN, both modes return the
+    //   processor definition.
+    // TODO: DescribeStateMachine sends no field of the key, so the request
+    //   doesn't name the resource.
+    read: async (key) => {
+      let output: DescribeStateMachineOutput | undefined;
+      const stepFunctions = stepFunctionsClient();
+      try {
+        output = await stepFunctions.describeStateMachine(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, stepFunctions.describeStateMachine);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "StepFunctionsStateMachine was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateStateMachine only when Change workflow settings or
+    //   publish a revision.
+    // TODO: after UpdateStateMachine, make TagResource when Add or replace tag
+    //   values.
+    // TODO: after UpdateStateMachine, make UntagResource when Remove tag keys.
+    // TODO: An unchanged update reuses the previous updateDate and revisionId.
+    //   Tag writes do not advance the revision.
+    // TODO: Running executions keep their original definition and execution
+    //   role. Starts immediately after an update may still use the previous
+    //   revision for a few seconds.
+    // TODO: the request of UpdateStateMachine leaves out publish, which no
+    //   field maps. Publish the resulting revision as a state machine version.
+    //   Defaults to false.
+    // TODO: the request of UpdateStateMachine leaves out versionDescription,
+    //   which no field maps. Description of up to 256 characters. Supplying this
+    //   without publish set to true returns ValidationException.
+    update: async (key, _patch, params) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        await stepFunctions.updateStateMachine(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deletion is asynchronous. While the machine was DELETING it
+    //   remained readable and listed. An unchanged update succeeded. Creating a
+    //   machine with the same name, changing the definition, publishing a version
+    //   and starting an execution returned StateMachineDeleting.
+    // TODO: Poll DescribeStateMachine until StateMachineDoesNotExist. Versions,
+    //   aliases, tags and execution records can disappear at different times.
+    //   Check the dependent resources before relying on the name being free.
+    delete: async (key) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        await stepFunctions.deleteStateMachine(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type StepFunctionsStateMachineInstance = InstanceType<
+  typeof StepFunctionsStateMachine
+>;

@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-policy-table",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayPolicyTableIds"],
+  "fields": {
+    "TransitGatewayId": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/ec2/network-insights-path",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "NetworkInsightsPathIds"],
+  "fields": {}
+}

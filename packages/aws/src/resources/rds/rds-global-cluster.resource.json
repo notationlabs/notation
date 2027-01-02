@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/rds/global-cluster",
   "level": "untested",
+  "beforeDelete": false,
   "deletes": false,
   "updateCalls": ["ModifyGlobalCluster"],
   "deleteCall": "DeleteGlobalCluster",

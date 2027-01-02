@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/codeconnections/sync-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResourceName": {
+      "external": true
+    },
+    "RepositoryLinkId": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "PublishDeploymentStatus": {
+      "required": true
+    },
+    "TriggerResourceUpdateOn": {
+      "required": true
+    },
+    "PullRequestComment": {
+      "required": true
+    }
+  }
+}
