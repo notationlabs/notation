@@ -333,7 +333,10 @@ function operations(
   patch: object,
   params: Partial<IdentityStoreUserUpdateParams>,
 ): UpdateUserInput["Operations"] {
-  const names = "Name" in patch ? Object.entries(params.Name ?? {}) : [];
+  const names =
+    "Name" in patch
+      ? Object.entries(params.Name ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
+      : [];
   return [
     ...TEXTS.filter((name) => name in patch).map(
       (name) => [pathOf(name), params[name]] as const,
