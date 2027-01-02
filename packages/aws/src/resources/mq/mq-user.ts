@@ -162,7 +162,9 @@ const readOutput = async (key: MQUserKey) => {
 
 /**
  * Untested. Replacement is disabled. A credential and optional group membership
- * scoped to an Amazon MQ for ActiveMQ broker.
+ * scoped to an Amazon MQ for ActiveMQ broker. An update might remove a value
+ * that someone sets outside deploy for ConsoleAccess, Groups, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/mq/user` at version 1.0.0.
  */
@@ -193,8 +195,6 @@ export const MQUser = mqUser.defineSchema(mqUserItems).defineOperations({
   update: async (key, patch, params) => {
     const current = await readOutput(key);
     const unset = unsetSettings(patch, params, readParams(current), [
-      "ConsoleAccess",
-      "Groups",
       "ReplicationUser",
     ]);
     const mq = mqClient();

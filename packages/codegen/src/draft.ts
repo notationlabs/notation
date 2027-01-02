@@ -7732,7 +7732,20 @@ function operationBodies(
       .map((pair) =>
         pair.map((path) => params.find((param) => param.path === path)!.name),
       );
-    const exclusive = pairs.length ? `, ${JSON.stringify(pairs)}` : "";
+    // AWS accepts such a setting only with some values of another one.
+    const accepted = keeps.flatMap(({ name, field }) => {
+      const when = field.acceptedWhen;
+      const other = params.find((param) => param.path === when?.field);
+      return when && "is" in when && other
+        ? [[name, [other.name, when.is]] as const]
+        : [];
+    });
+    const rules = [
+      ...(pairs.length || accepted.length ? [pairs] : []),
+      ...(accepted.length ? [Object.fromEntries(accepted)] : []),
+    ]
+      .map((rule) => `, ${JSON.stringify(rule)}`)
+      .join("");
     let error = "mapToStandardError(error)";
     if (sendsBack.length) {
       const sent = sendsBack.map(({ value }) =>
@@ -7745,7 +7758,7 @@ function operationBodies(
       "      const current = await readOutput(key);",
       ...(keeps.length
         ? [
-            `      const unset = unsetSettings(patch, params, ${values}, ${names}${exclusive});`,
+            `      const unset = unsetSettings(patch, params, ${values}, ${names}${rules});`,
           ]
         : []),
       tryCall(

@@ -273,10 +273,13 @@ export const LocationKey = locationKey
       const location = locationClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "Description",
-          "ExpireTime",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          ["Description", "ExpireTime"],
+          [["NoExpiry", "ExpireTime"]],
+        );
         try {
           await location.updateKey(updateRequest(key, { ...params, ...unset }));
         } catch (error) {

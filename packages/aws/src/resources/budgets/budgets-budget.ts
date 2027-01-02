@@ -476,7 +476,10 @@ export const BudgetsBudget = budgetsBudget
           "Metrics",
           "BillingViewArn",
         ],
-        [["PlannedBudgetLimits", "BudgetLimit"]],
+        [
+          ["PlannedBudgetLimits", "BudgetLimit"],
+          ["Metrics", "CostTypes"],
+        ],
       );
       const budgets = budgetsClient();
       try {

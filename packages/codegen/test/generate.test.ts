@@ -3567,6 +3567,14 @@ describe("what an AWS service does without a word", () => {
         expect(sentBack(code)).toBe('["Color"]');
       });
 
+      it("sends back a setting only with the values of another one that AWS accepts", () => {
+        const acceptedWhen = { field: "Color", is: ["red"], claims: {} };
+        const code = choose(sized({ acceptedWhen }), choices);
+        expect(sentBack(code)).toBe(
+          '["Size","Color"],[],{"Size":["Color",["red"]]}',
+        );
+      });
+
       it("takes the config's choice of two settings", () => {
         const exclusive: [string, string][] = [["Size", "Color"]];
         const code = choose(sized(), { ...choices, exclusive });

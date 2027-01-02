@@ -447,15 +447,21 @@ export const TransferFamilyConnector = transferFamilyConnector
             );
           } else {
             const current = await readOutput(key);
-            const unset = unsetSettings(patch, params, readParams(current), [
-              "Url",
-              "As2Config",
-              "LoggingRole",
-              "SftpConfig",
-              "SecurityPolicyName",
-              "EgressConfig",
-              "IpAddressType",
-            ]);
+            const unset = unsetSettings(
+              patch,
+              params,
+              readParams(current),
+              [
+                "Url",
+                "As2Config",
+                "LoggingRole",
+                "SftpConfig",
+                "SecurityPolicyName",
+                "EgressConfig",
+                "IpAddressType",
+              ],
+              [["As2Config", "SftpConfig"]],
+            );
             try {
               await transferFamily.updateConnector(
                 updateRequest(key, { ...params, ...unset }),

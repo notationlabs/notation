@@ -10,6 +10,9 @@ import { hideSentBack } from "src/resources/utils/sent-back";
  * settings of an `exclusive` pair together, so this leaves out the one that the
  * config doesn't have. If the config has neither, it leaves out the second, or
  * both if the config has just removed one of them.
+ *
+ * `accepted` names the other setting, and the values of it, with which AWS
+ * accepts a setting. This leaves out a setting that AWS doesn't accept.
  */
 export function unsetSettings<P extends object>(
   patch: object,
@@ -17,10 +20,13 @@ export function unsetSettings<P extends object>(
   current: Partial<Record<keyof P, unknown>>,
   names: (keyof P & string)[],
   exclusive: [keyof P & string, keyof P & string][] = [],
+  accepted: { [Name in keyof P]?: [other: keyof P, values: unknown[]] } = {},
 ): Partial<P> {
   const settings: Partial<P> = {};
   for (const name of names) {
     if (name in patch || params[name] !== undefined) continue;
+    const [other, values] = accepted[name] ?? [];
+    if (other && !values?.includes(params[other] ?? current[other])) continue;
     const value = current[name];
     if (!isEmpty(value)) settings[name] = value as P[typeof name];
   }

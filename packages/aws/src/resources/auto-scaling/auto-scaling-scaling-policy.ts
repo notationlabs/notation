@@ -821,17 +821,42 @@ export const AutoScalingScalingPolicy = autoScalingScalingPolicy
           "AWS doesn't say how to remove PredictiveScalingConfiguration. Set it to another value instead.",
         );
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "AdjustmentType",
-        "MinAdjustmentMagnitude",
-        "ScalingAdjustment",
-        "Cooldown",
-        "MetricAggregationType",
-        "StepAdjustments",
-        "EstimatedInstanceWarmup",
-        "TargetTrackingConfiguration",
-        "PredictiveScalingConfiguration",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "AdjustmentType",
+          "MinAdjustmentMagnitude",
+          "ScalingAdjustment",
+          "Cooldown",
+          "MetricAggregationType",
+          "StepAdjustments",
+          "EstimatedInstanceWarmup",
+          "TargetTrackingConfiguration",
+          "PredictiveScalingConfiguration",
+        ],
+        [],
+        {
+          MinAdjustmentMagnitude: [
+            "PolicyType",
+            ["StepScaling", "SimpleScaling"],
+          ],
+          ScalingAdjustment: ["PolicyType", ["SimpleScaling"]],
+          Cooldown: ["PolicyType", ["SimpleScaling"]],
+          MetricAggregationType: ["PolicyType", ["StepScaling"]],
+          StepAdjustments: ["PolicyType", ["StepScaling"]],
+          EstimatedInstanceWarmup: [
+            "PolicyType",
+            ["TargetTrackingScaling", "StepScaling"],
+          ],
+          TargetTrackingConfiguration: [
+            "PolicyType",
+            ["TargetTrackingScaling"],
+          ],
+          PredictiveScalingConfiguration: ["PolicyType", ["PredictiveScaling"]],
+        },
+      );
       const autoScaling = autoScalingClient();
       try {
         await autoScaling.putScalingPolicy(

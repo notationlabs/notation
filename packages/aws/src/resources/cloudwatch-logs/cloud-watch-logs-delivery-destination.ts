@@ -226,12 +226,19 @@ export const CloudWatchLogsDeliveryDestination =
         const cloudWatchLogs = cloudWatchLogsClient();
         if (Object.keys(patch).some((name) => name !== "Tags")) {
           const current = await readOutput(key);
-          const unset = unsetSettings(patch, params, readParams(current), [
-            "OutputFormat",
-            "DeliveryDestinationConfiguration",
-            "DeliveryDestinationType",
-            "RoleArn",
-          ]);
+          const unset = unsetSettings(
+            patch,
+            params,
+            readParams(current),
+            [
+              "OutputFormat",
+              "DeliveryDestinationConfiguration",
+              "DeliveryDestinationType",
+              "RoleArn",
+            ],
+            [],
+            { RoleArn: ["DeliveryDestinationType", ["XRAY"]] },
+          );
           try {
             await cloudWatchLogs.putDeliveryDestination(
               updateRequest(key, { ...params, ...unset }),

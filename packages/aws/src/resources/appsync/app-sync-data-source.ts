@@ -380,16 +380,31 @@ export const AppSyncDataSource = appSyncDataSource
 
     update: async (key, patch, params) => {
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "ServiceRoleArn",
-        "DynamodbConfig",
-        "LambdaConfig",
-        "ElasticsearchConfig",
-        "OpenSearchServiceConfig",
-        "HttpConfig",
-        "RelationalDatabaseConfig",
-        "EventBridgeConfig",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "ServiceRoleArn",
+          "DynamodbConfig",
+          "LambdaConfig",
+          "ElasticsearchConfig",
+          "OpenSearchServiceConfig",
+          "HttpConfig",
+          "RelationalDatabaseConfig",
+          "EventBridgeConfig",
+        ],
+        [],
+        {
+          DynamodbConfig: ["Type", ["AMAZON_DYNAMODB"]],
+          LambdaConfig: ["Type", ["AWS_LAMBDA"]],
+          ElasticsearchConfig: ["Type", ["AMAZON_ELASTICSEARCH"]],
+          OpenSearchServiceConfig: ["Type", ["AMAZON_OPENSEARCH_SERVICE"]],
+          HttpConfig: ["Type", ["HTTP"]],
+          RelationalDatabaseConfig: ["Type", ["RELATIONAL_DATABASE"]],
+          EventBridgeConfig: ["Type", ["AMAZON_EVENTBRIDGE"]],
+        },
+      );
       const appSync = appSyncClient();
       try {
         await appSync.updateDataSource(

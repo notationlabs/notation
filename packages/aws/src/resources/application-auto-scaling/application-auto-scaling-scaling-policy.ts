@@ -976,11 +976,28 @@ export const ApplicationAutoScalingScalingPolicy =
             "AWS doesn't say how to remove the predictive scaling settings. Set it to another value instead.",
           );
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "StepScalingPolicyConfiguration",
-          "TargetTrackingScalingPolicyConfiguration",
-          "PredictiveScalingPolicyConfiguration",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          [
+            "StepScalingPolicyConfiguration",
+            "TargetTrackingScalingPolicyConfiguration",
+            "PredictiveScalingPolicyConfiguration",
+          ],
+          [],
+          {
+            StepScalingPolicyConfiguration: ["PolicyType", ["StepScaling"]],
+            TargetTrackingScalingPolicyConfiguration: [
+              "PolicyType",
+              ["TargetTrackingScaling"],
+            ],
+            PredictiveScalingPolicyConfiguration: [
+              "PolicyType",
+              ["PredictiveScaling"],
+            ],
+          },
+        );
         const applicationAutoScaling = applicationAutoScalingClient();
         try {
           await applicationAutoScaling.putScalingPolicy(

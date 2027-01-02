@@ -338,7 +338,7 @@ If AWS refuses the update, the error names the settings that were sent back, and
 }
 ```
 
-`exclusive` has pairs that AWS refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and AWS returns both, it sends only the first. If the config has just removed one of them, it sends neither, because AWS can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that AWS has deprecated, that repeats another one, or that AWS accepts only with some values of another one.
+`exclusive` has pairs that AWS refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and AWS returns both, it sends only the first. If the config has just removed one of them, it sends neither, because AWS can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that AWS has deprecated, that repeats another one, that a read returns in an old state while a change waits, or that AWS accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
 
 ## Lists without an order
 

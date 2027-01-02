@@ -732,19 +732,32 @@ export const MediaPackageOriginEndpoint = mediaPackageOriginEndpoint
       const mediaPackage = mediaPackageClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "Authorization",
-          "CmafPackage",
-          "DashPackage",
-          "Description",
-          "HlsPackage",
-          "ManifestName",
-          "MssPackage",
-          "Origination",
-          "StartoverWindowSeconds",
-          "TimeDelaySeconds",
-          "Whitelist",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          [
+            "Authorization",
+            "CmafPackage",
+            "DashPackage",
+            "Description",
+            "HlsPackage",
+            "ManifestName",
+            "MssPackage",
+            "Origination",
+            "StartoverWindowSeconds",
+            "TimeDelaySeconds",
+            "Whitelist",
+          ],
+          [
+            ["CmafPackage", "DashPackage"],
+            ["CmafPackage", "HlsPackage"],
+            ["CmafPackage", "MssPackage"],
+            ["DashPackage", "HlsPackage"],
+            ["DashPackage", "MssPackage"],
+            ["HlsPackage", "MssPackage"],
+          ],
+        );
         try {
           await mediaPackage.updateOriginEndpoint(
             updateRequest(key, { ...params, ...unset }),

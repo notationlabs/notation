@@ -351,12 +351,19 @@ export const LambdaWebFunctionEndpoint = lambdaWebFunctionEndpoint
           );
         } else {
           const current = await readOutput(key);
-          const unset = unsetSettings(patch, params, readParams(current), [
-            "Description",
-            "RevisionWeights",
-            "ScalingConfig",
-            "ThrottleConfig",
-          ]);
+          const unset = unsetSettings(
+            patch,
+            params,
+            readParams(current),
+            [
+              "Description",
+              "RevisionWeights",
+              "ScalingConfig",
+              "ThrottleConfig",
+            ],
+            [],
+            { RevisionWeights: ["AutoDeploymentMode", ["Disabled"]] },
+          );
           const lambdaWeb = lambdaWebClient();
           try {
             await lambdaWeb.updateWebFunctionEndpoint(

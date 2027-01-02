@@ -1389,10 +1389,12 @@ const readTags = async (target: string) => {
 /**
  * Untested. Replacement is disabled. The connection and engine settings for a
  * DMS source or target. An update might remove a value that someone sets
- * outside deploy for Password, ExtraConnectionAttributes, MongoDbSettings,
- * KafkaSettings, RedshiftSettings, PostgreSQLSettings, MySQLSettings,
- * OracleSettings, SybaseSettings, MicrosoftSQLServerSettings, IBMDb2Settings,
- * DocDbSettings, RedisSettings, GcpMySQLSettings, if the config leaves it out.
+ * outside deploy for Username, Password, ServerName, Port, DatabaseName,
+ * ExtraConnectionAttributes, ServiceAccessRoleArn, ExternalTableDefinition,
+ * MongoDbSettings, KafkaSettings, RedshiftSettings, PostgreSQLSettings,
+ * MySQLSettings, OracleSettings, SybaseSettings, MicrosoftSQLServerSettings,
+ * IBMDb2Settings, DocDbSettings, RedisSettings, GcpMySQLSettings, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/database-migration-service/endpoint` at version 1.0.0.
  */
@@ -1576,14 +1578,8 @@ export const DatabaseMigrationServiceEndpoint = databaseMigrationServiceEndpoint
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
         const unset = unsetSettings(patch, params, readParams(current), [
-          "Username",
-          "ServerName",
-          "Port",
-          "DatabaseName",
           "CertificateArn",
           "SslMode",
-          "ServiceAccessRoleArn",
-          "ExternalTableDefinition",
           "DynamoDbSettings",
           "S3Settings",
           "DmsTransferSettings",

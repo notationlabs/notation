@@ -7,10 +7,12 @@
       "external": true
     },
     "ConsoleAccess": {
-      "clear": false
+      "clear": false,
+      "notSentBack": "A change waits until the broker restarts, and a read returns the old value until then. Sending it back could undo the change."
     },
     "Groups": {
-      "clear": []
+      "clear": [],
+      "notSentBack": "A change waits until the broker restarts, and a read returns the old value until then. Sending it back could undo the change."
     },
     "ReplicationUser": {
       "clear": false

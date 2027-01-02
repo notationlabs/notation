@@ -320,12 +320,23 @@ export const MediaPackageV2Channel = mediaPackageV2Channel
       const elementalMediaPackageV2 = elementalMediaPackageV2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "Description",
-          "InputSwitchConfiguration",
-          "OutputHeaderConfiguration",
-          "MultiviewConfiguration",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          [
+            "Description",
+            "InputSwitchConfiguration",
+            "OutputHeaderConfiguration",
+            "MultiviewConfiguration",
+          ],
+          [],
+          {
+            InputSwitchConfiguration: ["InputType", ["CMAF"]],
+            OutputHeaderConfiguration: ["InputType", ["CMAF"]],
+            MultiviewConfiguration: ["InputType", ["MULTIVIEW"]],
+          },
+        );
         try {
           await elementalMediaPackageV2.updateChannel(
             updateRequest(key, { ...params, ...unset }),

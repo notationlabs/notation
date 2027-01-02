@@ -32,26 +32,34 @@
     "GcpMySQLSettings.Password"
   ],
   "fields": {
-    "EndpointArn": { "external": true },
+    "EndpointArn": {
+      "external": true
+    },
     "Username": {
-      "rejectClear": "AWS doesn't say how to remove Username. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove Username. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "Password": {
       "rejectClear": "AWS doesn't say how to remove Password. Set it to another value instead."
     },
     "ServerName": {
-      "rejectClear": "AWS doesn't say how to remove ServerName. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove ServerName. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "Port": {
-      "rejectClear": "AWS doesn't say how to remove Port. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove Port. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "DatabaseName": {
-      "rejectClear": "AWS doesn't say how to remove DatabaseName. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove DatabaseName. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "ExtraConnectionAttributes": {
       "rejectClear": "AWS doesn't say how to remove ExtraConnectionAttributes. Set it to another value instead."
     },
-    "KmsKeyId": { "external": true },
+    "KmsKeyId": {
+      "external": true
+    },
     "CertificateArn": {
       "external": true,
       "rejectClear": "AWS doesn't say how to remove CertificateArn. Set it to another value instead."
@@ -61,10 +69,12 @@
     },
     "ServiceAccessRoleArn": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove ServiceAccessRoleArn. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove ServiceAccessRoleArn. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "ExternalTableDefinition": {
-      "rejectClear": "AWS doesn't say how to remove ExternalTableDefinition. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove ExternalTableDefinition. Set it to another value instead.",
+      "notSentBack": "It can repeat a member of the engine's settings, and would then bring back the old value of that member."
     },
     "DynamoDbSettings": {
       "external": true,

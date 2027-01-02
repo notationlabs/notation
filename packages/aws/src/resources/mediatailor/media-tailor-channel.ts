@@ -338,11 +338,17 @@ export const MediaTailorChannel = mediaTailorChannel
       const mediaTailor = mediaTailorClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "FillerSlate",
-          "TimeShiftConfiguration",
-          "Audiences",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          readParams(current),
+          ["FillerSlate", "TimeShiftConfiguration", "Audiences"],
+          [],
+          {
+            FillerSlate: ["PlaybackMode", ["LINEAR"]],
+            Audiences: ["Tier", ["STANDARD"]],
+          },
+        );
         try {
           await mediaTailor.updateChannel(
             updateRequest(key, { ...params, ...unset }),

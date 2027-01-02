@@ -58,6 +58,16 @@ it("leaves out what AWS derived from a setting that the config has removed", () 
   });
 });
 
+it("leaves out what AWS doesn't accept with another setting", () => {
+  const send = (params: Params) =>
+    unsetSettings<Params>({}, params, { a: "step", b: 1 }, ["b"], [], {
+      b: ["a", ["step"]],
+    });
+  expect(send({ a: "step" })).toEqual({ b: 1 });
+  expect(send({ a: "target" })).toEqual({});
+  expect(send({})).toEqual({ b: 1 });
+});
+
 it("names the settings in an error, and hides their values", () => {
   const error = new Error("Invalid value s3cret-value");
   const { message } = explainUnsetSettings(error, { a: "s3cret-value" });
