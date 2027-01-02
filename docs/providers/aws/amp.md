@@ -1,15 +1,14 @@
 # Amazon Managed Service for Prometheus
 
-Amazon Managed Service for Prometheus stores metrics in a workspace. Notation manages the rules, alerts and logs of a workspace that you already have.
+Amazon Managed Service for Prometheus stores metrics in a workspace. Notation manages the rules and logs of a workspace that you already have.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                         | Manages                                | Status       |
-| :-------------------------------------------- | :------------------------------------- | :----------- |
-| [`AMPRuleGroupsNamespace`](#rules)            | A file of recording and alerting rules | **Untested** |
-| [`AMPAlertManagerDefinition`](#alert-manager) | Where the alerts go                    | **Untested** |
-| [`AMPLoggingConfiguration`](#logs)            | Logs of problems with rules and alerts | **Untested** |
-| [`AMPQueryLoggingConfiguration`](#logs)       | Logs of expensive queries              | **Untested** |
+| Class                                   | Manages                                | Status       |
+| :-------------------------------------- | :------------------------------------- | :----------- |
+| [`AMPRuleGroupsNamespace`](#rules)      | A file of recording and alerting rules | **Untested** |
+| [`AMPLoggingConfiguration`](#logs)      | Logs of problems with rules and alerts | **Untested** |
+| [`AMPQueryLoggingConfiguration`](#logs) | Logs of expensive queries              | **Untested** |
 
 Amazon Managed Service for Prometheus is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -43,31 +42,7 @@ export const rules = new AMPRuleGroupsNamespace("metrics:shop", {
 
 `Data` is the whole rules file in YAML, and a change replaces it. `Tags` is an object, and deploy removes a tag that isn't in your code. Destroy deletes the rules of this namespace.
 
-## Alert manager
-
-```ts [infra/metrics.ts]
-import { AMPAlertManagerDefinition } from "@notation/aws/resources/amp";
-
-export const alerts = new AMPAlertManagerDefinition("metrics:alerts", {
-  config: {
-    WorkspaceId: workspaceId,
-    Data: `alertmanager_config: |
-  route:
-    receiver: team
-  receivers:
-    - name: team
-      sns_configs:
-        - topic_arn: arn:aws:sns:eu-west-1:123456789012:alerts
-          sigv4:
-            region: eu-west-1
-`,
-  },
-});
-```
-
-A workspace has one definition. Deploy refuses to take over one that exists. Alerts can only go to SNS topics in the same account. **Don't put credentials in `Data`**, because the state stores it as plain text.
-
-Destroy deletes the definition, and the workspace then sends no alerts.
+Notation doesn't manage the alert manager of the workspace. Set up where alerts go outside Notation.
 
 ## Logs
 
@@ -108,7 +83,6 @@ Deploy waits until AWS has applied each change. It needs these permissions of `a
 | Class                          | Permissions                                                                                                                                       |
 | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `AMPRuleGroupsNamespace`       | `CreateRuleGroupsNamespace`, `DescribeRuleGroupsNamespace`, `PutRuleGroupsNamespace`, `DeleteRuleGroupsNamespace`, `TagResource`, `UntagResource` |
-| `AMPAlertManagerDefinition`    | `CreateAlertManagerDefinition`, `DescribeAlertManagerDefinition`, `PutAlertManagerDefinition`, `DeleteAlertManagerDefinition`                     |
 | `AMPLoggingConfiguration`      | `CreateLoggingConfiguration`, `DescribeLoggingConfiguration`, `UpdateLoggingConfiguration`, `DeleteLoggingConfiguration`                          |
 | `AMPQueryLoggingConfiguration` | `CreateQueryLoggingConfiguration`, `DescribeQueryLoggingConfiguration`, `UpdateQueryLoggingConfiguration`, `DeleteQueryLoggingConfiguration`      |
 
