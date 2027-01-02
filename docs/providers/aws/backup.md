@@ -284,7 +284,7 @@ export const inspect = new BackupAccessPoint("inspect", {
 });
 ```
 
-**AWS keeps the recovery point while it has an access point**, even after the end of its lifecycle. Destroy the access point to let AWS delete it. Don't delete the S3 access point that AWS makes for it, because the recovery point then stays protected.
+**AWS keeps the recovery point while it has an access point**, even after the end of its lifecycle. **Destroying the last access point lets AWS delete the recovery point** if its lifecycle has ended. Deploy asks for approval first. Don't delete the S3 access point that AWS makes for it, because the recovery point then stays protected.
 
 Only `Tags` can change. For a continuous backup, set the moment in `AccessPointMetadata`, as `AccessPointInTime`. `AccessPointPolicy` sets the first policy of the S3 access point. Deploy can't see whether these settings differ from your code.
 

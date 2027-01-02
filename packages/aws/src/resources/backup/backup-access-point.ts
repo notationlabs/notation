@@ -47,7 +47,7 @@ export type BackupAccessPointSchema = {
 const backupAccessPoint = resource<BackupAccessPointSchema>({
   type: "aws/backup/BackupAccessPoint",
   provider: "@notation/aws/resources/backup",
-  deletes: false,
+  deletes: "protection of the recovery point from its lifecycle",
   untested: true,
 });
 
@@ -258,6 +258,11 @@ export const BackupAccessPoint = backupAccessPoint
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BackupAccessPoint would delete its protection of the recovery point from its lifecycle."
+        : undefined,
   });
 
 export type BackupAccessPointInstance = InstanceType<typeof BackupAccessPoint>;

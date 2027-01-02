@@ -82,7 +82,7 @@ const bedrockDataAutomationProject =
   resource<BedrockDataAutomationProjectSchema>({
     type: "aws/bedrock-data-automation/BedrockDataAutomationProject",
     provider: "@notation/aws/resources/bedrock-data-automation",
-    deletes: false,
+    deletes: "configuration of both stages",
     untested: true,
   });
 
@@ -1045,7 +1045,8 @@ export const BedrockDataAutomationProject = bedrockDataAutomationProject
       }),
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace) return undefined;
+      if (replace)
+        return "Replacing this BedrockDataAutomationProject would delete its configuration of both stages.";
       if (!desired || isUnknownAfterApply(desired)) return undefined;
       if (
         previous.ProjectDescription !== undefined &&

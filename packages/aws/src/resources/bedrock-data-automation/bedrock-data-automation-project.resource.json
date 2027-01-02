@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/bedrock-data-automation/project",
   "level": "untested",
-  "deletes": false,
+  "deletes": "configuration of both stages",
   "waitForDelete": true,
   "omitRequests": [
     "clientToken"
