@@ -36,6 +36,16 @@ const refused: Record<string, string> = {
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener":
+    "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener-certificate":
+    "The blueprint has no read operation",
+  "aws/elastic-load-balancing-v2/listener-rule":
+    "DescribeRules sends RuleArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/load-balancer":
+    "DescribeLoadBalancers sends LoadBalancerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/target-group":
+    "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",

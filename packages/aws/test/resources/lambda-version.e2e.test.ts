@@ -11,14 +11,17 @@ import {
   LambdaVersion,
 } from "src/resources/lambda";
 import { lambdaClient } from "src/resources/utils/aws-clients";
+import { testLifecycle } from "../../../core/test/resource-lifecycle";
 import { describeE2e, functionsWithPrefix, runPrefix } from "../e2e";
+import { example } from "./lambda-version.example";
 
-// The shared lifecycle replaces a resource that has no update, which a
-// LambdaVersion refuses. Nothing invokes the function, as that would make a log
-// group.
+// Nothing invokes the functions, as that would make a log group.
 describeE2e("LambdaVersion", () => {
+  testLifecycle(LambdaVersion, runPrefix, example);
+
   it("publishes each change once, and keeps the older versions", async () => {
-    const scope = { app: runPrefix, stage: "e2e" };
+    const app = `${runPrefix}-history`;
+    const scope = { app, stage: "e2e" };
     const dir = mkdtempSync(join(tmpdir(), `${runPrefix}-`));
     const runtime = new NodeDurableRuntime({
       deployment: scope,
@@ -65,7 +68,7 @@ describeE2e("LambdaVersion", () => {
         : runHoldingDeployment({ ...options, workflowId }));
     };
     const functionName = async () => {
-      const names = await functionsWithPrefix(runPrefix);
+      const names = await functionsWithPrefix(app);
       expect(names).toHaveLength(1);
       return names[0]!;
     };
@@ -107,7 +110,7 @@ describeE2e("LambdaVersion", () => {
       expect(await runtime.state.values()).toHaveLength(0);
       runtime.close();
     }
-    expect(await functionsWithPrefix(runPrefix)).toEqual([]);
+    expect(await functionsWithPrefix(app)).toEqual([]);
     rmSync(dir, { recursive: true });
   });
 });

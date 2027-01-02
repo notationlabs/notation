@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/iotsitewise/application",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"Unique client token for idempotent request handling.\" The resource never sends it. A workspace supports at most one application, and the only documented answers to a conflict are errors.",
+  "outputs": ["dnsSubdomain"],
+  "fields": {
+    "idcInstanceArn": {
+      "external": true
+    },
+    "workspaceName": {
+      "external": true
+    }
+  }
+}

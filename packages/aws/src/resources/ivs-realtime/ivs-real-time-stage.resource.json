@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ivs-realtime/stage",
+  "level": "untested",
+  "name": "IVSRealTimeStage",
+  "deletes": "stage ARN, which your app uses to connect participants",
+  "newKeyEvidence": "The blueprint records that CreateStage returns a stage and its assigned ARN. The request has no idempotency token, and the blueprint calls the name optional and doesn't list it as unique.",
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't document how to remove the name of a stage. Set another value instead."
+    },
+    "autoParticipantRecordingConfiguration": {
+      "external": true,
+      "clear": {
+        "storageConfigurationArn": ""
+      }
+    }
+  }
+}

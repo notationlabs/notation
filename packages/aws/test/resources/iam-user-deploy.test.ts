@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { resource } from "@notation/resource";
 import {
   IAMAccessKey,
+  IAMRole,
   IAMRolePolicy,
   IAMUser,
   IAMUserPolicy,
@@ -29,6 +30,7 @@ type FakeUser = {
 
 const SECRET = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
 let users: Map<string, FakeUser>;
+let role: { RoleName: string; Path: string } | undefined;
 let rolePolicies: Map<string, string>;
 /** Runs after a call has applied, to lose its answer. */
 let afterwards: Record<string, () => void>;
@@ -123,6 +125,25 @@ const answers: Record<string, (input: any) => unknown> = {
   GetUserPolicy: ofUser.Get,
   PutUserPolicy: ofUser.Put,
   DeleteUserPolicy: ofUser.Delete,
+  CreateRole(input) {
+    role = input;
+  },
+  GetRole({ RoleName }) {
+    if (!role) {
+      throw refusal(
+        "NoSuchEntityException",
+        404,
+        `The role with name ${RoleName} cannot be found.`,
+      );
+    }
+    return { Role: role };
+  },
+  DeleteRole() {
+    if (rolePolicies.size > 0) {
+      throw refusal("DeleteConflictException", 409, "Cannot delete entity");
+    }
+    role = undefined;
+  },
   GetRolePolicy: ofRole.Get,
   PutRolePolicy: ofRole.Put,
   DeleteRolePolicy: ofRole.Delete,
@@ -187,7 +208,14 @@ const Store = resource<{
 
 const aws = useFakeAws({
   client: IAMClient,
-  classes: [IAMAccessKey, IAMRolePolicy, IAMUser, IAMUserPolicy, Store],
+  classes: [
+    IAMAccessKey,
+    IAMRole,
+    IAMRolePolicy,
+    IAMUser,
+    IAMUserPolicy,
+    Store,
+  ],
   answers: new Proxy(answers, {
     get: (target, name: string) =>
       target[name] &&
@@ -201,6 +229,7 @@ const aws = useFakeAws({
 
 beforeEach(() => {
   users = new Map();
+  role = undefined;
   rolePolicies = new Map();
   afterwards = {};
   received = [];
@@ -358,6 +387,33 @@ describe.each([
     expect(aws.writes()).toEqual([put, `Delete${kind}Policy`]);
     expect([...live().keys()]).toEqual(["write"]);
   });
+});
+
+it("replaces an IAMRole with its policy, which IAM won't delete first", async () => {
+  const deploy = (Path: string) =>
+    aws.deploy(() => {
+      const ci = new IAMRole("role", {
+        config: { RoleName: "ci", Path, AssumeRolePolicyDocument: "{}" },
+      });
+      new IAMRolePolicy("policy", {
+        config: {
+          RoleName: ci.outputRef("RoleName"),
+          PolicyName: "read",
+          PolicyDocument: allow("s3:GetObject"),
+        },
+      });
+    });
+  await deploy("/");
+  aws.calls = [];
+  await deploy("/ci/");
+  expect(aws.writes()).toEqual([
+    "DeleteRolePolicy",
+    "DeleteRole",
+    "CreateRole",
+    "PutRolePolicy",
+  ]);
+  await aws.destroy();
+  expect(role).toBeUndefined();
 });
 
 describe("IAMAccessKey", () => {

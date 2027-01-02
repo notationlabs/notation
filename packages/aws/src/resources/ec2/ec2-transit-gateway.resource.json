@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/ec2/transit-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayIds"],
+  "omitFields": ["Options"],
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/omics/run-group",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is requestId, which the blueprint describes as \"To ensure that requests don't run multiple times, specify a unique ID for each request.\" Each request sends a new one. The blueprint records no name or other value that must be unique.",
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "maxCpus": {
+      "rejectClear": "AWS doesn't say how an update removes MaxCpus. Set it to another value instead."
+    },
+    "maxRuns": {
+      "rejectClear": "AWS doesn't say how an update removes MaxRuns. Set it to another value instead."
+    },
+    "maxDuration": {
+      "rejectClear": "AWS doesn't say how an update removes MaxDuration. Set it to another value instead."
+    },
+    "maxGpus": {
+      "rejectClear": "AWS doesn't say how an update removes MaxGpus. Set it to another value instead."
+    }
+  }
+}

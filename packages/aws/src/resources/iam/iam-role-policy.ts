@@ -6,6 +6,7 @@ import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import { iamClient } from "src/resources/utils/aws-clients";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { confirmDelete } from "./errors";
+import { IAMRole } from "./iam-role";
 import { createInlinePolicy, inlineDocument } from "./inline-policy";
 import { policyDocument } from "./policy-document";
 
@@ -31,7 +32,7 @@ const iamRolePolicy = resource<IAMRolePolicySchema>({
   replaceCreatesFirst: true,
   readLagsCreate: true,
   // IAM refuses to delete a role that has an inline policy.
-  blocksDeleteOf: [LambdaIamRole.type],
+  blocksDeleteOf: [IAMRole.type, LambdaIamRole.type],
 });
 
 const iamRolePolicySchema = iamRolePolicy.defineSchema({
