@@ -30,6 +30,8 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
+| `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
+| `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -51,7 +53,7 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
 
 ## Included and optional AWS services
 
@@ -67,7 +69,7 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 
 A read can return each kind of resource in its own list, as `DescribeAlarms` does for metric, composite and log alarms. Set `readList` to the list of the kind that the resource has, and choose the calls of the same kind in `createCall` and `updateCalls`. The read asks for every kind, and fails if the key belongs to another kind. An update and a delete read the resource first, and fail if another kind has the key by then. Codegen can send only a list option that has known values, such as `AlarmTypes`. Check that the service needs no other option to return every list. Check its permissions too, and cover them in `readEvidence`. For example, `DescribeAlarms` returns composite alarms only to a role that may call it on `*`. With less, the read might miss a composite alarm, and the create might overwrite it. Say in the resource's docs which permission the read needs.
 
-Some reads return the tags or other parts of the resource only on request, such as `DescribeServices` of ECS with `include: ["TAGS"]`. The generated read asks for every value of `include`, and sets an option such as `IncludeTags` if the resource manages that part. These options need no entry in `omitRequests` either.
+Some reads return the tags or other parts of the resource only on request, such as `DescribeServices` of ECS with `include: ["TAGS"]`. The generated read asks for every value of `include`, and sets an option such as `IncludeTags` if deploy compares that part. It never asks for a secret, or for an input that no update changes, so add an option such as `includeValue` of `GetApiKey` to `omitRequests`. The options that codegen sends can't be in `omitRequests`.
 
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
@@ -101,9 +103,35 @@ If an update requires a field that it isn't known to change, such as the type of
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 
+## Secrets
+
+`secrets` says which values are secrets, if the blueprint doesn't mark them as sensitive:
+
+```json
+"secrets": { "MasterUserPassword": true, "password_expression": false }
+```
+
+Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
+
+Deploy protects only a field that is a secret as a whole. Codegen refuses an object with a secret inside. For AWS, leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if it is a Cloudflare resource with a secret inside an object.
+
+## JSON without a known shape
+
+A blueprint gives an AWS input the type `json` in two cases. Some services accept any JSON there, such as the `hookDetails` of an ECS service. More often, the value has a shape that the blueprint doesn't describe, such as the `ShiftCoverages` of an on-call rotation. The AWS client drops a mistyped member of such a shape without an error, and the generated type can't warn about it.
+
+So codegen asks about each of these inputs. If the service accepts any JSON, say in `documents` how you know that:
+
+```json
+"documents": {
+  "deploymentConfiguration.lifecycleHooks[].hookDetails": "The ECS API reference says that it can be any JSON object."
+}
+```
+
+Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
+
 ## Objects with a member that the resource can't manage
 
-The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
 
 The refusal names the members to add to `omitFields`. The resource then refuses them in the config and leaves them out of reads. If a call requires the member, or the object has no other member, the refusal names the whole object. Codegen refuses an entry that the resource can manage or that a call requires.
 
