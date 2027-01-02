@@ -36,6 +36,8 @@ const refused: Record<string, string> = {
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecs/task-definition":
+    "DeleteTaskDefinitions sends taskDefinitions[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
