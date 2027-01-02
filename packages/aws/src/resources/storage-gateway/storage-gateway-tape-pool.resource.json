@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/storage-gateway/tape-pool",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "deletedStates": {
+    "PoolStatus": ["DELETED"]
+  },
+  "newKeyEvidence": "The blueprint describes PoolName as the name of the new custom tape pool, and PoolARN as the unique ARN that represents the pool. The request has no idempotency token, and the blueprint records no lookup by name and no name that must be unique."
+}

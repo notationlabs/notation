@@ -27,6 +27,11 @@ type Example<T extends Options> = (prefix: string) => T & {
   changed: NonNullable<T["config"]>;
   /** A different mutable value to write outside deploy before checking drift repair. */
   drift?: NonNullable<T["config"]>;
+  /**
+   * Part of the error with which the resource refuses to be replaced. Deploy
+   * must then refuse `changed`, and keep the resource.
+   */
+  refusesReplace?: string;
   /** Set to false when deletion and recreation are unsafe. */
   recreate?: boolean;
   /** Inputs that the provider never returns. */
@@ -242,11 +247,18 @@ export async function runLifecycle<T extends Options>(
     const same = await deploy(await declare("config"), "noop");
     expect(same.key).toEqual(created.key);
     const { subject, spec } = changed;
-    const updated = await deploy(
-      changed,
-      subject.update ? "update" : "replace",
-    );
-    if (subject.update) expect(updated.key).toEqual(created.key);
+    const refused = spec.refusesReplace;
+    let updated: typeof created;
+    if (refused) {
+      if (subject.update) {
+        throw new Error("Only a resource without an update can refuse changes");
+      }
+      await expect(deploy(changed, "replace")).rejects.toThrow(refused);
+      updated = await deploy(await declare("config"), "noop");
+    } else {
+      updated = await deploy(changed, subject.update ? "update" : "replace");
+    }
+    if (subject.update || refused) expect(updated.key).toEqual(created.key);
     if (spec.drift) {
       if (!subject.update) {
         throw new Error("Drift repair needs an update operation");
@@ -282,7 +294,10 @@ export async function runLifecycle<T extends Options>(
         timeout,
       );
       await waitForRead(updated.read, timeout);
-      await deploy(await declare("changed"), "drift-recreate");
+      await deploy(
+        await declare(refused ? "config" : "changed"),
+        "drift-recreate",
+      );
     }
   }
 

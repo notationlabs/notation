@@ -14,6 +14,7 @@ These classes manage a VPC and the parts that connect and protect it:
 | [`EC2RouteTableAssociation`](#route-table-association) | Which route table a subnet uses |
 | [`EC2SecurityGroup`](#security-group) | A firewall for the resources that use it |
 | [`EC2SecurityGroupRule`](#security-group-rule) | Traffic that a security group allows |
+| [`EC2VpcEndpoint`](#vpc-endpoint) | A private way from a VPC to a service, such as S3 |
 
 These classes manage instances. To keep several instances running, use an [Auto Scaling group](./auto-scaling.md#auto-scaling-group).
 
@@ -48,6 +49,7 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | **Untested** |
 | [`EC2InstanceConnectEndpoint`](#instance-connect-endpoint) | Access to instances without a public address | **Untested** |
 | [`EC2VpcBlockPublicAccessExclusion`](#public-access-exclusion) | A subnet that can use the internet although the region blocks it | **Untested** |
+| [`EC2FlowLog`](#flow-log) | A record of the traffic of a VPC, subnet or network interface | **Untested** |
 | [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification) | Messages to an SNS topic about the connections of an endpoint | **Untested** |
 | [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | **Untested** |
 | [`EC2CarrierGateway`](#gateways) | The gateway of a VPC in a Wavelength Zone | **Untested** |
@@ -268,6 +270,62 @@ A change of `Description` creates a new group before it deletes the old one. Its
 
 Deploy changes a rule in place, but refuses a change from one kind of source to another, such as from `CidrIpv4` to `ReferencedGroupId`. Declare the new rule with another ID instead.
 
+### VPC endpoint
+
+An endpoint takes the traffic for a service through AWS's network instead of the internet. This one connects the private subnets of the shop to S3, and only allows its own bucket:
+
+```ts [infra/network.ts]
+import { EC2VpcEndpoint } from "@notation/aws/resources/ec2";
+
+export const s3 = new EC2VpcEndpoint("shop-s3", {
+  config: {
+    VpcId,
+    ServiceName: "com.amazonaws.eu-west-2.s3",
+    RouteTableIds: [routes.outputRef("RouteTableId")],
+    PolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: "*",
+          Action: ["s3:GetObject", "s3:PutObject"],
+          Resource: "arn:aws:s3:::shop-uploads/*",
+        },
+      ],
+    },
+  },
+});
+```
+
+**A `"Gateway"` endpoint is free, and the other types cost money for each hour.** Notation is only tested with a gateway endpoint without route tables.
+
+The outputs are `VpcEndpointId`, `State`, `DnsEntries` and `NetworkInterfaceIds`.
+
+| Parameter | Description |
+| :--- | :--- |
+| `VpcId` | Required and fixed |
+| `VpcEndpointType` | Fixed. `"Gateway"` for S3 and DynamoDB, `"Interface"` for most services, `"GatewayLoadBalancer"`, `"Resource"`, `"ServiceNetwork"` or `"Tunnel"`. Default `"Gateway"` |
+| `ServiceName`, `ServiceRegion` | Fixed. The service, such as `com.amazonaws.eu-west-2.s3`, and its region if it is another one |
+| `ResourceConfigurationArn`, `ServiceNetworkArn` | Fixed. What a `"Resource"` or `"ServiceNetwork"` endpoint connects to |
+| `RouteTableIds` | The route tables that send traffic to a gateway endpoint. Deploy removes others |
+| `SubnetIds` | The subnets in which the endpoint gets a network interface. Deploy removes others |
+| `SecurityGroupIds` | The security groups of the network interfaces. By default the default group of the VPC |
+| `PolicyDocument` | Who can do what through the endpoint. By default everything is allowed |
+| `PrivateDnsEnabled`, `DnsOptions` | Whether and how the DNS name of the service leads to the endpoint |
+| `IpAddressType` | `"ipv4"`, `"ipv6"` or `"dualstack"` |
+
+Deploy adds and removes route tables, subnets and security groups in place. Traffic to the service can stop for a moment when a route table changes. If you remove `PolicyDocument`, deploy restores AWS's policy, which allows everything.
+
+You can't remove `SecurityGroupIds`, `IpAddressType`, `DnsOptions` or `PrivateDnsEnabled` once you have set them, because AWS doesn't document how to reset them. Set the value that you want instead. Deploy only notices changes of these four outside Notation if your code sets them.
+
+**Plan and deploy refuse to replace an endpoint**, because that would cut off its traffic. Declare another one with a new ID, and then remove the old one.
+
+If the owner of the service has to accept the endpoint, deploy doesn't wait for this, and `State` is `"pendingacceptance"`. If EC2 reports the endpoint as failed, rejected or expired, deploy stops. Correct the cause, delete the endpoint in AWS, and deploy again.
+
+EC2 can have several endpoints for one service, so an interrupted deploy can leave one behind, and the next deploy makes another.
+
+Notation doesn't manage fixed IP addresses for the network interfaces, or who pays for an endpoint that is shared.
+
 ### Permissions
 
 Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for tags:
@@ -282,6 +340,7 @@ Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for t
 | `EC2RouteTableAssociation` | `AssociateRouteTable`, `DescribeRouteTables`, `ReplaceRouteTableAssociation`, `DisassociateRouteTable` |
 | `EC2SecurityGroup` | `CreateSecurityGroup`, `DescribeSecurityGroups`, `DeleteSecurityGroup` |
 | `EC2SecurityGroupRule` | `AuthorizeSecurityGroupIngress`, `AuthorizeSecurityGroupEgress`, `DescribeSecurityGroupRules`, `ModifySecurityGroupRules`, `RevokeSecurityGroupIngress`, `RevokeSecurityGroupEgress` |
+| `EC2VpcEndpoint` | `CreateVpcEndpoint`, `DescribeVpcEndpoints`, `ModifyVpcEndpoint`, `DeleteVpcEndpoints` |
 
 ## Instances
 
@@ -462,7 +521,7 @@ Deploy waits until AWS has created, changed or deleted the resource, if AWS repo
 
 **Some of these resources cost money while they exist**, such as transit gateway attachments, route server endpoints and VPN concentrators. Check the prices of AWS first.
 
-Notation doesn't manage managed prefix lists, VPC endpoints, Client VPN endpoints or IPAMs. Create them outside Notation and use their IDs in your code.
+Notation doesn't manage managed prefix lists, Client VPN endpoints or IPAMs. Create them outside Notation and use their IDs in your code.
 
 ### DHCP options and network ACL
 
@@ -509,6 +568,44 @@ All four parameters are required, and only `SubnetId` is fixed. `PreserveClientI
 ### Public access exclusion
 
 `EC2VpcBlockPublicAccessExclusion` takes `SubnetId`, which is fixed, and `InternetGatewayExclusionMode`, which can change. The mode is `"allow-bidirectional"` or `"allow-egress"`. Notation can't exclude a whole VPC. **After a delete, the subnet loses the internet access that the exclusion allowed.**
+
+### Flow log
+
+A flow log records who connects to whom, but not the content. This one writes the rejected connections of the shop's VPC to a log group:
+
+```ts [infra/network.ts]
+import { EC2FlowLog } from "@notation/aws/resources/ec2";
+
+export const rejected = new EC2FlowLog("shop-rejected", {
+  config: {
+    ResourceId: VpcId,
+    ResourceType: "VPC",
+    TrafficType: "REJECT",
+    LogDestinationType: "cloud-watch-logs",
+    LogGroupName: "shop-vpc",
+    DeliverLogsPermissionArn: "arn:aws:iam::123456789012:role/shop-flow-logs",
+    MaxAggregationInterval: 600,
+  },
+});
+```
+
+Every parameter except `Tags` is fixed. For other settings, declare another flow log and remove the old one. AWS charges for the records.
+
+| Parameter | Description |
+| :--- | :--- |
+| `ResourceId`, `ResourceType` | Required. What to record, such as a `"VPC"`, a `"Subnet"` or a `"NetworkInterface"` |
+| `TrafficType` | `"ACCEPT"`, `"REJECT"` or `"ALL"`. Leave it out for a transit gateway |
+| `LogDestinationType` | `"cloud-watch-logs"`, `"s3"` or `"kinesis-data-firehose"` |
+| `LogGroupName` or `LogDestination` | The name of a log group, or the ARN of a log group, bucket or Firehose stream |
+| `DeliverLogsPermissionArn`, `DeliverCrossAccountRole` | The roles that write the records |
+| `LogFormat` | The fields of a record, such as `"${srcaddr} ${dstaddr}"`. Use plain quotes, not a template string |
+| `MaxAggregationInterval` | The most seconds that a record covers, `60` or `600` |
+| `DestinationOptions` | The file format and the folders in S3 |
+| `TagFieldSpecifications` | The tags of resources that the records include |
+
+**Deploy succeeds even if EC2 can't write the records.** Check the output `DeliverLogsStatus` of a later deploy, which is `"FAILED"` in this case, and `DeliverLogsErrorMessage`.
+
+Destroying the flow log stops the recording, and keeps the records and their destination. Deploy fails if the resource already has a flow log with the same settings.
 
 ### Endpoint connection notification
 
@@ -1103,6 +1200,7 @@ For the classes that aren't in the second table, deploy needs the permissions of
 | `EC2InstanceConnectEndpoint` | `ModifyInstanceConnectEndpoint` |
 | `EC2RouteServer` | `ModifyRouteServer` |
 | `EC2VpcBlockPublicAccessExclusion` | `ModifyVpcBlockPublicAccessExclusion` |
+| `EC2FlowLog` | `CreateFlowLogs`, `DescribeFlowLogs`, `DeleteFlowLogs`, and `iam:PassRole` for its roles |
 | `EC2VpcEndpointConnectionNotification` | `ModifyVpcEndpointConnectionNotification`, and `DeleteVpcEndpointConnectionNotifications` to delete |
 | `EC2SecurityGroupVpcAssociation` | `AssociateSecurityGroupVpc`, `DescribeSecurityGroupVpcAssociations`, `DisassociateSecurityGroupVpc` |
 | `EC2RouteServerAssociation` | `AssociateRouteServer`, `GetRouteServerAssociations`, `DisassociateRouteServer` |

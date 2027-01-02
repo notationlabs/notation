@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/emr-containers/managed-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns the managed endpoint ID on creation and returns it. It records no unique name, and its only link to an earlier request is clientToken, which is new for each create.",
+  "name": "EMRContainersManagedEndpoint",
+  "outputs": [
+    "arn",
+    "serverUrl"
+  ],
+  "secrets": {
+    "configurationOverrides.applicationConfiguration[].properties": true,
+    "configurationOverrides.applicationConfiguration[].configurations[].properties": true
+  },
+  "omitFields": [
+    "configurationOverrides.applicationConfiguration"
+  ],
+  "fields": {
+    "virtualClusterId": {
+      "external": true
+    },
+    "executionRoleArn": {
+      "external": true
+    },
+    "certificateArn": {
+      "external": true
+    },
+    "configurationOverrides": {
+      "external": true
+    }
+  }
+}
