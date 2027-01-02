@@ -1323,6 +1323,16 @@ export function generate(
       `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
   }
+  for (const path of Object.keys(spec.unordered)) {
+    const returned = [
+      values.at,
+      ...operations.laterReads.map((later) => later.values),
+    ];
+    const problem = unorderedProblem(index, path, params, (name) =>
+      returned.some((read) => read.has(name)),
+    );
+    if (problem) unsupported(problem);
+  }
   // Deploy would lose the resource if the create threw, and would report an input
   // that the service didn't apply as made if it didn't.
   const [failures] = assigned.length
@@ -1893,6 +1903,33 @@ function memberProblem(
     first &&
     `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields${advice}`
   );
+}
+
+/**
+ * Returns why deploy can't compare a list without its order, if so. An entry of
+ * another list has no fixed place, so a list inside it has no counterpart in the
+ * config.
+ */
+function unorderedProblem(
+  index: FieldIndex,
+  path: string,
+  params: Param[],
+  isRead: (name: string) => boolean,
+): string | undefined {
+  const isList =
+    index.blueprint.provider === "AWS" &&
+    index.has(path) &&
+    index.get(path).role === "input" &&
+    parseType(index.get(path).type).collections[0] === "list" &&
+    index.ancestors(path).every((other) => index.get(other).type === "object");
+  if (!isList) {
+    return `Remove ${path} from unordered, which needs an AWS input that is a list and isn't inside another list or a map`;
+  }
+  const param = params.find((param) => param.path === topField(index, path));
+  if (!param || param.tags || param.immutable || !isRead(param.name)) {
+    return `Remove ${path} from unordered, because deploy doesn't compare it with a read`;
+  }
+  return undefined;
 }
 
 /** Returns an object that has no input left without the fields, if any. */
@@ -5174,6 +5211,7 @@ ${kept
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       checksFailures: body.code.some((code) => code.includes("checkFailures(")),
+      ordersLists: body.code.some((code) => code.includes("inConfigOrder(")),
       findsEntry:
         Boolean(spec) &&
         (shape.list !== undefined || context.lookup !== undefined),
@@ -5293,6 +5331,9 @@ type ImportedNames = {
   /** Whether the read finds the resource in a list. */
   findsEntry: boolean;
 
+  /** Whether the read puts lists in the order of the config. */
+  ordersLists: boolean;
+
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
 };
@@ -5380,6 +5421,9 @@ function resourceImports(
       : []),
     ...(names.findsEntry && !sharedLayout
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
+      : []),
+    ...(names.ordersLists
+      ? [{ from: "src/resources/utils/config-order", names: ["inConfigOrder"] }]
       : []),
     ...(names.leavesOutputs
       ? [
@@ -6754,6 +6798,15 @@ function operationBodies(
     ];
   };
 
+  const unordered = Object.keys(spec?.unordered ?? {}).map((path) => {
+    const top = topField(context.index, path);
+    const { name } = params.find((param) => param.path === top)!;
+    return `${name}${path.slice(top.length)}`;
+  });
+  const inOrderOfConfig = (value: string) =>
+    unordered.length
+      ? `inConfigOrder(${value}, params, ${JSON.stringify(unordered)})`
+      : value;
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A GraphQL answer has no status, so a delete whose blueprint has no `not
   // found` error can't tell a missing resource from a real failure.
@@ -6776,17 +6829,19 @@ function operationBodies(
     encoded.length
       ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`
       : value;
-  const readArguments = encoded.length
-    ? `, ${waits?.create ? "context" : "_context"}, params`
-    : waits?.create
-      ? ", context"
-      : "";
+  const readArguments =
+    encoded.length || unordered.length
+      ? `, ${waits?.create ? "context" : "_context"}, params`
+      : waits?.create
+        ? ", context"
+        : "";
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
     operations.beforeDelete ||
     (spec &&
       (encoded.length > 0 ||
+        unordered.length > 0 ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||
         shape.list !== undefined ||
@@ -6906,7 +6961,7 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(`{ ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`)};`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
