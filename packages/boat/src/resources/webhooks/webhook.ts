@@ -132,10 +132,9 @@ export const Webhook = webhook.defineSchema(webhookItems).defineOperations({
       output = await webhooks.getWebhook(keyRequest(key));
     } catch (error) {
       const known =
-        matchError(error, webhooks.getWebhook) ??
-        (errorMetadata(error)?.status === 404
+        errorMetadata(error)?.status === 404
           ? { kind: "not found" as const }
-          : undefined);
+          : matchError(error, webhooks.getWebhook);
       if (known?.kind !== "not found") {
         throw mapToStandardError(error, { known });
       }
@@ -159,10 +158,9 @@ export const Webhook = webhook.defineSchema(webhookItems).defineOperations({
       await webhooks.deleteWebhook(keyRequest(key));
     } catch (error) {
       const known =
-        matchError(error, webhooks.deleteWebhook) ??
-        (errorMetadata(error)?.status === 404
+        errorMetadata(error)?.status === 404
           ? { kind: "not found" as const }
-          : undefined);
+          : matchError(error, webhooks.deleteWebhook);
       if (known?.kind === "not found") return;
       throw mapToStandardError(error, { known });
     }
