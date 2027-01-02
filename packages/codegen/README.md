@@ -109,9 +109,9 @@ The generator reads these facts from the blueprints of such a provider:
 - A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`, as it does for Cloudflare.
 - If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
 - If the read has `nullWhen` for an optional input that an update can change, and its text says that the input isn't set, `default` is `null` unless the decisions set it.
-- A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
+- A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings, a `map<string, string>` such as environment variables, or a `map<string, json>`. Plans hide such a map as a whole.
 - Codegen asks in `secrets` about each value that the create returns and whose name looks like a secret. Use `true` to pass it on as a credential. For a value that isn't a field of the blueprint, only `false` is possible, and the resource then loses it.
-- `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input.
+- `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input, unless `omitEvidence` says why nothing can get lost, such as for an option that belongs to a single request.
 - `omitFields` can also leave out a secret that the create returns. The resource then loses it, so say in the docs where else to get it. Codegen asks for this if the create doesn't always return the secret.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
@@ -191,7 +191,7 @@ A blueprint can list several calls for an operation. Read what each call does, a
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource [before a delete](#calls-before-a-delete). The resource then has no field for a value that only the left-out calls can set.
 - A create can have different calls for different kinds of a resource, such as `CreateKey` for a KMS key and `ReplicateKey` for a replica. Choose one of them with `createCall`. First check that the conditions of the calls exclude each other, because codegen leaves out the other calls. The generated resource then creates only that kind, so give it a `name` that says so if needed. If the service assigns the key, codegen also asks for `newKeyEvidence`, because such a call can take something from another resource. For example, `CreateCapacityReservationBySplitting` makes another reservation smaller.
 
-Codegen refuses a Cloudflare update with `POST` or `DELETE`, unless the create makes the same call, because it might add to the value instead of replacing it.
+Codegen refuses a Cloudflare update with `POST` or `DELETE`, unless the create makes the same call, because it might add to the value instead of replacing it. For a provider with a package of its own, such as `packages/fly`, it accepts a `POST` that changes a single value, or a list or map of which the blueprint says that the call removes omitted entries. For any other list or map, and for a `json` field, it asks for `membersEvidence`.
 
 A call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
@@ -259,7 +259,7 @@ The name is the `type` in the other resource's module. Codegen refuses a type th
 
 Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, its key and its `outputs`, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
 
-Deploy hides only a field that is a secret as a whole, or a [secret inside a Cloudflare object](#secrets-inside-a-cloudflare-object). Codegen refuses any other object with a secret inside. Leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if the secret is an optional map.
+Deploy hides only a field that is a secret as a whole, or a [secret inside a Cloudflare object](#secrets-inside-a-cloudflare-object). For a provider with a package of its own, it also hides a secret inside an object, a list or a map, such as the variables in the `config` of a Fly.io Machine. If an update can change such a field, it needs `writeOnly`, so that a read can't put the secret into state. Codegen refuses any other object with a secret inside. Leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if the secret is an optional map.
 
 ## JSON without a known shape
 
@@ -339,7 +339,7 @@ An update can send a field inside a value that only the create sends, such as `d
 
 A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take. A Cloudflare call must take a list inside the object whole.
 
-An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
+An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. For a provider with a package of its own, it also asks if a `POST` takes a list or a map inside the field, or a `json` field, because such a call might add to the value. If the update keeps the old values, write the resource by hand.
 
 Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
 
