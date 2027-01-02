@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/sagemaker/model-bias-job-definition",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "JobDefinitionArn"
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "ModelBiasJobInput": {
+      "external": true
+    },
+    "ModelBiasJobOutputConfig": {
+      "external": true
+    },
+    "NetworkConfig": {
+      "external": true
+    }
+  }
+}
