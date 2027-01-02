@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/lex-models-v2/bot-alias",
+  "level": "untested",
+  "deletes": "alias ID, which your app uses to reach the bot",
+  "newKeyEvidence": "The blueprint says that alias names are unique in their bot, and records ConflictException as the answer of CreateBotAlias to a conflict. CreateBotAlias has no idempotency token, and no documented create returns an existing one.",
+  "waitForDelete": true,
+  "omitRequests": [
+    "skipResourceInUseCheck"
+  ],
+  "fields": {
+    "botId": {
+      "external": true
+    },
+    "botVersion": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the version. Set another value instead."
+    },
+    "botAliasLocaleSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the locale settings. Set another value instead."
+    },
+    "conversationLogSettings": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the log settings. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "sentimentAnalysisSettings": {
+      "rejectClear": "AWS doesn't document how to remove the sentiment settings. Set another value instead."
+    }
+  },
+  "tags": false
+}

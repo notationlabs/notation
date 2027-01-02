@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/cloudfront/trust-store",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CaCertificatesBundleSource": {
+      "external": true,
+      "writeOnly": true
+    },
+    "Tags": {
+      "rejectReplace": "Notation sets the tags only when it creates the resource. Change them in CloudFront instead."
+    },
+    "UseClientCertificateOCSPEndpoint": {
+      "clear": false
+    }
+  },
+  "newKeyEvidence": "The blueprint's test created a trust store with the name of another one. CloudFront refused it with EntityAlreadyExists."
+}
