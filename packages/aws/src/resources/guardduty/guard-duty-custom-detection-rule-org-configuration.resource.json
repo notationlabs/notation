@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/guardduty/custom-detection-rule-org-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "RuleId": { "external": true },
+    "IncludeAccountIds": { "external": true, "clearByOmission": true },
+    "ExcludeAccountIds": { "external": true, "clearByOmission": true }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/memorydb/subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    },
+    "SubnetGroupName": {
+      "pattern": "^[a-z](-?[a-z0-9])*$"
+    }
+  }
+}

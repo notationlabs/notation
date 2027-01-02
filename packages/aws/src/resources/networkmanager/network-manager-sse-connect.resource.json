@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/networkmanager/sse-connect",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "DryRun"],
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "SseRegions": {
+      "writeOnly": true
+    }
+  }
+}

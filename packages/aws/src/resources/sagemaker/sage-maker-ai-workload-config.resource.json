@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/sagemaker/ai-workload-config",
+  "level": "untested",
+  "deletes": false
+}

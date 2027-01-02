@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/sagemaker/action",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "Status": {
+      "required": true
+    },
+    "Properties": {
+      "required": true
+    },
+    "MetadataProperties": {
+      "external": true
+    }
+  },
+  "omitRequests": ["PropertiesToRemove"]
+}

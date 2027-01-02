@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/quicksight/dlp-setting",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ProviderConfig": {
+      "external": true
+    },
+    "Enabled": {
+      "writeOnly": true
+    }
+  }
+}

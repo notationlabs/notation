@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/sagemaker/data-quality-job-definition",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "JobDefinitionArn"
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "DataQualityJobInput": {
+      "external": true
+    },
+    "DataQualityJobOutputConfig": {
+      "external": true
+    },
+    "NetworkConfig": {
+      "external": true
+    }
+  }
+}

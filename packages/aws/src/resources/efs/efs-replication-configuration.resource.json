@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/efs/replication-configuration",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {},
+  "omitRequests": ["DeletionMode"],
+  "fields": {
+    "SourceFileSystemId": { "external": true },
+    "Destinations": { "external": true }
+  }
+}
