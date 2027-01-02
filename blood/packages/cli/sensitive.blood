@@ -1,0 +1,577 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{sensitive,sensitive-outputs}.ts
+//
+// The engine works with the hashes of sensitive values, so that a value can't
+// reach the state, the plan or a message. These layers put the values back
+// only for the provider and for the code of the app.
+
+priv fn open_values() -> std.sync.Shared<std.sync.Mutex<notation.SensitiveValues>> needs { Cloud } {
+    std.sync.Shared.new_mutex(notation.SensitiveValues.new(Cloud.hash_cost()))
+}
+
+priv fn close_values(move held: std.sync.Shared<std.sync.Mutex<notation.SensitiveValues>>) {
+    std.sync.Shared.release_mutex(move held)
+}
+
+/// The sensitive parts of each field. Keys stay as they are, because deploy
+/// can't find a resource without its key.
+priv fn sensitive_parts(
+    kind: str, info: notation.Kind, protected: Vec<str>,
+) -> Map<str, Vec<notation.SensitivePath>> {
+    let parts: Map<str, Vec<notation.SensitivePath>> = Map.new()
+    let fields = fields_to_hide(kind, info.sensitive)
+    if fields.is_empty() && protected.is_empty() { return parts }
+    for name in fields.keys_view() {
+        parts.insert(name.clone(), info.sensitive_parts.get_cloned(name) ?? [
+            notation.SensitivePath { path: fields.get_cloned(name) ?? [] },
+        ])
+    }
+    for name in protected {
+        if !parts.contains(name) { parts.insert(name.clone(), [notation.SensitivePath { path: [] }]) }
+    }
+    let kept: Vec<str> = [info.primary.clone()]
+    kept.append_cloned(info.primary_keys)
+    kept.append_cloned(info.secondary)
+    kept.append_cloned(info.credentials)
+    for name in kept { let _ = parts.remove(name) }
+    parts
+}
+
+/// The params that take a sensitive output of another resource. That output can
+/// itself be a param which is sensitive for the same reason.
+/// TypeScript: protectSensitiveRefs
+priv fn protected_params(wanted: notation.Manifest) -> Map<str, Vec<str>> needs { Cloud } {
+    let found: Map<str, Vec<str>> = Map.new()
+    let sensitive: Map<str, Set<str>> = Map.new()
+    for resource in wanted.resources {
+        let names: Set<str> = Set.new()
+        let fields = sensitive_fields(resource.kind, resource.params)
+        for name in fields.keys_view() { let _ = names.insert(name.clone()) }
+        for name in resource.protected { let _ = names.insert(name.clone()) }
+        sensitive.insert(resource.id.clone(), move names)
+        if !resource.protected.is_empty() { found.insert(resource.id.clone(), resource.protected.clone()) }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for resource in wanted.resources {
+            for name in resource.params.keys_view() {
+                if sensitive.get_view(resource.id) is .Some(known) && known.contains(name) { continue }
+                let takes = resource.inputs(name).any({ input =>
+                    notation.references(input, false).any({ ref =>
+                        sensitive.get_view(ref.resource) is .Some(outputs) && outputs.contains(ref.name)
+                    })
+                })
+                if !takes { continue }
+                let names = found.get_cloned(resource.id) ?? []
+                names.push(name.clone())
+                found.insert(resource.id.clone(), move names)
+                let known = sensitive.get_cloned(resource.id) ?? Set.new<str>()
+                let _ = known.insert(name.clone())
+                sensitive.insert(resource.id.clone(), move known)
+                changed = true
+            }
+        }
+    }
+    found
+}
+
+priv fn hide_parts(
+    held: std.sync.Shared<std.sync.Mutex<notation.SensitiveValues>>, id: str,
+    parts: Map<str, Vec<notation.SensitivePath>>, fields: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> fails { EngineError } {
+    let out = fields.clone()
+    for name in parts.keys_view() {
+        let .Some(value) = fields.get_cloned(name) else { continue }
+        let rules = parts.get_cloned(name) ?? []
+        let result = std.sync.Shared.with_mutex(held) { mut values => try values.hide(id, name, rules, value) }
+        match result {
+            .Ok(hidden) => out.insert(name.clone(), hidden.clone()),
+            .Err(error) => fail EngineError { message: error.message.clone() },
+        }
+    }
+    out
+}
+
+priv fn kinds_by_id(wanted: notation.Manifest) -> Map<str, str> {
+    let kinds: Map<str, str> = Map.new()
+    for resource in wanted.resources { kinds.insert(resource.id.clone(), resource.kind.clone()) }
+    kinds
+}
+
+/// The record with a hash in place of each sensitive value. A record whose
+/// class can't be loaded stays as it is, because only the class knows what is
+/// sensitive.
+priv fn hide_record(record: Record) -> Record needs { Cloud } fails { EngineError } {
+    Cloud.hide_record(record)? ?? record.clone()
+}
+
+priv fn hide_records(records: Vec<Record>) -> Vec<Record> needs { Cloud } fails { EngineError } {
+    let out: Vec<Record> = Vec.with_capacity(records.len())
+    for record in records { out.push(hide_record(record)?) }
+    out
+}
+
+/// What to do with a hash whose value this run doesn't have.
+@derive(Copy, Eq)
+priv enum Lost {
+    /// The provider gets the hash and doesn't send it anywhere.
+    Keep
+    /// The provider gets no value.
+    Drop
+}
+
+priv fn without_lost(value: std.json.Value) -> Option<std.json.Value> {
+    if notation.is_sensitive_marker(value) { return .None }
+    if !notation.contains_sensitive(value) { return .Some(value.clone()) }
+    if value is .List { .. } {
+        let out: Vec<std.json.Value> = []
+        for item in notation.items(value) { out.push(without_lost(item) ?? .Null) }
+        return .Some(.List { items: out.items })
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    for (name, item) in entries(notation.members(value)) {
+        if without_lost(item) is .Some(kept) { out.insert(name.clone(), move kept) }
+    }
+    .Some(notation.value(out))
+}
+
+priv fn revealed(fields: Map<str, std.json.Value>, lost: Lost = .Keep) -> Map<str, std.json.Value> needs { Cloud } {
+    let out: Map<str, std.json.Value> = Map.new()
+    for (name, item) in entries(fields) {
+        let value = Cloud.reveal(item)
+        if lost == .Keep {
+            out.insert(name.clone(), move value)
+        } else if without_lost(value) is .Some(kept) {
+            out.insert(name.clone(), move kept)
+        }
+    }
+    out
+}
+
+priv fn revealed_instance(i: notation.Instance, lost: Lost = .Keep) -> notation.Instance needs { Cloud } {
+    notation.Instance {
+        id: i.id.clone(), kind: i.kind.clone(), config: revealed(i.config, lost),
+        params: revealed(i.params, lost), outputs: revealed(i.outputs, lost),
+    }
+}
+
+/// The instance to create or update. A hash must never go to the provider.
+priv fn instance_for_call(i: notation.Instance) -> notation.Instance needs { Cloud } fails { notation.Fault } {
+    let sent = revealed_instance(i, .Drop)
+    sent.params = revealed(i.params)
+    if notation.contains_sensitive(notation.value(sent.params)) {
+        fail .Refused("A sensitive value of ${i.id} changed after this deploy computed its params. Start a new deploy.")
+    }
+    sent
+}
+
+priv fn add_texts(value: std.json.Value, mut out: Vec<str>) {
+    match value {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() { add_texts(values[i], mut out) }
+        },
+        .Null => (),
+        _ => {
+            let text = value.as_str() ?? value.encode()
+            if !text.is_empty() && !out.contains(text) { out.push(text) }
+        },
+    }
+}
+
+priv fn hidden_texts(value: std.json.Value, mut out: Vec<str>) needs { Cloud } {
+    if notation.is_sensitive_marker(value) {
+        let known = Cloud.reveal(value)
+        if !notation.is_sensitive_marker(known) { add_texts(plain(known), mut out) }
+        return
+    }
+    match value {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() { hidden_texts(values[i], mut out) }
+        },
+        _ => (),
+    }
+}
+
+/// Removes the values behind the hashes in `i`, which a provider or the code of
+/// the app can repeat in an error.
+priv fn without_values(text: str, instances: Vec<notation.Instance>) -> str needs { Cloud } {
+    let texts: Vec<str> = []
+    for i in instances {
+        for fields in [i.config.clone(), i.params.clone(), i.outputs.clone()] { hidden_texts(notation.value(fields), mut texts) }
+    }
+    if texts.is_empty() { return text.clone() }
+    let redaction = notation.Redaction.new()
+    for secret in texts { redaction.add(notation.Secret.new(secret)) }
+    redaction.apply(text)
+}
+
+priv fn hide_fault(fault: notation.Fault, i: notation.Instance) -> notation.Fault needs { Cloud } {
+    let message = without_values(fault.message(), [i.clone()])
+    match fault {
+        .Refused(_) => .Refused(message),
+        .NotFound(_) => .NotFound(message),
+        .Exists(_) => .Exists(message),
+        .Unknown(_) => .Unknown(message),
+    }
+}
+
+priv fn hide_output(
+    i: notation.Instance, output: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> needs { Cloud } fails { notation.Fault } {
+    Cloud.hide(i.id, i.kind, output) catch { EngineError { message, .. } => fail .Unknown(message) }
+}
+
+/// Hashes values, and keeps them in memory until the run ends. `wanted` has the
+/// resources in the code.
+pub layer Cloud.Hashing(move wanted: notation.Manifest): Cloud needs { Cloud } {
+    let held: std.sync.Shared<std.sync.Mutex<notation.SensitiveValues>> = open_values()
+    defer close_values(move held)
+    let guarded: Map<str, Vec<str>> = protected_params(wanted)
+    let kinds: Map<str, str> = kinds_by_id(wanted)
+
+    fn protected(id: str, kind: str) -> Vec<str> {
+        // A record can have another type than the resource with its ID.
+        if kinds.get_cloned(id) != .Some(kind.clone()) { return [] }
+        guarded.get_cloned(id) ?? []
+    }
+
+    fn hide(id: str, kind: str, fields: Map<str, std.json.Value>) -> Map<str, std.json.Value> fails { EngineError } {
+        let .Some(info) = Cloud.kind(kind, fields) else { return fields.clone() }
+        let own = if kinds.get_cloned(id) == .Some(kind.clone()) { guarded.get_cloned(id) ?? [] } else { [] }
+        hide_parts(held, id, sensitive_parts(kind, info, own), fields)?
+    }
+
+    fn hide_record(record: Record) -> Option<Record> fails { EngineError } {
+        let .Some(info) = Cloud.kind(record.kind, record.params) else { return .None }
+        let own = if kinds.get_cloned(record.id) == .Some(record.kind.clone()) { guarded.get_cloned(record.id) ?? [] } else { [] }
+        let parts = sensitive_parts(record.kind, info, own)
+        if parts.is_empty() { return .None }
+        let out = record.clone()
+        out.config = hide_parts(held, record.id, parts, record.config)?
+        out.params = hide_parts(held, record.id, parts, record.params)?
+        out.output = hide_parts(held, record.id, parts, record.output)?
+        for old in mut out.retired {
+            old.config = hide_parts(held, record.id, parts, old.config)?
+            old.params = hide_parts(held, record.id, parts, old.params)?
+            old.output = hide_parts(held, record.id, parts, old.output)?
+        }
+        .Some(out)
+    }
+
+    fn reveal(value: std.json.Value) -> std.json.Value {
+        if !notation.contains_sensitive(value) { return value.clone() }
+        std.sync.Shared.with_mutex(held) { mut values => values.reveal(value) }
+    }
+
+    ..
+}
+
+/// Gives each operation the values, and hides them in what it returns.
+pub layer Cloud.Hiding: Cloud needs { Cloud } {
+    fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        provider_hidden(request)?
+    }
+
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        let result = Cloud.create(instance_for_call(i)?) catch { fault => fail hide_fault(fault, i) }
+        Created { output: hide_output(i, result.output)?, problem: without_values(result.problem, [i.clone()]) }
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
+        Cloud.rotate(revealed_instance(i, .Drop), name) catch { fault => fail hide_fault(fault, i) }
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        let sent = revealed_instance(i)
+        check_lookup(i, sent)?
+        let key = Cloud.find(sent) catch { fault => fail hide_fault(fault, i) }
+        hide_output(i, key)?
+    }
+
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        let result = Cloud.read(revealed_instance(i)) catch { fault => fail hide_fault(fault, i) }
+        Observation { output: hide_output(i, result.output)?, invalid_fields: result.invalid_fields.clone() }
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>, previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        Cloud.update(instance_for_call(i)?, changed, revealed(previous)) catch {
+            fault => {
+                let before = i.clone()
+                before.params = previous.clone()
+                fail hide_fault(hide_fault(fault, i), before)
+            },
+        }
+    }
+
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault } {
+        let others = [notation.Dependent {
+            id: d.id.clone(), kind: d.kind.clone(), params: revealed(d.params, .Drop),
+        } for d in dependents]
+        Cloud.delete(revealed_instance(i, .Drop), others, retired) catch { fault => fail hide_fault(fault, i) }
+    }
+
+    ..
+}
+
+/// A lookup by a hash finds nothing, and deploy would then create the resource
+/// twice. No native lookup uses a field that is sensitive for its whole type,
+/// and a TypeScript class checks the fields that it reads.
+priv fn check_lookup(i: notation.Instance, sent: notation.Instance) needs { Cloud } fails { notation.Fault } {
+    let .Some(info) = Cloud.kind(i.kind, i.params) else { return }
+    if !info.provider.is_empty() { return }
+    for name in Cloud.protected(i.id, i.kind) {
+        if sent.params.get_cloned(name) is .Some(value) && notation.contains_sensitive(value) {
+            fail .Refused("Cannot look up the unfinished create of ${i.id}: state has only a hash of $name, and its value is not in the code. Set $name in the code to the value that the create used and deploy, or delete the resource at the provider.")
+        }
+    }
+}
+
+/// `urls` and `loss` get the hashes. State keeps what they return, and an
+/// approval must match it in a process that has other values.
+priv fn provider_hidden(request: std.json.Value) -> std.json.Value needs { Cloud } fails { EngineError } {
+    let op = notation.at(request, "op").as_str() ?? ""
+    if op == "urls" || op == "loss" || op == "validate" { return Cloud.provider(request)? }
+    let answer = Cloud.provider(Cloud.reveal(request))?
+    let (id, kind, fields): (str, str, Vec<str>) = match op {
+        "change" => (notation.at(request, "previous.id").as_str() ?? "", notation.at(request, "previous.type").as_str() ?? "", ["observed"]),
+        "observe" => (notation.at(request, "instance.id").as_str() ?? "", notation.at(request, "instance.type").as_str() ?? "", ["params", "output"]),
+        _ => return answer,
+    }
+    let reply = notation.members(answer)
+    // A reply to `observe` has its fields in `output`.
+    let inside = op == "observe"
+    let found = if inside { notation.members(notation.at(answer, "output")) } else { reply.clone() }
+    for name in fields {
+        if found.get_cloned(name) is .Some(value) && value is .Object { .. } {
+            found.insert(name.clone(), notation.value(Cloud.hide(id, kind, notation.members(value))?))
+        }
+    }
+    if !inside { return notation.value(found) }
+    if reply.contains("output") { reply.insert("output", notation.value(found)) }
+    notation.value(reply)
+}
+
+/// The store has hashes only. v0.45 wrote the values, which are hidden when a
+/// record is read, and stay in the store until the record is next written.
+pub layer State.Hiding: State needs { State, Cloud } {
+    fn records() -> Vec<Record> fails { EngineError } { hide_records(State.records()?)? }
+
+    fn record(id: str) -> Option<Record> fails { EngineError } {
+        let .Some(record) = State.record(id)? else { return .None }
+        .Some(hide_record(record)?)
+    }
+
+    fn has_values(id: str) -> bool fails { EngineError } {
+        let .Some(record) = State.record(id)? else { return false }
+        let .Some(hidden) = Cloud.hide_record(record)? else { return false }
+        notation.value(hidden) != notation.value(record)
+    }
+
+    fn write(record: Record) fails { EngineError } { State.write(hide_record(record)?)? }
+
+    ..
+}
+
+pub layer Credentials.Hiding: Credentials needs { Credentials, Cloud } {
+    fn prefetch(request: Prefetch) fails { EngineError } {
+        let sent = request.clone()
+        sent.recorded_outputs = revealed(request.recorded_outputs)
+        Credentials.prefetch(sent)?
+    }
+
+    fn read(request: SourceRead) -> SourceChange fails { EngineError } {
+        let sent = request.clone()
+        sent.params = revealed(request.params)
+        let i = notation.Instance {
+            id: request.id.clone(), kind: request.kind.clone(), params: request.params.clone(), outputs: Map.new(),
+        }
+        if request.record is .Some(record) {
+            i.outputs = record.output.clone()
+            let known = record.clone()
+            known.config = revealed(record.config)
+            known.params = revealed(record.params)
+            known.output = revealed(record.output)
+            sent.record = .Some(move known)
+        }
+        let change = Credentials.read(sent) catch {
+            EngineError { message, stop, .. } => fail EngineError { message: without_values(message, [i.clone()]), stop },
+        }
+        change.output = Cloud.hide(request.id, request.kind, change.output)?
+        change
+    }
+
+    ..
+}
+
+/// Whether the output is a param, whose value comes from the code.
+priv fn is_param(info: notation.Kind, name: str) -> bool {
+    !info.stable.contains(name) && !info.changing.contains(name) && !info.credentials.contains(name)
+}
+
+priv fn missing_value(ref: notation.OutputOf, consumer: str, info: Option<notation.Kind>) -> EngineError {
+    // A replace can delete data, so this suggests it only if nothing else gives
+    // the value.
+    let fix = if info is .Some(kind) && is_param(kind, ref.name) {
+        "If ${ref.name} changed in the code during this deploy, start a new deploy. Otherwise set ${ref.name} in the code to the value that was deployed, or take the value from a credential."
+    } else {
+        "Replace ${ref.resource} with --replace ${ref.resource}, so that the provider returns a new value, or take the value from a credential."
+    }
+    EngineError {
+        message: "State has only a hash of ${ref.name} of ${ref.resource}, and its value is in neither the code nor what the provider returns. $consumer takes it. $fix",
+    }
+}
+
+/// Gives the code of the app the values of outputs, and hides the params that
+/// it returns. `records` has the producers that `known` can leave out.
+pub layer FrontEnd.Hiding(move wanted: notation.Manifest, move records: Vec<Record>): FrontEnd needs { FrontEnd, Cloud, Progress } {
+    fn params(
+        resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
+    ) -> Inputs fails { EngineError } {
+        let inputs = params_with_values(resource, known, evaluation, wanted, records)?
+        Inputs {
+            config: Cloud.hide(resource.id, resource.kind, inputs.config)?,
+            params: Cloud.hide(resource.id, resource.kind, inputs.params)?,
+        }
+    }
+
+    fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError } {
+        let i = notation.Instance { id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new() }
+        FrontEnd.check(resource, revealed(params), partial) catch {
+            EngineError { message, stop, .. } => fail EngineError { message: without_values(message, [i]), stop },
+        }
+    }
+
+    fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
+        FrontEnd.write_file(resource, revealed(params))?
+    }
+
+    ..
+}
+
+priv fn revealed_outputs(
+    known: Map<str, notation.Instance>,
+) -> Map<str, notation.Instance> needs { Cloud } {
+    let out: Map<str, notation.Instance> = Map.new()
+    for id in known.keys_view() {
+        if known.get_view(id) is .Some(i) { out.insert(id.clone(), revealed_instance(i)) }
+    }
+    out
+}
+
+/// Most resources have no sensitive output, and copying all of them is slow.
+priv fn any_hidden(known: Map<str, notation.Instance>) -> bool {
+    for id in known.keys_view() {
+        if known.get_view(id) is .Some(i) && (i.params.values_view().any({ value => notation.contains_sensitive(value) })
+            || i.outputs.values_view().any({ value => notation.contains_sensitive(value) })) { return true }
+    }
+    false
+}
+
+/// Runs the code of the app. If it reads a sensitive output that state has only
+/// as a hash, gets the value from the code or the provider, and runs it again.
+/// TypeScript: withSensitiveOutputs
+priv fn params_with_values(
+    resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
+    wanted: notation.Manifest, records: Vec<Record>,
+) -> Inputs needs { FrontEnd, Cloud, Progress } fails { EngineError } {
+    let outputs = known.clone()
+    let current = evaluation.clone()
+    let tried: Vec<notation.OutputOf> = []
+    loop {
+        let sent = current.clone()
+        sent.recorded_outputs = revealed(current.recorded_outputs)
+        let result = if any_hidden(outputs) { try FrontEnd.params(resource, revealed_outputs(outputs), sent) }
+        else { try FrontEnd.params(resource, outputs, sent) }
+        let error = match result {
+            .Ok(inputs) => return inputs.clone(),
+            .Err(error) => error.clone(),
+        }
+        let .Some(ref) = error.missing else {
+            let sources = [i.clone() for id in resource.needed() if outputs.get_cloned(id) is .Some(i)]
+            error.message = without_values(error.message, sources)
+            fail error
+        }
+        let producer = outputs.get_cloned(ref.resource)
+            ?? record_of(records, ref.resource).map({ move record => record.instance() })
+            ?? fail missing_value(ref, resource.id, .None)
+        let info = Cloud.kind(producer.kind, producer.params)
+        if tried.contains(ref) { fail missing_value(ref, resource.id, info) }
+        tried.push(ref.clone())
+        let found = recover_output(ref, producer, info, outputs, current, wanted)?
+        let value = match found {
+            .Recorded => continue,
+            .Live(value) => value,
+            // State no longer has the value from before the change.
+            .Changes if !evaluation.apply => unknown(),
+            .Changes | .Lost => fail missing_value(ref, resource.id, info),
+        }
+        producer.outputs.insert(ref.name.clone(), value.clone())
+        outputs.insert(ref.resource.clone(), move producer)
+        set_recorded(mut current, ref, value)
+    }
+}
+
+/// The resources whose outputs the params of a resource can have.
+priv fn notation.Resource.needed(resource: notation.Resource) -> Vec<str> {
+    let ids = resource.depends_on.clone()
+    for ref in resource.refs(false) { ids.push(ref.resource.clone()) }
+    ids
+}
+
+priv fn set_recorded(mut evaluation: Evaluation, ref: notation.OutputOf, value: std.json.Value) {
+    let .Some(entry) = evaluation.recorded_outputs.get_cloned(ref.resource) else { return }
+    let .Some(before) = entry.get_view("outputs") else { return }
+    let outputs = notation.members(before)
+    outputs.insert(ref.name.clone(), value.clone())
+    let fields = notation.members(entry)
+    fields.insert("outputs", notation.value(outputs))
+    evaluation.recorded_outputs.insert(ref.resource.clone(), notation.value(fields))
+}
+
+priv enum Recovery {
+    /// This run now has the recorded value.
+    Recorded
+    /// The provider has a value that differs from the recorded one.
+    Live(std.json.Value)
+    /// Deploy changes the output before another resource takes it.
+    Changes
+    Lost
+}
+
+/// TypeScript: recoverOutput
+priv fn recover_output(
+    ref: notation.OutputOf, producer: notation.Instance, info: Option<notation.Kind>,
+    known: Map<str, notation.Instance>, evaluation: Evaluation, wanted: notation.Manifest,
+) -> Recovery needs { FrontEnd, Cloud, Progress } fails { EngineError } {
+    let recorded = producer.outputs.get_cloned(ref.name) ?? .Null
+    if wanted.resources.find({ r => r.id == ref.resource }) is .Some(declared) {
+        // Hiding the declared params keeps their values for `reveal`.
+        let preview = evaluation.clone()
+        preview.apply = false
+        if (try FrontEnd.params(declared, revealed_outputs(known), preview)) is .Ok(inputs) {
+            let _ = Cloud.hide(declared.id, declared.kind, inputs.params)?
+        }
+    }
+    if !notation.contains_sensitive(Cloud.reveal(recorded)) { return .Recorded }
+    let kind = info ?? return .Changes
+    // The code has another value, so deploy updates or replaces the producer.
+    let changes = is_param(kind, ref.name)
+    if kind.reads {
+        operation(producer, "read", "start")
+        let output = Cloud.read(producer) catch {
+            notation.Fault.NotFound(_) => {
+                operation(producer, "read", "success")
+                // Deploy creates it again, with new outputs.
+                return .Changes
+            },
+            fault => fail failed(producer, "read", fault),
+        }
+        operation(producer, "read", "success")
+        if output.output.get_cloned(ref.name) is .Some(live) && !notation.contains_sensitive(Cloud.reveal(live)) {
+            return if !notation.contains_sensitive(Cloud.reveal(recorded)) { .Recorded } else { .Live(live) }
+        }
+    }
+    if changes { .Changes } else { .Lost }
+}

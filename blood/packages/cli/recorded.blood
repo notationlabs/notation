@@ -92,7 +92,8 @@ priv fn previous_output(ref: std.json.Value, evaluation: Evaluation) -> Option<s
         }
         return .Some(unknown())
     }
-    notation.members(notation.at(entry, "outputs")).get_cloned(name)
+    let output = notation.members(notation.at(entry, "outputs")).get_cloned(name) ?? return .None
+    .Some(present(output, id, name)?)
 }
 
 priv fn own_name(field: str) -> std.json.Value {

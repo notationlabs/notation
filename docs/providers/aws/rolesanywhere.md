@@ -67,6 +67,8 @@ The role must trust `rolesanywhere.amazonaws.com` for `sts:AssumeRole`, `sts:Set
 
 Once they are set, `SessionPolicy`, `ManagedPolicyArns`, `DurationSeconds`, `AcceptRoleSessionName` and `TipConfiguration` can change but not be removed. Notation doesn't manage the attribute mappings of a profile.
 
+**An update can undo a limit that someone set in the console.** An update sends all the settings in your code except `Enabled` and `RequireInstanceProperties`, unless only `Tags` change. So it adds a role again that someone took out of `RoleArns`, and replaces a stricter `SessionPolicy`. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 The credential helper of AWS on your server needs the outputs `TrustAnchorArn` and `ProfileArn`, and the ARN of the role.
 
 ## Revocation list

@@ -1,5 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import {
+  OutputRef,
+  all,
   clearSensitiveValues,
   credentialMarker,
   hideSensitive,
@@ -8,6 +10,7 @@ import {
   resource,
   revealSensitive,
   UNKNOWN_AFTER_APPLY,
+  type BaseResource,
   type Schema,
   type StandardSchemaV1,
 } from "src/index";
@@ -94,6 +97,21 @@ it("keeps credentials and unknown values apart, and hides the whole value once i
   expect(hide({ Whole: { ...partly.Whole, url: "x" } })).toEqual(
     hide({ Whole: { user: "u", url: "x" } }),
   );
+});
+
+it("keeps a ref, a derived value and an own name at any level of the path", () => {
+  const ref = new OutputRef({ id: "source" } as BaseResource, ["Value"]);
+  for (const value of [ref, all([ref]), { "~physicalName": "Name" }]) {
+    const hidden = hide({
+      Whole: value,
+      Env: { Variables: value },
+      Containers: [{ env: value, log: { token: value } }],
+    });
+    expect(hidden.Whole).toBe(value);
+    expect(hidden.Env.Variables).toBe(value);
+    expect(hidden.Containers[0].env).toBe(value);
+    expect(hidden.Containers[0].log.token).toBe(value);
+  }
 });
 
 it("shows the message of an invalid value only outside the sensitive paths", async () => {

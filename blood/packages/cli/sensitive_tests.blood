@@ -1,0 +1,154 @@
+namespace notation.cli
+
+priv fn plain_record(record: Record, path: str, serial: str) -> Record {
+    let old = record.clone()
+    for name in ["Path", "Serial"] {
+        let value = notation.value(if name == "Path" { path } else { serial })
+        if old.config.contains(name) { old.config.insert(name.clone(), value.clone()) }
+        if old.params.contains(name) { old.params.insert(name.clone(), value.clone()) }
+        if old.output.contains(name) { old.output.insert(name.clone(), value.clone()) }
+    }
+    old
+}
+
+/// State as v0.45 wrote it, with the values.
+priv fn write_values() needs { Lab } {
+    let world = Lab.world()
+    for record in mut world.records {
+        let id = record.id.clone()
+        let .Some(thing) = world.things.find({ thing => thing.owner == id }) else { continue }
+        record = plain_record(record, (thing.params.get_cloned("Path") ?? .Null).as_str() ?? "", serial_of(thing))
+    }
+    Lab.put(world)
+}
+
+test "state has hashes and the cloud has the values" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [Use { id: "parent", taken: .Serial }])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        let .Some(child) = record_of(world.records, "child") else { return std.test.fail_msg("no record") }
+        for name in ["Path", "Pinned", "Serial"] {
+            assert notation.is_sensitive_marker(child.params.get_cloned(name) ?? child.output.get_cloned(name) ?? .Null)
+        }
+        let .Some(thing) = world.things.find({ thing => thing.owner == "child" }) else { return std.test.fail_msg("no resource") }
+        assert thing.params.get_cloned("Path") == .Some(notation.value("/0"))
+        assert notation.items(thing.params.get_cloned("Pinned") ?? .Null) == [notation.value("parent#1")]
+    }
+}
+
+test "the first deploy hashes the values of v0.45 without a call" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [Use { id: "parent", taken: .Serial }])]
+        assert settle(app) == ""
+        let hashed = [notation.value(record) for record in Lab.world().records]
+        write_values()
+        assert [notation.value(record) for record in Lab.world().records] != hashed
+        arm(.None)
+        assert (run_plan(app).ok() ?? ["refused"]).is_empty()
+        assert run_deploy(app) == ""
+        assert Lab.world().calls.is_empty()
+        assert [notation.value(record) for record in Lab.world().records] == hashed
+    }
+}
+
+test "a changed value is found in hashes and in the values of v0.45" {
+    provide { Simulation } {
+        for old in [false, true] {
+            Lab.put(World {})
+            let app: Vec<Part> = [part("one", .Given, [])]
+            assert settle(app) == ""
+            if old { write_values() }
+            app[0].path = 1
+            let plan = make_plan(State.records()?, code_of(app), DeployOptions {}, false)?
+            assert plan.nodes[0].decision == .Replace
+            let shown = std.json.encode(plan)
+            assert shown.contains(r#"{"field":"Path","beforeFrom":"state","before":{"$hidden":true},"after":{"$hidden":true}}"#)
+            assert !shown.contains("$$sensitive") && !shown.contains("\"/0\"") && !shown.contains("\"/1\"")
+            assert settle(app) == ""
+        }
+    }
+}
+
+test "a new process gets the value of an output from the provider" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [Use { id: "parent", taken: .Serial }])]
+        assert settle(app) == ""
+        app[1].size = 2
+        let world = Lab.world()
+        world.omitted = "Serial"
+        Lab.put(world)
+        let message = match run_plan(app) { .Err(message) => message.clone(), .Ok(_) => "" }
+        assert message.contains("State has only a hash of Serial of parent")
+        assert message.contains("child takes it. Replace parent with --replace parent")
+        world.omitted = ""
+        Lab.put(world)
+        assert settle(app) == ""
+    }
+}
+
+test "a param that takes a sensitive output is sensitive too" {
+    let first = notation.Resource { id: "first", kind: "aws/lambda/LambdaFunction", params: Map.new() }
+    let second = notation.Resource { id: "second", kind: "aws/sqs/Queue", params: Map.new() }
+    second.params.insert("Policy", notation.value(notation.output("first", "Environment")))
+    let third = notation.Resource { id: "third", kind: "aws/lambda/LambdaFunction", params: Map.new() }
+    third.params.insert("Description", notation.value(notation.output("second", "Policy")))
+    third.params.insert("Environment", notation.value(notation.output("second", "Policy")))
+    third.params.insert("FunctionName", notation.value(notation.output("second", "QueueName")))
+    let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [third, second, first] }
+    provide { Cloud.Fake } {
+        let found = protected_params(wanted)
+        assert found.get_cloned("second") == .Some(["Policy"])
+        // Environment has sensitive parts of its own, and keeps the names visible.
+        assert found.get_cloned("third") == .Some(["Description"])
+        assert found.len() == 2
+    }
+}
+
+test "the provider gets values, and an error about them has none" {
+    provide { Cloud.Fake } {
+        let params: Map<str, std.json.Value> = Map.new()
+        params.insert("Name", notation.value("secret"))
+        params.insert("ClientSecret", notation.value("private-value"))
+        provide { Cloud.Hashing(notation.Manifest { app: "shop", stage: "dev", resources: [] }) } {
+            let kind = "cloudflare/access/AccessIdentityProvider"
+            let hidden = Cloud.hide("idp", kind, params)?
+            assert hidden.get_cloned("Name") == params.get_cloned("Name")
+            assert notation.is_sensitive_marker(hidden.get_cloned("ClientSecret") ?? .Null)
+            assert Cloud.hide("idp", kind, hidden)? == hidden
+            let i = notation.Instance { id: "idp", kind, params: hidden, outputs: Map.new() }
+            assert instance_for_call(i)?.params == params
+            let encoded = std.enc.base64_str(std.bytes.of_str("private-value"), .Standard)
+            assert without_values("Bad private-value and $encoded", [i.clone()]) == "Bad [redacted] and [redacted]"
+            // Another process has no value for this hash.
+            let lost = i.clone()
+            lost.params.insert("ClientSecret", std.json.Value.parse(r#"{"$sensitive":"scrypt:00"}"#)?)
+            let refused = (try instance_for_call(lost)).err()
+            assert refused is .Some(fault) && fault.message().contains("Start a new deploy")
+            assert revealed_instance(lost, .Drop).params.len() == 1
+        }
+    }
+}
+
+test "a worker keeps its token if deploy no longer has the value of its path" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Route, [.Worker])
+        Lab.put(world)
+        let app = token_and(["a"])
+        app.push(part("guard", .Route, [link("a")]))
+        assert settle(app) == ""
+        // State has only a hash of the old path, which an update would send.
+        app[1].path = 1
+        refuse_keys(["guard"])
+        assert run_deploy(app).contains("cannot delete guard")
+        assert left_behind(Lab.world(), app) == ["a"]
+        assert Lab.world().warned == ["a"]
+        refuse_keys([])
+        assert settle(app) == ""
+        assert left_behind(Lab.world(), app).is_empty()
+    }
+}

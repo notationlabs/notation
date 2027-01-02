@@ -32,7 +32,7 @@ const spec = { blueprint: app.id, deletes: "flags" };
 // Generates every module again, so it takes longer with each new resource.
 it("keeps every checked-in module reproducible", async () => {
   await checkGenerated(repo);
-}, 60_000);
+}, 180_000);
 
 it("derives the key, client, default, update, clear and read from data", () => {
   const blueprint = structuredClone(app);
@@ -3556,6 +3556,13 @@ describe("what an AWS service does without a word", () => {
         expect(() => choose(b, config({ sentBackWith: "Color" }))).toThrow(
           "Remove sentBackWith from fields.Size",
         );
+      });
+
+      it("allows refuseLoss only for Cloudflare", () => {
+        const Size = { default: "S", clear: "S", refuseLoss: true };
+        expect(() =>
+          choose(sized(), { fields: { ...choices.fields, Size } }),
+        ).toThrow("refuseLoss of fields.Size works only for Cloudflare");
       });
 
       it("leaves a setting with a default to the plan", () => {

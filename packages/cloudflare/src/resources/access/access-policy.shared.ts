@@ -12,6 +12,11 @@ import {
 import { errorsOf } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import {
+  lostSettings,
+  refuseLostSettings,
+  type Limits,
+} from "src/resources/utils/lost-limits";
+import {
   emailSchema,
   misplacedRule,
   readRule,
@@ -144,7 +149,7 @@ export type PolicyParams = {
 };
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it.
+// sets the field outside notation, and clears it. An update refuses to clear a limit. See `limits`.
 export const policyFields = {
   /**
    * The name that the dashboard shows, at most 150 bytes in UTF-8. Two
@@ -381,6 +386,41 @@ export const readParams = (policy: GetPolicyOutput) => ({
   ApprovalGroups: (policy.approval_groups ?? []) as ApprovalGroup[],
   ConnectionRules: readConnectionRules(policy.connection_rules),
 });
+
+const limits: Limits<PolicyParams> = {
+  names: [
+    "Exclude",
+    "Require",
+    "SessionDuration",
+    "PurposeJustificationRequired",
+    "PurposeJustificationPrompt",
+    "ApprovalRequired",
+    "ApprovalGroups",
+    "ConnectionRules",
+  ],
+  lists: ["Exclude", "Require", "ApprovalGroups"],
+  isLooser: (path, value, { Decision }) => {
+    // They take someone out of a policy that keeps visitors out.
+    if (path === "Exclude" || path === "Require") return Decision === "deny";
+    // Without capabilities, Access allows all of them but port forwarding.
+    if (path !== "ConnectionRules.ssh.capabilities") return false;
+    return Object.values(value as object).every(Boolean);
+  },
+};
+
+/**
+ * Throws if an update would remove a rule or a limit that the code never had,
+ * such as a rule to exclude that someone else has added.
+ */
+export function refuseLostRules(
+  policy: GetPolicyOutput,
+  change: { patch: object; params: PolicyParams; state: object },
+): void {
+  refuseLostSettings(
+    `The Access policy ${policy.name}`,
+    lostSettings(readParams(policy), change, limits),
+  );
+}
 
 /**
  * Returns the members of a policy that notation doesn't manage, as the request

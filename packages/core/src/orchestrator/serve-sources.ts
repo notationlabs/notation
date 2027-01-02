@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   decideSource,
   prefetchedFor,
+  recordHider,
   prefetchSources,
   type PrefetchedValues,
   readSource,
@@ -10,6 +11,7 @@ import {
 } from "@notation/reconciler";
 import {
   isCredentialMarker,
+  hideSensitive,
   isCredentialSource,
   revealSensitive,
   validateParams,
@@ -48,6 +50,7 @@ export function sourceSession(
   write?: Channel["write"],
 ) {
   const executionId = randomUUID();
+  const hideRecord = recordHider({ resources });
   const loaders = new Map<string, () => Promise<unknown>>();
   let prefetched: PrefetchedValues = new Map();
   return async (request: SourceRequest) => {
@@ -97,15 +100,26 @@ export function sourceSession(
       context,
       record,
     );
-    // The Blood engine compares and keeps the values themselves.
-    const result = revealSensitive(read);
-    const change = decideSource(source, record, params, result);
+    // Blood sends the values that it has, and a marker for any other. Two
+    // markers are equal if their values are.
+    const change = decideSource(
+      source,
+      record && hideRecord(record),
+      hideSensitive(source, params),
+      read,
+    );
     const { value } = change.output;
     if (!isCredentialMarker(value)) {
       throw new Error(`Missing marker for ${id}`);
     }
     const key = JSON.stringify([id, "value", value.$credential.version]);
-    if (loaders.has(key)) return { ...change, warnings };
+    // Blood hides the values itself.
+    const reply = {
+      ...change,
+      output: revealSensitive(change.output),
+      warnings,
+    };
+    if (loaders.has(key)) return reply;
     const load = async () => {
       const credential = await source.loadCredential(
         sourceState(source, change.output),
@@ -124,6 +138,6 @@ export function sourceSession(
       });
       return loading;
     });
-    return { ...change, warnings };
+    return reply;
   };
 }

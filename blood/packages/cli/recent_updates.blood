@@ -37,7 +37,8 @@ priv fn recent_updates(
         let previous = change.observed.get_cloned(name) ?? prior.params.get_cloned(name)
             ?? kind.defaults.get_cloned(name) ?? prior.output.get_cloned(name) ?? continue
         let next = params.get_cloned(name) ?? kind.defaults.get_cloned(name) ?? .Null
-        if notation.same(previous, next) || contains_credential(previous) || contains_credential(next) { continue }
+        if notation.same(previous, next) || contains_credential(previous) || contains_credential(next)
+            || notation.contains_sensitive(previous) || notation.contains_sensitive(next) { continue }
         updates.insert(name.clone(), RecentUpdate { at, previous })
     }
     updates

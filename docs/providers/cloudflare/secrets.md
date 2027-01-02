@@ -166,7 +166,7 @@ export const ordersDeployTokenSecret = new secretsStore.SecretsStoreSecret(
 
 Keep these operational behaviours in mind when using `AccountToken`:
 
-- **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; omitting `Condition`, `ExpiresOn`, or `NotBefore` clears those fields.
+- **In-place updates** – Changing `Name`, `Policies`, `Condition`, `ExpiresOn`, or `NotBefore` updates the existing token in place while preserving its `TokenId` and `Value`; removing `Condition`, `ExpiresOn`, or `NotBefore` from your code clears those fields.
 - **Fixed timestamps** – Always pass fixed ISO 8601 UTC timestamps rather than `new Date(...)`, which would update the token on every deploy.
 - **Expiry in the past** – A create with an `ExpiresOn` that has passed fails before deploy calls Cloudflare, which would otherwise create the token already expired. An update to such a time fails with Cloudflare's error.
 - **Empty resource maps** – A policy that maps a resource to `{}` fails before deploy creates or updates the token. Cloudflare would refuse the update but still apply its other changes, such as a new `Name` or `Condition`.
@@ -254,4 +254,6 @@ Notation uses `resources` to disambiguate permission group names that exist at m
 
 #### Token drift
 
-External dashboard edits to the name, `Policies` or `Condition.requestIp` appear as drift and reconcile on deploy. Removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.
+**Deploy refuses an update that would remove a limit that your code never had**, such as an expiry, an IP range or a policy with the effect `"deny"` that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. A replacement creates a new token without that limit. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter limit that someone set, such as an earlier expiry. If you also changed the code of the resource, plan doesn't show this.
+
+If your code hasn't changed, external dashboard edits to the name, `Policies`, `ExpiresOn`, `NotBefore` or `Condition.requestIp` appear as drift and reconcile on deploy. If someone added a policy that denies, or an IP range to a `Condition` that your code has, deploy fails until you add it to your code or remove it in the dashboard. An `ExpiresOn`, a `NotBefore` or a whole `Condition` that your code doesn't have, removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.
