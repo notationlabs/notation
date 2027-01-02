@@ -4,27 +4,27 @@ Amazon QuickSight, which AWS now also calls Quick Sight and Quick, shows data in
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`QuickSightNamespace`](#namespace) | A separate set of users and groups | **Untested** |
-| [`QuickSightGroup`](#group-and-membership) | A group of users | **Untested** |
-| [`QuickSightGroupMembership`](#group-and-membership) | A user in a group | **Untested** |
-| [`QuickSightCustomPermissions`](#custom-permissions) | Features that are turned off for some users | **Untested** |
-| [`QuickSightAccountCustomization`](#account-customization) | The default theme and email template of a namespace | **Untested** |
-| [`QuickSightApprovalPolicy`](#approval-policy) | Who must approve that something is shared or published | **Untested** |
-| [`QuickSightDlpSetting`](#dlp-setting) | What happens to content with a sensitivity label | **Untested** |
-| [`QuickSightLimitsProfile`](#limits-profile) | How much of a resource users can use | **Untested** |
-| [`QuickSightFolder`](#folder) | A shared folder for dashboards, datasets and other assets | **Untested** |
-| [`QuickSightDataSet`](#dataset) | The tables and columns that dashboards read | **Untested** |
-| [`QuickSightTemplate`](#template) | A copy of an analysis without its data | **Untested** |
-| [`QuickSightTheme`](#theme) | The colors, fonts and layout of a dashboard | **Untested** |
-| [`QuickSightAgent`](#agent) | A chat agent with its own instructions | **Untested** |
-| [`QuickSightSpace`](#space) | A place where people collect files and resources | **Untested** |
-| [`QuickSightRefreshSchedule`](#refresh-schedules) | When a dataset refreshes | **Untested** |
-| [`QuickSightKnowledgeBaseRefreshSchedule`](#refresh-schedules) | When a knowledge base refreshes | **Untested** |
-| [`QuickSightTemplateAlias`](#template-and-theme-aliases) | A name for a version of a template | **Untested** |
-| [`QuickSightThemeAlias`](#template-and-theme-aliases) | A name for a version of a theme | **Untested** |
-| [`QuickSightVPCConnection`](#vpc-connection) | Access from QuickSight to data in a VPC | **Untested** |
+| Class                                                          | Manages                                                   | Status       |
+| :------------------------------------------------------------- | :-------------------------------------------------------- | :----------- |
+| [`QuickSightNamespace`](#namespace)                            | A separate set of users and groups                        | **Untested** |
+| [`QuickSightGroup`](#group-and-membership)                     | A group of users                                          | **Untested** |
+| [`QuickSightGroupMembership`](#group-and-membership)           | A user in a group                                         | **Untested** |
+| [`QuickSightCustomPermissions`](#custom-permissions)           | Features that are turned off for some users               | **Untested** |
+| [`QuickSightAccountCustomization`](#account-customization)     | The default theme and email template of a namespace       | **Untested** |
+| [`QuickSightApprovalPolicy`](#approval-policy)                 | Who must approve that something is shared or published    | **Untested** |
+| [`QuickSightDlpSetting`](#dlp-setting)                         | What happens to content with a sensitivity label          | **Untested** |
+| [`QuickSightLimitsProfile`](#limits-profile)                   | How much of a resource users can use                      | **Untested** |
+| [`QuickSightFolder`](#folder)                                  | A shared folder for dashboards, datasets and other assets | **Untested** |
+| [`QuickSightDataSet`](#dataset)                                | The tables and columns that dashboards read               | **Untested** |
+| [`QuickSightTemplate`](#template)                              | A copy of an analysis without its data                    | **Untested** |
+| [`QuickSightTheme`](#theme)                                    | The colors, fonts and layout of a dashboard               | **Untested** |
+| [`QuickSightAgent`](#agent)                                    | A chat agent with its own instructions                    | **Untested** |
+| [`QuickSightSpace`](#space)                                    | A place where people collect files and resources          | **Untested** |
+| [`QuickSightRefreshSchedule`](#refresh-schedules)              | When a dataset refreshes                                  | **Untested** |
+| [`QuickSightKnowledgeBaseRefreshSchedule`](#refresh-schedules) | When a knowledge base refreshes                           | **Untested** |
+| [`QuickSightTemplateAlias`](#template-and-theme-aliases)       | A name for a version of a template                        | **Untested** |
+| [`QuickSightThemeAlias`](#template-and-theme-aliases)          | A name for a version of a theme                           | **Untested** |
+| [`QuickSightVPCConnection`](#vpc-connection)                   | Access from QuickSight to data in a VPC                   | **Untested** |
 
 QuickSight is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -521,13 +521,13 @@ Deploy waits until QuickSight has created, updated or deleted the connection. **
 
 Deploy needs the permissions of `quicksight` to create, describe, update and delete each resource that you declare, such as `quicksight:CreateGroup`, `quicksight:DescribeGroup`, `quicksight:UpdateGroup` and `quicksight:DeleteGroup`. These are the exceptions and additions:
 
-| Resource | Permissions |
-| :--- | :--- |
-| Namespace, group membership | No update permission |
-| Every resource with `Tags` | `quicksight:ListTagsForResource`, `quicksight:TagResource` and `quicksight:UntagResource` |
-| Space | `quicksight:TagResource` for some requests |
-| Knowledge base refresh schedule | `quicksight:PassDataSource` for some requests |
-| Folder, dataset, template, theme with `Tags` | `quicksight:TagResource` also to create them |
-| Dataset | `quicksight:PassDataSource` and `quicksight:PassDataSet`, and `quicksight:CreateFolderMembership` for `FolderArns` |
-| Template | `quicksight:DescribeAnalysis` or `quicksight:DescribeTemplate` for the source |
-| VPC connection | `iam:PassRole` for the role |
+| Resource                                     | Permissions                                                                                                        |
+| :------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| Namespace, group membership                  | No update permission                                                                                               |
+| Every resource with `Tags`                   | `quicksight:ListTagsForResource`, `quicksight:TagResource` and `quicksight:UntagResource`                          |
+| Space                                        | `quicksight:TagResource` for some requests                                                                         |
+| Knowledge base refresh schedule              | `quicksight:PassDataSource` for some requests                                                                      |
+| Folder, dataset, template, theme with `Tags` | `quicksight:TagResource` also to create them                                                                       |
+| Dataset                                      | `quicksight:PassDataSource` and `quicksight:PassDataSet`, and `quicksight:CreateFolderMembership` for `FolderArns` |
+| Template                                     | `quicksight:DescribeAnalysis` or `quicksight:DescribeTemplate` for the source                                      |
+| VPC connection                               | `iam:PassRole` for the role                                                                                        |
