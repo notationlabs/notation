@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/amp/alert-manager-definition",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "data": {
+      "text": true
+    }
+  }
+}

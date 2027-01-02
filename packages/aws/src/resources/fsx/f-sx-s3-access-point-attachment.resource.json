@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/fsx/s3-access-point-attachment",
+  "level": "untested",
+  "deletes": "access point, its alias and its policy",
+  "omitRequests": ["ClientRequestToken", "Names"],
+  "fields": {
+    "OpenZFSConfiguration": {
+      "external": true
+    },
+    "OntapConfiguration": {
+      "external": true
+    },
+    "S3AccessPoint": {
+      "external": true
+    }
+  }
+}

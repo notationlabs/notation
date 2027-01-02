@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/cleanrooms/configured-table-analysis-rule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "configuredTableId": {
+      "external": true
+    },
+    "policy": {
+      "external": true
+    }
+  }
+}

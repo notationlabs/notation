@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/fsx/backup",
+  "level": "untested",
+  "deletes": "backup",
+  "createCall": "CreateBackup",
+  "omitRequests": ["ClientRequestToken", "BackupIds"],
+  "deletedStates": {
+    "Lifecycle": ["DELETED"]
+  },
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "VolumeId": {
+      "external": true
+    }
+  }
+}
