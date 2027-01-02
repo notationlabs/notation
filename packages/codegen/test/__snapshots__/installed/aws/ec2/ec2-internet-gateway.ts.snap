@@ -1,0 +1,203 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateInternetGatewayInput,
+  DescribeInternetGatewaysOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/internet-gateway"),
+  )
+).values;
+
+export type EC2InternetGatewayKey = {
+  InternetGatewayId: string;
+};
+
+export type EC2InternetGatewayCreateParams = {};
+
+export type EC2InternetGatewayUpdateParams = {};
+
+export type EC2InternetGatewayReadResult = {
+  Attachments?: v.InferOutput<
+    (typeof ec2InternetGatewayItems)["Attachments"]["value"]
+  >;
+  OwnerId?: string;
+};
+
+export type EC2InternetGatewaySchema = {
+  Key: EC2InternetGatewayKey;
+  CreateParams: EC2InternetGatewayCreateParams;
+  UpdateParams: EC2InternetGatewayUpdateParams;
+  ReadResult: EC2InternetGatewayReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns InternetGatewayId.
+// TODO: Tags is not a param, since CreateInternetGateway doesn't send it. It is
+//   set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2InternetGateway = resource<EC2InternetGatewaySchema>({
+  type: "aws/ec2/EC2InternetGateway",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2InternetGatewayItems = {
+  /** The ID of the internet gateway. */
+  InternetGatewayId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Any VPCs attached to the internet gateway. */
+  Attachments: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The current state of the attachment. */
+        State: v.optional(v.picklist(values["Attachments[].State"])),
+        /** The ID of the VPC. */
+        VpcId: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The ID of the Amazon Web Services account that owns the internet gateway. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2InternetGatewayCreateParams,
+): CreateInternetGatewayInput => ({});
+
+const readRequest = (key: EC2InternetGatewayKey) => ({});
+
+const deleteRequest = (key: EC2InternetGatewayKey) => ({
+  InternetGatewayId: key.InternetGatewayId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeInternetGatewaysOutput["InternetGateways"]
+  >[number],
+) => ({
+  Attachments: output.Attachments,
+  OwnerId: output.OwnerId,
+});
+
+/**
+ * Manages a gateway between a VPC and the internet.
+ *
+ * Follows the blueprint `aws/ec2/internet-gateway` at version 1.1.0.
+ */
+export const EC2InternetGateway = ec2InternetGateway
+  .defineSchema(ec2InternetGatewayItems)
+  .defineOperations({
+    // TODO: Creation allocates the gateway. Attach it to a VPC before using it
+    //   as a route target for that VPC.
+    // TODO: the request of CreateInternetGateway leaves out TagSpecifications,
+    //   which no field maps. The tags to assign to the internet gateway.
+    // TODO: the request of CreateInternetGateway leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateInternetGateway leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateInternetGateway leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateInternetGateway leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateInternetGateway leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createInternetGateway(createRequest(params));
+        return { InternetGatewayId: output.InternetGateway.InternetGatewayId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeInternetGateways leaves out NextToken, which
+    //   no field maps. The token returned from a previous paginated request.
+    // TODO: the request of DescribeInternetGateways leaves out MaxResults,
+    //   which no field maps. The maximum number of items to return for this
+    //   request.
+    // TODO: the request of DescribeInternetGateways leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeInternetGateways leaves out
+    //   InternetGatewayIds, which no field maps. The IDs of the internet
+    //   gateways.
+    // TODO: the request of DescribeInternetGateways leaves out Filters, which
+    //   no field maps. The filters.
+    // TODO: the request of DescribeInternetGateways leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeInternetGateways leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: DescribeInternetGateways sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeInternetGateways returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeInternetGatewaysOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeInternetGateways(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeInternetGateways);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.InternetGateways?.find(
+        (entry) => entry.InternetGatewayId === key.InternetGatewayId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2InternetGateway was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Detach the gateway from its VPC before deleting it.
+    // TODO: the request of DeleteInternetGateway leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteInternetGateway(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteInternetGateway);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EC2InternetGatewayInstance = InstanceType<
+  typeof EC2InternetGateway
+>;

@@ -29,6 +29,11 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
+  "aws/ec2/route": "The blueprint has no read operation",
+  "aws/ec2/route-table-association": "The blueprint has no read operation",
+  "aws/ec2/security-group-rule":
+    "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -36,6 +41,7 @@ const refused: Record<string, string> = {
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
@@ -85,6 +91,8 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // The draft calls DescribeStateMachine without the ARN.
+  "aws/sfn/state-machine": ["TS2769 "],
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],

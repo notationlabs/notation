@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudtrail/channel",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": { "Destinations": { "external": true } }
+}
