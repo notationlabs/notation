@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/iottwinmaker/scene",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "capabilities": {
+      "rejectClear": "AWS doesn't document how an update removes capabilities. Set the value that you want instead."
+    },
+    "sceneMetadata": {
+      "rejectClear": "AWS doesn't document how an update removes sceneMetadata. Set the value that you want instead."
+    }
+  }
+}

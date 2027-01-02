@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/qconnect/content-association",
+  "level": "untested",
+  "name": "QConnectContentAssociation",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "contentAssociationArn"
+  },
+  "fields": {
+    "knowledgeBaseId": {
+      "external": true
+    },
+    "contentId": {
+      "external": true
+    },
+    "association": {
+      "external": true
+    }
+  }
+}

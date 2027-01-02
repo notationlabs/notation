@@ -1,0 +1,38 @@
+{
+  "blueprint": "aws/quicksight/agent",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "readCall": "DescribeAgent",
+  "updateCalls": ["UpdateAgent"],
+  "omitRequests": [
+    "SpacesToAdd",
+    "SpacesToRemove",
+    "ActionConnectorsToAdd",
+    "ActionConnectorsToRemove"
+  ],
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "IconId": {
+      "rejectClear": "AWS does not document how to remove the icon. Set the icon that you want instead."
+    },
+    "StarterPrompts": {
+      "required": true
+    },
+    "WelcomeMessage": {
+      "required": true
+    },
+    "CustomPromptInput": {
+      "rejectClear": "AWS does not document how to remove the prompt. Set the prompt that you want instead.",
+      "writeOnly": true
+    },
+    "Spaces": {
+      "rejectReplace": "Change the spaces in QuickSight instead, and leave them in the code as they are"
+    },
+    "ActionConnectors": {
+      "rejectReplace": "Change the action connectors in QuickSight instead, and leave them in the code as they are"
+    }
+  }
+}

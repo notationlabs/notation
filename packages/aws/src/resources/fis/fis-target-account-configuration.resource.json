@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/fis/target-account-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "experimentTemplateId": {
+      "external": true
+    },
+    "accountId": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

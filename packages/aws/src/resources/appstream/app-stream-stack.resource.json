@@ -1,0 +1,57 @@
+{
+  "blueprint": "aws/appstream/stack",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["AttributesToDelete", "DeleteStorageConnectors"],
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "DisplayName": {
+      "clear": ""
+    },
+    "StorageConnectors": {
+      "rejectClear": "Deploy can't remove StorageConnectors once it is set. Set the value that you want instead."
+    },
+    "RedirectURL": {
+      "rejectClear": "Deploy can't remove RedirectURL once it is set. Set the value that you want instead."
+    },
+    "FeedbackURL": {
+      "rejectClear": "Deploy can't remove FeedbackURL once it is set. Set the value that you want instead."
+    },
+    "UserSettings": {
+      "rejectClear": "Deploy can't remove UserSettings once it is set. Set the value that you want instead."
+    },
+    "ApplicationSettings": {
+      "rejectClear": "AWS doesn't document how an update removes ApplicationSettings. Set the value that you want instead."
+    },
+    "AccessEndpoints": {
+      "external": true,
+      "rejectClear": "Deploy can't remove AccessEndpoints once it is set. Set the value that you want instead."
+    },
+    "EmbedHostDomains": {
+      "rejectClear": "Deploy can't remove EmbedHostDomains once it is set. Set the value that you want instead."
+    },
+    "StreamingExperienceSettings": {
+      "rejectClear": "Deploy can't remove StreamingExperienceSettings once it is set. Set the value that you want instead."
+    },
+    "ContentRedirection": {
+      "rejectClear": "Deploy can't remove ContentRedirection once it is set. Set the value that you want instead."
+    },
+    "WebAuthnRedirection": {
+      "rejectClear": "Deploy can't remove WebAuthnRedirection once it is set. Set the value that you want instead."
+    },
+    "AgentAccessConfig": {
+      "external": true,
+      "rejectClear": "Deploy can't remove AgentAccessConfig once it is set. Set the value that you want instead."
+    },
+    "StorageConnectorAuthentication": {
+      "rejectClear": "Deploy can't remove StorageConnectorAuthentication once it is set. Set the value that you want instead."
+    },
+    "NetworkOptimizerConfiguration": {
+      "rejectClear": "Deploy can't remove NetworkOptimizerConfiguration once it is set. Set the value that you want instead."
+    }
+  },
+  "deletionRefused": "Stop the fleets of the stack and disassociate them from it first.",
+  "outputs": ["Arn"]
+}

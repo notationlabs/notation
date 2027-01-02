@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/iot/package-version",
+  "level": "untested",
+  "outputs": ["packageVersionArn"],
+  "deletes": false,
+  "updateCalls": ["UpdatePackageVersion"],
+  "omitRequests": ["action", "clientToken"],
+  "fields": {
+    "packageName": {
+      "external": true
+    },
+    "artifact": {
+      "external": true,
+      "rejectClear": "AWS does not document how to remove the artifact. Set it to the value that you want instead."
+    },
+    "attributes": {
+      "rejectClear": "AWS does not document how to remove the attributes. Set it to the value that you want instead."
+    },
+    "recipe": {
+      "rejectClear": "AWS does not document how to remove the recipe. Set it to the value that you want instead."
+    },
+    "description": {
+      "rejectClear": "AWS does not document how to remove the description. Set it to the value that you want instead."
+    }
+  }
+}
