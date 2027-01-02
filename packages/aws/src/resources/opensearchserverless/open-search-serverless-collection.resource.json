@@ -26,5 +26,8 @@
       "external": true
     }
   },
-  "outputs": ["arn", "collectionEndpoint", "dashboardEndpoint"]
+  "outputs": ["arn", "collectionEndpoint", "dashboardEndpoint"],
+  "missingReasons": {
+    "collectionErrorDetails[].errorCode": ["NOT_FOUND"]
+  }
 }

@@ -10,5 +10,8 @@
     "indexSchema": {
       "required": true
     }
+  },
+  "documents": {
+    "indexSchema": "AWS describes it as the JSON schema definition of the index, with its field mappings and settings, which the author of the index chooses."
   }
 }

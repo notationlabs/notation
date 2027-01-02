@@ -11,5 +11,8 @@
       "required": true
     }
   },
-  "outputs": ["arn"]
+  "outputs": ["arn"],
+  "missingReasons": {
+    "collectionGroupErrorDetails[].errorCode": ["NOT_FOUND"]
+  }
 }

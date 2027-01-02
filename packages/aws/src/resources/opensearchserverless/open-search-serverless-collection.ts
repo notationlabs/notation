@@ -254,7 +254,14 @@ const readOutput = async (key: OpenSearchServerlessCollectionKey) => {
         const page = await openSearchServerless.batchGetCollection(
           readRequest(key),
         );
-        return { entries: page.collectionDetails };
+        return {
+          entries: page.collectionDetails,
+          failures: [
+            ...(page.collectionErrorDetails ?? []).filter(
+              (entry) => !["NOT_FOUND"].includes(String(entry.errorCode)),
+            ),
+          ],
+        };
       },
       (entry) => [entry.id],
       [key.CollectionId],

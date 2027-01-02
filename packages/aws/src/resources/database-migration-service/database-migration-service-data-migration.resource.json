@@ -29,5 +29,6 @@
     "SelectionRules": {
       "required": true
     }
-  }
+  },
+  "beforeDelete": false
 }
