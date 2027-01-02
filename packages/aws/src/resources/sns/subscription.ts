@@ -300,7 +300,8 @@ type Listed = ListSubscriptionsByTopicOutput["Subscriptions"][number];
 
 /**
  * Looks through every page for a subscription of the endpoint. It ignores the
- * case, because SNS might store an email address in another one.
+ * case of an email address, because SNS might store it in another one. The
+ * names in an ARN are case-sensitive.
  */
 async function findSubscription({
   TopicArn,
@@ -308,6 +309,8 @@ async function findSubscription({
   Endpoint,
 }: SubscriptionParams): Promise<Listed | undefined> {
   const sns = snsClient();
+  const comparable = (endpoint: string) =>
+    isEmail(Protocol) ? endpoint.toLowerCase() : endpoint;
   const tokens = new Set<string>();
   let NextToken: string | undefined;
   do {
@@ -320,7 +323,7 @@ async function findSubscription({
     const found = (page.Subscriptions ?? []).find(
       (entry) =>
         entry.Protocol === Protocol &&
-        entry.Endpoint.toLowerCase() === Endpoint.toLowerCase(),
+        comparable(entry.Endpoint) === comparable(Endpoint),
     );
     if (found) return found;
     NextToken = page.NextToken || undefined;

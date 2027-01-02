@@ -198,6 +198,16 @@ describe("ownership", () => {
     expect(subscriptions.size).toBe(2);
   });
 
+  it("tells two queues apart whose names only differ in case", async () => {
+    subscriptions.set("also theirs", {
+      Protocol: "sqs",
+      Endpoint: queue.replace("orders", "Orders"),
+      attributes: {},
+    });
+    await sns.deploy(base);
+    expect(ours()).toMatchObject({ Endpoint: queue });
+  });
+
   it("neither takes over nor deletes a subscription whose create lost its reply", async () => {
     sns.after.subscribe = () => {
       throw lostReply("sns", "Subscribe");

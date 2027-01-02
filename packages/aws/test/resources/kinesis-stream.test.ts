@@ -262,6 +262,20 @@ describe("loss protection", () => {
     expect(live().RetentionPeriodHours).toBe(168);
   });
 
+  it("only stops the encryption of someone else if config asks for it", async () => {
+    await kinesis.deploy(base);
+    Object.assign(live(), { EncryptionType: "KMS", KeyId: "alias/theirs" });
+    await expect(kinesis.deploy(base)).resolves.toBe("noop");
+    const tagged = { ...base, Tags: { team: "shop" } };
+    await kinesis.deploy(tagged);
+    expect(methods()).toEqual(["tagResource"]);
+
+    const plain = { ...tagged, EncryptionType: "NONE" as const };
+    await expect(kinesis.deploy(plain)).resolves.toBe("drift-update");
+    expect(methods()).toEqual(["stopStreamEncryption"]);
+    expect(live().EncryptionType).toBe("NONE");
+  });
+
   it("refuses to drop the encryption or the record size from config", async () => {
     const encrypted = {
       ...base,

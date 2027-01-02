@@ -37,7 +37,7 @@ The output is `StreamARN`. **AWS charges for a stream until you delete it, also 
 Deploy changes a stream in place, except for its name. Kinesis takes one change at a time, and deploy waits for each of them.
 
 - **A shorter `RetentionPeriodHours` loses the older records.** Deploy only shortens it if you write a lower number. It refuses a change that removes the parameter while it is above 24. If someone made the retention longer outside Notation, deploy keeps that.
-- Deploy refuses a change that removes `EncryptionType: "KMS"`. Set `"NONE"` to stop the encryption of new records.
+- Deploy refuses a change that removes `EncryptionType: "KMS"`. Set `"NONE"` to stop the encryption of new records. If someone else turns the encryption on and your config doesn't set `EncryptionType`, deploy keeps it on.
 - A change of `StreamMode` works twice in 24 hours.
 - `ShardCount` must be between half and twice the current number of shards. Deploy sends it only when you change it, so a tool that scales the stream can keep its number.
 - Deploy doesn't compare `KeyId` with the key of the stream. If someone changes the key outside Notation, deploy can't tell.
@@ -69,7 +69,7 @@ Deploy needs these actions of `kinesis` on the stream:
 | `StreamModeDetails` | Required. `{ StreamMode: "ON_DEMAND" }` or `{ StreamMode: "PROVISIONED" }` |
 | `ShardCount` | Required for `PROVISIONED`, and refused for `ON_DEMAND` |
 | `RetentionPeriodHours` | From 24 to 8,760. Defaults to 24 |
-| `EncryptionType` | `"KMS"` or `"NONE"`. Defaults to `"NONE"` |
+| `EncryptionType` | `"KMS"` or `"NONE"`. A new stream without it isn't encrypted |
 | `KeyId` | Required for `"KMS"`. The KMS key that encrypts new records |
 | `ShardLevelMetrics` | Names of metrics to publish for each shard, such as `["IncomingBytes"]`. AWS charges for them |
 | `MaxRecordSizeInKiB` | From 1,024 to 10,240 |

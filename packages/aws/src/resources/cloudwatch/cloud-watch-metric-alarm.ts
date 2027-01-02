@@ -23,10 +23,12 @@ import {
 } from "src/resources/utils/tags";
 import { AwsSchema } from "src/resources/utils/types";
 
-const { values } = await optionalPackage(
-  "cloudwatch",
-  () => import("@notation/blueprints-aws-cloudwatch/alarm"),
-);
+const values = (
+  await optionalPackage(
+    "cloudwatch",
+    () => import("@notation/blueprints-aws-cloudwatch/alarm"),
+  )
+).values;
 
 const wholeNumber = (min: number, max = Number.MAX_SAFE_INTEGER) =>
   v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));

@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { snsClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type SNSSubscriptionKey = {
   SubscriptionArn: string;
@@ -56,6 +57,11 @@ export type SNSSubscriptionSchema = {
   ReadResult: SNSSubscriptionReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type SNSSubscriptionDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: A topic, a protocol and an endpoint identify one subscription. The same
 //   queue on another topic, or the endpoint written another way, is another
 //   subscription.
@@ -64,7 +70,6 @@ export type SNSSubscriptionSchema = {
 //   the params makes, since AWS assigns SubscriptionArn.
 // TODO: depend on aws/sns/topic, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const snsSubscription = resource<SNSSubscriptionSchema>({
   type: "aws/sns/SNSSubscription",
   provider: "@notation/aws/resources",
@@ -513,6 +518,10 @@ export const SNSSubscription = snsSubscription
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<SNSSubscriptionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SubscriptionRoleArn: deps.role.output.Arn,
+  }));
 
 export type SNSSubscriptionInstance = InstanceType<typeof SNSSubscription>;

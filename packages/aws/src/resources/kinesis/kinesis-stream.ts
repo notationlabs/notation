@@ -28,10 +28,12 @@ import {
 import { AwsSchema } from "src/resources/utils/types";
 import { keepContext, waiting } from "src/resources/utils/wait";
 
-const { values } = await optionalPackage(
-  "kinesis",
-  () => import("@notation/blueprints-aws-kinesis/stream"),
-);
+const values = (
+  await optionalPackage(
+    "kinesis",
+    () => import("@notation/blueprints-aws-kinesis/stream"),
+  )
+).values;
 
 // `ALL` stands for the other values, which a read might return in its place.
 const SHARD_METRICS = [
@@ -246,6 +248,13 @@ export const KinesisStream = kinesisStreamSchema.defineOperations({
     // that someone else set isn't a difference.
     const keepsMore =
       params !== undefined && retention > (wanted ?? DEFAULT_RETENTION_HOURS);
+    const EncryptionType = live.EncryptionType ?? "NONE";
+    // Without the encryption, new records would be stored as plain text. So
+    // only "NONE" in config makes the encryption of someone else a difference.
+    const keepsEncryption =
+      params !== undefined &&
+      params.EncryptionType === undefined &&
+      EncryptionType === "KMS";
     return inConfigOrder(
       {
         StreamName,
@@ -254,7 +263,7 @@ export const KinesisStream = kinesisStreamSchema.defineOperations({
           StreamMode: modeOf(live),
         },
         ...(!keepsMore && { RetentionPeriodHours: retention }),
-        EncryptionType: live.EncryptionType ?? "NONE",
+        ...(!keepsEncryption && { EncryptionType }),
         ShardLevelMetrics: shardMetrics(live),
         MaxRecordSizeInKiB: live.MaxRecordSizeInKiB,
         RecordDistributionStrategy: live.RecordDistributionStrategy,
@@ -568,15 +577,16 @@ function nextRetentionStep(
 }
 
 /**
- * Sends a new key once, because a read can return it in another form. A stop
- * sends the key that the stream has, which Kinesis requires.
+ * Sends a new key once, because a read can return it in another form. Only
+ * "NONE" in config stops the encryption. A stop sends the key that the stream
+ * has, which Kinesis requires.
  */
 function nextEncryptionStep(
   { names, params }: Target,
   live: Stream,
   sent: readonly string[],
 ): Step | undefined {
-  const { StreamName, EncryptionType = "NONE", KeyId } = params;
+  const { StreamName, EncryptionType, KeyId } = params;
   const changesKey = names.includes("KeyId") && !sent.includes("KeyId");
   if (!names.includes("EncryptionType") && !changesKey) return undefined;
   const kinesis = kinesisClient();
@@ -593,7 +603,7 @@ function nextEncryptionStep(
         }),
     };
   }
-  if (!encrypted) return undefined;
+  if (!encrypted || EncryptionType !== "NONE") return undefined;
   return {
     id: "EncryptionType",
     send: () =>
