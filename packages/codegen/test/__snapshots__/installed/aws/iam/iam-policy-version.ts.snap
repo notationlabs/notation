@@ -1,0 +1,183 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePolicyVersionInput,
+  GetPolicyVersionOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+import type { IAMPolicyInstance } from "src/resources/iam/iam-policy";
+
+export type IAMPolicyVersionKey = {
+  PolicyArn: string;
+  VersionId: string;
+};
+
+export type IAMPolicyVersionCreateParams = {
+  PolicyArn: string;
+  PolicyDocument: string;
+};
+
+export type IAMPolicyVersionUpdateParams = {};
+
+export type IAMPolicyVersionReadResult = {
+  IsDefaultVersion?: boolean;
+  CreateDate?: Date;
+};
+
+export type IAMPolicyVersionSchema = {
+  Key: IAMPolicyVersionKey;
+  CreateParams: IAMPolicyVersionCreateParams;
+  UpdateParams: IAMPolicyVersionUpdateParams;
+  ReadResult: IAMPolicyVersionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMPolicyVersionDependencies = {
+  policy: IAMPolicyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VersionId.
+const iamPolicyVersion = resource<IAMPolicyVersionSchema>({
+  type: "aws/iam/IAMPolicyVersion",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamPolicyVersionItems = {
+  // TODO: check: 20 to 2048 characters.
+  /**
+   * The Amazon Resource Name (ARN) of the IAM policy to which you want to add a new version.
+   *
+   * Constraint: 20 to 2048 characters
+   */
+  PolicyArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier for the policy version. */
+  VersionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 131072 characters, matching
+  //   ^[\u0009\u000A\u000D\u0020-\u00FF]+$.
+  /**
+   * The JSON policy document that you want to use as the content for this new version of the policy.
+   *
+   * Constraint: 1 to 131072 characters, matching ^[\u0009\u000A\u000D\u0020-\u00FF]+$
+   */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Specifies whether the policy version is set as the policy's default version. */
+  IsDefaultVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The date and time, in ISO 8601 date-time format, when the policy version was created. */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMPolicyVersionCreateParams,
+): CreatePolicyVersionInput => ({
+  PolicyArn: params.PolicyArn,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const keyRequest = (key: IAMPolicyVersionKey) => ({
+  PolicyArn: key.PolicyArn,
+  VersionId: key.VersionId,
+});
+
+const readParams = (output: GetPolicyVersionOutput) => ({
+  PolicyDocument: output.PolicyVersion?.Document,
+  IsDefaultVersion: output.PolicyVersion?.IsDefaultVersion,
+  CreateDate: output.PolicyVersion?.CreateDate,
+});
+
+/**
+ * A version of a customer managed IAM policy.
+ *
+ * Follows the blueprint `aws/iam/policy-version` at version 1.0.0.
+ */
+export const IAMPolicyVersion = iamPolicyVersion
+  .defineSchema(iamPolicyVersionItems)
+  .defineOperations({
+    // TODO: If there are already five versions, delete a nondefault version
+    //   before creating another. SetAsDefault can make the new version effective
+    //   as part of creation.
+    // TODO: the request of CreatePolicyVersion leaves out SetAsDefault, which
+    //   no field maps. Specifies whether to set this version as the policy's
+    //   default version.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        const output = await iam.createPolicyVersion(createRequest(params));
+        return { VersionId: output.PolicyVersion.VersionId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: The Query API returns the version document URL-encoded. Some SDKs
+    //   decode it for the caller.
+    read: async (key) => {
+      let output: GetPolicyVersionOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getPolicyVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getPolicyVersion);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMPolicyVersion was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: DeletePolicyVersion cannot delete the default version. Select a
+    //   different default first, or delete the policy to remove the default along
+    //   with it.
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deletePolicyVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deletePolicyVersion);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<IAMPolicyVersionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    PolicyArn: deps.policy.output.Arn,
+  }));
+
+export type IAMPolicyVersionInstance = InstanceType<typeof IAMPolicyVersion>;

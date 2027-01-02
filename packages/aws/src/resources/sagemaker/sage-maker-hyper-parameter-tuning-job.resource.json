@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/sagemaker/hyper-parameter-tuning-job",
+  "level": "untested",
+  "deletes": "tuning job record and results",
+  "waitStates": {},
+  "fields": {
+    "TrainingJobDefinition": {
+      "external": true
+    },
+    "TrainingJobDefinitions": {
+      "external": true
+    }
+  },
+  "waitForDelete": true
+}

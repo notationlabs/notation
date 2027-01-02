@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/athena/prepared-statement",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "WorkGroup": { "external": true },
+    "Description": { "required": true }
+  }
+}

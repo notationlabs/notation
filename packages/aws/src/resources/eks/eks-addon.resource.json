@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/eks/addon",
+  "level": "untested",
+  "deletes": "software in the cluster",
+  "omitRequests": ["clientRequestToken", "resolveConflicts", "preserve"],
+  "fields": {
+    "clusterName": { "external": true },
+    "addonVersion": { "required": true },
+    "serviceAccountRoleArn": { "external": true, "clearByOmission": true },
+    "configurationValues": { "clear": "{}" },
+    "podIdentityAssociations": {
+      "external": true,
+      "writeOnly": true,
+      "clear": []
+    }
+  }
+}
