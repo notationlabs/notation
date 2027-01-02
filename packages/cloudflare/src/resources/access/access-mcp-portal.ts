@@ -20,6 +20,10 @@ import {
   explainUnsetSettings,
   unsetSettings,
 } from "src/resources/utils/unset-settings";
+import {
+  lostSettings,
+  refuseLostSettings,
+} from "src/resources/utils/lost-limits";
 
 export type AccessMcpPortalKey = {
   McpPortalId: string;
@@ -399,7 +403,7 @@ export const AccessMcpPortal = accessMcpPortal
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, patch, params) => {
+    update: async (key, patch, params, state) => {
       if ("AllowCodeMode" in patch && params.AllowCodeMode === undefined)
         throw new Error(
           "AllowCodeMode can't be removed, because Cloudflare doesn't document what an update without it does. Set it to the value that fits CodeMode.",
@@ -413,6 +417,14 @@ export const AccessMcpPortal = accessMcpPortal
           "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one.",
         );
       const current = await readOutput(key);
+      refuseLostSettings(
+        "This AccessMcpPortal",
+        lostSettings(
+          readParams(current),
+          { patch, params, state },
+          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
+        ),
+      );
       const unset = unsetSettings(
         patch,
         params,

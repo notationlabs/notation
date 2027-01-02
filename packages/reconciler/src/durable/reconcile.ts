@@ -835,6 +835,7 @@ export async function* renewCredentials(
     resourceParams,
     patch: action.patch,
     recordedParams,
+    hasLateOutput: node.hasLateOutput,
     persistedOutput: node.output,
     config: withCredentialVersions(node.config, versions),
     dependsOn,
@@ -984,6 +985,7 @@ async function* applyAction(
         ...shared,
         patch: action.patch,
         recordedParams: shared.recordedParams ?? session.node?.params ?? {},
+        hasLateOutput: session.node?.hasLateOutput,
         ...(action.decision === "drift-update"
           ? { observedOutput: action.observed }
           : {}),
@@ -1789,6 +1791,8 @@ export async function* deleteResource(
                     recentUpdates: undefined,
                     needsRead: undefined,
                     pendingDelete: undefined,
+                    // The retired instance didn't keep its mark.
+                    hasLateOutput: true,
                     lastOperation: "create",
                     config: promoted.config,
                     params: promoted.params,
