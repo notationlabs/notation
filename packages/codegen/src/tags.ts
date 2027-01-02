@@ -58,7 +58,7 @@ const KEYS = /^(\w*tag)?keys?(list)?$/i;
 // What a read can take besides the resource. Each has no effect on which
 // resource the read finds when a request leaves it out.
 const READ_OPTIONS =
-  /^(max(results|records|items)|limit|pagesize|nexttoken|marker|nextmarker|dryrun|filters|locale|acceptlanguage)$/i;
+  /^(max(results|records|items)|limit|page_?size|per_page|order|direction|nexttoken|marker|nextmarker|dryrun|filters|locale|acceptlanguage)$/i;
 
 /**
  * True if a read of the whole resource can leave out the path, such as the size

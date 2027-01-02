@@ -55,9 +55,11 @@ Use `writeOnly: true` for an input the read omits. This includes an input that t
 
 The `package.json` of `@notation/aws` decides whether a service is included or [optional](../../docs/providers/aws/overview.md#optional-services), and the decisions don't repeat it. For an optional service, codegen uses the client in `src/resources/<service>/client.ts`, sets `provider` to `@notation/aws/resources/<service>`, and loads the values of the blueprint package with `optionalPackage`. Add a new service with `pok aws add <service>` before you generate its resources.
 
-## Reads of AWS resources
+## Reads that find the resource in a list
 
-Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+Many services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+
+Cloudflare numbers the pages of many lists. Codegen accepts such a list only if the answer says how many pages it has. An entry moves to an earlier page when one before it is deleted, so the read goes through several pages a second time before it takes the resource for missing. Codegen refuses a Cloudflare list that returns its pages by a cursor, or that takes a limit without a page number.
 
 Codegen refuses a list whose entries lack the key, or whose next page it can't find. Options of a read that don't decide which resource it finds, such as `MaxResults` and `Filters`, need no entry in `omitRequests`. If a request can send a field at two paths, `omitRequests` can name all but one of them.
 
@@ -156,6 +158,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - A member of an object whose name can't be a name in Blood, such as `600`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late
+- A resource that a read finds in a list
 - Enum values that aren't names in Blood, such as `1.0` and `<=`, and values that differ only in case
 - A `pattern` for a reference or a secret, or one with syntax that might mean something else in Blood, such as `\s` or a named group
 
@@ -167,7 +170,7 @@ Run `blood check blood/packages` and `blood test blood/packages` after you add a
 
 ## Ownership and changes
 
-Generation requires a direct read and delete by the full key. For AWS, a read can also [find the key in a list](#reads-of-aws-resources). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+Generation requires a direct read and delete by the full key. A read can also [find the key in a list](#reads-that-find-the-resource-in-a-list). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
 
 - For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
 - For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.

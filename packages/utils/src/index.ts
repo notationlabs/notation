@@ -10,6 +10,7 @@ export function isErrorWithCode(
   );
 }
 
+export { findEntry } from "./find-entry";
 export { setEntry } from "./set-entry";
 export { sortedJson } from "./sorted-json";
 export {

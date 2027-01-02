@@ -409,6 +409,9 @@ export type Plan = {
    * Undefined if the app chooses the whole key.
    */
   assignedKey?: string;
+
+  /** Whether the read finds the resource in a list. */
+  inList: boolean;
 };
 
 /**
@@ -437,8 +440,8 @@ export function generate(
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     const declared =
       context.operations.get(lifecycle) ??
-      // An AWS read can find the resource in a list.
-      (lifecycle === "read" && blueprint.provider === "AWS"
+      // A read can find the resource in a list.
+      (lifecycle === "read"
         ? context.operations.get("list" as Lifecycle)
         : undefined);
     const op = declared && {
@@ -700,10 +703,10 @@ export function generate(
   ) {
     unsupported("The client does not expose a typed result");
   }
-  if (blueprint.provider === "AWS" && shape.list !== undefined) {
+  if (shape.list !== undefined) {
     const problem = listProblem(index, keys, read.call, shape);
     if (problem) unsupported(problem);
-  } else if (shape.list !== undefined || read.call.pageParameter) {
+  } else if (read.call.pageParameter) {
     unsupported("Need a direct read by key");
   }
   for (const op of [read, ...updates, remove]) {
@@ -889,6 +892,7 @@ export function generate(
       params,
       operations,
       readValues: values.at,
+      inList: shape.list !== undefined,
       assignedKey:
         returned && outputPath(blueprint, create.call)(returned.path),
     },
@@ -2848,15 +2852,53 @@ function listProblem(
   const sent = sentFields(index, call);
   const unknown = keys.find((key) => !returned(key) && !sent.includes(key));
   if (unknown) return `The entries of the read lack ${unknown}`;
+  // Such as the Worker of a build trigger, whose key has only the trigger.
+  const parent = call.sends.find(
+    (entry) =>
+      call.name.includes(`{${entry.path}}`) &&
+      !(isMapped(entry) && keys.includes(entry.field)),
+  );
+  if (parent)
+    return `${call.name} needs ${parent.path}, which isn't in the key`;
   // A request can take only part of the key, such as the account.
   const own = keys.filter((key) => index.get(key).role === "output");
   const names = own.length ? own : keys.slice(-1);
   const unmatched = names.find((key) => !returned(key));
   if (unmatched) return `The entries of the read lack ${unmatched}`;
   // A missing page would make deploy create the resource again.
-  return pageOf(call) === null
+  const page =
+    index.blueprint.provider === "AWS" ? pageOf(call) : numberedPages(call);
+  return page === null
     ? `Cannot tell how to read every page of ${call.name}`
     : undefined;
+}
+
+/**
+ * Returns whether a Cloudflare call lists its result in numbered pages, or null
+ * if the blueprint doesn't say how to get the next page.
+ */
+function numberedPages(call: Call): boolean | null {
+  const returns = (name: string) =>
+    call.returns.some((entry) => entry.path === `result_info.${name}`);
+  if (
+    call.pageParameter === "page" ||
+    call.sends.some(({ path }) => path === "page")
+  ) {
+    return (
+      returns("total_pages") ||
+      (returns("total_count") && returns("per_page")) ||
+      null
+    );
+  }
+  const partial =
+    call.pageParameter ||
+    call.sends.some(({ path }) =>
+      /^(cursor|limit|offset|page\w*|per_page)$/.test(path),
+    ) ||
+    call.returns.some(({ path }) =>
+      /^result_info\.(cursor|next|total)/.test(path),
+    );
+  return partial ? null : false;
 }
 
 type ResourceInput = {
@@ -2908,9 +2950,10 @@ function resourceModule(
       (op) => op.lifecycle === item.operation && op.call.name === item.call,
     )!;
     if (
-      blueprint.provider === "AWS" &&
       item.operation === "read" &&
-      isReadOption(op.call, item.path)
+      (blueprint.provider === "AWS" || shape.list !== undefined) &&
+      (isReadOption(op.call, item.path) ||
+        (item.path === "page" && numberedPages(op.call)))
     ) {
       return false;
     }
@@ -2943,9 +2986,9 @@ function resourceModule(
     if (
       entry &&
       isMapped(entry) &&
-      blueprint.provider === "AWS" &&
       item.operation === "read" &&
       shape.list !== undefined &&
+      !op.call.name.includes(`{${item.path}}`) &&
       !isRequiredBy(context.index.get(entry.field), op.call.name)
     ) {
       return false;
@@ -3047,7 +3090,12 @@ function resourceModule(
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       checksFailures: body.code.some((code) => code.includes("checkFailures(")),
-      findsEntry: Boolean(spec) && shape.list !== undefined,
+      findsEntry:
+        Boolean(spec) && shape.list !== undefined
+          ? ["findEntry", "findInPages"].filter((name) =>
+              body.helpers.some((code) => code.includes(`${name}(`)),
+            )
+          : [],
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
@@ -3145,8 +3193,8 @@ type ImportedNames = {
   /** Whether a call can list failures in its answer. */
   checksFailures: boolean;
 
-  /** Whether the read finds the resource in a list. */
-  findsEntry: boolean;
+  /** The functions that find the resource in a list, if the read does. */
+  findsEntry: string[];
 
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
@@ -3220,8 +3268,8 @@ function resourceImports(
     ...(names.checksFailures
       ? [{ from: "src/resources/utils/failures", names: ["checkFailures"] }]
       : []),
-    ...(names.findsEntry
-      ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
+    ...(names.findsEntry.length
+      ? [{ from: "src/resources/utils/find-entry", names: names.findsEntry }]
       : []),
     ...(names.leavesOutputs
       ? [
@@ -4368,7 +4416,7 @@ function operationBodies(
     : client.outputType(read.call);
   const readOutput = `      let output: ${outputType} | undefined;\n${tryCall(
     inList
-      ? `output = await ${findInList(client, read.call, readRequest, shape, keys)};`
+      ? `output = await ${findInList(client, read.call, readRequest, shape, keys, context.blueprint.provider === "AWS")};`
       : `output = await ${call(read, readRequest)};`,
     handler(read, [
       `if (known?.kind !== "not found") {`,
@@ -4590,8 +4638,10 @@ function findInList(
   request: string,
   { list, members, deleted }: ReadShape,
   keys: Param[],
+  isAws: boolean,
 ): string {
-  const page = pageOf(call);
+  const numbered = !isAws && numberedPages(call);
+  const page = isAws ? pageOf(call) : undefined;
   const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
   const own = keys.flatMap((param) => {
     const member = members.find((entry) => entry.field === param.path);
@@ -4599,6 +4649,9 @@ function findInList(
       ? [[`entry.${member.path.replace(/\./g, "?.")}`, `key.${param.name}`]]
       : [];
   });
+  if (numbered) {
+    return `findInPages(async (number) => { const page = await ${client.method(call)}({ ...${request}, page: number }); return { entries: ${entries}, info: page.result_info }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  }
   const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
   return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
 }
@@ -4761,7 +4814,10 @@ function createdKey(
   // A create that sends one entry of a list body answers with a list too. The
   // blueprint doesn't record that the answer has an entry for each entry of
   // the request, so the create checks that it has one.
-  const oneEntry = sendsOneEntry(blueprint, create.call);
+  // Some Cloudflare creates of one resource answer with a list too.
+  const oneEntry =
+    sendsOneEntry(blueprint, create.call) ||
+    (context.spec !== undefined && blueprint.provider === "Cloudflare");
   let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];

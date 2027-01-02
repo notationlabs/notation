@@ -110,6 +110,7 @@ function checkSupported(plan: Plan) {
   }
   if (!plan.assignedKey) refuse("a key that the provider doesn't assign");
   if (/[.[]/.test(plan.assignedKey!)) refuse("a key inside another value");
+  if (plan.inList) refuse("a read that finds the resource in a list");
   if (spec.outputs.length) refuse("outputs other than the key");
   if (spec.deletionRefused) refuse("deletionRefused");
   const lag =
