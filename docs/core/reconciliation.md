@@ -71,12 +71,37 @@ Skipping drift detection still allows recovery reads. After an [interrupted dele
 
 ### Settings that your code leaves out
 
-Plan doesn't show a setting that someone changed outside Notation if your code doesn't have it and the resource has no default for it. Many AWS updates remove such a setting unless the request contains it. So for most AWS resources, deploy reads the resource before an update and sends these settings back.
+Plan doesn't show a setting that someone changed outside Notation if your code doesn't have it and the resource has no default for it. Many AWS updates remove such a setting unless the request contains it. So for most AWS resources, and for many Cloudflare resources, deploy reads the resource before an update and sends these settings back.
 
-- **You delete a setting from your code** – Deploy removes it from the resource too, or refuses if AWS can't remove it.
-- **AWS refuses a setting that deploy sends back** – The deploy fails, and the error names the settings. Set them in your code.
-- **A setting contains a secret, or AWS doesn't return all of it** – Deploy doesn't send it back, so an update might remove it. The description of the resource in your editor names these settings.
+- **You delete a setting from your code** – Deploy removes it from the resource too, or refuses if the provider can't remove it.
+- **The provider refuses a setting that deploy sends back** – The deploy fails, and the error names the settings. Set them in your code.
+- **A setting contains a secret, or the provider doesn't return all of it** – Deploy doesn't send it back, so an update might remove it. The description of the resource in your editor names these settings.
 - **Someone changes the setting while deploy makes the update** – Their change can be lost.
+
+### Changes that an update can undo
+
+An update can undo a change that someone made outside Notation. This matters most for a resource that controls access, because the update can let someone in again.
+
+**If your code for the resource hasn't changed**, plan shows a changed setting as drift, and deploy restores the value in your code. Plan doesn't show a setting that your code leaves out, unless the resource has a default for it. For some resources, plan also doesn't show that someone removed a setting that your code has.
+
+**If you changed the code of the resource**, plan shows only your own change. But many updates send all the settings in your code, so they can undo another change too. For example:
+
+1. Your code allows two IP ranges, and someone removes one of them in the console.
+2. You change only the description in your code.
+3. Plan shows only the description, but the update allows both IP ranges again.
+
+**If a deploy failed**, the next one can remove a setting that someone else added. For example:
+
+1. Someone adds an IP range to block in the console.
+2. You add the same setting to your code, and the provider refuses the update.
+3. You remove the setting from your code again.
+4. Plan shows that the setting will be deleted, and the update removes the IP range that someone else added. If the provider can't remove the setting, deploy fails instead.
+
+To avoid this, change a resource that controls access in your code, and not in the console. If someone had to change it in the console, make the same change in your code before the next deploy. To see whether someone changed a setting that your code has, run `notation plan` before you edit your code.
+
+Cloudflare API tokens and most Access resources are stricter. Deploy refuses an update that would remove a setting that your code never had, if the setting can limit access. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
+
+Deploy still removes a few settings that clearly give more access, such as a linked policy that allows everyone. There is a gap after a destroy that failed, or a write whose result deploy couldn't read. If the Blood engine or v0.45.0 ran the deploy after that, a later deploy can remove a setting that someone else made. A replacement creates a new resource without any of these settings.
 
 ## Replacement
 
