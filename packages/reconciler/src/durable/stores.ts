@@ -55,6 +55,7 @@ const resourceRecordSchema = v.objectWithRest(
     ),
     pendingDelete: v.optional(v.boolean()),
     needsRead: v.optional(v.boolean()),
+    hasObservedParams: v.optional(v.boolean()),
     // Only the operations that leave a record behind: delete removes the
     // store, and drift repair persists as "update". "creating" is written
     // before a create is attempted.

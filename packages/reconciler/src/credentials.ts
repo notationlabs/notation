@@ -195,20 +195,26 @@ export function getOperationState(resource: BaseResource): {} {
  * The params of a state record as `update` receives them in `recorded`. A param
  * that holds a credential or a sensitive value is `undefined`, also if this
  * process has the value, so that an update can't send it back or compare its
- * hash.
+ * hash. It leaves out a param that the code left `undefined`, and a name that the
+ * schema no longer has, because such a value can be a secret.
  */
 export function getRecordedParams(
   resource: BaseResource,
   params: Record<string, unknown>,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(params).map(([name, value]) => {
-      const isHidden =
-        resource.schema[name]?.sensitive ||
-        containsSensitiveMarker(value) ||
-        findCredentialMarkers({ [name]: value }).length > 0;
-      return [name, isHidden ? undefined : structuredClone(value)];
-    }),
+    Object.entries(params)
+      .filter(
+        ([name, value]) =>
+          value !== undefined && Object.hasOwn(resource.schema, name),
+      )
+      .map(([name, value]) => {
+        const isHidden =
+          resource.schema[name]!.sensitive ||
+          containsSensitiveMarker(value) ||
+          findCredentialMarkers({ [name]: value }).length > 0;
+        return [name, isHidden ? undefined : structuredClone(value)];
+      }),
   );
 }
 

@@ -1315,15 +1315,18 @@ export type ResourceOperationsOptions<
    * sends every param to the provider has to leave it out of the request.
    *
    * `state` has what the last read returned, so it can have a setting that
-   * someone else has made. `recorded` has only the params that the last finished
-   * deploy had, so use it to tell if the code had a setting. `patch` can't tell
-   * that after an update that failed, because it then names each param that the
-   * failed update could have changed.
+   * someone else has made. `recorded` has only the params of the last create or
+   * update of this resource that finished, so use it to tell if the code had a
+   * setting. `patch` can't tell that after an update that failed, because it
+   * then names each param that the failed update could have changed. If such a
+   * name isn't in `recorded`, the live value can come from the failed update or
+   * from someone else.
    *
-   * In `recorded`, a param that holds a credential or a sensitive value is
-   * `undefined`, because the record doesn't have the value. Use `in` to see if
-   * the code had it, and never compare it. `recorded` is absent if the engine
-   * doesn't know these params.
+   * In `recorded`, a param is `undefined` if it takes a credential or has a
+   * sensitive part, because the record doesn't have the value. Use `in` to see
+   * if the code had it, and never compare it. A `hidden` param is never there.
+   * `recorded` is absent if deploy doesn't know these params, such as after it
+   * took over an existing resource, until an update has finished.
    */
   update?: (
     key: T["compoundKey"],

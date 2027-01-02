@@ -49,6 +49,11 @@ export type StateNode = {
    */
   needsRead?: boolean;
   /**
+   * Deploy took over the resource, and `params` has the values that a read
+   * returned. Absent once an update has sent the params of the code.
+   */
+  hasObservedParams?: boolean;
+  /**
    * `creating` marks a record written before a create is attempted. The
    * create may or may not have made the resource. Its output holds the key
    * fields that params supply.
