@@ -625,6 +625,45 @@ describe("a provider without a layout of its own", () => {
     expect(first(generate(vague, distrusted).code)).toBe(false);
   });
 
+  it("hides the secrets inside an object that no read returns", () => {
+    const source = structuredClone(milestone);
+    const inside = [
+      field("image", "input", "string"),
+      field("env", "input", "map<string, string>", { sensitive: true }),
+      field("files", "input", "list<object>", {
+        fields: [
+          field("path", "input", "string"),
+          field("content", "input", "string", { sensitive: true }),
+        ],
+      } as never),
+    ];
+    source.fields.push(
+      field("config", "input", "object", {
+        updatedBy: [calls.update],
+        fields: inside,
+      } as never) as never,
+    );
+    for (const at of [0, 2])
+      source.calls[at]!.sends.push(map("config") as never);
+    source.calls[1]!.returns.push(map("config") as never);
+    const choice = { required: true, membersEvidence: "A PUT replaces it." };
+    const decisions = { blueprint: source.id, deletes: false as const };
+    expect(() =>
+      generate(source, {
+        ...decisions,
+        fields: { config: { required: true } },
+      }),
+    ).toThrow("Set writeOnly to true in fields.config");
+    const { code } = generate(source, {
+      ...decisions,
+      fields: { config: { ...choice, writeOnly: true } },
+    });
+    const plain = code.replace(/[\s"]/g, "");
+    expect(plain).toContain("path:[env,*]");
+    expect(plain).toContain("path:[files,*,content]");
+    expect(code).not.toContain("Config: output");
+  });
+
   it("accepts an update with POST for a single value, but not for a list", () => {
     const post = JSON.parse(
       JSON.stringify(milestone).replaceAll(
