@@ -5716,9 +5716,10 @@ function listPage(
   // list only with evidence. Otherwise it could hide the resource.
   if (spec?.completeList) return page;
   // Such as `includeDeleted`, which hides entries if it's left out.
+  // So can one for a field of the resource, such as `isEphemeral`.
   const hides = call.sends.some(
     (entry) =>
-      !isMapped(entry) &&
+      (!isMapped(entry) || spec?.omitRequests.includes(entry.path)) &&
       entry.path !== sent &&
       !/^(after|before|first|last|limit|per_?page|page_?size)$/i.test(
         entry.path,
@@ -7541,7 +7542,14 @@ function readParams(
       const whole = secrets.length
         ? `withSecrets(${input}, config?.${param.name}, ${JSON.stringify(secrets)})`
         : input;
-      return `  ${param.name}: ${whole}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
+      // A provider can return null for a field that the blueprint has as an input.
+      const isGenerated =
+        context.spec &&
+        param.propertyType === "computed" &&
+        !param.role &&
+        param.field.role === "input";
+      const otherwise = isGenerated ? "undefined" : JSON.stringify(unset);
+      return `  ${param.name}: ${whole}${otherwise === undefined ? "" : ` ?? ${otherwise}`},`;
     });
   const config = entries.some((entry) => entry.includes("config?."))
     ? `, config?: ${context.name}CreateParams`
@@ -7725,9 +7733,12 @@ function operationBodies(
       return ["throw mapToStandardError(error);"];
     }
     matchError = true;
+    // A GraphQL API answers 200 for a missing resource too. So a 404 comes from
+    // something in front of it, and says nothing about the resource.
     const isStrict =
-      spec?.notFoundEvidence === false && !handlesNotFound(context, operation);
-    if (isStrict && operation !== remove && spec.parentCall) {
+      (spec?.notFoundEvidence === false || isGraphql(operation.call)) &&
+      !handlesNotFound(context, operation);
+    if (isStrict && operation !== remove && spec?.parentCall) {
       const parent = context.blueprint.calls.find(
         ({ name }) => name === spec.parentCall,
       )!;
@@ -8612,8 +8623,21 @@ function createdKey(
     }
     if (context.spec && shared && !inList) {
       const optional = `output${path && memberAccess(path, true)}`;
+      // The resource exists, so the error names the other parts of its key.
+      const others = assigned
+        .filter((other) => other !== param)
+        .flatMap((other) => {
+          const at = create.call.returns
+            .filter(isMapped)
+            .find((entry) => entry.field === other.path)?.path;
+          return at
+            ? [`${other.name} \${output${memberAccess(at, true)}}`]
+            : [];
+        });
+      const text = `Create did not return ${param.name}${others.length ? `, only ${others.join(" and ")}` : ""}. Check the provider before retrying.`;
+      const quoted = others.length ? `\`${text}\`` : JSON.stringify(text);
       guards.push(
-        `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error("Create did not return ${param.name}. Check the provider before retrying.")); }`,
+        `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error(${quoted})); }`,
       );
     } else if (context.spec) {
       guards.push(

@@ -39,6 +39,8 @@ const variableSchema = resource<VariableSchema>({
   type: "railway/services/Variable",
   provider: "@notation/railway/resources",
   deletes: false,
+  // Deploy would otherwise take over a variable that exists already.
+  requireCreateResult: true,
   untested: true,
 }).defineSchema({
   ProjectId: keyPart,
@@ -103,7 +105,8 @@ const upsert = (key: VariableKey, params: VariableValue) =>
 /**
  * A variable of a service in one environment.
  *
- * Create refuses a variable that exists already. But Railway can only write a
+ * Create refuses a variable that exists already. That can be one that deploy
+ * wrote itself, if it lost the answer. But Railway can only write a
  * variable whether or not it exists, so deploy overwrites one that someone else
  * creates between the check and the write.
  *
@@ -121,7 +124,7 @@ export const Variable = variableSchema.defineOperations({
   create: async (params) => {
     if (await exists(params)) {
       throw new ResourceAlreadyExistsError(
-        `The service already has a variable ${params.VariableName}`,
+        `The service already has a variable ${params.VariableName}. Delete it in Railway to let deploy manage it. It can be from an earlier deploy that got no answer.`,
       );
     }
     try {

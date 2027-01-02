@@ -20,7 +20,7 @@
       "external": true
     },
     "targetPort": {
-      "rejectReplace": "Railway changes the port of a domain only together with its name. Add another domain with the new port instead"
+      "rejectReplace": "Notation can't change the port of a domain yet. Change it in Railway, and then here"
     },
     "projectId": {
       "external": true

@@ -25,7 +25,6 @@ export type EnvironmentCreateParams = {
   ProjectId: string;
   EnvironmentName: string;
   SourceEnvironmentId?: string;
-  Ephemeral?: boolean;
   SkipInitialDeploys?: boolean;
   StageInitialChanges?: boolean;
   ApplyChangesInBackground?: boolean;
@@ -77,14 +76,6 @@ const environmentItems = {
     immutable: true,
     value: v.string(),
   },
-  /** Default: `false`. */
-  Ephemeral: {
-    propertyType: "param",
-    presence: "optional",
-    immutable: true,
-    default: false,
-    value: v.boolean(),
-  },
   /**
    * When committing the changes immediately, skip any initial deployments.
    *
@@ -123,7 +114,6 @@ const createRequest = (
 ): EnvironmentCreateInput => ({
   input: {
     applyChangesInBackground: params.ApplyChangesInBackground,
-    ephemeral: params.Ephemeral,
     name: params.EnvironmentName,
     projectId: params.ProjectId,
     skipInitialDeploys: params.SkipInitialDeploys,
@@ -173,14 +163,9 @@ const readOutput = async (key: EnvironmentKey) => {
       { needsList: true },
     );
   } catch (error) {
-    const known =
-      matchError(error, projects.environments) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
+    throw mapToStandardError(error, {
+      known: matchError(error, projects.environments),
+    });
   }
   if (!output || output.node?.deletedAt != null) {
     throw new ResourceNotFoundError("Environment was not found");
@@ -232,11 +217,7 @@ export const Environment = environment
       try {
         await projects.environmentDelete(deleteRequest(key));
       } catch (error) {
-        const known =
-          matchError(error, projects.environmentDelete) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
+        const known = matchError(error, projects.environmentDelete);
         const existing = await readOutput(key).catch((readError) => {
           if (ResourceNotFoundError.is(readError)) return undefined;
           throw readError;

@@ -1,4 +1,7 @@
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
+import { createResourceRegistry } from "@notation/reconciler";
 import {
+  collectResourceGraph,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -118,6 +121,34 @@ describe("Variable", () => {
     expect(sent[1]!.variables.input).toMatchObject({ name: "KEY", value: "v" });
   });
 
+  it("fails the deploy and keeps the old value if the variable exists", async () => {
+    answers = { variables: { KEY: "theirs" }, variableUpsert: true };
+    const scope = { app: "shop", stage: "dev" };
+    const runtime = new NodeDurableRuntime({
+      deployment: scope,
+      databasePath: ":memory:",
+    });
+    const { resources } = await collectResourceGraph(
+      () => void new services.Variable("variable:key", { config }),
+      { scope },
+    );
+    try {
+      await expect(
+        runHoldingDeployment({
+          runtime,
+          resources,
+          registry: createResourceRegistry([services.Variable]),
+          emit: () => {},
+          executionId: "deploy-1",
+          workflowId: "deploy",
+        }),
+      ).rejects.toThrow("already");
+    } finally {
+      runtime.close();
+    }
+    expect(calls()).not.toContain("variableUpsert");
+  });
+
   it("never returns the value from a read", async () => {
     answers = { variables: { KEY: "v" } };
     await expect(variable.read!(key)).resolves.toEqual(key);
@@ -152,6 +183,18 @@ describe("Project", () => {
       ProjectName: "web",
     });
     expect(calls()).toEqual(["projects", "projects"]);
+  });
+
+  it("doesn't take a 404 in front of the API for a missing project", async () => {
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+    for (const call of [
+      project.read!(key),
+      project.delete!(key, {} as never, undefined as never),
+    ]) {
+      const error = await call.catch((error) => error);
+      expect(error).toBeInstanceOf(Error);
+      expect(ResourceNotFoundError.is(error)).toBe(false);
+    }
   });
 
   it("takes a deleted project for missing, but not a refusal", async () => {

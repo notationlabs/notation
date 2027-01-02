@@ -198,14 +198,9 @@ const readOutput = async (key: ProjectKey) => {
       { needsList: true },
     );
   } catch (error) {
-    const known =
-      matchError(error, projects.projects) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
+    throw mapToStandardError(error, {
+      known: matchError(error, projects.projects),
+    });
   }
   if (!output || output.node?.deletedAt != null) {
     throw new ResourceNotFoundError("Project was not found");
@@ -273,11 +268,7 @@ export const Project = project.defineSchema(projectItems).defineOperations({
     try {
       await projects.projectDelete(deleteRequest(key));
     } catch (error) {
-      const known =
-        matchError(error, projects.projectDelete) ??
-        (errorMetadata(error)?.status === 404
-          ? { kind: "not found" as const }
-          : undefined);
+      const known = matchError(error, projects.projectDelete);
       const existing = await readOutput(key).catch((readError) => {
         if (ResourceNotFoundError.is(readError)) return undefined;
         throw readError;

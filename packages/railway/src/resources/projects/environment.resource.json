@@ -4,7 +4,7 @@
   "name": "Environment",
   "deletes": "deployments, variables and the data of its volumes",
   "updateCalls": ["Mutation.environmentRename"],
-  "omitFields": ["clearanceDefault", "config"],
+  "omitFields": ["clearanceDefault", "config", "ephemeral"],
   "fields": {
     "projectId": {
       "external": true
@@ -13,5 +13,6 @@
   "readCall": "Query.environments",
   "keyFields": ["projectId"],
   "newKeyEvidence": "Railway's API schema describes environmentCreate as \"Creates a new environment.\"",
-  "omitRequests": ["isEphemeral"]
+  "omitRequests": ["isEphemeral"],
+  "completeList": "Railway's API schema describes the call as \"Gets all environments for a project.\" The resource can't create an ephemeral environment, which a filter could hide."
 }

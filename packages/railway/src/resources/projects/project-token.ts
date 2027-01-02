@@ -103,8 +103,9 @@ const findToken = async (key: ProjectTokenKey) => {
  * value is the credential `Value`, which another resource takes with
  * `token.credentials.Value`. State never holds the value.
  *
- * Every change replaces the token: deploy makes the new one, updates the
- * resources that take its value, and then deletes the old one.
+ * Deploy refuses a change, because Notation doesn't replace an untested
+ * resource. To get another token, add a resource with another ID, and remove the
+ * old one when nothing uses it any more.
  *
  * Untested. Follows the blueprint `railway/projects/project-token` at version
  * 1.0.0.

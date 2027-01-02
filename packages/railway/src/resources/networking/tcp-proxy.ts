@@ -32,7 +32,10 @@ export type TcpProxyCreateParams = {
 
 export type TcpProxyUpdateParams = {};
 
-export type TcpProxyReadResult = {};
+export type TcpProxyReadResult = {
+  Domain?: string;
+  ProxyPort?: number;
+};
 
 export type TcpProxySchema = {
   Key: TcpProxyKey;
@@ -75,6 +78,16 @@ const tcpProxyItems = {
     immutable: true,
     value: v.pipe(v.number(), v.integer()),
   },
+  Domain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  ProxyPort: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
 } as const;
 
 const createRequest = (params: TcpProxyCreateParams): TcpProxyCreateInput => ({
@@ -92,7 +105,10 @@ const readRequest = (key: TcpProxyKey) => ({
 
 const deleteRequest = (key: TcpProxyKey) => ({ id: key.TCPProxyId });
 
-const readParams = (output: TcpProxiesOutput[number]) => ({});
+const readParams = (output: TcpProxiesOutput[number]) => ({
+  Domain: output.domain,
+  ProxyPort: output.proxyPort,
+});
 
 const readOutput = async (key: TcpProxyKey) => {
   let output: TcpProxiesOutput[number] | undefined;
@@ -113,14 +129,9 @@ const readOutput = async (key: TcpProxyKey) => {
       { needsList: true, sent: [0, 1] },
     );
   } catch (error) {
-    const known =
-      matchError(error, networking.tcpProxies) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
+    throw mapToStandardError(error, {
+      known: matchError(error, networking.tcpProxies),
+    });
   }
   if (!output || output.deletedAt != null) {
     throw new ResourceNotFoundError("TcpProxy was not found");
@@ -180,11 +191,7 @@ export const TcpProxy = tcpProxy.defineSchema(tcpProxyItems).defineOperations({
       try {
         await networking.tcpProxyDelete(deleteRequest(key));
       } catch (error) {
-        const known =
-          matchError(error, networking.tcpProxyDelete) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
+        const known = matchError(error, networking.tcpProxyDelete);
         const existing = await readOutput(key).catch((readError) => {
           if (ResourceNotFoundError.is(readError)) return undefined;
           throw readError;

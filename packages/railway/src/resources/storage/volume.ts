@@ -127,14 +127,9 @@ const readOutput = async (key: VolumeKey) => {
       { needsList: true, sent: [0] },
     );
   } catch (error) {
-    const known =
-      matchError(error, storage.project) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
+    throw mapToStandardError(error, {
+      known: matchError(error, storage.project),
+    });
   }
   if (!output) {
     throw new ResourceNotFoundError("Volume was not found");
@@ -176,11 +171,7 @@ export const Volume = volume.defineSchema(volumeItems).defineOperations({
     try {
       await storage.volumeDelete(deleteRequest(key));
     } catch (error) {
-      const known =
-        matchError(error, storage.volumeDelete) ??
-        (errorMetadata(error)?.status === 404
-          ? { kind: "not found" as const }
-          : undefined);
+      const known = matchError(error, storage.volumeDelete);
       const existing = await readOutput(key).catch((readError) => {
         if (ResourceNotFoundError.is(readError)) return undefined;
         throw readError;

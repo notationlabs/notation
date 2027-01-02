@@ -2,7 +2,7 @@
 
 `@notation/railway` manages [Railway](https://railway.com) projects and the environments, variables, domains, TCP proxies, volumes and tokens that belong to them.
 
-> **Every resource is Untested.** They only follow the documentation of Railway, so try them in a workspace that holds nothing important. Notation refuses a change that would replace one of them, except for a project token.
+> **Every resource is Untested.** They only follow the documentation of Railway, so try them in a workspace that holds nothing important. Notation refuses a change that would replace one of them.
 
 ## Credentials
 
@@ -23,7 +23,6 @@ import { networking, services } from "@notation/railway/resources";
 import { sources } from "@notation/std/resources";
 
 const service = {
-  ProjectId: "<project ID>",
   EnvironmentId: "<environment ID>",
   ServiceId: "<service ID>",
 };
@@ -35,6 +34,7 @@ const apiKey = new sources.Env("env:api-key", {
 export const variable = new services.Variable("variable:api-key", {
   config: {
     ...service,
+    ProjectId: "<project ID>",
     VariableName: "API_KEY",
     Value: apiKey.credentials.value,
   },
@@ -45,6 +45,7 @@ export const domain = new networking.ServiceDomain("domain:web", {
 });
 ```
 
+- **Existing variables** – Deploy refuses a variable that the service already has. Delete it in Railway first. This can also happen if a deploy lost the connection before Railway answered. Deploy overwrites a variable only if someone else creates it at the same moment.
 - **Value** – State doesn't hold it. Deploy also doesn't notice if someone changes it in Railway.
 - **Sealed variables** – Don't seal a variable that Notation manages. Railway's API doesn't return sealed variables, so deploy would write it again every time. Notation also can't see a sealed variable with the same name, and overwrites it.
 - **`SkipDeploys`** – Railway deploys a service again when a variable changes. Set `SkipDeploys` to `true` to wait for the next deployment.
@@ -76,7 +77,7 @@ export const token = new projects.ProjectToken("token:ci", {
 
 Railway also creates a first environment with the project. Its ID is the project's `PrimaryEnvironmentId`.
 
-Another resource takes the token's value with `token.credentials.Value`. Every change makes a new token, and deletes the old one after the resources that use it have the new value.
+Another resource takes the token's value with `token.credentials.Value`. Notation refuses a change to a token. To get a new one, add a token with another ID, deploy, and remove the old one when nothing uses it any more.
 
 Notation deletes a project at once, without the 48 hours in which Railway could restore it.
 
@@ -84,12 +85,12 @@ If a deploy stops before Railway has answered, for example because of a lost con
 
 ## Resources
 
-| Resource                   | Description                                                                                                                         |
-| :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
-| `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it                     |
-| `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change                                           |
-| `projects.ProjectToken`    | A token for one environment of a project                                                                                            |
-| `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment                            |
-| `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name, which is the output `Domain`. Its port can't change |
-| `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service                                                                        |
-| `storage.Volume`           | A disk for a service. Railway chooses its name                                                                                      |
+| Resource                   | Description                                                                                                                                                                                         |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it                                                                                     |
+| `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change. It can't be ephemeral                                                                                    |
+| `projects.ProjectToken`    | A token for one environment of a project                                                                                                                                                            |
+| `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment                                                                                            |
+| `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name, which is the output `Domain`. Notation can't change its port yet                                                    |
+| `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service. Railway chooses them, and they are the outputs `Domain` and `ProxyPort`. They only work after you deploy the service again in Railway |
+| `storage.Volume`           | A disk for a service. Railway chooses its name                                                                                                                                                      |

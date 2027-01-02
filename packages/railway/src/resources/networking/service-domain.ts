@@ -88,7 +88,7 @@ const serviceDomainItems = {
     presence: "optional",
     immutable: true,
     rejectReplace: () =>
-      "Railway changes the port of a domain only together with its name. Add another domain with the new port instead",
+      "Notation can't change the port of a domain yet. Change it in Railway, and then here",
     value: v.pipe(v.number(), v.integer()),
   },
 } as const;
@@ -114,7 +114,7 @@ const deleteRequest = (key: ServiceDomainKey) => ({ id: key.ServiceDomainId });
 const readParams = (
   output: NonNullable<DomainsOutput["serviceDomains"]>[number],
 ) => ({
-  Domain: output.domain,
+  Domain: output.domain ?? undefined,
 });
 
 const readOutput = async (key: ServiceDomainKey) => {
@@ -141,14 +141,9 @@ const readOutput = async (key: ServiceDomainKey) => {
       { needsList: true, sent: [0, 1, 2] },
     );
   } catch (error) {
-    const known =
-      matchError(error, networking.domains) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
+    throw mapToStandardError(error, {
+      known: matchError(error, networking.domains),
+    });
   }
   if (!output || output.deletedAt != null) {
     throw new ResourceNotFoundError("ServiceDomain was not found");
@@ -173,14 +168,14 @@ export const ServiceDomain = serviceDomain
         if (output?.projectId == null || output.projectId === "") {
           throw mapToCreatedError(
             new Error(
-              "Create did not return ProjectId. Check the provider before retrying.",
+              `Create did not return ProjectId, only ServiceDomainId ${output?.id}. Check the provider before retrying.`,
             ),
           );
         }
         if (output?.id == null || output.id === "") {
           throw mapToCreatedError(
             new Error(
-              "Create did not return ServiceDomainId. Check the provider before retrying.",
+              `Create did not return ServiceDomainId, only ProjectId ${output?.projectId}. Check the provider before retrying.`,
             ),
           );
         }
@@ -219,11 +214,7 @@ export const ServiceDomain = serviceDomain
         try {
           await networking.serviceDomainDelete(deleteRequest(key));
         } catch (error) {
-          const known =
-            matchError(error, networking.serviceDomainDelete) ??
-            (errorMetadata(error)?.status === 404
-              ? { kind: "not found" as const }
-              : undefined);
+          const known = matchError(error, networking.serviceDomainDelete);
           const existing = await readOutput(key).catch((readError) => {
             if (ResourceNotFoundError.is(readError)) return undefined;
             throw readError;

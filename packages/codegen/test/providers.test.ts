@@ -393,6 +393,32 @@ describe("a provider without a layout of its own", () => {
     expect(code).not.toContain(".volume(");
   });
 
+  it("doesn't take a 404 of a GraphQL API for a missing resource", () => {
+    const { code } = generate(volume, volumeDecisions);
+    expect(code).not.toContain("404");
+    expect(code).toContain(
+      "throw mapToStandardError(error, { known: matchError(error, storage.project) });",
+    );
+  });
+
+  it("asks whether a list without a filter for a field is complete", () => {
+    const filtered = withCall(volume, "Query.project", {
+      sends: [
+        { path: "id", field: "projectId" },
+        { path: "name", field: "name" },
+      ],
+    } as Partial<Call>);
+    const decisions = {
+      ...volumeDecisions,
+      omitRequests: [...volumeDecisions.omitRequests, "name"],
+    };
+    expect(() => generate(filtered, decisions)).toThrow("set completeList");
+    const completeList = "The list has the volumes of every name.";
+    expect(generate(filtered, { ...decisions, completeList }).code).toContain(
+      "findEntry(",
+    );
+  });
+
   it("takes a parent that only the create returns into the key", () => {
     const source = withCall(volume, "Mutation.volumeCreate", {
       sends: [map("input.region")],
@@ -404,6 +430,8 @@ describe("a provider without a layout of its own", () => {
       /ProjectId: \{\s*propertyType: "computed",\s*presence: "required",\s*primaryKey: true/,
     );
     expect(code).toMatch(/return \{\s*ProjectId: output\.projectId,/);
+    // The volume exists, so the error says which one it is.
+    expect(code).toContain("ProjectId, only VolumeId ${output?.id}.");
 
     const unreturned = withCall(source, "Mutation.volumeCreate", {
       returns: [map("id")],
@@ -422,9 +450,9 @@ describe("a provider without a layout of its own", () => {
     } as Partial<Call>);
     const { omitRequests: _, ...rest } = volumeDecisions as any;
     const outputs = { ...rest, outputs: ["name"] };
-    expect(generate(source, { ...outputs, updateCalls: [] }).code).toMatch(
-      /VolumeName: \{\s*propertyType: "computed"/,
-    );
+    const { code } = generate(source, { ...outputs, updateCalls: [] });
+    expect(code).toContain("output.node?.name ?? undefined");
+    expect(code).toMatch(/VolumeName: \{\s*propertyType: "computed"/);
     expect(() => generate(source, outputs)).toThrow(
       "name is not a top-level non-key output",
     );
