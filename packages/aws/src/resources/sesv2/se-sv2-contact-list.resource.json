@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/sesv2/contact-list",
+  "level": "untested",
+  "deletes": "contacts in the list and their preferences",
+  "tags": false,
+  "fields": {
+    "AttributesSchema": {
+      "writeOnly": true
+    }
+  }
+}

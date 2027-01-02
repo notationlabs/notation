@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/rds/db-proxy",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "VpcSubnetIds": {
+      "external": true
+    },
+    "VpcSecurityGroupIds": {
+      "external": true,
+      "required": true
+    },
+    "Auth": {
+      "external": true,
+      "required": true
+    },
+    "DefaultAuthScheme": {
+      "required": true
+    },
+    "RequireTLS": {
+      "required": true
+    },
+    "DebugLogging": {
+      "required": true
+    },
+    "IdleClientTimeout": {
+      "clear": 1800
+    }
+  },
+  "omitRequests": ["NewDBProxyName"]
+}

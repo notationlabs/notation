@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/sagemaker/context",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "Properties": {
+      "required": true
+    }
+  },
+  "omitRequests": ["PropertiesToRemove"]
+}

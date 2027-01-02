@@ -1,0 +1,694 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateVpcInput,
+  DescribeVpcsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+
+const values = (
+  await optionalPackage("ec2", () => import("@notation/blueprints-aws-ec2/vpc"))
+).values;
+
+export type EC2VpcKey = {
+  VpcId: string;
+};
+
+export type EC2VpcCreateParams = {
+  CidrBlock?: string;
+  Ipv6Pool?: string;
+  Ipv6CidrBlock?: string;
+  Ipv4IpamPoolId?: string;
+  Ipv4NetmaskLength?: number;
+  Ipv6IpamPoolId?: string;
+  Ipv6NetmaskLength?: number;
+  Ipv6CidrBlockNetworkBorderGroup?: string;
+  EncryptionControlConfiguration?: v.InferOutput<
+    (typeof ec2VpcItems)["EncryptionControlConfiguration"]["value"]
+  >;
+  InstanceTenancy?: (typeof values)["InstanceTenancy"][number];
+  AmazonProvidedIpv6CidrBlock?: boolean;
+};
+
+export type EC2VpcUpdateParams = {};
+
+export type EC2VpcReadResult = {
+  OwnerId?: string;
+  Ipv6CidrBlockAssociationSet?: v.InferOutput<
+    (typeof ec2VpcItems)["Ipv6CidrBlockAssociationSet"]["value"]
+  >;
+  CidrBlockAssociationSet?: v.InferOutput<
+    (typeof ec2VpcItems)["CidrBlockAssociationSet"]["value"]
+  >;
+  IsDefault?: boolean;
+  EncryptionControl?: v.InferOutput<
+    (typeof ec2VpcItems)["EncryptionControl"]["value"]
+  >;
+  BlockPublicAccessStates?: v.InferOutput<
+    (typeof ec2VpcItems)["BlockPublicAccessStates"]["value"]
+  >;
+  NetworkFirewallAssociations?: v.InferOutput<
+    (typeof ec2VpcItems)["NetworkFirewallAssociations"]["value"]
+  >;
+  State?: (typeof values)["State"][number];
+};
+
+export type EC2VpcSchema = {
+  Key: EC2VpcKey;
+  CreateParams: EC2VpcCreateParams;
+  UpdateParams: EC2VpcUpdateParams;
+  ReadResult: EC2VpcReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyVpcAttribute, ModifyVpcTenancy.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns VpcId.
+// TODO: EnableDnsHostnames is not a param, since CreateVpc doesn't send it. It
+//   is set by ModifyVpcAttribute.
+// TODO: EnableDnsSupport is not a param, since CreateVpc doesn't send it. It is
+//   set by ModifyVpcAttribute.
+// TODO: EnableNetworkAddressUsageMetrics is not a param, since CreateVpc
+//   doesn't send it. It is set by ModifyVpcAttribute.
+// TODO: DhcpOptionsId is not a param, since CreateVpc doesn't send it. It is
+//   set by AssociateDhcpOptions of aws/ec2/dhcp-options-association.
+// TODO: Tags is not a param, since CreateVpc doesn't send it. It is set by
+//   CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: depend on aws/ec2/dhcp-options, which has no resource in the package
+//   yet.
+const ec2Vpc = resource<EC2VpcSchema>({
+  type: "aws/ec2/EC2Vpc",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2VpcItems = {
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The IPv4 network range for the VPC, in CIDR notation. */
+  CidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The ID of an IPv6 address pool from which to allocate the IPv6 CIDR block. */
+  Ipv6Pool: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The IPv6 CIDR block from the IPv6 address pool. */
+  Ipv6CidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The ID of an IPv4 IPAM pool you want to use for allocating this VPC's CIDR. */
+  Ipv4IpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The netmask length of the IPv4 CIDR you want to allocate to this VPC from an Amazon VPC IP Address Manager (IPAM) pool. */
+  Ipv4NetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The ID of an IPv6 IPAM pool which will be used to allocate this VPC an IPv6 CIDR. */
+  Ipv6IpamPoolId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The netmask length of the IPv6 CIDR you want to allocate to this VPC from an Amazon VPC IP Address Manager (IPAM) pool. */
+  Ipv6NetmaskLength: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** The name of the location from which we advertise the IPV6 CIDR block. */
+  Ipv6CidrBlockNetworkBorderGroup: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** Specifies the encryption control configuration to apply to the VPC during creation. */
+  EncryptionControlConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The encryption mode for the VPC Encryption Control configuration. */
+      Mode: v.picklist(values["EncryptionControlConfiguration.Mode"]),
+      /** Specifies whether to exclude internet gateway traffic from encryption enforcement. */
+      InternetGatewayExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.InternetGatewayExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude egress-only internet gateway traffic from encryption enforcement. */
+      EgressOnlyInternetGatewayExclusion: v.optional(
+        v.picklist(
+          values[
+            "EncryptionControlConfiguration.EgressOnlyInternetGatewayExclusion"
+          ],
+        ),
+      ),
+      /** Specifies whether to exclude NAT gateway traffic from encryption enforcement. */
+      NatGatewayExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.NatGatewayExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude virtual private gateway traffic from encryption enforcement. */
+      VirtualPrivateGatewayExclusion: v.optional(
+        v.picklist(
+          values[
+            "EncryptionControlConfiguration.VirtualPrivateGatewayExclusion"
+          ],
+        ),
+      ),
+      /** Specifies whether to exclude VPC peering connection traffic from encryption enforcement. */
+      VpcPeeringExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.VpcPeeringExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude Lambda function traffic from encryption enforcement. */
+      LambdaExclusion: v.optional(
+        v.picklist(values["EncryptionControlConfiguration.LambdaExclusion"]),
+      ),
+      /** Specifies whether to exclude VPC Lattice traffic from encryption enforcement. */
+      VpcLatticeExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.VpcLatticeExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude Elastic File System traffic from encryption enforcement. */
+      ElasticFileSystemExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.ElasticFileSystemExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude Amazon Web Services Global Accelerator traffic from encryption enforcement. */
+      GlobalAcceleratorExclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.GlobalAcceleratorExclusion"],
+        ),
+      ),
+      /** Specifies whether to exclude Amazon API Gateway V2 traffic from encryption enforcement. */
+      ApiGatewayV2Exclusion: v.optional(
+        v.picklist(
+          values["EncryptionControlConfiguration.ApiGatewayV2Exclusion"],
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by ModifyVpcTenancy, which the update
+  //   doesn't make.
+  /** The tenancy options for instances launched into the VPC. */
+  InstanceTenancy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.InstanceTenancy),
+  },
+  // TODO: DescribeVpcs doesn't return it.
+  /** Requests an Amazon-provided IPv6 CIDR block with a /56 prefix length for the VPC. */
+  AmazonProvidedIpv6CidrBlock: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The ID of the Amazon Web Services account that owns the VPC. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AssociateVpcCidrBlock manages the related vpc cidr block association.
+  // TODO: DisassociateVpcCidrBlock manages the related vpc cidr block
+  //   association.
+  /** Information about the IPv6 CIDR blocks associated with the VPC. */
+  Ipv6CidrBlockAssociationSet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The association ID for the IPv6 CIDR block. */
+        AssociationId: v.optional(v.string()),
+        /** The IPv6 CIDR block. */
+        Ipv6CidrBlock: v.optional(v.string()),
+        /** Information about the state of the CIDR block. */
+        Ipv6CidrBlockState: v.optional(
+          v.object({
+            /** The state of the CIDR block. */
+            State: v.optional(
+              v.picklist(
+                values[
+                  "Ipv6CidrBlockAssociationSet[].Ipv6CidrBlockState.State"
+                ],
+              ),
+            ),
+            /** A message about the status of the CIDR block, if applicable. */
+            StatusMessage: v.optional(v.string()),
+          }),
+        ),
+        /** The name of the unique set of Availability Zones, Local Zones, or Wavelength Zones from which Amazon Web Services advertises IP addresses, for example, us-east-1-wl1-bos-wlz-1. */
+        NetworkBorderGroup: v.optional(v.string()),
+        /** The ID of the IPv6 address pool from which the IPv6 CIDR block is allocated. */
+        Ipv6Pool: v.optional(v.string()),
+        /** Public IPv6 addresses are those advertised on the internet from Amazon Web Services. */
+        Ipv6AddressAttribute: v.optional(
+          v.picklist(
+            values["Ipv6CidrBlockAssociationSet[].Ipv6AddressAttribute"],
+          ),
+        ),
+        /** The source that allocated the IP address space. byoip or amazon indicates public IP address space allocated by Amazon or space that you have allocated with Bring your own IP (BYOIP). none indicates private space. */
+        IpSource: v.optional(
+          v.picklist(values["Ipv6CidrBlockAssociationSet[].IpSource"]),
+        ),
+      }),
+    ),
+  },
+  // TODO: AssociateVpcCidrBlock manages the related vpc cidr block association.
+  // TODO: DisassociateVpcCidrBlock manages the related vpc cidr block
+  //   association.
+  /** Information about the IPv4 CIDR blocks associated with the VPC. */
+  CidrBlockAssociationSet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The association ID for the IPv4 CIDR block. */
+        AssociationId: v.optional(v.string()),
+        /** The IPv4 CIDR block. */
+        CidrBlock: v.optional(v.string()),
+        /** Information about the state of the CIDR block. */
+        CidrBlockState: v.optional(
+          v.object({
+            /** The state of the CIDR block. */
+            State: v.optional(
+              v.picklist(
+                values["CidrBlockAssociationSet[].CidrBlockState.State"],
+              ),
+            ),
+            /** A message about the status of the CIDR block, if applicable. */
+            StatusMessage: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Indicates whether the VPC is the default VPC. */
+  IsDefault: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Manage encryption control through the VPC encryption control
+  //   resource.
+  EncryptionControl: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ID of the VPC associated with the encryption control configuration. */
+      VpcId: v.optional(v.string()),
+      /** The ID of the VPC Encryption Control configuration. */
+      VpcEncryptionControlId: v.optional(v.string()),
+      /** The encryption mode for the VPC Encryption Control configuration. */
+      Mode: v.optional(v.picklist(values["EncryptionControl.Mode"])),
+      /** The current state of the VPC Encryption Control configuration. */
+      State: v.optional(v.picklist(values["EncryptionControl.State"])),
+      /** A message providing additional information about the encryption control state. */
+      StateMessage: v.optional(v.string()),
+      /** Information about resource exclusions for the VPC Encryption Control configuration. */
+      ResourceExclusions: v.optional(
+        v.object({
+          /** The exclusion configuration for internet gateway traffic. */
+          InternetGateway: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.InternetGateway.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for egress-only internet gateway traffic. */
+          EgressOnlyInternetGateway: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.EgressOnlyInternetGateway.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for NAT gateway traffic. */
+          NatGateway: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.NatGateway.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for virtual private gateway traffic. */
+          VirtualPrivateGateway: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.VirtualPrivateGateway.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for VPC peering connection traffic. */
+          VpcPeering: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.VpcPeering.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for Lambda function traffic. */
+          Lambda: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values["EncryptionControl.ResourceExclusions.Lambda.State"],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for VPC Lattice traffic. */
+          VpcLattice: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.VpcLattice.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for Elastic File System traffic. */
+          ElasticFileSystem: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.ElasticFileSystem.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for Amazon Web Services Global Accelerator traffic. */
+          GlobalAccelerator: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.GlobalAccelerator.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+          /** The exclusion configuration for Amazon API Gateway V2 traffic. */
+          ApiGatewayV2: v.optional(
+            v.object({
+              /** The current state of the exclusion configuration. */
+              State: v.optional(
+                v.picklist(
+                  values[
+                    "EncryptionControl.ResourceExclusions.ApiGatewayV2.State"
+                  ],
+                ),
+              ),
+              /** A message providing additional information about the exclusion state. */
+              StateMessage: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /** The tags assigned to the VPC Encryption Control configuration. */
+      Tags: v.optional(
+        v.array(
+          v.object({
+            /** The key of the tag. */
+            Key: v.optional(v.string()),
+            /** The value of the tag. */
+            Value: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The state of VPC Block Public Access (BPA). */
+  BlockPublicAccessStates: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The mode of VPC BPA. */
+      InternetGatewayBlockMode: v.optional(
+        v.picklist(values["BlockPublicAccessStates.InternetGatewayBlockMode"]),
+      ),
+    }),
+  },
+  /** Information about the firewall associations for the VPC. */
+  NetworkFirewallAssociations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The Amazon Resource Name (ARN) of the firewall. */
+        FirewallArn: v.optional(v.string()),
+        /** The status of the firewall for the VPC. */
+        FirewallOnboardingStatus: v.optional(
+          v.picklist(
+            values["NetworkFirewallAssociations[].FirewallOnboardingStatus"],
+          ),
+        ),
+        /** The mode of the firewall. */
+        FirewallMode: v.optional(
+          v.picklist(values["NetworkFirewallAssociations[].FirewallMode"]),
+        ),
+      }),
+    ),
+  },
+  /** The current state of the VPC. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+} as const;
+
+const createRequest = (params: EC2VpcCreateParams): CreateVpcInput => ({
+  CidrBlock: params.CidrBlock,
+  Ipv6Pool: params.Ipv6Pool,
+  Ipv6CidrBlock: params.Ipv6CidrBlock,
+  Ipv4IpamPoolId: params.Ipv4IpamPoolId,
+  Ipv4NetmaskLength: params.Ipv4NetmaskLength,
+  Ipv6IpamPoolId: params.Ipv6IpamPoolId,
+  Ipv6NetmaskLength: params.Ipv6NetmaskLength,
+  Ipv6CidrBlockNetworkBorderGroup: params.Ipv6CidrBlockNetworkBorderGroup,
+  VpcEncryptionControl: params.EncryptionControlConfiguration,
+  InstanceTenancy: params.InstanceTenancy,
+  AmazonProvidedIpv6CidrBlock: params.AmazonProvidedIpv6CidrBlock,
+});
+
+const readRequest = (key: EC2VpcKey) => ({});
+
+const deleteRequest = (key: EC2VpcKey) => ({ VpcId: key.VpcId });
+
+const readParams = (
+  output: NonNullable<DescribeVpcsOutput["Vpcs"]>[number],
+) => ({
+  CidrBlock: output.CidrBlock,
+  InstanceTenancy: output.InstanceTenancy,
+  OwnerId: output.OwnerId,
+  Ipv6CidrBlockAssociationSet: output.Ipv6CidrBlockAssociationSet,
+  CidrBlockAssociationSet: output.CidrBlockAssociationSet,
+  IsDefault: output.IsDefault,
+  EncryptionControl: output.EncryptionControl,
+  BlockPublicAccessStates: output.BlockPublicAccessStates,
+  NetworkFirewallAssociations: output.NetworkFirewallAssociations,
+  State: output.State,
+});
+
+/**
+ * Manages a virtual private network and its VPC-wide settings.
+ *
+ * Follows the blueprint `aws/ec2/vpc` at version 1.1.0.
+ */
+export const EC2Vpc = ec2Vpc.defineSchema(ec2VpcItems).defineOperations({
+  // TODO: CreateDefaultVpc can make the step instead of CreateVpc.
+  // TODO: Supply an IPv4 CIDR directly or allocate it from an IPv4 IPAM pool.
+  //   EC2 canonicalizes an explicit CIDR. IPv6 is optional.
+  // TODO: CreateDefaultVpc provisions a /16 VPC and a default subnet in each
+  //   Availability Zone. EC2 allows one default VPC per Region.
+  // TODO: The default VPC is ready when its state is available.
+  // TODO: the request of CreateVpc leaves out TagSpecifications, which no
+  //   field maps. The tags to assign to the VPC.
+  // TODO: the request of CreateVpc leaves out
+  //   TagSpecifications[].ResourceType, which no field maps. The type of
+  //   resource to tag on creation.
+  // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags, which
+  //   no field maps. The tags to apply to the resource.
+  // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags[].Key,
+  //   which no field maps. The key of the tag.
+  // TODO: the request of CreateVpc leaves out
+  //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+  //   tag.
+  // TODO: the request of CreateVpc leaves out DryRun, which no field maps.
+  //   Checks whether you have the required permissions for the action, without
+  //   actually making the request, and provides an error response.
+  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+  //   an "already exists" error, and deploy takes the existing resource over.
+  //   Throw another error in the catch to fail instead.
+  create: async (params) => {
+    const ec2 = ec2Client();
+    try {
+      const output = await ec2.createVpc(createRequest(params));
+      return { VpcId: output.Vpc.VpcId };
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+  },
+
+  // TODO: after DescribeVpcs, make DescribeVpcAttribute when Read the
+  //   selected attribute separately.
+  // TODO: the request of DescribeVpcs leaves out Filters, which no field
+  //   maps. The filters.
+  // TODO: the request of DescribeVpcs leaves out Filters[].Name, which no
+  //   field maps. The name of the filter.
+  // TODO: the request of DescribeVpcs leaves out Filters[].Values, which no
+  //   field maps. The filter values.
+  // TODO: the request of DescribeVpcs leaves out VpcIds, which no field maps.
+  //   The IDs of the VPCs.
+  // TODO: the request of DescribeVpcs leaves out NextToken, which no field
+  //   maps. The token returned from a previous paginated request.
+  // TODO: the request of DescribeVpcs leaves out MaxResults, which no field
+  //   maps. The maximum number of items to return for this request.
+  // TODO: the request of DescribeVpcs leaves out DryRun, which no field maps.
+  //   Checks whether you have the required permissions for the action, without
+  //   actually making the request, and provides an error response.
+  // TODO: DescribeVpcs sends no field of the key, so the request doesn't name
+  //   the resource.
+  // TODO: DescribeVpcs returns its result in pages, and the draft reads only
+  //   the first page.
+  read: async (key) => {
+    let output: DescribeVpcsOutput | undefined;
+    const ec2 = ec2Client();
+    try {
+      output = await ec2.describeVpcs(readRequest(key));
+    } catch (error) {
+      const known = matchError(error, ec2.describeVpcs);
+      if (known?.kind !== "not found") {
+        throw mapToStandardError(error, { known });
+      }
+    }
+    const entry = output?.Vpcs?.find((entry) => entry.VpcId === key.VpcId);
+    if (!entry) {
+      throw new ResourceNotFoundError("EC2Vpc was not found");
+    }
+    return { ...key, ...readParams(entry) };
+  },
+
+  // TODO: Detach or delete dependent gateways and resources first. EC2
+  //   deletes the default security group, network ACL and route table with the
+  //   VPC. Flow logs are removed eventually.
+  // TODO: the request of DeleteVpc leaves out DryRun, which no field maps.
+  //   Checks whether you have the required permissions for the action, without
+  //   actually making the request, and provides an error response.
+  delete: async (key) => {
+    const ec2 = ec2Client();
+    try {
+      await ec2.deleteVpc(deleteRequest(key));
+    } catch (error) {
+      const known = matchError(error, ec2.deleteVpc);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
+});
+
+export type EC2VpcInstance = InstanceType<typeof EC2Vpc>;

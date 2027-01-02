@@ -1,0 +1,308 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePolicyInput,
+  TagPolicyInput,
+  GetPolicyOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMPolicyKey = {
+  Arn: string;
+};
+
+export type IAMPolicyCreateParams = {
+  PolicyName: string;
+  Path?: string;
+  PolicyDocument: string;
+  Description?: string;
+  Tags: v.InferOutput<(typeof iamPolicyItems)["Tags"]["value"]>;
+};
+
+export type IAMPolicyUpdateParams = {
+  Tags: v.InferOutput<(typeof iamPolicyItems)["Tags"]["value"]>;
+};
+
+export type IAMPolicyReadResult = {
+  PolicyId?: string;
+  AttachmentCount?: number;
+  PermissionsBoundaryUsageCount?: number;
+  IsAttachable?: boolean;
+  CreateDate?: Date;
+  UpdateDate?: Date;
+  Versions?: v.InferOutput<(typeof iamPolicyItems)["Versions"]["value"]>;
+};
+
+export type IAMPolicySchema = {
+  Key: IAMPolicyKey;
+  CreateParams: IAMPolicyCreateParams;
+  UpdateParams: IAMPolicyUpdateParams;
+  ReadResult: IAMPolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Arn.
+// TODO: DefaultVersionId is not a param, since CreatePolicy doesn't send it. It
+//   is set by SetDefaultPolicyVersion.
+const iamPolicy = resource<IAMPolicySchema>({
+  type: "aws/iam/IAMPolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamPolicyItems = {
+  /** The Amazon Resource Name (ARN). */
+  Arn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The friendly name of the policy.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  PolicyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 512 characters, matching ^((/[A-Za-z0-9\.,\+@=_-]+)*)/$.
+  /**
+   * The path for the policy.
+   *
+   * Constraint: 1 to 512 characters, matching ^((/[A-Za-z0-9\.,\+@=_-]+)*)/$
+   *
+   * Default: `/`.
+   */
+  Path: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 131072 characters, matching
+  //   ^[\u0009\u000A\u000D\u0020-\u00FF]+$.
+  // TODO: GetPolicy doesn't return it.
+  /**
+   * The JSON policy document that you want to use as the content for the new policy.
+   *
+   * Constraint: 1 to 131072 characters, matching ^[\u0009\u000A\u000D\u0020-\u00FF]+$
+   */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1000 characters.
+  /**
+   * A friendly description of the policy.
+   *
+   * Constraint: 0 to 1000 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: required, since TagPolicy refuses a request without it, though
+  //   CreatePolicy accepts one.
+  // TODO: check: 0 to 50 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$.
+  /**
+   * A list of tags that you want to attach to the new IAM customer managed policy.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The key name that can be used to look up or retrieve the associated value.
+         *
+         * Constraint: 1 to 128 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$
+         */
+        Key: v.string(),
+        /**
+         * The value associated with this tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The stable and unique string identifying the policy. */
+  PolicyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Use ListEntitiesForPolicy to find which entities use the policy as a
+  //   permissions policy or permissions boundary.
+  /** The number of entities (users, groups, and roles) that the policy is attached to. */
+  AttachmentCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The number of entities (users and roles) for which the policy is used to set the permissions boundary. */
+  PermissionsBoundaryUsageCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Specifies whether the policy can be attached to an IAM user, group, or role. */
+  IsAttachable: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The date and time, in ISO 8601 date-time format, when the policy was created. */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time, in ISO 8601 date-time format, when the policy was last updated. */
+  UpdateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetPolicy doesn't return it.
+  /** The versions of the policy. */
+  Versions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        VersionId: v.optional(v.string()),
+        CreateDate: v.optional(v.date()),
+        IsDefaultVersion: v.optional(v.boolean()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (params: IAMPolicyCreateParams): CreatePolicyInput => ({
+  PolicyName: params.PolicyName,
+  Path: params.Path,
+  PolicyDocument: params.PolicyDocument,
+  Description: params.Description,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: IAMPolicyKey,
+  params: IAMPolicyUpdateParams,
+): TagPolicyInput => ({ PolicyArn: key.Arn, Tags: params.Tags });
+
+const keyRequest = (key: IAMPolicyKey) => ({ PolicyArn: key.Arn });
+
+const readParams = (output: GetPolicyOutput) => ({
+  PolicyName: output.Policy?.PolicyName,
+  Path: output.Policy?.Path,
+  Description: output.Policy?.Description,
+  Tags: output.Policy?.Tags,
+  PolicyId: output.Policy?.PolicyId,
+  AttachmentCount: output.Policy?.AttachmentCount,
+  PermissionsBoundaryUsageCount: output.Policy?.PermissionsBoundaryUsageCount,
+  IsAttachable: output.Policy?.IsAttachable,
+  CreateDate: output.Policy?.CreateDate,
+  UpdateDate: output.Policy?.UpdateDate,
+});
+
+/**
+ * A standalone IAM permissions policy whose default version governs its use.
+ *
+ * Follows the blueprint `aws/iam/policy` at version 1.0.0.
+ */
+export const IAMPolicy = iamPolicy
+  .defineSchema(iamPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   EntityAlreadyExistsException already exists.
+    // TODO: An invalid tag or a tag count over the limit rejects the entire
+    //   creation request.
+    // TODO: CreatePolicy creates version v1 and makes it the default.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        const output = await iam.createPolicy(createRequest(params));
+        return { Arn: output.Policy.Arn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetPolicy, make ListPolicyTags.
+    read: async (key) => {
+      let output: GetPolicyOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make TagPolicy only when When adding tags or changing tag values.
+    // TODO: before TagPolicy, make SetDefaultPolicyVersion when When choosing a
+    //   different default policy version.
+    // TODO: after TagPolicy, make UntagPolicy when When removing tag keys.
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.tagPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Detach the policy from all users, groups and roles and delete all
+    //   nondefault versions before deleting it. DeletePolicy removes the default
+    //   version with the policy.
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deletePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deletePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IAMPolicyInstance = InstanceType<typeof IAMPolicy>;

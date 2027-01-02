@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/sesv2/multi-region-endpoint",
+  "level": "untested",
+  "deletes": "endpoint ID, which your code uses to send email",
+  "tags": false,
+  "waitForDelete": true,
+  "outputs": ["EndpointId"]
+}
