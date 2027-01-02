@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/securityhub/action-target",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateActionTarget returns ResourceConflictException if the requested resource already exists."
+}

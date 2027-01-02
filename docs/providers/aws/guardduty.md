@@ -1,14 +1,18 @@
 # AWS GuardDuty
 
-Amazon GuardDuty watches an AWS account for threats and reports them as findings. These resources turn on its custom detection rules and export the findings to S3. Notation doesn't manage the detector, which turns GuardDuty on in a region. Create it outside Notation first.
+Amazon GuardDuty watches an AWS account for threats and reports them as findings. These resources turn on its custom detection rules, give it lists of trusted and dangerous addresses, and export the findings to S3. Notation doesn't manage the detector, which turns GuardDuty on in a region. Create it outside Notation first.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them in an account without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`GuardDutyCustomDetectionRuleAssociation`](#rule-in-an-account) | A detection rule in your account | **Untested** |
+| Class                                                                      | Manages                                             | Status       |
+| :------------------------------------------------------------------------- | :-------------------------------------------------- | :----------- |
+| [`GuardDutyCustomDetectionRuleAssociation`](#rule-in-an-account)           | A detection rule in your account                    | **Untested** |
 | [`GuardDutyCustomDetectionRuleOrgConfiguration`](#rule-in-an-organization) | A detection rule in the accounts of an organization | **Untested** |
-| [`GuardDutyPublishingDestination`](#export-to-s3) | The export of findings to S3 | **Untested** |
+| [`GuardDutyPublishingDestination`](#export-to-s3)                          | The export of findings to S3                        | **Untested** |
+| [`GuardDutyIpSet`](#lists)                                                 | IP addresses that you trust                         | **Untested** |
+| [`GuardDutyTrustedEntitySet`](#lists)                                      | IP addresses and domains that you trust             | **Untested** |
+| [`GuardDutyThreatIntelSet`](#lists)                                        | IP addresses that are dangerous                     | **Untested** |
+| [`GuardDutyThreatEntitySet`](#lists)                                       | IP addresses and domains that are dangerous         | **Untested** |
 
 GuardDuty is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -34,10 +38,10 @@ export const rule = new GuardDutyCustomDetectionRuleAssociation("rule", {
 });
 ```
 
-| `Mode` | What a match does |
-| :--- | :--- |
+| `Mode`      | What a match does                                                                                                |
+| :---------- | :--------------------------------------------------------------------------------------------------------------- |
 | `"DRY_RUN"` | Counts in a CloudWatch metric. **AWS ends a dry run after 14 days**, and the next deploy then starts another one |
-| `"LIVE"` | Creates a finding. It doesn't end |
+| `"LIVE"`    | Creates a finding. It doesn't end                                                                                |
 
 `Mode` and `Tags` can change, but not `RuleId`. Deploy removes a tag that isn't in your code. When you remove the resource, GuardDuty stops using the rule.
 
@@ -98,12 +102,53 @@ Only `DestinationProperties` can change. Deploy doesn't manage the tags of the e
 
 When you remove the resource, the export stops and the findings in the bucket stay. **Don't delete the export or its detector outside Notation.** AWS doesn't document how GuardDuty reports a missing export, so a later deploy or destroy can fail.
 
+## Lists
+
+GuardDuty makes no findings for an address on a trusted list, and makes findings for an address on a threat list. This trusts the addresses of your offices, which are in a file in S3:
+
+```ts [infra/security.ts]
+import { GuardDutyIpSet } from "@notation/aws/resources/guardduty";
+
+export const offices = new GuardDutyIpSet("offices", {
+  config: {
+    DetectorId: "12abc34d567e8fa901bc2d34e56789f0",
+    Name: "offices",
+    Format: "TXT",
+    Location: "https://s3.amazonaws.com/shop-security/offices.txt",
+    Activate: true,
+  },
+});
+```
+
+The four classes take the same parameters:
+
+| Parameter             | Description                                                                                              |
+| :-------------------- | :------------------------------------------------------------------------------------------------------- |
+| `DetectorId`          | Required. Can't change                                                                                   |
+| `Name`                | Required. The name that findings show                                                                    |
+| `Format`              | Required. `"TXT"`, `"STIX"`, `"OTX_CSV"`, `"ALIEN_VAULT"`, `"PROOF_POINT"` or `"FIRE_EYE"`. Can't change |
+| `Location`            | Required. The URL of the file in S3, which is at most 35 MB                                              |
+| `Activate`            | Required. `false` keeps the list, but GuardDuty doesn't use it                                           |
+| `ExpectedBucketOwner` | The account that owns the bucket. Once set, it can't be removed                                          |
+
+A detector can have one trusted list of each kind, and six threat lists of each kind.
+
+**Deploy doesn't check that GuardDuty uses the list.** Activation usually takes up to 15 minutes, and sometimes 40. Look at the status in GuardDuty after you deploy, because a file with an error isn't used. Deploy also can't see whether someone turned a list on or off.
+
+**GuardDuty doesn't notice a change of the file.** Activate the list again in GuardDuty, or upload the file under another name and change `Location`.
+
+Deploy doesn't manage the tags of a list. Wait until a list is active or inactive before you destroy it. The file in S3 stays. In an AWS organization, only the administrator account can manage the lists, and they also apply to the member accounts.
+
 ## AWS permissions
 
 The identity that deploys needs these actions of `guardduty`:
 
-| Used for | Actions |
-| :--- | :--- |
-| Rule in an account | `CreateCustomDetectionRuleAssociation`, `GetCustomDetectionRuleAssociation`, `UpdateCustomDetectionRuleAssociation`, `DeleteCustomDetectionRuleAssociation`, `TagResource`, `UntagResource` |
-| Rule in an organization | `CreateCustomDetectionRuleOrgConfiguration`, `GetCustomDetectionRuleOrgConfiguration`, `UpdateCustomDetectionRuleOrgConfiguration`, `DeleteCustomDetectionRuleOrgConfiguration` |
-| Export to S3 | `CreatePublishingDestination`, `DescribePublishingDestination`, `UpdatePublishingDestination`, `DeletePublishingDestination` |
+| Used for                | Actions                                                                                                                                                                                     |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rule in an account      | `CreateCustomDetectionRuleAssociation`, `GetCustomDetectionRuleAssociation`, `UpdateCustomDetectionRuleAssociation`, `DeleteCustomDetectionRuleAssociation`, `TagResource`, `UntagResource` |
+| Rule in an organization | `CreateCustomDetectionRuleOrgConfiguration`, `GetCustomDetectionRuleOrgConfiguration`, `UpdateCustomDetectionRuleOrgConfiguration`, `DeleteCustomDetectionRuleOrgConfiguration`             |
+| Export to S3            | `CreatePublishingDestination`, `DescribePublishingDestination`, `UpdatePublishingDestination`, `DeletePublishingDestination`                                                                |
+| Trusted IP list         | `CreateIPSet`, `GetIPSet`, `UpdateIPSet` and `DeleteIPSet`                                                                                                                                  |
+| Trusted entity list     | `CreateTrustedEntitySet`, `GetTrustedEntitySet`, `UpdateTrustedEntitySet` and `DeleteTrustedEntitySet`                                                                                      |
+| Threat IP list          | `CreateThreatIntelSet`, `GetThreatIntelSet`, `UpdateThreatIntelSet` and `DeleteThreatIntelSet`                                                                                              |
+| Threat entity list      | `CreateThreatEntitySet`, `GetThreatEntitySet`, `UpdateThreatEntitySet` and `DeleteThreatEntitySet`                                                                                          |

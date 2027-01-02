@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/ivs-realtime/encoder-configuration",
+  "level": "untested",
+  "name": "IVSRealTimeEncoderConfiguration",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records that CreateEncoderConfiguration returns an encoder configuration and its assigned ARN. The request has no idempotency token, and the blueprint calls the name optional and doesn't list it as unique."
+}

@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/iot-wireless/wireless-gateway-task-definition",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientRequestToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is ClientRequestToken, which the blueprint describes as \"A request with a given client request token is completed no more than one time.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "fields": {
+    "Update": {
+      "external": true
+    }
+  }
+}

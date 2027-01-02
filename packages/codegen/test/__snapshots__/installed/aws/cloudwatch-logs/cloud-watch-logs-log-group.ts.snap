@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import { KMSKey, type KMSKeyInstance } from "src/resources/kms/kms-key";
 
 export type CloudWatchLogsLogGroupKey = {
   LogGroupName: string;
@@ -47,6 +48,11 @@ export type CloudWatchLogsLogGroupSchema = {
   ReadResult: CloudWatchLogsLogGroupReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudWatchLogsLogGroupDependencies = {
+  key: KMSKeyInstance;
+};
+
 // TODO: A name is unique within one account and Region. The account and Region
 //   come from the credentials and the endpoint, not from the request.
 // TODO: Names are case-sensitive. `/x/Abc` and `/x/abc` are two log groups.
@@ -73,12 +79,13 @@ export type CloudWatchLogsLogGroupSchema = {
 //   set by PutTransformer.
 // TODO: resourcePolicy is not a param, since CreateLogGroup doesn't send it. It
 //   is set by PutResourcePolicy.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const cloudWatchLogsLogGroup = resource<CloudWatchLogsLogGroupSchema>({
   type: "aws/cloudwatch-logs/CloudWatchLogsLogGroup",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // The log events that were encrypted with the key can't be decrypted or read.
+  blocksDeleteOf: [KMSKey.type],
 });
 
 const cloudWatchLogsLogGroupItems = {
@@ -473,7 +480,11 @@ export const CloudWatchLogsLogGroup = cloudWatchLogsLogGroup
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<CloudWatchLogsLogGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyId: deps.key.output.Arn,
+  }));
 
 export type CloudWatchLogsLogGroupInstance = InstanceType<
   typeof CloudWatchLogsLogGroup

@@ -12,6 +12,7 @@ RDS runs relational databases, including Aurora clusters. Notation manages resou
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions           | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it       | **Untested** |
 | [`RDSBranch`](#branch)                            | A temporary copy of an Aurora PostgreSQL cluster              | **Untested** |
+| [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases       | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
 
@@ -293,6 +294,35 @@ The outputs are `BranchArn`, `Endpoint`, `Port` and `BranchExpiryTime`.
 
 **Destroying a branch deletes its database.** The cluster stays as it is. Delete the branches that were made from a branch first.
 
+## Event subscription
+
+This sends a message to an SNS topic when a database fails or fails over:
+
+```ts [infra/alerts.ts]
+import { RDSEventSubscription } from "@notation/aws/resources/rds";
+
+export const failures = new RDSEventSubscription("failures", {
+  config: {
+    SubscriptionName: "shop-failures",
+    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
+    SourceType: "db-instance",
+    EventCategories: ["failure", "failover"],
+    Enabled: true,
+  },
+});
+```
+
+| Parameter          | Description                                                                                                     |
+| :----------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `SubscriptionName` | Required and fixed. Less than 255 characters, without capital letters                                           |
+| `SnsTopicArn`      | Required. A standard topic, not a FIFO topic. Its policy must let RDS publish to it                             |
+| `EventCategories`  | Required. The kinds of events, which depend on `SourceType`                                                     |
+| `Enabled`          | Required. Whether RDS sends the events                                                                          |
+| `SourceType`       | The kind of resource, such as `"db-instance"` or `"db-cluster"`. Can't be removed from your code once it is set |
+| `SourceIds`        | Fixed. The names of the resources. Needs a `SourceType`. Without it, RDS sends the events of all resources      |
+
+RDS can send events late, in another order or not at all, so don't rely on them alone. Deploy fails if the topic is missing or RDS can't publish to it. Destroying the subscription only stops the messages.
+
 ## Permissions
 
 Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToResource` and `RemoveTagsFromResource` for the tags:
@@ -307,6 +337,7 @@ Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToRe
 | `RDSGlobalCluster`       | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                    |
 | `RDSBlueGreenDeployment` | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below |
 | `RDSBranch`              | `CreateBranch`, `DescribeBranches`, `DeleteBranch`                                                               |
+| `RDSEventSubscription`   | `CreateEventSubscription`, `DescribeEventSubscriptions`, `ModifyEventSubscription`, `DeleteEventSubscription`    |
 
 AWS creates and deletes databases for a blue/green deployment with your permissions:
 

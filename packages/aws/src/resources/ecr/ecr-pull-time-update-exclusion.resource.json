@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/ecr/pull-time-update-exclusion",
+  "level": "untested",
+  "deletes": false
+}

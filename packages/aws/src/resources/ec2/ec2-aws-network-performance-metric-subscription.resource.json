@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/ec2/aws-network-performance-metric-subscription",
+  "level": "untested",
+  "name": "EC2AwsNetworkPerformanceMetricSubscription",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request has only Source, Destination, Metric and Statistic, which are the whole key in the blueprint's identity.",
+    "readEvidence": "DescribeAwsNetworkPerformanceMetricSubscriptions needs no input and returns every page. The blueprint describes Source and Destination in the request and in the result as a Region or an Availability Zone ID, and the pattern allows only these forms."
+  },
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "Source": {
+      "required": true,
+      "pattern": "^([a-z]{2}(-[a-z]+)+-[0-9]+|[a-z]{2,}[0-9]+(-[a-z0-9]+)*-az[0-9]+)$"
+    },
+    "Destination": {
+      "required": true,
+      "pattern": "^([a-z]{2}(-[a-z]+)+-[0-9]+|[a-z]{2,}[0-9]+(-[a-z0-9]+)*-az[0-9]+)$"
+    },
+    "Metric": {
+      "required": true
+    },
+    "Statistic": {
+      "required": true
+    }
+  }
+}

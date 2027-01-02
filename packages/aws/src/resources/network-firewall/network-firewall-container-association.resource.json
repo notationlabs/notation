@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/network-firewall/container-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that ContainerAssociationName is unique in the account and Region, and CreateContainerAssociation names no other container association.",
+    "readEvidence": "ListContainerAssociations returns the name of each container association in the account and Region. The resource sends no filter, and goes through every page. A name has only letters, digits and hyphens, so there is no second form of it such as an ARN."
+  },
+  "keyFields": ["ContainerAssociationName"],
+  "fields": {
+    "Tags": {
+      "rejectClear": "AWS doesn't say how an update removes Tags. Set it to another value instead."
+    }
+  }
+}

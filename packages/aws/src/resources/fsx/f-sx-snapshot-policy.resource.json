@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/fsx/snapshot-policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint describes ClientRequestToken as the idempotency token of CreateSnapshotPolicy, and says that a token identifies a single request and that the service generates the ID. It records no other link to an earlier request. Deploy never repeats a token.",
+  "omitRequests": [
+    "ClientRequestToken",
+    "SnapshotPolicyIds"
+  ],
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "StorageVirtualMachineId": {
+      "external": true
+    },
+    "Enabled": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set it to true or false instead."
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/kms/key",
+  "level": "untested",
+  "deletes": "key and access to everything encrypted with it",
+  "createCall": "CreateKey",
+  "readCall": "DescribeKey",
+  "laterReadCalls": ["GetKeyPolicy"],
+  "fields": {
+    "CustomKeyStoreId": {
+      "external": true
+    }
+  },
+  "updateCalls": ["UpdateKeyDescription", "PutKeyPolicy"],
+  "newKeyEvidence": "The blueprint says that CreateKey creates a single-Region key or a multi-Region primary, and that KMS assigns its KeyId. It lists no error or answer of CreateKey for a key that exists, unlike for ReplicateKey.",
+  "tags": {
+    "resource": "KeyId"
+  },
+  "waitStates": {
+    "KeyState": ["Creating", "Updating"]
+  },
+  "omitRequests": [
+    "BypassPolicyLockoutSafetyCheck",
+    "XksKeyId",
+    "GrantTokens",
+    "PolicyName",
+    "PendingWindowInDays"
+  ],
+  "outputs": ["KeyId"]
+}
