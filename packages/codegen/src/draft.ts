@@ -8373,7 +8373,8 @@ function listSearch(
     ? `{ ${request ? `...${request}, ` : ""}${page.sent}: token }`
     : (request ?? "{}");
   const answer = [
-    `entries: ${listed}`,
+    // Without a list, a GraphQL answer can't show that the resource is missing.
+    `entries: ${isGraphql(call) ? `${listed.includes("&&") ? `(${listed})` : listed} ?? undefined` : listed}`,
     ...(next ? [`next: ${next}`] : []),
     ...(page?.more ? [`more: ${inPage(page.more)}`] : []),
     ...(taken ? [`others: [${taken.join(", ")}]`] : []),
@@ -8623,19 +8624,21 @@ function createdKey(
     }
     if (context.spec && shared && !inList) {
       const optional = `output${path && memberAccess(path, true)}`;
-      // The resource exists, so the error names the other parts of its key.
-      const others = assigned
-        .filter((other) => other !== param)
-        .flatMap((other) => {
-          const at = create.call.returns
-            .filter(isMapped)
-            .find((entry) => entry.field === other.path)?.path;
-          return at
-            ? [`${other.name} \${output${memberAccess(at, true)}}`]
-            : [];
-        });
-      const text = `Create did not return ${param.name}${others.length ? `, only ${others.join(" and ")}` : ""}. Check the provider before retrying.`;
-      const quoted = others.length ? `\`${text}\`` : JSON.stringify(text);
+      // The resource can exist, so the error has the parts that did arrive.
+      const parts = assigned.flatMap((part) => {
+        const at = create.call.returns
+          .filter(isMapped)
+          .find((entry) => entry.field === part.path)?.path;
+        if (!at) return [];
+        const from = toOutput(at);
+        return [`${part.name} \${output${from && memberAccess(from, true)}}`];
+      });
+      const quoted =
+        parts.length > 1
+          ? `\`Create returned an incomplete key: ${parts.join(", ")}. Check the provider before retrying.\``
+          : JSON.stringify(
+              `Create did not return ${param.name}. Check the provider before retrying.`,
+            );
       guards.push(
         `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error(${quoted})); }`,
       );

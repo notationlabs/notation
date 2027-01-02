@@ -118,10 +118,11 @@ const readOutput = async (key: TcpProxyKey) => {
         const page = await networking.tcpProxies(readRequest(key));
         return {
           entries:
-            page &&
-            page.filter(
-              (entry) => !["DELETED"].includes(String(entry.syncStatus)),
-            ),
+            (page &&
+              page.filter(
+                (entry) => !["DELETED"].includes(String(entry.syncStatus)),
+              )) ??
+            undefined,
         };
       },
       (entry) => [entry.environmentId, entry.serviceId, entry.id],

@@ -431,7 +431,9 @@ describe("a provider without a layout of its own", () => {
     );
     expect(code).toMatch(/return \{\s*ProjectId: output\.projectId,/);
     // The volume exists, so the error says which one it is.
-    expect(code).toContain("ProjectId, only VolumeId ${output?.id}.");
+    expect(code).toContain(
+      "incomplete key: ProjectId ${output?.projectId}, VolumeId ${output?.id}.",
+    );
 
     const unreturned = withCall(source, "Mutation.volumeCreate", {
       returns: [map("id")],

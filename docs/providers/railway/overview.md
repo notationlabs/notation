@@ -45,7 +45,7 @@ export const domain = new networking.ServiceDomain("domain:web", {
 });
 ```
 
-- **Existing variables** – Deploy refuses a variable that the service already has. Delete it in Railway first. This can also happen if a deploy lost the connection before Railway answered. Deploy overwrites a variable only if someone else creates it at the same moment.
+- **Existing variables** – Deploy refuses a variable that the service already has. Delete it in Railway first. This can also happen if a deploy lost the connection before Railway answered. Delete it in Railway then too, also if you have removed it from the config and deploy asks to check who owns it. Deploy overwrites a variable only if someone else creates it at the same moment.
 - **Value** – State doesn't hold it. Deploy also doesn't notice if someone changes it in Railway.
 - **Sealed variables** – Don't seal a variable that Notation manages. Railway's API doesn't return sealed variables, so deploy would write it again every time. Notation also can't see a sealed variable with the same name, and overwrites it.
 - **`SkipDeploys`** – Railway deploys a service again when a variable changes. Set `SkipDeploys` to `true` to wait for the next deployment.

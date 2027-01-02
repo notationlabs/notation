@@ -150,7 +150,7 @@ const readOutput = async (key: EnvironmentKey) => {
           after: token,
         });
         return {
-          entries: page.edges,
+          entries: page.edges ?? undefined,
           next:
             page.pageInfo?.hasNextPage !== false
               ? page.pageInfo?.endCursor

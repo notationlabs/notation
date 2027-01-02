@@ -88,7 +88,7 @@ const serviceDomainItems = {
     presence: "optional",
     immutable: true,
     rejectReplace: () =>
-      "Notation can't change the port of a domain yet. Change it in Railway, and then here",
+      "Notation can't change the port of a domain yet. Change it in Railway, and keep the old TargetPort here",
     value: v.pipe(v.number(), v.integer()),
   },
 } as const;
@@ -125,10 +125,11 @@ const readOutput = async (key: ServiceDomainKey) => {
         const page = await networking.domains(readRequest(key));
         return {
           entries:
-            page.serviceDomains &&
-            page.serviceDomains.filter(
-              (entry) => !["DELETED"].includes(String(entry.syncStatus)),
-            ),
+            (page.serviceDomains &&
+              page.serviceDomains.filter(
+                (entry) => !["DELETED"].includes(String(entry.syncStatus)),
+              )) ??
+            undefined,
         };
       },
       (entry) => [
@@ -168,14 +169,14 @@ export const ServiceDomain = serviceDomain
         if (output?.projectId == null || output.projectId === "") {
           throw mapToCreatedError(
             new Error(
-              `Create did not return ProjectId, only ServiceDomainId ${output?.id}. Check the provider before retrying.`,
+              `Create returned an incomplete key: ProjectId ${output?.projectId}, ServiceDomainId ${output?.id}. Check the provider before retrying.`,
             ),
           );
         }
         if (output?.id == null || output.id === "") {
           throw mapToCreatedError(
             new Error(
-              `Create did not return ServiceDomainId, only ProjectId ${output?.projectId}. Check the provider before retrying.`,
+              `Create returned an incomplete key: ProjectId ${output?.projectId}, ServiceDomainId ${output?.id}. Check the provider before retrying.`,
             ),
           );
         }

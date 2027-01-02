@@ -7,7 +7,7 @@ import {
   ResourceNotFoundError,
 } from "@notation/resource";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { projects, services } from "src/resources";
+import { networking, projects, services } from "src/resources";
 
 type Sent = { call: string; variables: any; token: string | null };
 let sent: Sent[];
@@ -197,11 +197,50 @@ describe("Project", () => {
     }
   });
 
+  it("doesn't take an answer without a list for a missing project", async () => {
+    answers = { projects: { edges: null, pageInfo: { hasNextPage: false } } };
+    const error = await project.read!(key).catch((error) => error);
+    expect(error).toBeInstanceOf(Error);
+    expect(ResourceNotFoundError.is(error)).toBe(false);
+  });
+
   it("takes a deleted project for missing, but not a refusal", async () => {
     answers = { projects: page([{ id: "p", deletedAt: "2027-01-01" }]) };
     await expect(project.read!(key)).rejects.toThrow(ResourceNotFoundError);
     answers = { projects: denied };
     const error = await project.read!(key).catch((error) => error);
     expect(ResourceNotFoundError.is(error)).toBe(false);
+  });
+});
+
+describe("ServiceDomain", () => {
+  it("keeps the old port in the config after a change in Railway", async () => {
+    const config = { EnvironmentId: "e", ServiceId: "s", TargetPort: 8080 };
+    const domain = new networking.ServiceDomain("domain:web", { config });
+    const key = {
+      EnvironmentId: "e",
+      ServiceId: "s",
+      ProjectId: "p",
+      ServiceDomainId: "d",
+    };
+    answers = {
+      domains: {
+        serviceDomains: [
+          {
+            id: "d",
+            environmentId: "e",
+            serviceId: "s",
+            projectId: "p",
+            domain: "web.example",
+            targetPort: 9090,
+          },
+        ],
+      },
+    };
+    // Deploy sees no port, so it finds no difference from the config.
+    await expect(domain.read!(key)).resolves.toEqual({
+      ...key,
+      Domain: "web.example",
+    });
   });
 });

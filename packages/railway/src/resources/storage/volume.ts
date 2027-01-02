@@ -118,7 +118,7 @@ const readOutput = async (key: VolumeKey) => {
       async () => {
         const page = await storage.project(readRequest(key));
         return {
-          entries: page.volumes?.edges,
+          entries: page.volumes?.edges ?? undefined,
           more: page.volumes?.pageInfo?.hasNextPage,
         };
       },

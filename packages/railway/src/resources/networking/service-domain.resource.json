@@ -20,7 +20,7 @@
       "external": true
     },
     "targetPort": {
-      "rejectReplace": "Notation can't change the port of a domain yet. Change it in Railway, and then here"
+      "rejectReplace": "Notation can't change the port of a domain yet. Change it in Railway, and keep the old TargetPort here"
     },
     "projectId": {
       "external": true
