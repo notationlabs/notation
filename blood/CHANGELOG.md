@@ -1,8 +1,14 @@
 # Blood release notes
 
-## Unreleased
+## v0.46.0
 
 State, plans, events and errors now have a salted hash in place of most sensitive values, such as an environment variable of a Lambda function. The first deploy replaces these values where the state already has them, without changing a cloud resource. Everyone who deploys an app has to upgrade together, CI included. See [State](docs/core/state.md#secret-values).
+
+**You can't go back to an older version after that deploy.** An older CLI would update or replace resources, and write the secret values into the state again.
+
+If you passed a secret as a plain value, change that secret after the upgrade. Older workflow logs and copies of the state can still have it.
+
+If a deploy fails while it replaces a credential, such as a Cloudflare API token, fix the error and run `notation deploy` again until it succeeds. Until then, a resource can still have the old credential, which no longer works.
 
 **Some sensitive values can still be stored as plain text.** This can happen when a secret of one resource is used inside a larger setting of another. Keep protecting your state, plans and logs as you would protect a secret, and pass passwords and tokens as credentials.
 
