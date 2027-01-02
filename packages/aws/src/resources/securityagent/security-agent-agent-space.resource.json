@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/securityagent/agent-space",
+  "level": "untested",
+  "deletes": "findings, artifacts and other resources",
+  "tags": false,
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "awsResources": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes AwsResources. Set it to another value instead."
+    },
+    "codeReviewSettings": {
+      "rejectClear": "AWS doesn't say how an update removes CodeReviewSettings. Set it to another value instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint says that AWS returns agentSpaceId, which it calls the unique identifier of the created agent space. The request has no idempotency token, and the blueprint records no lookup by name and no name that must be unique."
+}

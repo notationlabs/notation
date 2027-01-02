@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/qbusiness/application",
+  "level": "untested",
+  "deletes": "indexes, documents and conversations",
+  "waitForDelete": true,
+  "fields": {
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the role. Set another value instead."
+    },
+    "iamIdentityProviderArn": {
+      "external": true
+    },
+    "identityCenterInstanceArn": {
+      "external": true,
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't document how to remove the Identity Center instance. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "attachmentsConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    },
+    "qAppsConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    },
+    "personalizationConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    }
+  },
+  "newKeyEvidence": "AWS assigns applicationId, and the blueprint records no unique lookup by name. Its only recorded link between two CreateApplication requests is clientToken, and the resource doesn't set one.",
+  "omitRequests": ["clientToken", "autoSubscriptionConfiguration"]
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/workmail/group",
+  "level": "untested",
+  "deletes": "members and permissions of the group",
+  "newKeyEvidence": "The blueprint says that a name is unique in the organization, and that CreateGroup refuses a taken name with NameAvailabilityException.",
+  "beforeDelete": false,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "waitStates": {},
+  "deletionRefused": "AWS deletes only a disabled group. Disable it in the WorkMail console first.",
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "HiddenFromGlobalAddressList": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    }
+  },
+  "outputs": ["Email", "State"]
+}

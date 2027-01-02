@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/eks/pod-identity-association",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "associationArn"
+  },
+  "fields": {
+    "clusterName": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "targetRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the target role. Set another value instead."
+    },
+    "policy": {
+      "rejectClear": "AWS doesn't document how an update removes the session policy. Set another value instead."
+    },
+    "disableSessionTags": {
+      "rejectClear": "AWS doesn't document how an update removes this setting. Set another value instead."
+    },
+    "workloadIdentityConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the configuration. Set another value instead."
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that a service account can have one association per cluster, and lists ResourceInUseException with status 409 for CreatePodIdentityAssociation as a refusal. So the create affects only the association of this service account.",
+    "readEvidence": "ListPodIdentityAssociations takes the cluster name and returns each association with its namespace and service account, which are plain Kubernetes names with one form. It also returns associations that an add-on owns."
+  },
+  "omitRequests": ["clientRequestToken"]
+}

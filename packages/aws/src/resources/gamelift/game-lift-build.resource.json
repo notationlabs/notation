@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/gamelift/build",
+  "level": "untested",
+  "deletes": "uploaded build files",
+  "newKeyEvidence": "The blueprint says that AWS assigns BuildId. It records no unique name, and no token that links a request to an earlier one.",
+  "fields": {
+    "StorageLocation": {
+      "required": true,
+      "external": true
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't document how an update removes the name. Set another value instead."
+    },
+    "Version": {
+      "rejectClear": "AWS doesn't document how an update removes the version. Set another value instead."
+    }
+  },
+  "waitStates": {
+    "Status": ["INITIALIZED"]
+  }
+}

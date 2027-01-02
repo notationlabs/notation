@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/medialive/node",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreateNode",
+  "updateCalls": ["UpdateNode"],
+  "omitRequests": ["RequestId", "SdiSourceMappings"],
+  "newKeyEvidence": "MediaLive assigns the ID, and the blueprint says that CreateNode can create the node directly. It doesn't record that a name must be unique, and describes RequestId as an ID that the caller assigns to a create request. The resource never repeats one.",
+  "deletedStates": {
+    "State": ["DEREGISTERED"]
+  },
+  "waitForDelete": true,
+  "fields": {
+    "ClusterId": {
+      "external": true
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "Role": {
+      "rejectClear": "AWS doesn't say how an update removes Role. Set it to another value instead."
+    }
+  }
+}

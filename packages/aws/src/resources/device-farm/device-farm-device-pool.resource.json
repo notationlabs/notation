@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/device-farm/device-pool",
+  "level": "untested",
+  "omitRequests": ["clearMaxDevices"],
+  "tags": false,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateDevicePool returns the new resource, including its ARN. It records no unique name and no idempotency token.",
+  "fields": {
+    "projectArn": {
+      "external": true
+    },
+    "rules": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "maxDevices": {
+      "rejectClear": "This resource can't remove the limit. Set another limit instead."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/workspaces/connect-client-add-in",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResourceId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException for CreateConnectClientAddIn. The request has no idempotency token."
+}

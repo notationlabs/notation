@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/connect/user-hierarchy-group",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "HierarchyGroupArn"
+  },
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateUserHierarchyGroup, so a create with a name that is taken fails.",
+  "outputs": ["HierarchyGroupArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    }
+  }
+}

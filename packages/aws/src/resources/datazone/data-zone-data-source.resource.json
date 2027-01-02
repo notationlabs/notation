@@ -1,0 +1,47 @@
+{
+  "blueprint": "aws/datazone/data-source",
+  "level": "untested",
+  "deletes": "run history",
+  "omitFields": ["configuration.sageMakerRunConfiguration"],
+  "omitRequests": ["clientToken", "retainPermissionsOnRevokeFailure"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateDataSource, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateDataSource. The resource never repeats a token.",
+  "waitForDelete": true,
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "connectionId": {
+      "external": true
+    },
+    "configuration": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Configuration. Set it to another value instead."
+    },
+    "assetFormsInput": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes AssetFormsInput. Set it to another value instead.",
+      "writeOnly": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "recommendation": {
+      "rejectClear": "AWS doesn't say how an update removes Recommendation. Set it to another value instead."
+    },
+    "enableSetting": {
+      "rejectClear": "AWS doesn't say how an update removes EnableSetting. Set it to another value instead."
+    },
+    "schedule": {
+      "rejectClear": "AWS doesn't say how an update removes Schedule. Set it to another value instead."
+    },
+    "publishOnImport": {
+      "rejectClear": "AWS doesn't say how an update removes PublishOnImport. Set it to another value instead."
+    }
+  }
+}

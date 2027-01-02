@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/qbusiness/index",
+  "level": "untested",
+  "deletes": "indexed documents",
+  "waitForDelete": true,
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "capacityConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove the capacity. Set another value instead."
+    }
+  },
+  "newKeyEvidence": "AWS assigns indexId, and the blueprint records no unique lookup by name. Its only recorded link between two CreateIndex requests is clientToken, and the resource doesn't set one.",
+  "omitRequests": ["clientToken", "documentAttributeConfigurations"]
+}

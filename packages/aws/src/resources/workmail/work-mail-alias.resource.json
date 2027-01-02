@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/workmail/alias",
+  "level": "untested",
+  "deletes": "email address",
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the organization, the entity and the address, which are the whole key. An address of another entity is refused with EmailAddressInUseException.",
+    "readEvidence": "ListAliases takes the same organization and entity as CreateAlias, and returns every alias of the entity. Deploy reads every page."
+  },
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    }
+  }
+}

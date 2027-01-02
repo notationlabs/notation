@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/appconfig/configuration-profile",
+  "level": "untested",
+  "omitRequests": ["DeletionProtectionCheck"],
+  "tags": false,
+  "deletes": "hosted configuration versions",
+  "newKeyEvidence": "The blueprint records Id as the identifier of a configuration profile that CreateConfigurationProfile returns, with HTTP status 201. It records no unique name and no idempotency token.",
+  "omitFields": ["Validators"],
+  "fields": {
+    "ApplicationId": {
+      "external": true
+    },
+    "RetrievalRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the role. Set another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "KmsKeyIdentifier": {
+      "rejectClear": "AWS doesn't document how to remove the key. Set another value instead."
+    }
+  }
+}

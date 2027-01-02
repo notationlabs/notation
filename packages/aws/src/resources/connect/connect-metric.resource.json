@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/connect/metric",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateMetric, so a create with a name that is taken fails.",
+  "updateCalls": ["UpdateMetricContent", "UpdateMetricMetadata"],
+  "outputs": ["MetricArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "PrimaryEventSource": {
+      "rejectClear": "Connect might keep the old event source. Set another one instead."
+    },
+    "PositiveTrendIndicator": {
+      "rejectClear": "Connect might keep the old indicator. Set another one instead."
+    },
+    "RelatedEventSources": {
+      "rejectClear": "Connect might keep the old event sources. Set other ones instead."
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

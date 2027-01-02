@@ -1,11 +1,12 @@
 # Amazon EC2 Auto Scaling
 
-An Auto Scaling group keeps a number of EC2 instances running. These resources decide when a group changes its size, and what happens when it does. Notation has no resource for the group itself, so create it with another tool and pass its name.
+An Auto Scaling group keeps a number of EC2 instances running. Notation manages the group, and the resources that decide when it changes its size and what happens when it does.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **All of these resources except `AutoScalingGroup` are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                                    | Manages                                               | Status       |
 | :------------------------------------------------------- | :---------------------------------------------------- | :----------- |
+| [`AutoScalingGroup`](#auto-scaling-group)                | A number of instances that are kept running           | Tested       |
 | [`AutoScalingScalingPolicy`](#scaling-policy)            | How a group reacts to its load                        | **Untested** |
 | [`AutoScalingScheduledAction`](#scheduled-action)        | A change of size at a set time                        | **Untested** |
 | [`AutoScalingLifecycleHook`](#lifecycle-hook)            | A pause while an instance starts or stops             | **Untested** |
@@ -19,7 +20,77 @@ EC2 Auto Scaling is an [optional service](./overview.md#optional-services), so i
 
 Import the classes from the path of the service, `@notation/aws/resources/auto-scaling`. To scale other services, such as ECS, use [Application Auto Scaling](./application-auto-scaling.md).
 
-## What the resources have in common
+## Auto Scaling group
+
+The group starts its instances from a [launch template](./ec2.md#launch-template), spreads them over subnets, and replaces an instance that fails:
+
+```ts [infra/group.ts]
+import { AutoScalingGroup } from "@notation/aws/resources/auto-scaling";
+import { template } from "./web";
+
+export const group = new AutoScalingGroup("shop-web-group", {
+  config: {
+    AutoScalingGroupName: "shop-web",
+    LaunchTemplate: {
+      LaunchTemplateId: template.outputRef("LaunchTemplateId"),
+      Version: template.outputRef("DefaultVersion"), // <- follows the template
+    },
+    SubnetIds: ["subnet-0a1b2c3d4e5f67890", "subnet-0f9e8d7c6b5a43210"],
+    MinSize: 2,
+    MaxSize: 6,
+    PropagatedTags: { Name: "shop-web" },
+  },
+});
+```
+
+**A new version of the template only applies to instances that start later.** Deploy doesn't replace the running ones. To do that, start an instance refresh in EC2. Deploy also doesn't wait until new instances are in service, so a group whose instances fail to start doesn't fail the deploy.
+
+### Size
+
+The group keeps `DesiredCapacity` instances, between `MinSize` and `MaxSize`. Scaling policies change the desired capacity all the time, so **deploy only sets `DesiredCapacity` when you change it in your code**. It starts at `MinSize` if you leave it out.
+
+A lower `MaxSize` or `DesiredCapacity` can terminate running instances, and the data on them is lost. If a scheduled action changes `MinSize` or `MaxSize`, the next deploy sets them back to your config.
+
+### Deletes and replacements
+
+**If you destroy the group or remove it from your code, deploy terminates all its instances.** It sets the size to 0, waits until the instances are gone, and then deletes the group. AWS deletes its scaling policies, scheduled actions and lifecycle hooks with it. Deploy changes nothing and fails if the group:
+
+- has `DeletionProtection` `"prevent-all-deletion"`, or `"prevent-force-deletion"` and instances
+- has an instance that is protected from scale-in
+- has a warm pool
+- was deleted, and someone else made one with the same name
+
+Deploy never takes over a group that has the name. It refuses these changes, because they can terminate running instances:
+
+- A new `AutoScalingGroupName`, or any other change that would replace the group. Declare another group and move the traffic to it. Only `--replace` can replace a group.
+- A change between `LaunchTemplate` and `MixedInstancesPolicy`, also if someone made it outside your code.
+
+### Parameters
+
+| Parameter                                                                                                                                                                   | Description                                                                                                                                     |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AutoScalingGroupName`                                                                                                                                                      | Required. Up to 255 characters, without spaces and colons                                                                                       |
+| `LaunchTemplate`, `MixedInstancesPolicy`                                                                                                                                    | Set exactly one. A mixed instances policy combines instance types, or Spot and On-Demand instances. `Version` is `$Default` if you leave it out |
+| `SubnetIds`                                                                                                                                                                 | Required                                                                                                                                        |
+| `MinSize`, `MaxSize`                                                                                                                                                        | Required                                                                                                                                        |
+| `DesiredCapacity`, `DesiredCapacityType`                                                                                                                                    | See [Size](#size). The type is `"units"`, `"vcpu"` or `"memory-mib"`                                                                            |
+| `TrafficSources`                                                                                                                                                            | The target groups and load balancers that get the instances, each with `Identifier` and `Type`. `"elbv2"` is the type of a target group         |
+| `HealthCheckType`                                                                                                                                                           | `"ELB"`, `"EBS"` or `"VPC_LATTICE"`, or several with commas. `EC2` is always checked                                                            |
+| `HealthCheckGracePeriod`, `DefaultInstanceWarmup`, `DefaultCooldown`, `MaxInstanceLifetime`                                                                                 | In seconds                                                                                                                                      |
+| `Tags`, `PropagatedTags`                                                                                                                                                    | The tags of only the group, and the tags that new instances get too. A change doesn't reach running instances                                   |
+| `TerminationPolicies`, `NewInstancesProtectedFromScaleIn`, `InstanceMaintenancePolicy`, `CapacityRebalance`                                                                 | Which instances the group terminates, and when                                                                                                  |
+| `DeletionProtection`                                                                                                                                                        | `"none"`, `"prevent-force-deletion"` or `"prevent-all-deletion"`                                                                                |
+| `PlacementGroup`, `AvailabilityZoneDistribution`, `AvailabilityZoneImpairmentPolicy`, `CapacityReservationSpecification`, `InstanceLifecyclePolicy`, `ServiceLinkedRoleARN` | As in the AWS API                                                                                                                               |
+
+When `TrafficSources` changes, deploy attaches the new ones, waits until they are ready, and then detaches the old ones. Deploy ignores the traffic sources of the group if you never set the parameter. To detach all, use an empty list.
+
+AWS keeps some settings when an update leaves them out: the members of `MixedInstancesPolicy`, `TrafficSources`, and the last four in the table. Deploy refuses to remove them from your code, so give them another value instead.
+
+Notation doesn't support launch configurations, which AWS has replaced with launch templates. It also leaves out `AvailabilityZones`, distribution segments and the option to skip the check for zonal shift. It doesn't manage suspended processes, the metrics of the group, warm pools or instance refreshes. To attach load balancers, use `TrafficSources` instead of `TargetGroupARNs` and `LoadBalancerNames`.
+
+The output is `AutoScalingGroupARN`.
+
+## What the other resources have in common
 
 - **The name and the group are fixed.** Deploy refuses a change of `AutoScalingGroupName`, or of the name of a policy, an action or a hook.
 - **Deploy refuses to take over a resource that exists.** It looks for the name first. If someone else creates the resource between that read and the create, deploy overwrites it, because AWS uses the same call for both.
@@ -132,9 +203,10 @@ A group has one configuration for each topic, so put all the types for a topic i
 
 ## Permissions
 
-| Resource         | Permissions                                                                                                                                 |
-| :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| Scaling policy   | `autoscaling:PutScalingPolicy`, `autoscaling:DescribePolicies`, `autoscaling:DeletePolicy`                                                  |
-| Scheduled action | `autoscaling:PutScheduledUpdateGroupAction`, `autoscaling:DescribeScheduledActions`, `autoscaling:DeleteScheduledAction`                    |
-| Lifecycle hook   | `autoscaling:PutLifecycleHook`, `autoscaling:DescribeLifecycleHooks`, `autoscaling:DeleteLifecycleHook`, and `iam:PassRole` for the role    |
-| Notifications    | `autoscaling:PutNotificationConfiguration`, `autoscaling:DescribeNotificationConfigurations`, `autoscaling:DeleteNotificationConfiguration` |
+| Resource         | Permissions                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group            | `autoscaling:CreateAutoScalingGroup`, `autoscaling:DescribeAutoScalingGroups`, `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup`, `autoscaling:CreateOrUpdateTags`, `autoscaling:DeleteTags`, `autoscaling:AttachTrafficSources`, `autoscaling:DetachTrafficSources`, `autoscaling:DescribeTrafficSources`, and the permissions to start an instance from the template, such as `ec2:RunInstances` and `iam:PassRole` |
+| Scaling policy   | `autoscaling:PutScalingPolicy`, `autoscaling:DescribePolicies`, `autoscaling:DeletePolicy`                                                                                                                                                                                                                                                                                                                                                     |
+| Scheduled action | `autoscaling:PutScheduledUpdateGroupAction`, `autoscaling:DescribeScheduledActions`, `autoscaling:DeleteScheduledAction`                                                                                                                                                                                                                                                                                                                       |
+| Lifecycle hook   | `autoscaling:PutLifecycleHook`, `autoscaling:DescribeLifecycleHooks`, `autoscaling:DeleteLifecycleHook`, and `iam:PassRole` for the role                                                                                                                                                                                                                                                                                                       |
+| Notifications    | `autoscaling:PutNotificationConfiguration`, `autoscaling:DescribeNotificationConfigurations`, `autoscaling:DeleteNotificationConfiguration`                                                                                                                                                                                                                                                                                                    |

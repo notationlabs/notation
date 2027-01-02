@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/workspaces/workspace-image",
+  "level": "untested",
+  "deletes": "image",
+  "createCall": "CreateWorkspaceImage",
+  "fields": {
+    "WorkspaceId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException for CreateWorkspaceImage. The request has no idempotency token.",
+  "omitRequests": ["ImageType"]
+}

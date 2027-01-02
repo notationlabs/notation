@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/appconfig/application",
+  "level": "untested",
+  "tags": false,
+  "deletes": "environments, configuration profiles and experiment definitions",
+  "newKeyEvidence": "The blueprint records Id as the identifier of an application that CreateApplication returns, with HTTP status 201. It records no unique name and no idempotency token.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

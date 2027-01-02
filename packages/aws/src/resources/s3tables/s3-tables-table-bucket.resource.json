@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/s3tables/table-bucket",
+  "level": "untested",
+  "outputs": ["tableBucketId"],
+  "deletes": "tables",
+  "tags": {
+    "resource": "arn"
+  },
+  "newKeyEvidence": "The blueprint says that the name of a table bucket is unique within the account and Region, and lists ConflictException with status 409 for CreateTableBucket as a refusal. The request has no idempotency token.",
+  "fields": {
+    "encryptionConfiguration": {
+      "external": true,
+      "rejectReplace": "Deploy can only set this when it creates the bucket. Change it with PutTableBucketEncryption instead, and leave this value in the code as it is."
+    },
+    "storageClassConfiguration": {
+      "rejectReplace": "Deploy can only set this when it creates the bucket. Change it with PutTableBucketStorageClass instead, and leave this value in the code as it is."
+    }
+  }
+}

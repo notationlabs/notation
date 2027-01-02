@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/cleanroomsml/audience-model",
+  "level": "untested",
+  "deletes": "trained model",
+  "waitForDelete": true,
+  "newKeyEvidence": "The blueprint records audienceModelArn as the identifier that CreateAudienceModel returns. It records no lookup by name and no idempotency token, and lists ConflictException with status 409 for a conflict.",
+  "fields": {
+    "trainingDatasetArn": {
+      "external": true
+    },
+    "kmsKeyArn": {
+      "external": true
+    }
+  }
+}

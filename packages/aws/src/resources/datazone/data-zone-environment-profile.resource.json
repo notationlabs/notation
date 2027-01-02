@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/datazone/environment-profile",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "DataZone assigns the ID. CreateEnvironmentProfile has no idempotency token, so no request is linked to an earlier one, and the blueprint lists ConflictException with status 409 for CreateEnvironmentProfile as the only answer to a conflict.",
+  "secrets": {
+    "userParameters[].value": true
+  },
+  "omitFields": ["userParameters"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "environmentBlueprintId": {
+      "external": true
+    },
+    "projectId": {
+      "external": true
+    },
+    "awsAccountId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes AwsAccountId. Set it to another value instead."
+    },
+    "description": {
+      "clear": ""
+    },
+    "awsAccountRegion": {
+      "rejectClear": "AWS doesn't say how an update removes AwsAccountRegion. Set it to another value instead."
+    }
+  }
+}

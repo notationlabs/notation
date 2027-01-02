@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/qbusiness/retriever",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "configuration": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the role. Set another value instead."
+    }
+  },
+  "newKeyEvidence": "AWS assigns retrieverId, and the blueprint records no unique lookup by name. Its only recorded link between two CreateRetriever requests is clientToken, and the resource doesn't set one.",
+  "omitRequests": ["clientToken"]
+}
