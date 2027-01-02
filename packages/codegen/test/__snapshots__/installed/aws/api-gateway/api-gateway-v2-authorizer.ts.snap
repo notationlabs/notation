@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type APIGatewayV2AuthorizerKey = {
   ApiId: string;
@@ -58,6 +59,11 @@ export type APIGatewayV2AuthorizerSchema = {
   ReadResult: APIGatewayV2AuthorizerReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayV2AuthorizerDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: API Gateway assigns the AuthorizerId, six lowercase letters and digits,
 //   on create. The Name is unique within the API, in a case-sensitive way, but
 //   doesn't identify the authorizer: calls other than create address it by its
@@ -66,7 +72,6 @@ export type APIGatewayV2AuthorizerSchema = {
 //   the params makes, since AWS assigns AuthorizerId.
 // TODO: depend on aws/apigatewayv2/api, which has no resource in the package
 //   yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const apiGatewayV2Authorizer = resource<APIGatewayV2AuthorizerSchema>({
   type: "aws/apiGateway/APIGatewayV2Authorizer",
   provider: "@notation/aws/resources",
@@ -442,7 +447,11 @@ export const APIGatewayV2Authorizer = apiGatewayV2Authorizer
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<APIGatewayV2AuthorizerDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AuthorizerCredentialsArn: deps.role.output.Arn,
+  }));
 
 export type APIGatewayV2AuthorizerInstance = InstanceType<
   typeof APIGatewayV2Authorizer

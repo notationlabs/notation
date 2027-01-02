@@ -6,6 +6,7 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | :--- | :--- | :--- |
 | [`IAMPolicy`](#policy) | A policy that you can attach to users, groups and roles | |
 | [`IAMPolicyVersion`](#policy-version) | Another version of a policy | **Untested** |
+| [`IAMRole`](#role) | An identity that AWS services, users and workloads can assume | |
 | [`IAMGroup`](#group) | A group of users | |
 | [`IAMGroupPolicy`](#group-policy) | A policy that is part of a group | |
 | [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | |
@@ -16,9 +17,9 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
-A Lambda function already gets its own role. To give it permissions, see [IAM policies](./lambda.md#iam-policies) of Lambda.
+A Lambda function already gets its own role, so you don't need `IAMRole` for it. To give it permissions, see [IAM policies](./lambda.md#iam-policies) of Lambda.
 
-Deploy fails if a policy, group, instance profile, provider or server certificate with the same name already exists. It never takes over or deletes one that it didn't create.
+Deploy fails if a policy, role, group, instance profile, provider or server certificate with the same name already exists. It never takes over or deletes one that it didn't create.
 
 ## Policy
 
@@ -90,6 +91,57 @@ export const readOnly = new iam.IAMPolicyVersion("admin-policy:read-only", {
 A version can't change, so declare another one with a new resource ID instead. IAM refuses to delete the default version. Choose another default before you remove it from your code.
 
 Don't make a version the default if an `IAMPolicy` in your code manages the policy. The next deploy would put back the document from your code and delete the version.
+
+## Role
+
+AWS services, users and workloads assume a role to get temporary credentials. The trust policy of the role says who can assume it. This role is for EC2 instances:
+
+```ts [infra/servers.ts]
+import { iam } from "@notation/aws/resources";
+
+export const server = new iam.IAMRole("server", {
+  config: {
+    RoleName: "shop-web-server",
+    AssumeRolePolicyDocument: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Service: "ec2.amazonaws.com" },
+          Action: "sts:AssumeRole",
+        },
+      ],
+    }),
+    PermissionsBoundary: {
+      PermissionsBoundaryArn: "arn:aws:iam::aws:policy/ReadOnlyAccess",
+    },
+  },
+});
+```
+
+**A new role has no permissions.** `IAMRole` doesn't manage the policies of the role, so add them with another tool. A permissions boundary grants nothing. It only limits what the policies can grant. Without `PermissionsBoundary`, deploy removes a boundary that was added outside Notation.
+
+Deploy changes the trust policy, the description, the session limits, the boundary and the tags in place. AWS services can take a few seconds to see a change or a new role.
+
+**A new `RoleName` or `Path` replaces the role.** Deploy deletes the old role before it creates the new one:
+
+- IAM refuses to delete a role that has a policy or is in an instance profile. Deploy then fails and the old role stays. To move to a new name without a gap, declare a second role with another ID and name, move everything to it, and then remove the first one.
+- A role that is created again with the same name gets a new `RoleId`. Policies of other resources that name the old role stop matching, so save them again.
+
+The same applies when you remove the role from your code. Remove its policies and take it out of its instance profiles first.
+
+| Parameter | Description |
+| :--- | :--- |
+| `RoleName` | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case |
+| `AssumeRolePolicyDocument` | Required. The trust policy as a JSON string, with up to 2,048 characters by default. White space outside strings doesn't count |
+| `Path` | Starts and ends with a slash, such as `/shop/`. Defaults to `/` |
+| `Description` | Up to 1,000 characters |
+| `MaxSessionDuration` | The longest session in seconds, from 3,600 to 43,200. Defaults to 3,600 |
+| `MaxSigninSessionDuration` | The longest session of `aws login` in seconds, from 3,600 to 7,776,000. Without it, IAM uses `MaxSessionDuration`. Deploy can't remove it once it is set, so set it to the value of `MaxSessionDuration` instead |
+| `PermissionsBoundary` | An object with the `PermissionsBoundaryArn` of a managed policy |
+| `Tags` | Up to 50 tags as an object. Keys that differ only in letter case count as the same key |
+
+The outputs are `Arn` and `RoleId`.
 
 ## Group
 
@@ -307,6 +359,7 @@ Deploy needs these `iam` actions for each resource that you use:
 | :--- | :--- |
 | Policy | `CreatePolicy`, `GetPolicy`, `GetPolicyVersion`, `CreatePolicyVersion`, `DeletePolicyVersion`, `DeletePolicy`, `TagPolicy`, `UntagPolicy` |
 | Policy version | `CreatePolicyVersion`, `GetPolicyVersion`, `DeletePolicyVersion` |
+| Role | `CreateRole`, `GetRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `DeleteRole`, `TagRole`, `UntagRole`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` |
 | Group | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup` |
 | Group policy | `PutGroupPolicy`, `GetGroupPolicy`, `DeleteGroupPolicy` |
 | Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |

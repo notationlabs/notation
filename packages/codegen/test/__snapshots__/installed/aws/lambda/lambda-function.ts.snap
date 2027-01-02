@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { lambdaClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { LambdaCodeSigningConfigInstance } from "src/resources/lambda/lambda-code-signing-config";
 import type { LambdaCapacityProviderInstance } from "src/resources/lambda/lambda-capacity-provider";
 
@@ -109,6 +110,7 @@ export type LambdaFunctionSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type LambdaFunctionDependencies = {
+  role: IAMRoleInstance;
   codeSigningConfig: LambdaCodeSigningConfigInstance;
   capacityProvider: LambdaCapacityProviderInstance;
 };
@@ -126,7 +128,6 @@ export type LambdaFunctionDependencies = {
 //   is set by PutFunctionRecursionConfig.
 // TODO: Concurrency is not a param, since CreateFunction doesn't send it. It is
 //   set by PutFunctionConcurrency, PutFunctionConcurrency.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/lambda/layer-version, which has no resource in the
 //   package yet.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
@@ -1532,6 +1533,7 @@ export const LambdaFunction = lambdaFunction
   })
   .requireDependencies<LambdaFunctionDependencies>()
   .deriveParams(async ({ deps }) => ({
+    Role: deps.role.output.Arn,
     CodeSigningConfigArn: deps.codeSigningConfig.output.CodeSigningConfigArn,
   }));
 
