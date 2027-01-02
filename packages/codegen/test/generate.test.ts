@@ -1246,6 +1246,26 @@ describe("an AWS resource whose calls need more than its key", () => {
     expect(() => choose("Color")).toThrow("Unknown top-level field Color");
     expect(() => choose("State")).toThrow("Remove State from keyFields");
   });
+
+  it("refuses a field that an update can change", () => {
+    const b = byArn();
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, ...rest } = structuredClone(name);
+    b.fields.push({ ...rest, name: "Scope" });
+    for (const call of b.calls.filter(({ name }) => calls.includes(name))) {
+      if (call.name !== calls[0]) call.sends = [{ path: "Arn", field: "Arn" }];
+      call.sends.push({ path: "Scope", field: "Scope" });
+    }
+    const scoped = { ...spec, keyFields: ["Scope"] };
+    expect(() => generate(b, spec)).toThrow(
+      "If GetScheduleGroup looks in another place without it, add Scope to keyFields",
+    );
+    expect(generate(b, scoped).code).toContain("Scope: key.Scope");
+    b.fields.at(-1)!.updatedBy = ["UpdateScheduleGroup"];
+    expect(() => generate(b, scoped)).toThrow(
+      "Remove Scope from keyFields, because UpdateScheduleGroup can change it",
+    );
+  });
 });
 
 describe("what an AWS service does without a word", () => {

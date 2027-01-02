@@ -79,7 +79,7 @@ An idempotency token that a call requires gets a new random value for each reque
 
 Some AWS calls need an input that the blueprint's key doesn't contain. `keyFields` adds such an input to the key. The config must then contain it, each call that can take it sends it, and a change replaces the resource.
 
-For example, an ECS service has an ARN, but its calls look for it in the default cluster unless they also get `clusterArn`. Without the cluster, the service could look missing. Codegen asks for a field like this if it refers to another resource, and both the read and the delete take it. It doesn't accept the field in `omitRequests`.
+For example, an ECS service has an ARN, but its calls look for it in the default cluster unless they also get `clusterArn`. Without the cluster, the service could look missing. Codegen asks for a field like this if it refers to another resource, and both the read and the delete take it. It doesn't accept the field in `omitRequests`. It refuses a field that an update can change, such as the task definition of the service, because that doesn't identify the resource.
 
 ## Several calls for an operation
 

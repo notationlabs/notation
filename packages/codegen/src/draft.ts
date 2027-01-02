@@ -758,7 +758,7 @@ export function generate(
   }
   if (
     assigned.length &&
-    blueprint.identity.fields.some((path) => !keys.includes(path)) &&
+    blueprint.identity.fields.some((path) => !identity.includes(path)) &&
     outcomes.includes(undefined)
   ) {
     unsupported(
@@ -893,9 +893,26 @@ export function generate(
     },
   );
   if (result.omitted.length) {
-    unsupported(
-      `Unmapped request field ${result.omitted[0]!.path}. Only optional fields may be listed in omitRequests`,
-    );
+    const [left] = result.omitted;
+    const entry = index
+      .call(left!.call)
+      .sends.find((send) => send.path === left!.path);
+    // Such a field might say where the call looks for the resource.
+    const advice =
+      blueprint.provider === "AWS" &&
+      (left!.operation === "read" || left!.operation === "delete") &&
+      entry &&
+      isMapped(entry) &&
+      !keyFieldsProblem(
+        context,
+        { ...spec, keyFields: [...spec.keyFields, entry.field] },
+        identity,
+        create.call,
+        [read.call, ...updates.map((op) => op.call), remove.call],
+      )
+        ? `If ${left!.call} looks in another place without it, add ${entry.field} to keyFields. Otherwise, add ${left!.path} to omitRequests`
+        : "Only optional fields may be listed in omitRequests";
+    unsupported(`Unmapped request field ${left!.path}. ${advice}`);
   }
   const [assignedPath] = assigned;
   const returned = create.call.returns
@@ -939,7 +956,7 @@ function keyFieldsProblem(
     if (!index.has(path) || index.ancestors(path).length) {
       return `Unknown top-level field ${path} in keyFields`;
     }
-    const { role, sensitive, type } = index.get(path);
+    const { role, sensitive, type, updatedBy } = index.get(path);
     if (
       identity.includes(path) ||
       role !== "input" ||
@@ -950,6 +967,11 @@ function keyFieldsProblem(
     }
     if (sensitive || !/^(string|enum|integer)$/.test(type)) {
       return `${path} can't be a part of the key`;
+    }
+    // Another value would replace the resource, and a call with it could miss
+    // the resource after a change outside deploy.
+    if (updatedBy?.length) {
+      return `Remove ${path} from keyFields, because ${updatedBy.map(callRefName).join(" and ")} can change it`;
     }
   }
   if (blueprint.provider !== "AWS") return undefined;
