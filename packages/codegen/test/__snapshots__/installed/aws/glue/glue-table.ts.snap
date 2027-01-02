@@ -1,0 +1,1453 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTableInput,
+  UpdateTableInput,
+  GetTableOutput,
+} from "@notation/blueprints-aws-glue";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { glueClient } from "src/resources/glue/client";
+import type { GlueDatabaseInstance } from "src/resources/glue/glue-database";
+import type { GlueTableInstance } from "src/resources/glue/glue-table";
+import type { GlueConnectionInstance } from "src/resources/glue/glue-connection";
+import type { GlueSchemaInstance } from "src/resources/glue/glue-schema";
+
+const values = (
+  await optionalPackage(
+    "glue",
+    () => import("@notation/blueprints-aws-glue/table"),
+  )
+).values;
+
+export type GlueTableKey = {
+  CatalogId: string;
+  DatabaseName: string;
+  Name: string;
+};
+
+export type GlueTableCreateParams = {
+  CatalogId: string;
+  DatabaseName: string;
+  Name: string;
+  Description?: string;
+  Owner?: string;
+  LastAccessTime?: Date;
+  LastAnalyzedTime?: Date;
+  Retention?: number;
+  StorageDescriptor?: v.InferOutput<
+    (typeof glueTableItems)["StorageDescriptor"]["value"]
+  >;
+  PartitionKeys?: v.InferOutput<
+    (typeof glueTableItems)["PartitionKeys"]["value"]
+  >;
+  ViewOriginalText?: string;
+  ViewExpandedText?: string;
+  TableType?: string;
+  Parameters?: Record<string, string>;
+  TargetTable?: v.InferOutput<(typeof glueTableItems)["TargetTable"]["value"]>;
+  FederatedTable?: v.InferOutput<
+    (typeof glueTableItems)["FederatedTable"]["value"]
+  >;
+  ViewDefinition?: v.InferOutput<
+    (typeof glueTableItems)["ViewDefinition"]["value"]
+  >;
+  PartitionIndexes?: v.InferOutput<
+    (typeof glueTableItems)["PartitionIndexes"]["value"]
+  >;
+  OpenTableFormatInput?: v.InferOutput<
+    (typeof glueTableItems)["OpenTableFormatInput"]["value"]
+  >;
+};
+
+export type GlueTableUpdateParams = {
+  Description?: string;
+  Owner?: string;
+  LastAccessTime?: Date;
+  LastAnalyzedTime?: Date;
+  Retention?: number;
+  StorageDescriptor?: v.InferOutput<
+    (typeof glueTableItems)["StorageDescriptor"]["value"]
+  >;
+  PartitionKeys?: v.InferOutput<
+    (typeof glueTableItems)["PartitionKeys"]["value"]
+  >;
+  ViewOriginalText?: string;
+  ViewExpandedText?: string;
+  TableType?: string;
+  Parameters?: Record<string, string>;
+  TargetTable?: v.InferOutput<(typeof glueTableItems)["TargetTable"]["value"]>;
+  FederatedTable?: v.InferOutput<
+    (typeof glueTableItems)["FederatedTable"]["value"]
+  >;
+  ViewDefinition?: v.InferOutput<
+    (typeof glueTableItems)["ViewDefinition"]["value"]
+  >;
+};
+
+export type GlueTableReadResult = {
+  CreateTime?: Date;
+  UpdateTime?: Date;
+  CreatedBy?: string;
+  IsRegisteredWithLakeFormation?: boolean;
+  IsMultiDialectView?: boolean;
+  IsMaterializedView?: boolean;
+  IcebergTableMetadata?: v.InferOutput<
+    (typeof glueTableItems)["IcebergTableMetadata"]["value"]
+  >;
+  Status?: v.InferOutput<(typeof glueTableItems)["Status"]["value"]>;
+  RLSProperties?: v.InferOutput<
+    (typeof glueTableItems)["RLSProperties"]["value"]
+  >;
+};
+
+export type GlueTableSchema = {
+  Key: GlueTableKey;
+  CreateParams: GlueTableCreateParams;
+  UpdateParams: GlueTableUpdateParams;
+  ReadResult: GlueTableReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GlueTableDependencies = {
+  database: GlueDatabaseInstance;
+  table: GlueTableInstance;
+  connection: GlueConnectionInstance;
+  schema: GlueSchemaInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: VersionId is not a param, since CreateTable doesn't send it. It is set
+//   by UpdateTable.
+// TODO: depend on aws/glue/catalog, which has no resource in the package yet.
+// TODO: depend on aws/glue/schema-version, which has no resource in the package
+//   yet.
+const glueTable = resource<GlueTableSchema>({
+  type: "aws/glue/GlueTable",
+  provider: "@notation/aws/resources/glue",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const glueTableItems = {
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * The ID of the Data Catalog in which to create the Table.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  CatalogId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * The catalog database in which to create the new table.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  DatabaseName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * The unique identifier for the table within the specified database that will be created in the Glue Data Catalog.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  /**
+   * A description of the table.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * The table owner.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  Owner: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The last time that the table was accessed. */
+  LastAccessTime: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The last time that column statistics were computed for this table. */
+  LastAnalyzedTime: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: check: at least 0.
+  /**
+   * The retention time for this table.
+   *
+   * Constraint: at least 0
+   */
+  Retention: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: StorageDescriptor.Columns[].Name: check: 1 to 255 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.Columns[].Type: check: 0 to 131072 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.Columns[].Comment: check: 0 to 255 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.Location: check: 0 to 2056 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  // TODO: StorageDescriptor.AdditionalLocations: check: each entry 0 to 2056
+  //   characters, each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  // TODO: StorageDescriptor.InputFormat: check: 0 to 128 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.OutputFormat: check: 0 to 128 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.SerdeInfo.Name: check: 1 to 255 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.SerdeInfo.SerializationLibrary: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.BucketColumns: check: each entry 1 to 255
+  //   characters, each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.SortColumns[].Column: check: 1 to 255 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.SortColumns[].SortOrder: check: 0 to 1.
+  // TODO: StorageDescriptor.SkewedInfo.SkewedColumnNames: check: each entry 1
+  //   to 255 characters, each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: StorageDescriptor.SchemaReference.SchemaId.SchemaArn: check: 1 to
+  //   10240 characters, matching ^arn:aws(-(cn|us-gov|iso(-[bef])?))?:glue:.
+  // TODO: StorageDescriptor.SchemaReference.SchemaId.SchemaName: check: 1 to
+  //   255 characters, matching ^[a-zA-Z0-9-_$#.]+$.
+  // TODO: StorageDescriptor.SchemaReference.SchemaId.RegistryName: check: 1 to
+  //   255 characters, matching ^[a-zA-Z0-9-_$#.]+$.
+  // TODO: StorageDescriptor.SchemaReference.SchemaVersionId: check: 36
+  //   characters, matching
+  //   ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$.
+  // TODO: StorageDescriptor.SchemaReference.SchemaVersionNumber: check: 1 to
+  //   100000.
+  /** A storage descriptor containing information about the physical storage of this table. */
+  StorageDescriptor: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of the Columns in the table. */
+      Columns: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The name of the Column.
+             *
+             * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+             */
+            Name: v.string(),
+            /**
+             * The data type of the Column.
+             *
+             * Constraint: 0 to 131072 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+             */
+            Type: v.optional(v.string()),
+            /**
+             * A free-form text comment.
+             *
+             * Constraint: 0 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+             */
+            Comment: v.optional(v.string()),
+            /** These key-value pairs define properties associated with the column. */
+            Parameters: v.optional(v.record(v.string(), v.string())),
+          }),
+        ),
+      ),
+      /**
+       * The physical location of the table.
+       *
+       * Constraint: 0 to 2056 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+       */
+      Location: v.optional(v.string()),
+      /**
+       * A list of locations that point to the path where a Delta table is located.
+       *
+       * Constraint: each entry 0 to 2056 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+       */
+      AdditionalLocations: v.optional(v.array(v.string())),
+      /**
+       * The input format: SequenceFileInputFormat (binary), or TextInputFormat, or a custom format.
+       *
+       * Constraint: 0 to 128 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      InputFormat: v.optional(v.string()),
+      /**
+       * The output format: SequenceFileOutputFormat (binary), or IgnoreKeyTextOutputFormat, or a custom format.
+       *
+       * Constraint: 0 to 128 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      OutputFormat: v.optional(v.string()),
+      /** True if the data in the table is compressed, or False if not. */
+      Compressed: v.optional(v.boolean()),
+      /** Must be specified if the table contains any dimension columns. */
+      NumberOfBuckets: v.optional(v.pipe(v.number(), v.integer())),
+      /** The serialization/deserialization (SerDe) information. */
+      SerdeInfo: v.optional(
+        v.object({
+          /**
+           * Name of the SerDe.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          Name: v.optional(v.string()),
+          /**
+           * Usually the class that implements the SerDe.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          SerializationLibrary: v.optional(v.string()),
+          /** These key-value pairs define initialization parameters for the SerDe. */
+          Parameters: v.optional(v.record(v.string(), v.string())),
+        }),
+      ),
+      /**
+       * A list of reducer grouping columns, clustering columns, and bucketing columns in the table.
+       *
+       * Constraint: each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      BucketColumns: v.optional(v.array(v.string())),
+      /** A list specifying the sort order of each bucket in the table. */
+      SortColumns: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The name of the column.
+             *
+             * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+             */
+            Column: v.string(),
+            /**
+             * Indicates that the column is sorted in ascending order (== 1), or in descending order (==0).
+             *
+             * Constraint: 0 to 1
+             */
+            SortOrder: v.pipe(v.number(), v.integer()),
+          }),
+        ),
+      ),
+      /** The user-supplied properties in key-value form. */
+      Parameters: v.optional(v.record(v.string(), v.string())),
+      /** The information about values that appear frequently in a column (skewed values). */
+      SkewedInfo: v.optional(
+        v.object({
+          /**
+           * A list of names of columns that contain skewed values.
+           *
+           * Constraint: each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          SkewedColumnNames: v.optional(v.array(v.string())),
+          /** A list of values that appear so frequently as to be considered skewed. */
+          SkewedColumnValues: v.optional(v.array(v.string())),
+          /** A mapping of skewed values to the columns that contain them. */
+          SkewedColumnValueLocationMaps: v.optional(
+            v.record(v.string(), v.string()),
+          ),
+        }),
+      ),
+      /** True if the table data is stored in subdirectories, or False if not. */
+      StoredAsSubDirectories: v.optional(v.boolean()),
+      /** An object that references a schema stored in the Glue Schema Registry. */
+      SchemaReference: v.optional(
+        v.object({
+          /** A structure that contains schema identity fields. */
+          SchemaId: v.optional(
+            v.object({
+              /**
+               * The Amazon Resource Name (ARN) of the schema.
+               *
+               * Constraint: 1 to 10240 characters, matching ^arn:aws(-(cn|us-gov|iso(-[bef])?))?:glue:
+               */
+              SchemaArn: v.optional(v.string()),
+              /**
+               * The name of the schema.
+               *
+               * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9-_$#.]+$
+               */
+              SchemaName: v.optional(v.string()),
+              /**
+               * The name of the schema registry that contains the schema.
+               *
+               * Constraint: 1 to 255 characters, matching ^[a-zA-Z0-9-_$#.]+$
+               */
+              RegistryName: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The unique ID assigned to a version of the schema.
+           *
+           * Constraint: 36 characters, matching ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$
+           */
+          SchemaVersionId: v.optional(v.string()),
+          /**
+           * The version number of the schema.
+           *
+           * Constraint: 1 to 100000
+           */
+          SchemaVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: PartitionKeys[].Name: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: PartitionKeys[].Type: check: 0 to 131072 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: PartitionKeys[].Comment: check: 0 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /** A list of columns by which the table is partitioned. */
+  PartitionKeys: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The name of the Column.
+         *
+         * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+         */
+        Name: v.string(),
+        /**
+         * The data type of the Column.
+         *
+         * Constraint: 0 to 131072 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+         */
+        Type: v.optional(v.string()),
+        /**
+         * A free-form text comment.
+         *
+         * Constraint: 0 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+         */
+        Comment: v.optional(v.string()),
+        /** These key-value pairs define properties associated with the column. */
+        Parameters: v.optional(v.record(v.string(), v.string())),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 409600 characters.
+  /**
+   * Included for Apache Hive compatibility.
+   *
+   * Constraint: 0 to 409600 characters
+   */
+  ViewOriginalText: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 409600 characters.
+  /**
+   * Included for Apache Hive compatibility.
+   *
+   * Constraint: 0 to 409600 characters
+   */
+  ViewExpandedText: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 255 characters.
+  /**
+   * The type of this table.
+   *
+   * Constraint: 0 to 255 characters
+   */
+  TableType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** These key-value pairs define properties associated with the table. */
+  Parameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: TargetTable.CatalogId: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: TargetTable.DatabaseName: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: TargetTable.Name: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: TargetTable.Region: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /** A TableIdentifier structure that describes a target table for resource linking. */
+  TargetTable: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ID of the Data Catalog in which the table resides.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      CatalogId: v.optional(v.string()),
+      /**
+       * The name of the catalog database that contains the target table.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      DatabaseName: v.optional(v.string()),
+      /**
+       * The name of the target table.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      Name: v.optional(v.string()),
+      /**
+       * Region of the target table.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      Region: v.optional(v.string()),
+    }),
+  },
+  // TODO: FederatedTable.Identifier: check: 1 to 512 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: FederatedTable.DatabaseIdentifier: check: 1 to 512 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: FederatedTable.ConnectionName: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: FederatedTable.ConnectionType: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /** A FederatedTable structure that references an entity outside the Glue Data Catalog. */
+  FederatedTable: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A unique identifier for the federated table.
+       *
+       * Constraint: 1 to 512 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      Identifier: v.optional(v.string()),
+      /**
+       * A unique identifier for the federated database.
+       *
+       * Constraint: 1 to 512 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      DatabaseIdentifier: v.optional(v.string()),
+      /**
+       * The name of the connection to the external metastore.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      ConnectionName: v.optional(v.string()),
+      /**
+       * The type of connection used to access the federated table, specifying the protocol or method for connecting to the external data source.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      ConnectionType: v.optional(v.string()),
+    }),
+  },
+  // TODO: ViewDefinition.Definer: check: 20 to 2048 characters.
+  // TODO: ViewDefinition.Representations: check: 1 to 10 entries.
+  // TODO: ViewDefinition.Representations[].DialectVersion: check: 1 to 255
+  //   characters.
+  // TODO: ViewDefinition.Representations[].ViewOriginalText: check: 0 to 409600
+  //   characters.
+  // TODO: ViewDefinition.Representations[].ValidationConnection: check: 1 to
+  //   255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: ViewDefinition.Representations[].ViewExpandedText: check: 0 to 409600
+  //   characters.
+  // TODO: ViewDefinition.Representations[].IsStale: an output inside an input
+  //   value, left out.
+  // TODO: ViewDefinition.ViewVersionId: check: at least -1.
+  // TODO: ViewDefinition.ViewVersionToken: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: ViewDefinition.SubObjects: check: 0 to 10 entries, each entry 20 to
+  //   2048 characters.
+  // TODO: ViewDefinition.SubObjectVersionIds: check: 0 to 250 entries, each
+  //   entry at least -1.
+  // TODO: ViewDefinition.SubObjectsStatistics: check: 0 to 250 entries.
+  // TODO: ViewDefinition.SparkPipelineInfo: check: 0 to 50 entries.
+  /** A structure that contains all the information that defines the view, including the dialect or dialects for the view, and the query. */
+  ViewDefinition: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** You can set this flag as true to instruct the engine not to push user-provided operations into the logical plan of the view during query planning. */
+      IsProtected: v.optional(v.boolean()),
+      /** Specifies whether the materialized view is managed by Glue. */
+      IsManaged: v.optional(v.boolean()),
+      /**
+       * The definer of a view in SQL.
+       *
+       * Constraint: 20 to 2048 characters
+       */
+      Definer: v.optional(v.string()),
+      /**
+       * A list of structures that contains the dialect of the view, and the query that defines the view.
+       *
+       * Constraint: 1 to 10 entries
+       */
+      Representations: v.optional(
+        v.array(
+          v.object({
+            /** A parameter that specifies the engine type of a specific representation. */
+            Dialect: v.optional(
+              v.picklist(values["ViewDefinition.Representations[].Dialect"]),
+            ),
+            /**
+             * A parameter that specifies the version of the engine of a specific representation.
+             *
+             * Constraint: 1 to 255 characters
+             */
+            DialectVersion: v.optional(v.string()),
+            /**
+             * A string that represents the original SQL query that describes the view.
+             *
+             * Constraint: 0 to 409600 characters
+             */
+            ViewOriginalText: v.optional(v.string()),
+            /**
+             * The name of the connection to be used to validate the specific representation of the view.
+             *
+             * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+             */
+            ValidationConnection: v.optional(v.string()),
+            /**
+             * A string that represents the SQL query that describes the view with expanded resource ARNs
+             *
+             * Constraint: 0 to 409600 characters
+             */
+            ViewExpandedText: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /**
+       * The ID value that identifies this view's version.
+       *
+       * Constraint: at least -1
+       */
+      ViewVersionId: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The version ID of the Apache Iceberg table.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      ViewVersionToken: v.optional(v.string()),
+      /** Auto refresh interval in seconds for the materialized view. */
+      RefreshSeconds: v.optional(v.pipe(v.number(), v.integer())),
+      /** The type of the materialized view's last refresh. */
+      LastRefreshType: v.optional(
+        v.picklist(values["ViewDefinition.LastRefreshType"]),
+      ),
+      /**
+       * A list of base table ARNs that make up the view.
+       *
+       * Constraint: 0 to 10 entries, each entry 20 to 2048 characters
+       */
+      SubObjects: v.optional(v.array(v.string())),
+      /**
+       * List of the Apache Iceberg table versions referenced by the materialized view.
+       *
+       * Constraint: 0 to 250 entries, each entry at least -1
+       */
+      SubObjectVersionIds: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+      /**
+       * Statistics for each sub-object referenced by the materialized view, such as the source type, Glue version ID, and the partition, file, and byte counts.
+       *
+       * Constraint: 0 to 250 entries
+       */
+      SubObjectsStatistics: v.optional(
+        v.array(
+          v.object({
+            /** The source type of the sub-object (for example, its table format), which identifies the sub-object. */
+            SourceType: v.optional(
+              v.picklist(
+                values["ViewDefinition.SubObjectsStatistics[].SourceType"],
+              ),
+            ),
+            /** The Glue version ID of the sub-object that the statistics were captured for. */
+            GlueVersionId: v.optional(v.string()),
+            /** The number of sub-object partitions selected for that refresh. */
+            PartitionCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The number of sub-object data files selected for that refresh. */
+            FileCount: v.optional(v.pipe(v.number(), v.integer())),
+            /** The total size, in bytes, of the data files counted by FileCount. */
+            TotalFileBytes: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+      /**
+       * A map of key-value pairs containing Spark Declarative Pipelines (SDP) information for the materialized view.
+       *
+       * Constraint: 0 to 50 entries
+       */
+      SparkPipelineInfo: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+  // TODO: PartitionIndexes[].Keys: check: at least 1 entries, each entry 1 to
+  //   255 characters, each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: PartitionIndexes[].IndexName: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: GetTable doesn't return it.
+  /** A list of partition indexes, PartitionIndex structures, to create in the table. */
+  PartitionIndexes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The keys for the partition index.
+         *
+         * Constraint: at least 1 entries, each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+         */
+        Keys: v.array(v.string()),
+        /**
+         * The name of the partition index.
+         *
+         * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+         */
+        IndexName: v.string(),
+      }),
+    ),
+  },
+  // TODO: OpenTableFormatInput.IcebergInput.Version: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.Location:
+  //   check: 0 to 2056 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  // TODO:
+  //   OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.Schema.Fields[].Name:
+  //   check: 1 to 1024 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO:
+  //   OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.Schema.Fields[].Doc:
+  //   check: 0 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO:
+  //   OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.PartitionSpec.Fields[].Name:
+  //   check: 1 to 1024 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: GetTable doesn't return it.
+  /** Specifies an OpenTableFormatInput structure when creating an open format table. */
+  OpenTableFormatInput: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies an IcebergInput structure that defines an Apache Iceberg metadata table. */
+      IcebergInput: v.optional(
+        v.object({
+          /** A required metadata operation. */
+          MetadataOperation: v.picklist(
+            values["OpenTableFormatInput.IcebergInput.MetadataOperation"],
+          ),
+          /**
+           * The table version for the Iceberg table.
+           *
+           * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+           */
+          Version: v.optional(v.string()),
+          /** The configuration parameters required to create a new Iceberg table in the Glue Data Catalog, including table properties and metadata specifications. */
+          CreateIcebergTableInput: v.optional(
+            v.object({
+              /**
+               * The S3 location where the Iceberg table data will be stored.
+               *
+               * Constraint: 0 to 2056 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+               */
+              Location: v.string(),
+              /** The schema definition that specifies the structure, field types, and metadata for the Iceberg table. */
+              Schema: v.object({
+                /** The unique identifier for this schema version within the Iceberg table's schema evolution history. */
+                SchemaId: v.optional(v.pipe(v.number(), v.integer())),
+                /** The list of field identifiers that uniquely identify records in the table, used for row-level operations and deduplication. */
+                IdentifierFieldIds: v.optional(
+                  v.array(v.pipe(v.number(), v.integer())),
+                ),
+                /** The root type of the schema structure, typically "struct" for Iceberg table schemas. */
+                Type: v.optional(
+                  v.picklist(
+                    values[
+                      "OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.Schema.Type"
+                    ],
+                  ),
+                ),
+                /** The list of field definitions that make up the table schema, including field names, types, and metadata. */
+                Fields: v.array(
+                  v.object({
+                    /** The unique identifier assigned to this field within the Iceberg table schema, used for schema evolution and field tracking. */
+                    Id: v.pipe(v.number(), v.integer()),
+                    /**
+                     * The name of the field as it appears in the table schema and query operations.
+                     *
+                     * Constraint: 1 to 1024 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+                     */
+                    Name: v.string(),
+                    /** The data type definition for this field, specifying the structure and format of the data it contains. */
+                    Type: v.any(),
+                    /** Indicates whether this field is required (non-nullable) or optional (nullable) in the table schema. */
+                    Required: v.boolean(),
+                    /**
+                     * Optional documentation or description text that provides additional context about the purpose and usage of this field.
+                     *
+                     * Constraint: 0 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+                     */
+                    Doc: v.optional(v.string()),
+                    /** Default value used to populate the field's value for all records that were written before the field was added to the schema. */
+                    InitialDefault: v.optional(v.any()),
+                    /** Default value used to populate the field's value for any records written after the field was added to the schema, if the writer does not supply the field's value. */
+                    WriteDefault: v.optional(v.any()),
+                  }),
+                ),
+              }),
+              /** The partitioning specification that defines how the Iceberg table data will be organized and partitioned for optimal query performance. */
+              PartitionSpec: v.optional(
+                v.object({
+                  /** The list of partition fields that define how the table data should be partitioned, including source fields and their transformations. */
+                  Fields: v.array(
+                    v.object({
+                      /** The identifier of the source field from the table schema that this partition field is based on. */
+                      SourceId: v.pipe(v.number(), v.integer()),
+                      /** The transformation function applied to the source field to create the partition, such as identity, bucket, truncate, year, month, day, or hour. */
+                      Transform: v.string(),
+                      /**
+                       * The name of the partition field as it will appear in the partitioned table structure.
+                       *
+                       * Constraint: 1 to 1024 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+                       */
+                      Name: v.string(),
+                      /** The unique identifier assigned to this partition field within the Iceberg table's partition specification. */
+                      FieldId: v.optional(v.pipe(v.number(), v.integer())),
+                    }),
+                  ),
+                  /** The unique identifier for this partition specification within the Iceberg table's metadata history. */
+                  SpecId: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+              /** The sort order specification that defines how data should be ordered within each partition to optimize query performance. */
+              WriteOrder: v.optional(
+                v.object({
+                  /** The unique identifier for this sort order specification within the Iceberg table's metadata. */
+                  OrderId: v.pipe(v.number(), v.integer()),
+                  /** The list of fields and their sort directions that define the ordering criteria for the Iceberg table data. */
+                  Fields: v.array(
+                    v.object({
+                      /** The identifier of the source field from the table schema that this sort field is based on. */
+                      SourceId: v.pipe(v.number(), v.integer()),
+                      /** The transformation function applied to the source field before sorting, such as identity, bucket, or truncate. */
+                      Transform: v.string(),
+                      /** The sort direction for this field, either ascending or descending. */
+                      Direction: v.picklist(
+                        values[
+                          "OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.WriteOrder.Fields[].Direction"
+                        ],
+                      ),
+                      /** The ordering behavior for null values in this field, specifying whether nulls should appear first or last in the sort order. */
+                      NullOrder: v.picklist(
+                        values[
+                          "OpenTableFormatInput.IcebergInput.CreateIcebergTableInput.WriteOrder.Fields[].NullOrder"
+                        ],
+                      ),
+                    }),
+                  ),
+                }),
+              ),
+              /** Key-value pairs of additional table properties and configuration settings for the Iceberg table. */
+              Properties: v.optional(v.record(v.string(), v.string())),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** The time when the table definition was created in the Data Catalog. */
+  CreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The last time that the table was updated. */
+  UpdateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The person or entity who created the table. */
+  CreatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates whether the table has been registered with Lake Formation. */
+  IsRegisteredWithLakeFormation: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Specifies whether the view supports the SQL dialects of one or more different query engines and can therefore be read by those engines. */
+  IsMultiDialectView: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Indicates a table is a MaterializedView. */
+  IsMaterializedView: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The latest Apache Iceberg table metadata for the table, including format version, schemas, partition specifications, and sort orders. */
+  IcebergTableMetadata: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Apache Iceberg table format version, such as 1 or 2. */
+      FormatVersion: v.optional(v.string()),
+      /** The unique identifier (UUID) for the Iceberg table, assigned when the table is created and used to track the table across metadata updates. */
+      TableUuid: v.optional(v.string()),
+      /** The base S3 location where the Iceberg table's data and metadata files are stored. */
+      Location: v.optional(v.string()),
+      /** A map of key-value pairs that define table-level properties and configuration settings for the Iceberg table. */
+      Properties: v.optional(v.record(v.string(), v.string())),
+      /** The list of schemas that have been associated with the Iceberg table over its history, supporting schema evolution. */
+      Schemas: v.optional(
+        v.array(
+          v.object({
+            /** The unique identifier for this schema version within the Iceberg table's schema evolution history. */
+            SchemaId: v.optional(v.pipe(v.number(), v.integer())),
+            /** The list of field identifiers that uniquely identify records in the table, used for row-level operations and deduplication. */
+            IdentifierFieldIds: v.optional(
+              v.array(v.pipe(v.number(), v.integer())),
+            ),
+            /** The root type of the schema structure, typically "struct" for Iceberg table schemas. */
+            Type: v.optional(
+              v.picklist(values["IcebergTableMetadata.Schemas[].Type"]),
+            ),
+            /** The list of field definitions that make up the table schema, including field names, types, and metadata. */
+            Fields: v.optional(
+              v.array(
+                v.object({
+                  /** The unique identifier assigned to this field within the Iceberg table schema, used for schema evolution and field tracking. */
+                  Id: v.optional(v.pipe(v.number(), v.integer())),
+                  /** The name of the field as it appears in the table schema and query operations. */
+                  Name: v.optional(v.string()),
+                  /** The data type definition for this field, specifying the structure and format of the data it contains. */
+                  Type: v.optional(v.any()),
+                  /** Indicates whether this field is required (non-nullable) or optional (nullable) in the table schema. */
+                  Required: v.optional(v.boolean()),
+                  /** Optional documentation or description text that provides additional context about the purpose and usage of this field. */
+                  Doc: v.optional(v.string()),
+                  /** Default value used to populate the field's value for all records that were written before the field was added to the schema. */
+                  InitialDefault: v.optional(v.any()),
+                  /** Default value used to populate the field's value for any records written after the field was added to the schema, if the writer does not supply the field's value. */
+                  WriteDefault: v.optional(v.any()),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** The identifier of the schema that is currently active for the Iceberg table. */
+      CurrentSchemaId: v.optional(v.pipe(v.number(), v.integer())),
+      /** The highest column identifier that has been assigned in the Iceberg table's schema, used to ensure unique IDs as new columns are added. */
+      LastColumnId: v.optional(v.pipe(v.number(), v.integer())),
+      /** The list of partition specifications that have been associated with the Iceberg table over its history, supporting partition evolution. */
+      PartitionSpecs: v.optional(
+        v.array(
+          v.object({
+            /** The list of partition fields that define how the table data should be partitioned, including source fields and their transformations. */
+            Fields: v.optional(
+              v.array(
+                v.object({
+                  /** The identifier of the source field from the table schema that this partition field is based on. */
+                  SourceId: v.optional(v.pipe(v.number(), v.integer())),
+                  /** The transformation function applied to the source field to create the partition, such as identity, bucket, truncate, year, month, day, or hour. */
+                  Transform: v.optional(v.string()),
+                  /** The name of the partition field as it will appear in the partitioned table structure. */
+                  Name: v.optional(v.string()),
+                  /** The unique identifier assigned to this partition field within the Iceberg table's partition specification. */
+                  FieldId: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+            ),
+            /** The unique identifier for this partition specification within the Iceberg table's metadata history. */
+            SpecId: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+      /** The identifier of the partition specification that is currently used by default when writing new data to the Iceberg table. */
+      DefaultSpecId: v.optional(v.pipe(v.number(), v.integer())),
+      /** The highest partition field identifier that has been assigned across the table's partition specifications. */
+      LastPartitionId: v.optional(v.pipe(v.number(), v.integer())),
+      /** The list of sort order specifications that have been associated with the Iceberg table over its history. */
+      SortOrders: v.optional(
+        v.array(
+          v.object({
+            /** The unique identifier for this sort order specification within the Iceberg table's metadata. */
+            OrderId: v.optional(v.pipe(v.number(), v.integer())),
+            /** The list of fields and their sort directions that define the ordering criteria for the Iceberg table data. */
+            Fields: v.optional(
+              v.array(
+                v.object({
+                  /** The identifier of the source field from the table schema that this sort field is based on. */
+                  SourceId: v.optional(v.pipe(v.number(), v.integer())),
+                  /** The transformation function applied to the source field before sorting, such as identity, bucket, or truncate. */
+                  Transform: v.optional(v.string()),
+                  /** The sort direction for this field, either ascending or descending. */
+                  Direction: v.optional(
+                    v.picklist(
+                      values[
+                        "IcebergTableMetadata.SortOrders[].Fields[].Direction"
+                      ],
+                    ),
+                  ),
+                  /** The ordering behavior for null values in this field, specifying whether nulls should appear first or last in the sort order. */
+                  NullOrder: v.optional(
+                    v.picklist(
+                      values[
+                        "IcebergTableMetadata.SortOrders[].Fields[].NullOrder"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** The identifier of the sort order that is currently used by default when writing new data to the Iceberg table. */
+      DefaultSortOrderId: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** Indicates the the state of an asynchronous change to a table. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ARN of the user who requested the asynchronous change. */
+      RequestedBy: v.optional(v.string()),
+      /** The ARN of the user to last manually alter the asynchronous change (requesting cancellation, etc). */
+      UpdatedBy: v.optional(v.string()),
+      /** An ISO 8601 formatted date string indicating the time that the change was initiated. */
+      RequestTime: v.optional(v.date()),
+      /** An ISO 8601 formatted date string indicating the time that the state was last updated. */
+      UpdateTime: v.optional(v.date()),
+      /** Indicates which action was called on the table, currently only CREATE or UPDATE. */
+      Action: v.optional(v.picklist(values["Status.Action"])),
+      /** A generic status for the change in progress, such as QUEUED, IN_PROGRESS, SUCCESS, or FAILED. */
+      State: v.optional(v.picklist(values["Status.State"])),
+      /** An error that will only appear when the state is "FAILED". */
+      Error: v.optional(
+        v.object({
+          /** The code associated with this error. */
+          ErrorCode: v.optional(v.string()),
+          /** A message describing the error. */
+          ErrorMessage: v.optional(v.string()),
+        }),
+      ),
+      /** A StatusDetails object with information about the requested change. */
+      Details: v.optional(
+        v.object({
+          /** A Table object representing the requested changes. */
+          RequestedChange: v.optional(v.any()),
+          /** A list of ViewValidation objects that contain information for an analytical engine to validate a view. */
+          ViewValidations: v.optional(
+            v.array(
+              v.object({
+                /** The dialect of the query engine. */
+                Dialect: v.optional(
+                  v.picklist(
+                    values["Status.Details.ViewValidations[].Dialect"],
+                  ),
+                ),
+                /** The version of the dialect of the query engine. */
+                DialectVersion: v.optional(v.string()),
+                /** The SELECT query that defines the view, as provided by the customer. */
+                ViewValidationText: v.optional(v.string()),
+                /** The time of the last update. */
+                UpdateTime: v.optional(v.date()),
+                /** The state of the validation. */
+                State: v.optional(
+                  v.picklist(values["Status.Details.ViewValidations[].State"]),
+                ),
+                /** An error associated with the validation. */
+                Error: v.optional(
+                  v.object({
+                    /** The code associated with this error. */
+                    ErrorCode: v.optional(v.string()),
+                    /** A message describing the error. */
+                    ErrorMessage: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** A RLSProperties structure that describes the default row-level security policy of the table. */
+  RLSProperties: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The name of the default row-level security policy applied to the table. */
+      DefaultRLSPolicy: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (params: GlueTableCreateParams): CreateTableInput => ({
+  CatalogId: params.CatalogId,
+  DatabaseName: params.DatabaseName,
+  Name: params.Name,
+  TableInput: {
+    Name: params.Name,
+    Description: params.Description,
+    Owner: params.Owner,
+    LastAccessTime: params.LastAccessTime,
+    LastAnalyzedTime: params.LastAnalyzedTime,
+    Retention: params.Retention,
+    StorageDescriptor: params.StorageDescriptor,
+    PartitionKeys: params.PartitionKeys,
+    ViewOriginalText: params.ViewOriginalText,
+    ViewExpandedText: params.ViewExpandedText,
+    TableType: params.TableType,
+    Parameters: params.Parameters,
+    TargetTable: params.TargetTable,
+    FederatedTable: params.FederatedTable,
+    ViewDefinition: params.ViewDefinition,
+  },
+  PartitionIndexes: params.PartitionIndexes,
+  OpenTableFormatInput: params.OpenTableFormatInput,
+});
+
+const updateRequest = (
+  key: GlueTableKey,
+  params: GlueTableUpdateParams,
+): UpdateTableInput => ({
+  CatalogId: key.CatalogId,
+  DatabaseName: key.DatabaseName,
+  Name: key.Name,
+  TableInput: {
+    Name: key.Name,
+    Description: params.Description,
+    Owner: params.Owner,
+    LastAccessTime: params.LastAccessTime,
+    LastAnalyzedTime: params.LastAnalyzedTime,
+    Retention: params.Retention,
+    StorageDescriptor: params.StorageDescriptor,
+    PartitionKeys: params.PartitionKeys,
+    ViewOriginalText: params.ViewOriginalText,
+    ViewExpandedText: params.ViewExpandedText,
+    TableType: params.TableType,
+    Parameters: params.Parameters,
+    TargetTable: params.TargetTable,
+    FederatedTable: params.FederatedTable,
+    ViewDefinition: params.ViewDefinition,
+  },
+});
+
+const keyRequest = (key: GlueTableKey) => ({
+  CatalogId: key.CatalogId,
+  DatabaseName: key.DatabaseName,
+  Name: key.Name,
+});
+
+const readParams = (output: GetTableOutput) => ({
+  Description: output.Table?.Description,
+  Owner: output.Table?.Owner,
+  LastAccessTime: output.Table?.LastAccessTime,
+  LastAnalyzedTime: output.Table?.LastAnalyzedTime,
+  Retention: output.Table?.Retention,
+  StorageDescriptor: output.Table?.StorageDescriptor,
+  PartitionKeys: output.Table?.PartitionKeys,
+  ViewOriginalText: output.Table?.ViewOriginalText,
+  ViewExpandedText: output.Table?.ViewExpandedText,
+  TableType: output.Table?.TableType,
+  Parameters: output.Table?.Parameters,
+  TargetTable: output.Table?.TargetTable,
+  FederatedTable: output.Table?.FederatedTable,
+  ViewDefinition: output.Table?.ViewDefinition,
+  CreateTime: output.Table?.CreateTime,
+  UpdateTime: output.Table?.UpdateTime,
+  CreatedBy: output.Table?.CreatedBy,
+  IsRegisteredWithLakeFormation: output.Table?.IsRegisteredWithLakeFormation,
+  IsMultiDialectView: output.Table?.IsMultiDialectView,
+  IsMaterializedView: output.Table?.IsMaterializedView,
+  IcebergTableMetadata: output.Table?.IcebergTableMetadata,
+  Status: output.Table?.Status,
+  RLSProperties: output.Table?.RLSProperties,
+});
+
+/**
+ * A table or view definition in the Glue Data Catalog.
+ *
+ * Follows the blueprint `aws/glue/table` at version 1.0.0.
+ */
+export const GlueTable = glueTable
+  .defineSchema(glueTableItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AlreadyExistsException already exists.
+    // TODO: CreateTable can create partition indexes with the table or use
+    //   OpenTableFormatInput for a format-specific table definition.
+    // TODO: the request of CreateTable leaves out TransactionId, which no field
+    //   maps. The ID of the transaction.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const glue = glueClient();
+      try {
+        await glue.createTable(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetTable leaves out TransactionId, which no field
+    //   maps. The transaction ID at which to read the table contents.
+    // TODO: the request of GetTable leaves out QueryAsOfTime, which no field
+    //   maps. The time as of when to read the table contents.
+    // TODO: the request of GetTable leaves out AuditContext, which no field
+    //   maps. A structure containing the Lake Formation audit context.
+    // TODO: the request of GetTable leaves out
+    //   AuditContext.AdditionalAuditContext, which no field maps. A string
+    //   containing the additional audit context information.
+    // TODO: the request of GetTable leaves out AuditContext.RequestedColumns,
+    //   which no field maps. The requested columns for audit.
+    // TODO: the request of GetTable leaves out
+    //   AuditContext.AllColumnsRequested, which no field maps. All columns
+    //   request for audit.
+    // TODO: the request of GetTable leaves out IncludeStatusDetails, which no
+    //   field maps. Specifies whether to include status details related to a
+    //   request to create or update an Glue Data Catalog view.
+    // TODO: the request of GetTable leaves out AttributesToGet, which no field
+    //   maps. Specifies the table fields returned by the GetTable call.
+    read: async (key) => {
+      let output: GetTableOutput | undefined;
+      const glue = glueClient();
+      try {
+        output = await glue.getTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.getTable);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GlueTable was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Glue archives the previous table definition by default. SkipArchive
+    //   suppresses that version. For open table formats, send format-specific
+    //   changes in UpdateOpenTableFormatInput.
+    // TODO: An existing partition index prevents changes to existing partition
+    //   key names and to the types or ordering of indexed keys.
+    // TODO: the request of UpdateTable leaves out SkipArchive, which no field
+    //   maps. By default, UpdateTable always creates an archived version of the
+    //   table before updating it.
+    // TODO: the request of UpdateTable leaves out TransactionId, which no field
+    //   maps. The transaction ID at which to update the table contents.
+    // TODO: the request of UpdateTable leaves out ViewUpdateAction, which no
+    //   field maps. The operation to be performed when updating the view.
+    // TODO: the request of UpdateTable leaves out Force, which no field maps. A
+    //   flag that can be set to true to ignore matching storage descriptor and
+    //   subobject matching requirements.
+    // TODO: the request of UpdateTable leaves out UpdateOpenTableFormatInput,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput, which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.SchemaId,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.IdentifierFieldIds,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Type,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Id,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Name,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Type,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Required,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Doc,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].InitialDefault,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].WriteDefault,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].SourceId,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].Transform,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].Name,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].FieldId,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.SpecId,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.OrderId,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].SourceId,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].Transform,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].Direction,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].NullOrder,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Location,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Properties,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Action,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.KeyId,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.EncryptedKeyMetadata,
+    //   which no field maps, though UpdateTable requires it.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.EncryptedById,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.Properties,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out
+    //   UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].KeyId,
+    //   which no field maps.
+    // TODO: the request of UpdateTable leaves out VersionId, since the create
+    //   doesn't send VersionId. The blueprint doesn't record whether UpdateTable
+    //   keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const glue = glueClient();
+      try {
+        await glue.updateTable(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: BatchDeleteTable can make the step instead of DeleteTable.
+    // TODO: Versions and partitions become inaccessible after table deletion.
+    //   Glue cleans them up asynchronously. Delete versions and partitions first
+    //   if they must be removed immediately.
+    // TODO: the request of DeleteTable leaves out TransactionId, which no field
+    //   maps. The transaction ID at which to delete the table contents.
+    delete: async (key) => {
+      const glue = glueClient();
+      try {
+        await glue.deleteTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.deleteTable);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<GlueTableDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    CatalogId: deps.database.output.CatalogId,
+    DatabaseName: deps.database.output.Name,
+    Name: deps.database.output.Name,
+  }));
+
+export type GlueTableInstance = InstanceType<typeof GlueTable>;

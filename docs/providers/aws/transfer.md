@@ -1,6 +1,6 @@
 # AWS Transfer Family
 
-AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EFS. These resources manage AS2 partners, agreements and certificates, connectors to the servers of partners, the host keys of your own servers, and the workflows that process uploaded files.
+AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EFS. These resources manage AS2 partners, agreements and certificates, connectors to the servers of partners, the host keys and users of your own servers, web apps, and the workflows that process uploaded files.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -12,8 +12,11 @@ AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EF
 | [`TransferFamilyCertificate`](#certificate) | A certificate that signs or encrypts AS2 messages     | **Untested** |
 | [`TransferFamilyConnector`](#connector)     | A connection to the server of a partner               | **Untested** |
 | [`TransferFamilyHostKey`](#host-key)        | A key that identifies your SFTP server to its clients | **Untested** |
+| [`TransferFamilyUser`](#user)               | Who can sign in to a server, and which files they see | **Untested** |
+| [`TransferFamilySshPublicKey`](#user)       | A key with which a user signs in                      | **Untested** |
+| [`TransferFamilyWebApp`](#web-app)          | A website where your users work with files in S3      | **Untested** |
 
-There are no resources for servers, users, directory access and web apps. Create them with another tool.
+There are no resources for servers and directory access. Create them with another tool.
 
 Transfer Family is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -182,6 +185,83 @@ export const hostKey2027 = new TransferFamilyHostKey("transfer:host-key", {
 
 **Destroying a host key breaks the connections of clients that only know this key.** If AWS keeps the key in Secrets Manager, it deletes that secret too.
 
+## User
+
+A user signs in to a server that keeps its own users, which has the identity provider `SERVICE_MANAGED`. This user signs in with an SSH key, and sees one folder of a bucket as `/`:
+
+```ts [infra/uploads.ts]
+import {
+  TransferFamilySshPublicKey,
+  TransferFamilyUser,
+} from "@notation/aws/resources/transfer";
+
+const ServerId = "s-0123456789abcdef0";
+
+export const supplierUser = new TransferFamilyUser("transfer:supplier-user", {
+  config: {
+    ServerId,
+    UserName: "supplier",
+    Role: "arn:aws:iam::123456789012:role/transfer-uploads",
+    HomeDirectoryType: "LOGICAL",
+    HomeDirectoryMappings: [{ Entry: "/", Target: "/shop-uploads/supplier" }],
+  },
+});
+
+export const supplierKey = new TransferFamilySshPublicKey(
+  "transfer:supplier-key-2027",
+  {
+    config: {
+      ServerId,
+      UserName: supplierUser.outputRef("UserName"),
+      SshPublicKeyBody: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAEXAMPLE supplier",
+    },
+  },
+);
+```
+
+`Role` decides which files the user can reach. `Policy` limits it further for this user. `PosixProfile` has the IDs of the user and groups for files in Amazon EFS.
+
+With `HomeDirectoryType: "PATH"`, which is the default, set `HomeDirectory` instead of `HomeDirectoryMappings`. You can switch from one type to the other.
+
+**Deleting a user also deletes all their SSH keys**, including those that someone added in AWS. Deploy asks for approval first. The files stay.
+
+Deploy refuses to remove `Policy`, `PosixProfile` or the home directory after you set them. AWS doesn't document whether an update clears them, so the user could keep more access than your code shows. Set another value instead. If someone sets one of them in AWS and your code never did, an update sends it back.
+
+A key can't change. To rotate it, declare a second key with a new resource ID, wait until the supplier uses it, then remove the old one. Deploy fails if the user already has the key.
+
+## Web app
+
+A web app lets people browse, upload and download files in S3 in their browser. They sign in with IAM Identity Center:
+
+```ts [infra/uploads.ts]
+import { TransferFamilyWebApp } from "@notation/aws/resources/transfer";
+
+export const files = new TransferFamilyWebApp("transfer:files", {
+  config: {
+    IdentityProviderDetails: {
+      IdentityCenterConfig: {
+        InstanceArn: "arn:aws:sso:::instance/ssoins-0123456789abcdef",
+        Role: "arn:aws:iam::123456789012:role/transfer-web-app",
+      },
+    },
+    WebAppUnits: { Provisioned: 1 },
+  },
+});
+```
+
+**AWS charges for the units of a web app while it exists**, also when nobody uses it.
+
+The output `WebAppEndpoint` is the address. Assign users and groups to the output `ApplicationArn` in IAM Identity Center, and give them access to the files with S3 Access Grants. Deploy doesn't do this. Set `AccessEndpoint` if you have an address of your own that leads to the web app.
+
+To put the web app into a VPC, set `EndpointDetails` with the `VpcId`, the `SubnetIds`, and optionally `SecurityGroupIds` and `IpAddressType`.
+
+- **AWS can't change `InstanceArn`, `VpcId`, `SecurityGroupIds` or `WebAppEndpointPolicy`**, or move a web app into or out of a VPC. Declare a second web app for that. Change the security groups of the VPC endpoint in Amazon VPC. Its ID is the output `VpcEndpointId`.
+- **Deploy refuses to remove `AccessEndpoint`, `WebAppUnits` or `IpAddressType`**, because AWS doesn't document whether an update clears them. Set another value.
+- **Deploy can't see `SecurityGroupIds`, `IpAddressType` and `WebAppEndpointPolicy` in AWS**, so it doesn't notice if they differ.
+- **If a create ends without an answer, check the web apps in AWS before you deploy again.** AWS gives each web app a new ID, so Notation can't find the one that it may have created.
+
+Notation doesn't manage the title and logo of a web app.
+
 ## Permissions
 
 Deploy needs these permissions:
@@ -194,4 +274,7 @@ Deploy needs these permissions:
 | Certificate    | `ImportCertificate`, `DescribeCertificate`, `UpdateCertificate`, `DeleteCertificate`                                                |
 | Connector      | `CreateConnector`, `DescribeConnector`, `UpdateConnector`, `DeleteConnector`, and `iam:PassRole` for its roles                      |
 | Host key       | `ImportHostKey`, `DescribeHostKey`, `UpdateHostKey`, `DeleteHostKey`, and `ExportHostKey` for an update of a key in Secrets Manager |
+| User           | `CreateUser`, `DescribeUser`, `UpdateUser`, `DeleteUser`, and `iam:PassRole` for the role                                           |
+| SSH public key | `ImportSshPublicKey`, `DeleteSshPublicKey`, `DescribeUser`                                                                          |
+| Web app        | `CreateWebApp`, `DescribeWebApp`, `UpdateWebApp`, `DeleteWebApp`, and `iam:PassRole` for the role                                   |
 | Every resource | `TagResource`, `UntagResource`                                                                                                      |

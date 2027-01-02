@@ -3,4 +3,7 @@ export * from "./transfer-family-certificate";
 export * from "./transfer-family-connector";
 export * from "./transfer-family-host-key";
 export * from "./transfer-family-profile";
+export * from "./transfer-family-ssh-public-key";
+export * from "./transfer-family-user";
+export * from "./transfer-family-web-app";
 export * from "./transfer-family-workflow";

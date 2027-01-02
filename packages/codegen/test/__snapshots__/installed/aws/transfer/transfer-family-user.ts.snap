@@ -1,0 +1,411 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserInput,
+  UpdateUserInput,
+  DescribeUserOutput,
+} from "@notation/blueprints-aws-transfer";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { transferFamilyClient } from "src/resources/transfer/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+const values = (
+  await optionalPackage(
+    "transfer",
+    () => import("@notation/blueprints-aws-transfer/user"),
+  )
+).values;
+
+export type TransferFamilyUserKey = {
+  ServerId: string;
+  UserName: string;
+};
+
+export type TransferFamilyUserCreateParams = {
+  ServerId: string;
+  UserName: string;
+  HomeDirectory?: string;
+  HomeDirectoryType?: (typeof values)["HomeDirectoryType"][number];
+  HomeDirectoryMappings?: v.InferOutput<
+    (typeof transferFamilyUserItems)["HomeDirectoryMappings"]["value"]
+  >;
+  Policy?: string;
+  PosixProfile?: v.InferOutput<
+    (typeof transferFamilyUserItems)["PosixProfile"]["value"]
+  >;
+  Role: string;
+  SshPublicKeyBody?: string;
+  Tags?: v.InferOutput<(typeof transferFamilyUserItems)["Tags"]["value"]>;
+};
+
+export type TransferFamilyUserUpdateParams = {
+  HomeDirectory?: string;
+  HomeDirectoryType?: (typeof values)["HomeDirectoryType"][number];
+  HomeDirectoryMappings?: v.InferOutput<
+    (typeof transferFamilyUserItems)["HomeDirectoryMappings"]["value"]
+  >;
+  Policy?: string;
+  PosixProfile?: v.InferOutput<
+    (typeof transferFamilyUserItems)["PosixProfile"]["value"]
+  >;
+  Role: string;
+};
+
+export type TransferFamilyUserReadResult = {
+  Arn?: string;
+  SshPublicKeys?: v.InferOutput<
+    (typeof transferFamilyUserItems)["SshPublicKeys"]["value"]
+  >;
+  SshPublicKeyCount?: number;
+};
+
+export type TransferFamilyUserSchema = {
+  Key: TransferFamilyUserKey;
+  CreateParams: TransferFamilyUserCreateParams;
+  UpdateParams: TransferFamilyUserUpdateParams;
+  ReadResult: TransferFamilyUserReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type TransferFamilyUserDependencies = {
+  iAMRole: IAMRoleInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/transfer/server, which has no resource in the package
+//   yet.
+const transferFamilyUser = resource<TransferFamilyUserSchema>({
+  type: "aws/transfer/TransferFamilyUser",
+  provider: "@notation/aws/resources/transfer",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const transferFamilyUserItems = {
+  // TODO: check: 19 characters, matching ^s-([0-9a-f]{17})$.
+  // TODO: derive ServerId, or leave it a param that the user sets.
+  /**
+   * A system-assigned unique identifier for a server instance.
+   *
+   * Constraint: 19 characters, matching ^s-([0-9a-f]{17})$
+   */
+  ServerId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 3 to 100 characters, matching ^[\w][\w@.-]{2,99}$.
+  /**
+   * A unique string that identifies a user and is associated with a ServerId.
+   *
+   * Constraint: 3 to 100 characters, matching ^[\w][\w@.-]{2,99}$
+   */
+  UserName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1024 characters, matching ^(|/.*)$.
+  // TODO: accepted only when HomeDirectoryType is PATH.
+  /**
+   * The landing directory (folder) for a user when they log in to the server using the client.
+   *
+   * Constraint: 0 to 1024 characters, matching ^(|/.*)$
+   */
+  HomeDirectory: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of landing directory (folder) that you want your users' home directory to be when they log in to the server. */
+  HomeDirectoryType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.HomeDirectoryType),
+  },
+  // TODO: check: 1 to 50000 entries.
+  // TODO: required when HomeDirectoryType is LOGICAL, which the schema may not
+  //   check.
+  // TODO: accepted only when HomeDirectoryType is LOGICAL.
+  // TODO: HomeDirectoryMappings[].Entry: check: 0 to 1024 characters, matching
+  //   ^/.*$.
+  // TODO: HomeDirectoryMappings[].Target: check: 0 to 1024 characters, matching
+  //   ^/.*$.
+  /**
+   * Logical directory mappings that specify what Amazon S3 or Amazon EFS paths and keys should be visible to your user and how you want to make them visible.
+   *
+   * Constraint: 1 to 50000 entries
+   */
+  HomeDirectoryMappings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Represents an entry for HomeDirectoryMappings.
+         *
+         * Constraint: 0 to 1024 characters, matching ^/.*$
+         */
+        Entry: v.string(),
+        /**
+         * Represents the map target that is used in a HomeDirectoryMapEntry.
+         *
+         * Constraint: 0 to 1024 characters, matching ^/.*$
+         */
+        Target: v.string(),
+        /** Specifies the type of mapping. */
+        Type: v.optional(v.picklist(values["HomeDirectoryMappings[].Type"])),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 2048 characters.
+  /**
+   * A session policy for your user so that you can use the same Identity and Access Management (IAM) role across multiple users.
+   *
+   * Constraint: 0 to 2048 characters
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: PosixProfile.Uid: check: 0 to 4294967295.
+  // TODO: PosixProfile.Gid: check: 0 to 4294967295.
+  // TODO: PosixProfile.SecondaryGids: check: 0 to 16 entries, each entry 0 to
+  //   4294967295.
+  /** Specifies the full POSIX identity, including user ID (Uid), group ID (Gid), and any secondary groups IDs (SecondaryGids), that controls your users' access to your Amazon EFS file systems. */
+  PosixProfile: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The POSIX user ID used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 4294967295
+       */
+      Uid: v.pipe(v.number(), v.integer()),
+      /**
+       * The POSIX group ID used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 4294967295
+       */
+      Gid: v.pipe(v.number(), v.integer()),
+      /**
+       * The secondary POSIX group IDs used for all EFS operations by this user.
+       *
+       * Constraint: 0 to 16 entries, each entry 0 to 4294967295
+       */
+      SecondaryGids: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+    }),
+  },
+  // TODO: check: 20 to 2048 characters, matching ^arn:.*role/\S+$.
+  /**
+   * The Amazon Resource Name (ARN) of the Identity and Access Management (IAM) role that controls your users' access to your Amazon S3 bucket or Amazon EFS file system.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+   */
+  Role: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^\s*(ssh|ecdsa)-[a-z0-9-]+[
+  //   \t]+(([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{1,3})?(={0,3})?)(\s*|[ \t]+[\S
+  //   \t]*\s*)$.
+  // TODO: CreateUser accepts an initial key body. Read the imported key in
+  //   SshPublicKeys and use its assigned SshPublicKeyId to remove it.
+  // TODO: DescribeUser doesn't return it.
+  /**
+   * The public portion of the Secure Shell (SSH) key used to authenticate the user to the server.
+   *
+   * Constraint: 0 to 2048 characters, matching ^\s*(ssh|ecdsa)-[a-z0-9-]+[ \t]+(([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{1,3})?(={0,3})?)(\s*|[ \t]+[\S \t]*\s*)$
+   */
+  SshPublicKeyBody: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/transfer/tag,
+  //   UntagResource of aws/transfer/tag, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  // TODO: Tags[].Key: check: 0 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  /**
+   * Key-value pairs that can be used to group and search for users.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name assigned to the tag that you create.
+         *
+         * Constraint: 0 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * Contains one or more values that you assigned to the key name you create.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** Specifies the unique Amazon Resource Name (ARN) for the user that was requested to be described. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the public key portion of the Secure Shell (SSH) keys stored for the described user. */
+  SshPublicKeys: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Specifies the date that the public key was added to the Transfer Family user. */
+        DateImported: v.optional(v.date()),
+        /** Specifies the content of the SSH public key as specified by the PublicKeyId. */
+        SshPublicKeyBody: v.optional(v.string()),
+        /** Specifies the SshPublicKeyId parameter contains the identifier of the public key. */
+        SshPublicKeyId: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: DescribeUser doesn't return it.
+  /** Specifies the number of SSH public keys stored for the user you specified. */
+  SshPublicKeyCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: TransferFamilyUserCreateParams,
+): CreateUserInput => ({
+  HomeDirectory: params.HomeDirectory,
+  HomeDirectoryType: params.HomeDirectoryType,
+  HomeDirectoryMappings: params.HomeDirectoryMappings,
+  Policy: params.Policy,
+  PosixProfile: params.PosixProfile,
+  Role: params.Role,
+  ServerId: params.ServerId,
+  SshPublicKeyBody: params.SshPublicKeyBody,
+  Tags: params.Tags,
+  UserName: params.UserName,
+});
+
+const updateRequest = (
+  key: TransferFamilyUserKey,
+  params: TransferFamilyUserUpdateParams,
+): UpdateUserInput => ({
+  HomeDirectory: params.HomeDirectory,
+  HomeDirectoryType: params.HomeDirectoryType,
+  HomeDirectoryMappings: params.HomeDirectoryMappings,
+  Policy: params.Policy,
+  PosixProfile: params.PosixProfile,
+  Role: params.Role,
+  ServerId: key.ServerId,
+  UserName: key.UserName,
+});
+
+const keyRequest = (key: TransferFamilyUserKey) => ({
+  ServerId: key.ServerId,
+  UserName: key.UserName,
+});
+
+const readParams = (output: DescribeUserOutput) => ({
+  HomeDirectory: output.User?.HomeDirectory,
+  HomeDirectoryType: output.User?.HomeDirectoryType,
+  HomeDirectoryMappings: output.User?.HomeDirectoryMappings,
+  Policy: output.User?.Policy,
+  PosixProfile: output.User?.PosixProfile,
+  Role: output.User?.Role,
+  Tags: output.User?.Tags,
+  Arn: output.User?.Arn,
+  SshPublicKeys: output.User?.SshPublicKeys,
+});
+
+/**
+ * Configures a user, storage permissions, and home directory on a
+ * service-managed server.
+ *
+ * Follows the blueprint `aws/transfer/user` at version 1.0.0.
+ */
+export const TransferFamilyUser = transferFamilyUser
+  .defineSchema(transferFamilyUserItems)
+  .defineOperations({
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.createUser(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeUserOutput | undefined;
+      const transferFamily = transferFamilyClient();
+      try {
+        output = await transferFamily.describeUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.describeUser);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TransferFamilyUser was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.updateUser(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.deleteUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.deleteUser);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<TransferFamilyUserDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    Role: deps.iAMRole.output.Arn,
+  }));
+
+export type TransferFamilyUserInstance = InstanceType<
+  typeof TransferFamilyUser
+>;
