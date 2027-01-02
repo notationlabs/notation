@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/rekognition/dataset",
+  "level": "untested",
+  "deletes": "images and labels",
+  "fields": {
+    "DatasetSource": {
+      "external": true
+    },
+    "ProjectArn": {
+      "external": true
+    }
+  }
+}

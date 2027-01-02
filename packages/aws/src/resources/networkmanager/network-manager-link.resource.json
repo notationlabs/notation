@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/networkmanager/link",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["SiteId", "Type", "Provider"],
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "SiteId": {
+      "external": true
+    }
+  }
+}

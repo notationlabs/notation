@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/quicksight/custom-permissions",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Capabilities": {
+      "required": true
+    },
+    "Governance": {
+      "required": true
+    }
+  }
+}

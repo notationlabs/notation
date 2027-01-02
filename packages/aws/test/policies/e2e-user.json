@@ -36,6 +36,55 @@
       "Resource": "arn:aws:iam::*:role/ne2e-*"
     },
     {
+      "Sid": "IamPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:GetPolicy",
+        "iam:DeletePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:GetPolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::*:policy/ne2e-*"
+    },
+    {
+      "Sid": "IamGroups",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateGroup",
+        "iam:GetGroup",
+        "iam:UpdateGroup",
+        "iam:DeleteGroup",
+        "iam:PutGroupPolicy",
+        "iam:GetGroupPolicy",
+        "iam:DeleteGroupPolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:group/ne2e-*",
+        "arn:aws:iam::*:group/ne2e/*/ne2e-*"
+      ]
+    },
+    {
+      "Sid": "IamInstanceProfiles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:instance-profile/ne2e-*",
+        "arn:aws:iam::*:instance-profile/ne2e/ne2e-*"
+      ]
+    },
+    {
       "Sid": "Lambda",
       "Effect": "Allow",
       "Action": [
@@ -134,19 +183,26 @@
         "s3:CreateBucket",
         "s3:DeleteBucket",
         "s3:DeleteBucketPolicy",
+        "s3:DeleteBucketWebsite",
+        "s3:GetBucketCORS",
         "s3:GetBucketOwnershipControls",
         "s3:GetBucketPolicy",
         "s3:GetBucketPublicAccessBlock",
         "s3:GetBucketTagging",
         "s3:GetBucketVersioning",
+        "s3:GetBucketWebsite",
         "s3:GetEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
         "s3:ListBucket",
+        "s3:PutBucketCORS",
         "s3:PutBucketOwnershipControls",
         "s3:PutBucketPolicy",
         "s3:PutBucketPublicAccessBlock",
         "s3:PutBucketTagging",
         "s3:PutBucketVersioning",
-        "s3:PutEncryptionConfiguration"
+        "s3:PutBucketWebsite",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration"
       ],
       "Resource": "arn:aws:s3:::ne2e-*"
     },
@@ -206,6 +262,37 @@
         "ecr:PutImage"
       ],
       "Resource": "arn:aws:ecr:*:*:repository/ne2e-*"
+    },
+    {
+      "Sid": "CognitoCreate",
+      "Effect": "Allow",
+      "Action": "cognito-idp:CreateUserPool",
+      "Resource": "*"
+    },
+    {
+      "Sid": "Cognito",
+      "Effect": "Allow",
+      "Action": [
+        "cognito-idp:DescribeUserPool",
+        "cognito-idp:UpdateUserPool",
+        "cognito-idp:AddCustomAttributes",
+        "cognito-idp:DeleteUserPool",
+        "cognito-idp:TagResource",
+        "cognito-idp:UntagResource",
+        "cognito-idp:CreateUserPoolClient",
+        "cognito-idp:DescribeUserPoolClient",
+        "cognito-idp:UpdateUserPoolClient",
+        "cognito-idp:DeleteUserPoolClient",
+        "cognito-idp:CreateGroup",
+        "cognito-idp:GetGroup",
+        "cognito-idp:UpdateGroup",
+        "cognito-idp:DeleteGroup",
+        "cognito-idp:CreateResourceServer",
+        "cognito-idp:DescribeResourceServer",
+        "cognito-idp:UpdateResourceServer",
+        "cognito-idp:DeleteResourceServer"
+      ],
+      "Resource": "arn:aws:cognito-idp:*:*:userpool/*"
     },
     {
       "Sid": "Ec2Network",

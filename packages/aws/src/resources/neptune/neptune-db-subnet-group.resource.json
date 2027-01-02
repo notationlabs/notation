@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/neptune/db-subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    },
+    "DBSubnetGroupName": {
+      "pattern": "^(?!default$)[a-z][a-z0-9._ -]{0,254}$"
+    }
+  }
+}

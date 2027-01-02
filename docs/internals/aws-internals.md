@@ -291,6 +291,12 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Polling** – `read` polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) while `State` is in `TRANSITIONAL_STATES` (`Creating`, `Enabling`, `Disabling`, `Updating`, `Deleting`). `find` filters out mappings in `"Deleting"` state.
 - **Update resets** – Omitted fields reset to defaults: `BatchSize` (`10` for SQS/MQ or `100` for streams), `MaximumBatchingWindowInSeconds: 0`, `Enabled: true`, `FunctionResponseTypes: []`, and `ScalingConfig: {}`.
 
+## IAM internals
+
+`IAMPolicy` (`packages/aws/src/resources/iam/iam-policy.ts`) keeps one version of its document, because IAM refuses to delete a policy that has others. An update makes the new default version, then deletes the one that it replaced. If the delete has to wait, the callback context holds `{ replacedVersion }`, so the next attempt only deletes. If an update is interrupted between the two calls, the old version stays, and a user has to delete it before the policy can be destroyed. Deploy can't tell such a version from one that someone else made, so it never deletes it.
+
+`IAMInstanceProfile` (`packages/aws/src/resources/iam/iam-instance-profile.ts`) needs a second call to add its role. Its create passes `{ attempt }` in the callback context once the profile exists. If IAM refuses the role, the create deletes the profile that it just made, because `requireCreateResult` stops the next deploy from taking it over. An update removes the old role before it adds the new one. Its callback context holds `{ attempt, removedRole }`, because a repeated attempt reads a profile with no role. If the new role can't be added within 10 attempts, or IAM refuses it, the update adds `removedRole` again and throws. If the process stops between the two calls, the old role isn't restored, and the next deploy adds the role in the config.
+
 ## SNS internals
 
 `Topic` (`packages/aws/src/resources/sns/topic.ts`) is keyed by its generated `Name`. The calls take an ARN, which `topicArn` builds from the name, `region()` and `getAwsAccountId()`.

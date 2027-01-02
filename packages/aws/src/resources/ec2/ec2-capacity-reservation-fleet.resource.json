@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/ec2/capacity-reservation-fleet",
+  "level": "untested",
+  "deletes": "reserved capacity",
+  "deletedStates": {
+    "State": ["cancelled", "expired"]
+  },
+  "fields": {
+    "EndDate": {
+      "required": true
+    }
+  },
+  "omitRequests": ["ClientToken", "DryRun", "RemoveEndDate"]
+}
