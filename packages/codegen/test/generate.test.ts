@@ -1511,7 +1511,11 @@ describe("what an AWS service does without a word", () => {
       "sensitive: true",
     );
     const arn = { description: "The ARN of the secret." };
-    for (const b of [withName("Color"), withName("Secret", arn)]) {
+    for (const b of [
+      withName("Color"),
+      withName("metadataKey"),
+      withName("Secret", arn),
+    ]) {
       expect(choose(b)).not.toContain("sensitive: true");
     }
     expect(() => choose(withName("Color"), choice("Color", false))).toThrow(

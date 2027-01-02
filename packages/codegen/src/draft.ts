@@ -1230,7 +1230,7 @@ function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
     return (
       !references &&
       /^(string|binary)$/.test(typeOf(path)) &&
-      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
+      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
         name,
       ) &&
       // `AdminSecret` can be the ARN of a secret. A password never is.
