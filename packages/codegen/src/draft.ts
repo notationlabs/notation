@@ -2397,7 +2397,11 @@ function keepableMembers(
       : [];
   if (sends.some((entry) => entry.field === path)) {
     const unseen = unseenMembers(index, path, [create.name, name], isWriteOnly);
-    return { members: [...new Set([...unseen, ...mightGrow])], kept: [] };
+    return {
+      members: [...new Set([...unseen, ...mightGrow])],
+      mightGrow,
+      kept: [],
+    };
   }
   const listed = sends
     .filter((entry) => entry.path.endsWith("[]") && entry.field.includes("[]."))
@@ -2414,6 +2418,7 @@ function keepableMembers(
     members: [
       ...new Set([...optional, ...(replacesList ? [] : listed), ...mightGrow]),
     ],
+    mightGrow,
     // `onOmittedFields` is only about the fields of the request itself.
     kept:
       call.onOmittedFields === "kept"
@@ -3367,7 +3372,7 @@ function applyFieldChoices(
         }
       }
     }
-    const { members, kept } = update
+    const { members, mightGrow, kept } = update
       ? keepableMembers(
           index,
           path,
@@ -3375,10 +3380,15 @@ function applyFieldChoices(
           update.call,
           Boolean(choice?.writeOnly),
         )
-      : { members: [], kept: [] };
+      : { members: [], mightGrow: [], kept: [] };
     if (kept.length) {
       unsupported(
         `${update!.call.name} keeps ${kept.join(", ")} when a request leaves it out`,
+      );
+    }
+    if (mightGrow.length && !choice?.membersEvidence) {
+      unsupported(
+        `${update!.call.name} might add to ${mightGrow.join(", ")} and keep the old entries. Set membersEvidence in fields.${path} to the evidence that it replaces ${members.join(", ")} with what the request has, and removes or resets what the request leaves out`,
       );
     }
     if (members.length && !choice?.membersEvidence) {

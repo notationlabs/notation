@@ -145,7 +145,8 @@ priv fn check_names(kind: notation.Kind, id: str, params: Map<str, std.json.Valu
     }
 }
 
-priv fn validate_params(i: notation.Instance) needs { Cloud } fails { PlanError } {
+priv fn validate_params(hidden: notation.Instance) needs { Cloud } fails { PlanError } {
+    let i = revealed_instance(hidden)
     validate_secrets(i)?
     let form: Option<notation.cloudflare.kv_value.Form> = match i.kind {
         "cloudflare/kv/KVJsonValue" => .Some(.Json),
@@ -440,6 +441,7 @@ priv fn read_step(
             node.params.insert(rule.param.clone(), record.params.get_cloned(rule.param) ?? unknown())
         }
         fill_names(raw, mut node.params)
+        node.params = Cloud.hide(node.id, node.kind, node.params)?
         let recovering = record.last_operation == .Creating
         let change = decide(kind, record, node.params, Comparison {
             requested: options.replaces(node.id),
@@ -468,7 +470,7 @@ priv fn read_step(
             before = before_write(record, change)
         }
         if change.decision.updates() || change.decision.replaces() {
-            node.changes = changes_of(resource, wanted, record, change, node.params)
+            node.changes = changes_of(resource, record, change, node.params)
             node.diff = .Some(change.diff)
             node.replace_fields = change.replace_fields
             node.replace_order = change.order
@@ -565,6 +567,7 @@ priv fn finish_step(
         }
     }
     fill_names(raw, mut node.params)
+    node.params = Cloud.hide(node.id, node.kind, node.params)?
     if node.decision == .Create || node.decision.replaces() {
         let _ = state.known.remove(node.id)
     } else if node.decision == .DriftRecreate || (previous is .Some(old) && old.pending_delete) {
@@ -674,8 +677,23 @@ pub fn make_plan(
     options: DeployOptions,
     applying: bool,
 ) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials, std.tasks.Tasks } fails { PlanError, EngineError } {
-    let deployment = "${wanted.app}:${wanted.stage}"
+    // A class says which of its fields are sensitive, so load it first.
     Cloud.prepare(records, checked_aws(options.accounts))?
+    provide { Cloud.Hashing(wanted.clone()) } {
+        provide { Cloud.Hiding } {
+            let hidden = hide_records(records)?
+            provide { Credentials.Hiding, FrontEnd.Hiding(wanted.clone(), hidden.clone()) } {
+                return plan_hidden(hidden, wanted, options, applying)?
+            }
+        }
+    }
+}
+
+/// `make_plan` with hashes in place of sensitive values.
+priv fn plan_hidden(
+    records: Vec<Record>, wanted: notation.Manifest, options: DeployOptions, applying: bool,
+) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials, std.tasks.Tasks } fails { PlanError, EngineError } {
+    let deployment = "${wanted.app}:${wanted.stage}"
     check_records(records)?
     check_record_classes(records, wanted)?
     let evaluation = snapshot(wanted, records, false)?

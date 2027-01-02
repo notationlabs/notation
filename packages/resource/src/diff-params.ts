@@ -1,7 +1,7 @@
 import { setEntry } from "@notation/utils";
 import { detailedDiff, diff } from "deep-object-diff";
 import { isCredentialMarker } from "./credential";
-import { mapSensitiveMarkers } from "./sensitive-value";
+import { isPlaceholder, mapSensitiveMarkers } from "./sensitive-value";
 import type { Schema, SchemaItem, SensitivePath } from "./resource.schema";
 
 /**
@@ -38,7 +38,9 @@ export function mapSensitiveValues(
       if (
         field === undefined ||
         typeof entry !== "object" ||
-        isCredentialMarker(entry) ||
+        // A ref in the config can stand for a whole map. Its own fields are
+        // not members of the map.
+        isPlaceholder(entry) ||
         // A value that an earlier path, or an earlier call, replaced.
         "$sensitive" in entry ||
         entry === HIDDEN

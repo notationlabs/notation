@@ -107,6 +107,38 @@ export NOTATION_DATABASE_PATH="$PWD/.notation/orders-dev.db"
 notation plan --stage dev --live
 ```
 
+## Secret values
+
+State, plans, events and errors don't contain the value of a secret. What they have in its place depends on how you pass the secret:
+
+| Secret | In state |
+| :--- | :--- |
+| A [credential](./secrets.md), such as one from `notation.env` | A revision or version of the credential |
+| Any other value of a sensitive parameter, such as an environment variable of a Lambda function | A salted hash of the value |
+
+Here is the record of a function whose code sets `STAGE` to `"prod"`:
+
+```json
+{
+  "Environment": {
+    "Variables": { "STAGE": { "$sensitive": "scrypt:5d0c3b1f…" } }
+  }
+}
+```
+
+Deploy compares the hashes, so it still finds a changed value. It sends the value from your code to the provider. Both engines write the same hash.
+
+- **Someone who reads the state can guess a short value** and check the guess against its hash. Use a credential for a password.
+- **Parameters that aren't sensitive are stored as text.** Don't put a secret in a description or a tag.
+
+Sometimes deploy needs a value that is neither in your code nor returned by the provider. It then stops, and the error says what to do.
+
+## Upgrading from v0.45.0
+
+Before v0.46.0, state held sensitive values as text. The first deploy with a newer CLI replaces them with hashes, without changing a cloud resource.
+
+**Everyone who deploys an app has to upgrade together, CI included.** An older CLI takes each hash for a changed value. It would update or replace the resource, and write the value into the state again.
+
 ## Upgrading from v0.40.0
 
 The first deploy or destroy with a newer CLI renames the resource IDs in the state, such as `sqs-queue:orders` to `aws:sqs-queue:orders`. It doesn't change or replace a cloud resource. `plan` and `status` leave the state as it is.
@@ -147,7 +179,7 @@ Both local and remote stores keep one record per deployed resource or credential
 | Category          | Stored data                                                           |
 | :---------------- | :-------------------------------------------------------------------- |
 | Identity          | Logical ID, resource type, provider package, and group membership     |
-| Configuration     | Desired inputs, last applied parameters, and provider outputs         |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs, with a hash in place of each [secret value](#secret-values) |
 | Dependencies      | Sorted dependency IDs for orphan sweeps and teardown order            |
 | Lifecycle status  | Current operation state, pending update metadata, and timestamp       |
 | Retired instances | Older instances retained after create-first replacement until deleted |

@@ -11,6 +11,8 @@ import {
 } from "src";
 import { sortContributions } from "src/contributions";
 import { changedKeys } from "src/diff-params";
+import { clearSensitiveValues, hideSensitive } from "src/sensitive-value";
+import type { Schema } from "src/resource.schema";
 
 // Blood and TypeScript share manifests and state, so they must compute these
 // values alike. This test writes generated cases with the answers from
@@ -224,6 +226,55 @@ function changed() {
   });
 }
 
+/** The records of a sensitive field, without values from an earlier case. */
+function hidden() {
+  const paths = [
+    { path: [] },
+    { path: ["*"] },
+    { path: ["a", "*"] },
+    { path: ["*", "name"] },
+    { path: ["*"], except: ["a", "b"] },
+    { path: ["a", "*"], except: ["name"] },
+  ];
+  const unknown = { $unknown: "after-apply" };
+  const credential = {
+    $credential: { resource: "test:token:t", name: "Value", version: "1" },
+  };
+  const values: Json[] = [
+    "text",
+    0,
+    -0.5,
+    1e-7,
+    1.5e300,
+    123456789012345680000,
+    "\b\f\v\u2028/",
+    { 10: 1, 9: 2, b: 3, a: 4, "01": 5 },
+    ["same", "same"],
+    [unknown, "known", null],
+    { a: unknown, b: ["known", credential] },
+    unknown,
+    credential,
+    { a: { $unknown: "after-apply" }, name: { a: "x", name: "y" } },
+  ];
+  // Each hash takes about 20 ms, so there are fewer of these cases.
+  values.push(...times(45, () => json(2)));
+  values.push({ a: { "~physicalName": "Name" } });
+  return values.map((value, index) => {
+    const sensitive = [paths[index % paths.length]!];
+    if (index % 4 === 0) sensitive.push(choose(paths));
+    const schema = {
+      Field: { propertyType: "param", presence: "required", sensitive },
+    } as unknown as Schema;
+    const id = choose(["test:item:a", "test:item:é"]);
+    clearSensitiveValues();
+    const { Field } = hideSensitive(
+      { qualifiedId: id, schema },
+      { Field: value },
+    );
+    return { id, paths: sensitive, value, hidden: Field };
+  });
+}
+
 it("matches the answers that the Blood tests expect", async () => {
   const corpus = {
     names: names(),
@@ -231,6 +282,7 @@ it("matches the answers that the Blood tests expect", async () => {
     sorted: sorted(),
     merged: merged(),
     changed: changed(),
+    hidden: hidden(),
   };
   const lines = Object.entries(corpus).flatMap(([section, cases]) =>
     cases.map((item) => JSON.stringify({ section, ...item })),
