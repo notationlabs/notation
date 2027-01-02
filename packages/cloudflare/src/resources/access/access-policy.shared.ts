@@ -13,7 +13,9 @@ import { errorsOf } from "src/api/errors";
 import { isPending } from "src/resources/is-pending";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
+  type Limits,
 } from "src/resources/utils/lost-limits";
 import {
   emailSchema,
@@ -386,30 +388,32 @@ export const readParams = (policy: GetPolicyOutput) => ({
   ConnectionRules: readConnectionRules(policy.connection_rules),
 });
 
+const limits: Limits<PolicyParams> = {
+  names: [
+    "Exclude",
+    "Require",
+    "SessionDuration",
+    "PurposeJustificationRequired",
+    "ApprovalRequired",
+    "ApprovalGroups",
+    "ConnectionRules",
+  ],
+  lists: ["Exclude", "Require", "ApprovalGroups"],
+};
+
+/** Returns the params of a policy, without the limits that `params` don't have. */
+export const readOwnParams = (policy: GetPolicyOutput, params?: PolicyParams) =>
+  ownSettings(readParams(policy), params, limits);
+
 /**
  * Throws if an update would remove a rule or a limit that the code never had,
  * such as a rule to exclude that someone else has added.
  */
 export function refuseLostRules(
   policy: GetPolicyOutput,
-  params: PolicyParams,
-  state: object,
+  change: { patch: object; params: PolicyParams; state: object },
 ): void {
-  const names = lostSettings<PolicyParams>(
-    readParams(policy),
-    params,
-    state,
-    [
-      "Exclude",
-      "Require",
-      "SessionDuration",
-      "PurposeJustificationRequired",
-      "ApprovalRequired",
-      "ApprovalGroups",
-      "ConnectionRules",
-    ],
-    ["Exclude", "Require", "ApprovalGroups"],
-  );
+  const names = lostSettings(readParams(policy), change, limits);
   refuseLostSettings(`The Access policy ${policy.name}`, names);
 }
 

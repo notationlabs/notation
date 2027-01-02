@@ -201,7 +201,8 @@ describe("update", () => {
     mockFetch(() => ok({ ...stored, session_duration: "1h", ...unmanaged }));
 
     const params = await paramsOf({ Decision: "deny" });
-    await policy.update!(key, params, params, {
+    const patch = { Decision: "deny", SessionDuration: undefined };
+    await policy.update!(key, patch as never, params, {
       SessionDuration: "1h",
     } as never);
 

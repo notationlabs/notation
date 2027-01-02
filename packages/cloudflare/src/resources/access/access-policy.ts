@@ -14,7 +14,7 @@ import {
   invalidRuleError,
   policyFields,
   policyRequest,
-  readParams,
+  readOwnParams,
   refuseLostRules,
   storedParams,
   unmanagedMembers,
@@ -105,10 +105,10 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
     }
   },
 
-  read: async (key) => {
+  read: async (key, _context, params) => {
     try {
       const policy = await access.getPolicy(keyRequest(key));
-      return { ...key, ...readParams(policy) };
+      return { ...key, ...readOwnParams(policy, params) };
     } catch (error) {
       const known = matchError(error, access.getPolicy);
       if (known?.kind !== "not found") {
@@ -121,14 +121,14 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
   // A PUT removes what the request leaves out. The fields that notation
   // doesn't manage, such as the MFA that the policy asks for, can protect an
   // application, so the update reads them and sends them again.
-  update: async (key, _patch, params, state) => {
+  update: async (key, patch, params, state) => {
     let current: GetPolicyOutput;
     try {
       current = await access.getPolicy(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
-    refuseLostRules(current, params, state);
+    refuseLostRules(current, { patch, params, state });
     try {
       await access.updatePolicy({
         ...keyRequest(key),

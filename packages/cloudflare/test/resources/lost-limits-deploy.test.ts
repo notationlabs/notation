@@ -21,6 +21,10 @@ const scope = { app: "shop", stage: "dev" };
 let runtime: NodeDurableRuntime;
 let live: any;
 let refusal: string | undefined;
+/** The methods that Cloudflare answers with an error, without doing them. */
+let broken: string[];
+/** Whether reads fail after the next write, as when deploy loses its access. */
+let breakReads: boolean;
 let executions: number;
 let writes: number;
 
@@ -33,6 +37,8 @@ beforeEach(() => {
   });
   live = undefined;
   refusal = undefined;
+  broken = [];
+  breakReads = false;
   executions = 0;
   writes = 0;
   mockFetch(({ method, url, body }) => {
@@ -41,9 +47,16 @@ beforeEach(() => {
       const scopes = ["com.cloudflare.api.account"];
       return ok([{ id: "g1", name: "Workers", scopes, is_selectable: true }]);
     }
+    // The list that a create reads first still works.
+    if (broken.includes(method) && live) return fail(403, 1, "broken");
+    if (method === "DELETE") {
+      live = undefined;
+      return ok({ id: "id1" });
+    }
     if (method === "POST" || method === "PUT") {
       if (refusal) return fail(400, 1, refusal);
       writes++;
+      if (breakReads) broken = ["GET"];
       const keeps = pathname.includes("/tokens");
       live = {
         ...(keeps && live),
@@ -69,7 +82,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function deploy(Resource: any, config: object, options: object = {}) {
+async function deploy(
+  Resource: any,
+  config: object,
+  params: object = {},
+  workflowId: "deploy" | "destroy" = "deploy",
+) {
   const { resources } = await collectResourceGraph(
     () => {
       new Resource("thing", { config });
@@ -82,10 +100,13 @@ async function deploy(Resource: any, config: object, options: object = {}) {
     registry: createResourceRegistry([Resource]),
     emit: () => {},
     executionId: `deploy-${++executions}`,
-    workflowId: "deploy",
-    ...options,
+    workflowId: workflowId as "deploy",
+    params,
   });
 }
+
+const destroy = (Resource: any, config: object) =>
+  deploy(Resource, config, { approval: "all" }, "destroy");
 
 const refused = (deployed: Promise<void>) =>
   deployed.then(
@@ -151,6 +172,22 @@ const cases: Record<string, Case> = {
     () => ({ approval_required: true }),
     "ApprovalRequired",
   ],
+  "a rule without values of a policy": [
+    AccessPolicy,
+    policy,
+    { PolicyName: "b" },
+    () => ({ require: [{ certificate: {} }] }),
+    "Require",
+    { Require: [{ certificate: {} }] },
+  ],
+  "a rule without values of a group": [
+    AccessGroup,
+    group,
+    { GroupName: "b" },
+    () => ({ require: [{ certificate: {} }] }),
+    "Require",
+    { Require: [{ certificate: {} }] },
+  ],
   "a Require rule of a group": [
     AccessGroup,
     group,
@@ -201,6 +238,15 @@ const cases: Record<string, Case> = {
       },
     }),
     "RuleSettings.check_session.enforce",
+  ],
+  "an unknown setting inside RuleSettings of a Gateway rule": [
+    GatewayRule,
+    rule,
+    { RuleName: "b" },
+    () => ({
+      rule_settings: { biso_admin_controls: { new_limit: "disabled" } },
+    }),
+    "RuleSettings.biso_admin_controls.new_limit",
   ],
   "the expiry of a token": [
     AccountToken,
@@ -294,3 +340,82 @@ it.each(named.filter(([, , , , , , ours]) => ours))(
     await deploy(R, config);
   },
 );
+
+it.each(named)(
+  "refuses an update that would remove %s after a destroy that failed",
+  async (_, R, config, change, theirs, name) => {
+    await deploy(R, config);
+    Object.assign(live, theirs());
+    const before = structuredClone(live);
+    broken = ["DELETE"];
+    await refused(destroy(R, config));
+    broken = [];
+
+    // With unchanged code, deploy leaves the limit or refuses.
+    await deploy(R, config).catch(() => {});
+    expect(live).toEqual(before);
+    expect(await refused(deploy(R, { ...config, ...change }))).toContain(name);
+    expect(live).toEqual(before);
+  },
+);
+
+it.each(
+  named.flatMap(([name, ...rest]) =>
+    (["create", "update"] as const).map(
+      (write) => [name, write, ...rest] as const,
+    ),
+  ),
+)(
+  "refuses an update that would remove %s after a failed read of the %s",
+  async (_, write, R, config, change, theirs, name) => {
+    const changed = { ...config, ...change };
+    const [written, next] =
+      write === "create" ? [config, changed] : [changed, config];
+    if (write === "update") await deploy(R, config);
+    breakReads = true;
+    await refused(deploy(R, written));
+    breakReads = false;
+    broken = [];
+    Object.assign(live, theirs());
+    const before = structuredClone(live);
+
+    await deploy(R, written).catch(() => {});
+    expect(live).toEqual(before);
+    expect(await refused(deploy(R, next))).toContain(name);
+    expect(live).toEqual(before);
+  },
+);
+
+// An older version of notation recorded limits that the code never had.
+it("refuses to remove a limit that only an old state has", async () => {
+  live = {
+    id: "id1",
+    name: "a",
+    decision: "allow",
+    include: everyone,
+    exclude: [email],
+  };
+  const policies = new AccessPolicy("thing", { config: policy as any });
+  const key = { AccountId: "acc", PolicyId: "id1" };
+  const params = { ...key, ...policy, PolicyName: "b" };
+  const state = { ...key, ...policy, Exclude: [email] };
+
+  await expect(
+    policies.update!(
+      key,
+      { PolicyName: "b" } as any,
+      params as any,
+      state as any,
+    ),
+  ).rejects.toThrow("Exclude");
+  expect(writes).toBe(0);
+});
+
+it("adds the IP ranges of a token again when someone removes them", async () => {
+  const Condition = { requestIp: { in: ["192.0.2.0/24"] } };
+  await deploy(AccountToken, { ...token, Condition });
+  const before = structuredClone(live);
+  live.condition = undefined;
+  await deploy(AccountToken, { ...token, Condition });
+  expect(live).toEqual(before);
+});

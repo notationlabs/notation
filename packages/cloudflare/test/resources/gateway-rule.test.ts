@@ -41,7 +41,7 @@ const { AccountId: _, ...config } = params;
 const rule = (rest: object = {}) =>
   new GatewayRule("rule", { config: { ...config, ...rest } });
 const update = (desired: GatewayRuleCreateParams) =>
-  rule().update(key, desired, desired, {
+  rule().update(key, { RuleSettings: undefined, ...desired } as any, desired, {
     RuleSettings: { block_reason: "Old reason" },
   } as any);
 const sent = () =>
@@ -50,11 +50,8 @@ const sent = () =>
 it("reads neither the headers nor the precedence that Cloudflare chose", async () => {
   mockFetch(() => ok(live));
   const output = await rule().read(key, undefined, params);
-  expect(JSON.parse(JSON.stringify(output))).toEqual({
-    ...key,
-    ...params,
-    RuleSettings: { block_reason: "Old reason" },
-  });
+  // The reason isn't in config, so an update would refuse to remove it.
+  expect(JSON.parse(JSON.stringify(output))).toEqual({ ...key, ...params });
 });
 
 it("sends back what it doesn't manage, and clears what config left out", async () => {

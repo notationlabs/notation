@@ -126,7 +126,7 @@ Without `Precedence`, Cloudflare chooses the place of the policy, and deploy kee
 An update replaces the whole policy. Deploy removes the settings that you removed from your code, with two exceptions:
 
 - **The headers in `add_headers` and `set_headers`** aren't managed, because the value of a header can be a secret, and plan refuses them in `RuleSettings`. Set them in the dashboard. Each update reads them from Cloudflare and sends them back, without saving them. Don't change them in the dashboard during a deploy, which could undo the change.
-- **A setting that Notation doesn't know** is sent back in the same way.
+- **A setting that Notation doesn't know** is sent back in the same way. If it is inside an object that your code doesn't have, such as `biso_admin_controls`, deploy refuses the update and names the setting.
 
 **Deploy refuses an update that would remove a limit that your code never had**, such as an `Identity`, a `DevicePosture` or a member of `RuleSettings` that someone added in the dashboard. Without its `Identity`, a policy that allows traffic applies to everyone. The error names the limit. Add it to your code, or remove it in the dashboard.
 

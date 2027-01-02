@@ -17,7 +17,9 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { tokens } from "src/api/tokens";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
+  type Limits,
 } from "src/resources/utils/lost-limits";
 
 const TOKEN_NAME_MAX_LENGTH = 120;
@@ -253,7 +255,7 @@ export const AccountToken = accountTokenSchema.defineOperations({
     },
   },
 
-  read: async (key) => {
+  read: async (key, _context, params) => {
     let token: GetAccountTokenOutput;
     try {
       token = await tokens.getAccountToken(keyRequest(key));
@@ -266,16 +268,20 @@ export const AccountToken = accountTokenSchema.defineOperations({
         permissionError(error, known) ?? mapToStandardError(error, { known })
       );
     }
+    const own = readOwnLimits(token, params);
     return {
       ...key,
       Name: token.name,
-      Policies: readPolicies(token),
-      ...(token.expires_on && { ExpiresOn: token.expires_on }),
-      ...(token.not_before && { NotBefore: token.not_before }),
+      Policies: sortedPolicies([
+        ...readPolicies(token).filter(({ effect }) => effect !== "deny"),
+        ...own.Policies,
+      ]),
+      ExpiresOn: own.ExpiresOn,
+      NotBefore: own.NotBefore,
       // `{}` and not undefined, so that drift is seen when the IP ranges
       // are removed in the dashboard. A config without a condition is not
       // compared.
-      Condition: sortedCondition(readCondition(token)) ?? {},
+      Condition: own.Condition ?? {},
     };
   },
 
@@ -283,18 +289,19 @@ export const AccountToken = accountTokenSchema.defineOperations({
   // When the config doesn't set them, it sends an empty condition and null
   // times, which remove them from the token (blueprint 2.3.0, `unsetRequest`
   // of `condition`, `expires_on` and `not_before`).
-  update: async (key, _patch, params, state) => {
+  update: async (key, patch, params, state) => {
     checkResources(params.Policies);
-    const last = state as Partial<AccountTokenParams>;
     try {
       const token = await tokens.getAccountToken(keyRequest(key));
-      refuseLostLimits(token, { ...params, AccountId: key.AccountId }, last);
+      const desired = { ...params, AccountId: key.AccountId };
+      refuseLostLimits(token, patch, desired, state);
       await tokens.updateAccountToken({
         ...keyRequest(key),
         ...tokenRequest(params),
-        condition: conditionRequest(params.Condition) ?? (last.Condition && {}),
-        expires_on: params.ExpiresOn ?? (last.ExpiresOn ? null : undefined),
-        not_before: params.NotBefore ?? (last.NotBefore ? null : undefined),
+        condition:
+          conditionRequest(params.Condition) ?? (token.condition && {}),
+        expires_on: params.ExpiresOn ?? (token.expires_on ? null : undefined),
+        not_before: params.NotBefore ?? (token.not_before ? null : undefined),
       });
     } catch (error) {
       const known = matchError(error, tokens.updateAccountToken);
@@ -379,30 +386,48 @@ const readPolicies = (token: GetAccountTokenOutput): AccountTokenPolicy[] =>
 const denials = (policies: AccountTokenPolicy[] = []) =>
   policies.filter(({ effect }) => effect === "deny");
 
+const limits: Limits<AccountTokenParams> = {
+  names: ["Condition", "ExpiresOn", "NotBefore", "Policies"],
+  lists: ["Condition.requestIp.notIn", "Policies"],
+};
+
+const readLimits = (token: GetAccountTokenOutput) => ({
+  Condition: sortedCondition(readCondition(token)),
+  ExpiresOn: token.expires_on || undefined,
+  NotBefore: token.not_before || undefined,
+  Policies: denials(readPolicies(token)),
+});
+
+const limitsOf = <P extends Partial<AccountTokenParams>>(params: P) => ({
+  ...params,
+  Condition: sortedCondition(params.Condition),
+  Policies: denials(sortedPolicies(params.Policies ?? [])),
+});
+
+/** Returns the limits of the token, without those that `params` don't have. */
+const readOwnLimits = (
+  token: GetAccountTokenOutput,
+  params?: AccountTokenParams,
+) => ownSettings(readLimits(token), params && limitsOf(params), limits);
+
 /**
  * Throws if an update would remove a limit that the code never had, such as an
  * expiry that someone else has set.
  */
 function refuseLostLimits(
   token: GetAccountTokenOutput,
+  patch: object,
   params: AccountTokenParams,
   last: Partial<AccountTokenParams>,
 ): void {
   const names = lostSettings(
+    readLimits(token),
     {
-      Condition: sortedCondition(readCondition(token)),
-      ExpiresOn: token.expires_on,
-      NotBefore: token.not_before,
-      Policies: denials(readPolicies(token)),
+      patch,
+      params: limitsOf(params),
+      state: limitsOf(last),
     },
-    {
-      ...params,
-      Condition: sortedCondition(params.Condition),
-      Policies: denials(sortedPolicies(params.Policies)),
-    },
-    { ...last, Policies: denials(last.Policies) },
-    ["Condition", "ExpiresOn", "NotBefore", "Policies"],
-    ["Condition.requestIp.notIn", "Policies"],
+    limits,
   );
   refuseLostSettings(
     `The API token ${token.name}`,

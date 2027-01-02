@@ -21,6 +21,7 @@ import {
 } from "src/resources/utils/unset-settings";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
 } from "src/resources/utils/lost-limits";
 
@@ -333,9 +334,15 @@ export const AccessMcpServer = accessMcpServer
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output) };
+      return {
+        ...key,
+        ...ownSettings(readParams(output), params, {
+          names: ["SecureWebGateway"],
+          lists: ["SecureWebGateway"],
+        }),
+      };
     },
 
     update: async (key, patch, params, state) => {
@@ -367,10 +374,8 @@ export const AccessMcpServer = accessMcpServer
         "This AccessMcpServer",
         lostSettings(
           readParams(current),
-          params,
-          state,
-          ["SecureWebGateway"],
-          ["SecureWebGateway"],
+          { patch, params, state },
+          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
         ),
       );
       const unset = unsetSettings(

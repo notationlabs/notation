@@ -17,7 +17,9 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
+  type Limits,
 } from "src/resources/utils/lost-limits";
 import {
   readSettings,
@@ -302,14 +304,27 @@ const changes = (
 /** The members that only Cloudflare sets, and the secrets. */
 const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
 
+const limits: Limits<AccessIdentityProviderUpdateParams> = {
+  names: ["Config", "SamlCertificateSetId", "ScimConfig"],
+};
+
+/** Returns the params, without the settings that `params` don't have. */
+const readOwnParams = (
+  output: NonNullable<GetIdentityProviderOutput>,
+  params?: AccessIdentityProviderUpdateParams,
+) => ownSettings(readParams(output, params), params, limits);
+
 /**
  * Throws if an update would remove a setting that the code never had. Most of
  * them limit who can log in, and without SCIM a removed user keeps their access.
  */
 function refuseLostLimits(
   live: NonNullable<GetIdentityProviderOutput>,
-  params: AccessIdentityProviderUpdateParams,
-  state: object,
+  change: {
+    patch: object;
+    params: AccessIdentityProviderUpdateParams;
+    state: object;
+  },
 ): void {
   // The code can't have these, so `state` doesn't either.
   const unknown = (path: string, schema: v.GenericSchema, settings: unknown) =>
@@ -322,12 +337,7 @@ function refuseLostLimits(
       )
       .map(([name]) => `${path}.${name}`);
   refuseLostSettings(`The identity provider ${live.name}`, [
-    ...lostSettings<AccessIdentityProviderUpdateParams>(
-      readParams(live),
-      params,
-      state,
-      ["Config", "SamlCertificateSetId", "ScimConfig"],
-    ),
+    ...lostSettings(readParams(live), change, limits),
     ...unknown("Config", configSchema, live.config),
     ...unknown("ScimConfig", scimConfigSchema, live.scim_config),
   ]);
@@ -400,7 +410,7 @@ export const AccessIdentityProvider = accessIdentityProvider
       if (!output) {
         throw new ResourceNotFoundError("AccessIdentityProvider was not found");
       }
-      const live = readParams(output, params);
+      const live = readOwnParams(output, params);
       // Deploy repairs a changed identity provider with an update, which needs
       // the secret. It loads the secret if the read returns another one.
       const needsSecret =
@@ -412,7 +422,7 @@ export const AccessIdentityProvider = accessIdentityProvider
       };
     },
 
-    update: async (key, _patch, params, state) => {
+    update: async (key, patch, params, state) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
@@ -422,7 +432,7 @@ export const AccessIdentityProvider = accessIdentityProvider
         if (!live) throw new Error("Cloudflare didn't return the provider.");
         // After a refused update, going back to the old config changes nothing.
         if (needsSecret && !changes(readParams(live, params), params)) return;
-        refuseLostLimits(live, params, state);
+        refuseLostLimits(live, { patch, params, state });
         if (needsSecret) throw new Error(NEEDS_SECRET);
         const { scim_config, ...rest } = request(params);
         await access.replaceIdentityProvider({

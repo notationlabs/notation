@@ -737,15 +737,25 @@ describe("AccountToken", () => {
     });
 
     it("sends an empty condition and null times when the config no longer sets them", async () => {
-      route({});
+      const limits = {
+        condition: { request_ip: { in: RANGES } },
+        expires_on: "2031-01-01T00:00:00Z",
+        not_before: "2026-01-01T00:00:00Z",
+      };
+      route({ getToken: () => ok({ ...readAnswer(), ...limits }) });
 
+      const removed = {
+        Condition: undefined,
+        ExpiresOn: undefined,
+        NotBefore: undefined,
+      };
       const last = {
         Condition: { requestIp: { in: RANGES } },
         ExpiresOn: "2031-01-01T00:00:00Z",
         NotBefore: "2026-01-01T00:00:00Z",
       };
 
-      await token.update!(key, {} as any, params, last as any);
+      await token.update!(key, removed as any, params, last as any);
 
       expect(calls.at(-1)!.body).toMatchObject({
         condition: {},

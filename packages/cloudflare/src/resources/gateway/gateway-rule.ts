@@ -16,10 +16,13 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
+  type Limits,
 } from "src/resources/utils/lost-limits";
 import { hideSentBack } from "src/resources/utils/sent-back";
 import {
+  lostUnmanaged,
   readSettings,
   unmanagedSettings,
   withUnmanaged,
@@ -383,6 +386,17 @@ const keyRequest = (key: GatewayRuleKey) => ({
   rule_id: key.RuleId,
 });
 
+const limits: Limits<GatewayRuleUpdateParams> = {
+  names: [
+    "Traffic",
+    "Identity",
+    "DevicePosture",
+    "RuleSettings",
+    "Schedule",
+    "Expiration",
+  ],
+};
+
 const ruleRequest = (
   params: GatewayRuleUpdateParams,
 ): Omit<CreateRuleInput, "account_id"> => ({
@@ -413,6 +427,22 @@ function readExpiration(
   }
   return expiration;
 }
+
+const readLimits = (
+  rule: GetRuleOutput,
+  params?: Partial<GatewayRuleUpdateParams>,
+) => ({
+  Traffic: rule.traffic || undefined,
+  Identity: rule.identity || undefined,
+  DevicePosture: rule.device_posture || undefined,
+  RuleSettings: readSettings(
+    settingsSchema,
+    rule.rule_settings,
+    params?.RuleSettings,
+  ),
+  Schedule: readSettings(scheduleSchema, rule.schedule, params?.Schedule),
+  Expiration: readExpiration(rule.expiration, params?.Expiration),
+});
 
 // The blueprint has no error for a missing rule.
 const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
@@ -467,60 +497,38 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
       Action: rule.action,
       Enabled: rule.enabled ?? false,
       Filters: rule.filters,
-      Traffic: rule.traffic || undefined,
-      Identity: rule.identity || undefined,
-      DevicePosture: rule.device_posture || undefined,
+      ...ownSettings(readLimits(rule, params), params, limits),
       Description: rule.description || undefined,
       // Cloudflare chooses one if config has none.
       Precedence:
         params?.Precedence === undefined ? undefined : rule.precedence,
-      RuleSettings: readSettings(
-        settingsSchema,
-        rule.rule_settings,
-        params?.RuleSettings,
-      ),
-      Schedule: readSettings(scheduleSchema, rule.schedule, params?.Schedule),
-      Expiration: readExpiration(rule.expiration, params?.Expiration),
     };
   },
 
   // The PUT removes what the request leaves out. So it also sends the settings
   // that only Cloudflare has, and the precedence if config has none.
-  update: async (key, _patch, params, state) => {
+  update: async (key, patch, params, state) => {
     let kept: Record<string, unknown> = {};
     try {
       const rule = await gateway.getRule(keyRequest(key));
-      // Without an expression, for example, an allow rule matches everyone.
-      refuseLostSettings(
-        `The Gateway rule ${rule.name}`,
-        lostSettings<GatewayRuleUpdateParams>(
-          {
-            Traffic: rule.traffic,
-            Identity: rule.identity,
-            DevicePosture: rule.device_posture,
-            RuleSettings: readSettings(settingsSchema, rule.rule_settings),
-            Schedule: readSettings(scheduleSchema, rule.schedule),
-            Expiration: readExpiration(rule.expiration, undefined),
-          },
-          params,
-          state,
-          [
-            "Traffic",
-            "Identity",
-            "DevicePosture",
-            "RuleSettings",
-            "Schedule",
-            "Expiration",
-          ],
-        ),
-      );
       kept = unmanagedSettings(settingsSchema, rule.rule_settings);
       const settings = withUnmanaged(settingsSchema, params.RuleSettings, kept);
+      const schedule = withUnmanaged(
+        scheduleSchema,
+        params.Schedule,
+        unmanagedSettings(scheduleSchema, rule.schedule),
+      );
+      // Without an expression, for example, an allow rule matches everyone.
+      refuseLostSettings(`The Gateway rule ${rule.name}`, [
+        ...lostSettings(readLimits(rule), { patch, params, state }, limits),
+        ...lostUnmanaged(kept, settings, "RuleSettings"),
+      ]);
       await gateway.replaceRule({
         ...keyRequest(key),
         ...ruleRequest(params),
         precedence: params.Precedence ?? rule.precedence,
         rule_settings: Object.keys(settings).length ? settings : undefined,
+        schedule: Object.keys(schedule).length ? schedule : undefined,
       });
     } catch (error) {
       throw hideSentBack(mapToStandardError(error), kept);

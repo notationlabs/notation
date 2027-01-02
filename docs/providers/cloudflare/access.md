@@ -121,7 +121,7 @@ export const helpdesk = new access.AccessApplication("application:helpdesk", {
 
 Deploy updates an application in place. It refuses to replace one, and Cloudflare can't change an application to or from `"saas"`.
 
-**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a `SessionDuration`, a destination, a linked policy, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
+**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a `SessionDuration`, a destination, `TargetCriteria`, a linked policy, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 **When you delete an application, everyone can reach its origin within seconds.** The delete also removes the application's audience tag, its own policies and its certificate authority. Deploy asks for approval first.
 
@@ -532,7 +532,7 @@ Notation manages the population, but not its users. Deploy changes the name in p
 
 It outputs `PolicyId`.
 
-`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, such as a session duration, deploy [refuses the update](#change-or-delete-a-policy).
+`notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. If someone added a limit that your code doesn't set, such as a session duration, plan doesn't show it. Deploy keeps the limit, and [refuses an update](#change-or-delete-a-policy) that would remove it.
 
 `AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Deploy doesn't notice when they change outside Notation, and keeps them when it updates the policy.
 
@@ -579,7 +579,7 @@ Only `"self_hosted"`, `"ssh"`, `"vnc"` and `"rdp"` take these:
 
 It outputs `AppId` and `Aud`. A `"saas"` application also outputs `SsoEndpoint`, `IdpEntityId` and `PublicKey`.
 
-`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it, or [refuses to remove a limit](#change-or-delete-an-application). Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
+`notation plan` finds a parameter that was changed outside Notation, and the next deploy restores it. Plan doesn't show a limit that your code never had, and deploy [refuses to remove it](#change-or-delete-an-application). Deploy doesn't manage these settings, and keeps them in an update: the OAuth server, custom pages, the application's own MFA, authentication with the Cloudflare One Client, the algorithm of the JWT, isolation in the App Launcher, and policies that belong only to the application. Deploy refuses to update an application that provisions users with SCIM.
 
 ### `AccessApplicationPolicy`
 

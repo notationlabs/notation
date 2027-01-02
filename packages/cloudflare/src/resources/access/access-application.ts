@@ -19,7 +19,9 @@ import { isPending } from "src/resources/is-pending";
 import { refuseReplace } from "src/resources/refuse-replace";
 import {
   lostSettings,
+  ownSettings,
   refuseLostSettings,
+  type Limits,
 } from "src/resources/utils/lost-limits";
 import { storedIpRange } from "./ip-range";
 
@@ -837,7 +839,43 @@ function readSamlApp(saas: GetApplicationOutput["saas_app"]) {
   };
 }
 
+const limits: Limits<AccessApplicationUpdateParams> = {
+  names: [
+    "Destinations",
+    "TargetCriteria",
+    "Policies",
+    "AllowedIdps",
+    "SessionDuration",
+    "EnableBindingCookie",
+    "SameSiteCookieAttribute",
+    "PathCookieAttribute",
+  ],
+  lists: ["Destinations", "TargetCriteria", "Policies"],
+};
+
 const DEFAULT_SESSION = "24h";
+
+/** Leaves out the default session, which isn't a limit. */
+const withoutDefault = <P extends { SessionDuration?: string }>(params: P) => ({
+  ...params,
+  SessionDuration:
+    params.SessionDuration === DEFAULT_SESSION
+      ? undefined
+      : params.SessionDuration,
+});
+
+/** Returns the params, without the limits that `params` don't have. */
+function readOwnParams(
+  application: GetApplicationOutput,
+  params?: AccessApplicationUpdateParams,
+) {
+  const own = ownSettings(
+    withoutDefault(readParams(application)),
+    params && withoutDefault(params),
+    limits,
+  );
+  return { ...own, SessionDuration: own.SessionDuration ?? DEFAULT_SESSION };
+}
 
 /**
  * Throws if an update would remove a limit that the code never had, such as the
@@ -846,26 +884,17 @@ const DEFAULT_SESSION = "24h";
  */
 function refuseLostLimits(
   application: GetApplicationOutput,
-  params: AccessApplicationUpdateParams,
-  state: object,
+  change: {
+    patch: object;
+    params: AccessApplicationUpdateParams;
+    state: object;
+  },
 ): void {
   const live = readParams(application);
-  const session = (duration?: string) =>
-    duration === DEFAULT_SESSION ? undefined : duration;
-  const names = lostSettings<AccessApplicationUpdateParams>(
-    { ...live, SessionDuration: session(live.SessionDuration) },
-    { ...params, SessionDuration: session(params.SessionDuration) },
-    state,
-    [
-      "Destinations",
-      "Policies",
-      "AllowedIdps",
-      "SessionDuration",
-      "EnableBindingCookie",
-      "SameSiteCookieAttribute",
-      "PathCookieAttribute",
-    ],
-    ["Destinations", "Policies"],
+  const names = lostSettings(
+    withoutDefault(live),
+    { ...change, params: withoutDefault(change.params) },
+    limits,
   );
   refuseLostSettings(`The Access application ${live.AppName}`, names);
 }
@@ -964,10 +993,10 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     }
   },
 
-  read: async (key) => {
+  read: async (key, _context, params) => {
     try {
       const application = await access.getApplication(keyRequest(key));
-      return { ...key, ...readParams(application) };
+      return { ...key, ...readOwnParams(application, params) };
     } catch (error) {
       const known = matchError(error, access.getApplication);
       if (known?.kind !== "not found") {
@@ -977,14 +1006,14 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     throw new ResourceNotFoundError("Access application was not found");
   },
 
-  update: async (key, _patch, params, state) => {
+  update: async (key, patch, params, state) => {
     let current: GetApplicationOutput;
     try {
       current = await access.getApplication(keyRequest(key));
     } catch (error) {
       throw mapToStandardError(error);
     }
-    refuseLostLimits(current, params, state);
+    refuseLostLimits(current, { patch, params, state });
     const request = {
       ...keyRequest(key),
       ...applicationRequest(params),

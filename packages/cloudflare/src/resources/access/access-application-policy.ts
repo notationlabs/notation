@@ -17,7 +17,7 @@ import {
   invalidRuleError,
   policyFields,
   policyRequest,
-  readParams,
+  readOwnParams,
   refuseLostRules,
   storedParams,
   unmanagedMembers,
@@ -145,13 +145,13 @@ export const AccessApplicationPolicy =
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       try {
         const policy = await access.getApplicationPolicy(keyRequest(key));
         return {
           ...key,
           Precedence: policy.precedence,
-          ...readParams(asPolicy(policy)),
+          ...readOwnParams(asPolicy(policy), params),
         };
       } catch (error) {
         const known = matchError(error, access.getApplicationPolicy);
@@ -166,14 +166,14 @@ export const AccessApplicationPolicy =
 
     // A PUT removes what the request leaves out, so the update reads the
     // fields that notation doesn't manage and sends them again.
-    update: async (key, _patch, params, state) => {
+    update: async (key, patch, params, state) => {
       let current: GetApplicationPolicyOutput;
       try {
         current = await access.getApplicationPolicy(keyRequest(key));
       } catch (error) {
         throw mapToStandardError(error);
       }
-      refuseLostRules(asPolicy(current), params, state);
+      refuseLostRules(asPolicy(current), { patch, params, state });
       try {
         await access.updateApplicationPolicy({
           ...keyRequest(key),

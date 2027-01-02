@@ -6198,7 +6198,7 @@ function resourceImports(
       ? [
           {
             from: "src/resources/utils/lost-limits",
-            names: ["lostSettings", "refuseLostSettings"],
+            names: ["lostSettings", "ownSettings", "refuseLostSettings"],
           },
         ]
       : []),
@@ -7713,13 +7713,15 @@ function operationBodies(
     encoded.length
       ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`
       : value;
+  const limits = params.filter((param) => spec?.fields[param.path]?.refuseLoss);
+  const limitNames = JSON.stringify(limits.map(({ name }) => name));
+  const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
   const readArguments =
-    takesConfig || encoded.length || unordered.length
+    takesConfig || encoded.length || unordered.length || limits.length
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
         : "";
-  const limits = params.filter((param) => spec?.fields[param.path]?.refuseLoss);
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
@@ -7770,9 +7772,8 @@ function operationBodies(
   // catch can hide it.
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
     const { sendsBack = [], keeps = [] } = op;
-    const limitNames = JSON.stringify(limits.map(({ name }) => name));
     const refusal = limits.length
-      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), params, state, ${limitNames}, ${limitNames}));\n`
+      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
       : "";
     if (!sendsBack.length && !keeps.length) {
       const checked = operations.laterUpdates?.length ? "" : sameKind;
@@ -7939,7 +7940,7 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...${limits.length ? `ownSettings(readParams(output${config}), params, ${limitRule})` : `readParams(output${config})`}${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}${config})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
@@ -8084,7 +8085,7 @@ ${sent}
     const last = limits.length ? ", state" : wait ? ", _state, context" : "";
     const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused || update!.keeps?.length ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused || update!.keeps?.length || limits.length ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,
