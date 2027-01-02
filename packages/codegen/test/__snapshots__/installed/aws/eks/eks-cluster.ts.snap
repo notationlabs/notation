@@ -1,0 +1,922 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClusterInput,
+  UpdateClusterConfigInput,
+  DescribeClusterOutput,
+} from "@notation/blueprints-aws-eks";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eksClient } from "src/resources/eks/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EKSCertificateAuthorityInstance } from "src/resources/eks/eks-certificate-authority";
+
+const values = (
+  await optionalPackage(
+    "eks",
+    () => import("@notation/blueprints-aws-eks/cluster"),
+  )
+).values;
+
+export type EKSClusterKey = {
+  ClusterName: string;
+};
+
+export type EKSClusterCreateParams = {
+  ClusterName: string;
+  Version?: string;
+  RoleArn: string;
+  ResourcesVpcConfig: v.InferOutput<
+    (typeof eksClusterItems)["ResourcesVpcConfig"]["value"]
+  >;
+  KubernetesNetworkConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubernetesNetworkConfig"]["value"]
+  >;
+  Logging?: v.InferOutput<(typeof eksClusterItems)["Logging"]["value"]>;
+  Tags?: Record<string, string>;
+  EncryptionConfig?: v.InferOutput<
+    (typeof eksClusterItems)["EncryptionConfig"]["value"]
+  >;
+  OutpostConfig?: v.InferOutput<
+    (typeof eksClusterItems)["OutpostConfig"]["value"]
+  >;
+  AccessConfig?: v.InferOutput<
+    (typeof eksClusterItems)["AccessConfig"]["value"]
+  >;
+  BootstrapSelfManagedAddons?: boolean;
+  UpgradePolicy?: v.InferOutput<
+    (typeof eksClusterItems)["UpgradePolicy"]["value"]
+  >;
+  ZonalShiftConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ZonalShiftConfig"]["value"]
+  >;
+  RemoteNetworkConfig?: v.InferOutput<
+    (typeof eksClusterItems)["RemoteNetworkConfig"]["value"]
+  >;
+  ComputeConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ComputeConfig"]["value"]
+  >;
+  StorageConfig?: v.InferOutput<
+    (typeof eksClusterItems)["StorageConfig"]["value"]
+  >;
+  DeletionProtection?: boolean;
+  ControlPlaneScalingConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ControlPlaneScalingConfig"]["value"]
+  >;
+  KubeApiServerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeApiServerConfig"]["value"]
+  >;
+  KubeSchedulerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeSchedulerConfig"]["value"]
+  >;
+  KubeControllerManagerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeControllerManagerConfig"]["value"]
+  >;
+};
+
+export type EKSClusterUpdateParams = {
+  ResourcesVpcConfig: v.InferOutput<
+    (typeof eksClusterItems)["ResourcesVpcConfig"]["value"]
+  >;
+  KubernetesNetworkConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubernetesNetworkConfig"]["value"]
+  >;
+  Logging?: v.InferOutput<(typeof eksClusterItems)["Logging"]["value"]>;
+  AccessConfig?: v.InferOutput<
+    (typeof eksClusterItems)["AccessConfig"]["value"]
+  >;
+  UpgradePolicy?: v.InferOutput<
+    (typeof eksClusterItems)["UpgradePolicy"]["value"]
+  >;
+  ZonalShiftConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ZonalShiftConfig"]["value"]
+  >;
+  RemoteNetworkConfig?: v.InferOutput<
+    (typeof eksClusterItems)["RemoteNetworkConfig"]["value"]
+  >;
+  ComputeConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ComputeConfig"]["value"]
+  >;
+  StorageConfig?: v.InferOutput<
+    (typeof eksClusterItems)["StorageConfig"]["value"]
+  >;
+  DeletionProtection?: boolean;
+  ControlPlaneScalingConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ControlPlaneScalingConfig"]["value"]
+  >;
+  KubeApiServerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeApiServerConfig"]["value"]
+  >;
+  KubeSchedulerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeSchedulerConfig"]["value"]
+  >;
+  KubeControllerManagerConfig?: v.InferOutput<
+    (typeof eksClusterItems)["KubeControllerManagerConfig"]["value"]
+  >;
+};
+
+export type EKSClusterReadResult = {
+  Arn?: string;
+  CreatedAt?: Date;
+  Endpoint?: string;
+  Identity?: v.InferOutput<(typeof eksClusterItems)["Identity"]["value"]>;
+  Status?: (typeof values)["status"][number];
+  CertificateAuthority?: v.InferOutput<
+    (typeof eksClusterItems)["CertificateAuthority"]["value"]
+  >;
+  ClientRequestToken?: string;
+  PlatformVersion?: string;
+  ConnectorConfig?: v.InferOutput<
+    (typeof eksClusterItems)["ConnectorConfig"]["value"]
+  >;
+  ClusterId?: string;
+  Health?: v.InferOutput<(typeof eksClusterItems)["Health"]["value"]>;
+  Update?: v.InferOutput<(typeof eksClusterItems)["Update"]["value"]>;
+};
+
+export type EKSClusterSchema = {
+  Key: EKSClusterKey;
+  CreateParams: EKSClusterCreateParams;
+  UpdateParams: EKSClusterUpdateParams;
+  ReadResult: EKSClusterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EKSClusterDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  vPC: EC2VpcInstance;
+  eKSClusterCertificateAuthority: EKSCertificateAuthorityInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/outposts/outpost, which has no resource in the package
+//   yet.
+const eksCluster = resource<EKSClusterSchema>({
+  type: "aws/eks/EKSCluster",
+  provider: "@notation/aws/resources/eks",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const eksClusterItems = {
+  // TODO: check: 1 to 100 characters, matching ^[0-9A-Za-z][A-Za-z0-9\-_]*$.
+  /**
+   * The unique name to give to your cluster.
+   *
+   * Constraint: 1 to 100 characters, matching ^[0-9A-Za-z][A-Za-z0-9\-_]*$
+   */
+  ClusterName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateClusterVersion, which the
+  //   update doesn't make.
+  /** The desired Kubernetes version for your cluster. */
+  Version: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the IAM role that provides permissions for the Kubernetes control plane to make calls to Amazon Web Services API operations on your behalf. */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: resourcesVpcConfig.subnetIds: Use at least two subnets in different
+  //   supported Availability Zones. On update, keep subnets in the original VPC
+  //   and cover the Availability Zones originally selected for the cluster.
+  // TODO: resourcesVpcConfig.controlPlaneEgressMode: A cluster set to
+  //   CUSTOMER_ROUTED cannot switch back to AWS_MANAGED.
+  // TODO: resourcesVpcConfig.clusterSecurityGroupId: an output inside an input
+  //   value, left out.
+  // TODO: resourcesVpcConfig.vpcId: an output inside an input value, left out.
+  /** The VPC configuration that's used by the cluster control plane. */
+  ResourcesVpcConfig: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Specify subnets for your Amazon EKS nodes. */
+      subnetIds: v.optional(v.array(v.string())),
+      /** Specify one or more security groups for the cross-account elastic network interfaces that Amazon EKS creates to use that allow communication between your nodes and the Kubernetes control plane. */
+      securityGroupIds: v.optional(v.array(v.string())),
+      /**
+       * Set this value to false to disable public access to your cluster's Kubernetes API server endpoint.
+       *
+       * Default: `true`.
+       */
+      endpointPublicAccess: v.optional(v.boolean()),
+      /**
+       * Set this value to true to enable private access for your cluster's Kubernetes API server endpoint.
+       *
+       * Default: `false`.
+       */
+      endpointPrivateAccess: v.optional(v.boolean()),
+      /** The CIDR blocks that are allowed access to your cluster's public Kubernetes API server endpoint. */
+      publicAccessCidrs: v.optional(v.array(v.string())),
+      /** Specifies the control plane egress routing mode for the cluster. */
+      controlPlaneEgressMode: v.optional(
+        v.picklist(values["resourcesVpcConfig.controlPlaneEgressMode"]),
+      ),
+    }),
+  },
+  // TODO: kubernetesNetworkConfig.serviceIpv6Cidr: an output inside an input
+  //   value, left out.
+  /** The Kubernetes network configuration for the cluster. */
+  KubernetesNetworkConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Don't specify a value if you select ipv6 for ipFamily. */
+      serviceIpv4Cidr: v.optional(v.string()),
+      /** Specify which IP family is used to assign Kubernetes pod and service IP addresses. */
+      ipFamily: v.optional(
+        v.picklist(values["kubernetesNetworkConfig.ipFamily"]),
+      ),
+      /** Request to enable or disable the load balancing capability on your EKS Auto Mode cluster. */
+      elasticLoadBalancing: v.optional(
+        v.object({
+          /** Indicates if the load balancing capability is enabled on your EKS Auto Mode cluster. */
+          enabled: v.optional(v.boolean()),
+          /** Indicates the current configuration of the Kubernetes Gateway API for the load balancing capability on your EKS Auto Mode cluster. */
+          gatewayApi: v.optional(
+            v.object({
+              /** Indicates the current configuration of Gateway API custom resource definition (CRD) management on your EKS Auto Mode cluster. */
+              crds: v.optional(
+                v.object({
+                  /** Indicates if Gateway API CRD management is enabled on your EKS Auto Mode cluster. */
+                  managed: v.optional(v.boolean()),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** Enable or disable exporting the Kubernetes control plane logs for your cluster to CloudWatch Logs . */
+  Logging: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The cluster control plane logging configuration for your cluster. */
+      clusterLogging: v.optional(
+        v.array(
+          v.object({
+            /** The available cluster control plane log types. */
+            types: v.optional(
+              v.array(v.picklist(values["logging.clusterLogging[].types"])),
+            ),
+            /** If a log type is enabled, that log type exports its control plane logs to CloudWatch Logs . */
+            enabled: v.optional(v.boolean()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/eks/tags, which
+  //   the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * Metadata that assists with categorization and organization.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: immutable, since it is changed by AssociateEncryptionConfig, which
+  //   the update doesn't make.
+  // TODO: check: 0 to 1 entries.
+  // TODO: AssociateEncryptionConfig enables customer-managed secrets encryption
+  //   on an existing cluster that does not already have it enabled. Once enabled,
+  //   it cannot be disabled.
+  /**
+   * The encryption configuration for the cluster.
+   *
+   * Constraint: 0 to 1 entries
+   */
+  EncryptionConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Amazon EKS encrypts all Kubernetes API data with envelope encryption by default for clusters running Kubernetes version 1.28 or higher, so this field no longer affects which resources are encrypted. */
+        resources: v.optional(v.array(v.string())),
+        /** Key Management Service (KMS) key. */
+        provider: v.optional(
+          v.object({
+            /** Amazon Resource Name (ARN) or alias of the KMS key. */
+            keyArn: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** An object representing the configuration of your local Amazon EKS cluster on an Amazon Web Services Outpost. */
+  OutpostConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The ARN of the Outpost that you want to use for your local Amazon EKS cluster on Outposts. */
+      outpostArns: v.array(v.string()),
+      /** The Amazon EC2 instance type for the Kubernetes control plane instances of your local Amazon EKS cluster on Amazon Web Services Outposts. */
+      controlPlaneInstanceType: v.string(),
+      /** An object representing the placement configuration for all the control plane instances of your local Amazon EKS cluster on an Amazon Web Services Outpost. */
+      controlPlanePlacement: v.optional(
+        v.object({
+          /** The name of the placement group for the Kubernetes control plane instances. */
+          groupName: v.optional(v.string()),
+          /** Optional parameter to specify the placement group spread level for control plane instances. */
+          spreadLevel: v.optional(
+            v.picklist(
+              values["outpostConfig.controlPlanePlacement.spreadLevel"],
+            ),
+          ),
+        }),
+      ),
+      /** The Amazon EC2 instance type for etcd instances of your local Amazon EKS cluster on Amazon Web Services Outposts. */
+      etcdInstanceType: v.optional(v.string()),
+      /** An object representing the placement configuration for the etcd instances of your local Amazon EKS cluster on an Amazon Web Services Outpost. */
+      etcdPlacement: v.optional(
+        v.object({
+          /** Optional parameter to specify the placement group spread level for etcd instances. */
+          spreadLevel: v.optional(
+            v.picklist(values["outpostConfig.etcdPlacement.spreadLevel"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: accessConfig.authenticationMode: After enabling the EKS API for
+  //   access entries you cannot disable it. A cluster created without the
+  //   ConfigMap method cannot enable that method later.
+  /** The access configuration for the cluster. */
+  AccessConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether or not the cluster creator IAM principal was set as a cluster admin access entry during cluster creation time. */
+      bootstrapClusterCreatorAdminPermissions: v.optional(v.boolean()),
+      /** The desired authentication mode for the cluster. */
+      authenticationMode: v.optional(
+        v.picklist(values["accessConfig.authenticationMode"]),
+      ),
+    }),
+  },
+  // TODO: Set false to skip bootstrapping the default VPC CNI, CoreDNS and
+  //   kube-proxy self-managed add-ons.
+  // TODO: DescribeCluster doesn't return it.
+  /** If you set this value to False when creating a cluster, the default networking add-ons will not be installed. */
+  BootstrapSelfManagedAddons: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: upgradePolicy.supportType: You can change extended support settings
+  //   during standard support. After extended support begins, you cannot disable
+  //   it.
+  /** New clusters, by default, have extended support enabled. */
+  UpgradePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** If the cluster is set to EXTENDED, it will enter extended support at the end of standard support. */
+      supportType: v.optional(v.picklist(values["upgradePolicy.supportType"])),
+    }),
+  },
+  /** Enable or disable ARC zonal shift for the cluster. */
+  ZonalShiftConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** If zonal shift is enabled, Amazon Web Services configures zonal autoshift for the cluster. */
+      enabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: To remove the hybrid nodes network configuration, supply empty arrays
+  //   for both remoteNodeNetworks and remotePodNetworks in the same update.
+  // TODO: remoteNetworkConfig.remoteNodeNetworks: check: 0 to 1 entries.
+  // TODO: remoteNetworkConfig.remotePodNetworks: check: 0 to 1 entries.
+  /** The configuration in the cluster for EKS Hybrid Nodes. */
+  RemoteNetworkConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The list of network CIDRs that can contain hybrid nodes.
+       *
+       * Constraint: 0 to 1 entries
+       */
+      remoteNodeNetworks: v.optional(
+        v.array(
+          v.object({
+            /** A network CIDR that can contain hybrid nodes. */
+            cidrs: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+      /**
+       * The list of network CIDRs that can contain pods that run Kubernetes webhooks on hybrid nodes.
+       *
+       * Constraint: 0 to 1 entries
+       */
+      remotePodNetworks: v.optional(
+        v.array(
+          v.object({
+            /** A network CIDR that can contain pods that run Kubernetes webhooks on hybrid nodes. */
+            cidrs: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: computeConfig.nodeRoleArn: Set this role when enabling Auto Mode
+  //   compute. After compute is enabled, the role cannot change.
+  /** Enable or disable the compute capability of EKS Auto Mode when creating your EKS Auto Mode cluster. */
+  ComputeConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Request to enable or disable the compute capability on your EKS Auto Mode cluster. */
+      enabled: v.optional(v.boolean()),
+      /** Configuration for node pools that defines the compute resources for your EKS Auto Mode cluster. */
+      nodePools: v.optional(v.array(v.string())),
+      /** The ARN of the IAM Role EKS will assign to EC2 Managed Instances in your EKS Auto Mode cluster. */
+      nodeRoleArn: v.optional(v.string()),
+    }),
+  },
+  /** Enable or disable the block storage capability of EKS Auto Mode when creating your EKS Auto Mode cluster. */
+  StorageConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Request to configure EBS Block Storage settings for your EKS Auto Mode cluster. */
+      blockStorage: v.optional(
+        v.object({
+          /** Indicates if the block storage capability is enabled on your EKS Auto Mode cluster. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: Deletion protection is off by default. Explicitly disable it before
+  //   deleting a protected cluster.
+  /** Indicates whether to enable deletion protection for the cluster. */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The control plane scaling tier configuration. */
+  ControlPlaneScalingConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The control plane scaling tier configuration. */
+      tier: v.optional(v.picklist(values["controlPlaneScalingConfig.tier"])),
+    }),
+  },
+  /** The Kubernetes API server configuration for the new cluster. */
+  KubeApiServerConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The duration that Kubernetes events are retained. */
+      eventTtl: v.optional(v.string()),
+      /** The port range for NodePort services. */
+      serviceNodePortRange: v.optional(
+        v.object({
+          /** The minimum port number in the range. */
+          minPort: v.optional(v.pipe(v.number(), v.integer())),
+          /** The maximum port number in the range. */
+          maxPort: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: kubeSchedulerConfig.nodeResourcesFit.scoringStrategy.resources:
+  //   check: 0 to 100 entries.
+  // TODO:
+  //   kubeSchedulerConfig.nodeResourcesFit.scoringStrategy.resources[].name:
+  //   check: 1 to 253 characters.
+  // TODO:
+  //   kubeSchedulerConfig.nodeResourcesFit.scoringStrategy.resources[].weight:
+  //   check: 1 to 100.
+  /** The Kubernetes scheduler configuration for the new cluster. */
+  KubeSchedulerConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The node resource fit scoring configuration for the scheduler. */
+      nodeResourcesFit: v.optional(
+        v.object({
+          /** The scoring strategy used to rank nodes during scheduling. */
+          scoringStrategy: v.optional(
+            v.object({
+              /** The scoring strategy type. */
+              type: v.optional(
+                v.picklist(
+                  values[
+                    "kubeSchedulerConfig.nodeResourcesFit.scoringStrategy.type"
+                  ],
+                ),
+              ),
+              /**
+               * The resource weights used for scoring nodes.
+               *
+               * Constraint: 0 to 100 entries
+               */
+              resources: v.optional(
+                v.array(
+                  v.object({
+                    /**
+                     * The name of the resource (for example, cpu or memory).
+                     *
+                     * Constraint: 1 to 253 characters
+                     */
+                    name: v.optional(v.string()),
+                    /**
+                     * The weight assigned to the resource for scoring.
+                     *
+                     * Constraint: 1 to 100
+                     */
+                    weight: v.optional(v.pipe(v.number(), v.integer())),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO:
+  //   kubeControllerManagerConfig.podGcControllerConfig.terminatedPodGcThreshold:
+  //   check: 1 to 1000000.
+  /** The Kubernetes controller manager configuration for the new cluster. */
+  KubeControllerManagerConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The pod garbage collection controller configuration. */
+      podGcControllerConfig: v.optional(
+        v.object({
+          /**
+           * The number of terminated pods that can exist before the garbage collector starts deleting them.
+           *
+           * Constraint: 1 to 1000000
+           */
+          terminatedPodGcThreshold: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The horizontal pod autoscaler controller configuration. */
+      horizontalPodAutoscalerControllerConfig: v.optional(
+        v.object({
+          /** The interval between each sync of the horizontal pod autoscaler. */
+          horizontalPodAutoscalerSyncPeriod: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the cluster. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Unix epoch timestamp at object creation. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The endpoint for your Kubernetes API server. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The identity provider information for the cluster. */
+  Identity: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** An object representing the OpenID Connect identity provider information. */
+      oidc: v.optional(
+        v.object({
+          /** The issuer URL for the OIDC identity provider. */
+          issuer: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The current status of the cluster. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The certificate-authority-data for your cluster. */
+  CertificateAuthority: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Base64-encoded certificate data required to communicate with your cluster. */
+      data: v.optional(v.string()),
+      /** An object identifying the certificate authority that is currently signing certificates for the cluster. */
+      active: v.optional(
+        v.object({
+          /** The unique identifier of the certificate authority that is currently signing certificates for the cluster. */
+          id: v.optional(v.string()),
+          /** The entity that activated the current signing certificate authority, either CUSTOMER or EKS. */
+          activatedBy: v.optional(
+            v.picklist(values["certificateAuthority.active.activatedBy"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** A unique, case-sensitive identifier that you provide to ensure the idempotency of the request. */
+  ClientRequestToken: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The platform version of your Amazon EKS cluster. */
+  PlatformVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The configuration used to connect to a cluster for registration. */
+  ConnectorConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A unique ID associated with the cluster for registration purposes. */
+      activationId: v.optional(v.string()),
+      /** The expiration time of the connected cluster. */
+      activationExpiry: v.optional(v.date()),
+      /** The cluster's cloud service provider. */
+      provider: v.optional(v.string()),
+      /** The Amazon Resource Name (ARN) of the role to communicate with services from the connected Kubernetes cluster. */
+      roleArn: v.optional(v.string()),
+    }),
+  },
+  /** The ID of your local Amazon EKS cluster on an Amazon Web Services Outpost. */
+  ClusterId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An object representing the health of your Amazon EKS cluster. */
+  Health: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** An object representing the health issues of your Amazon EKS cluster. */
+      issues: v.optional(
+        v.array(
+          v.object({
+            /** The error code of the issue. */
+            code: v.optional(v.picklist(values["health.issues[].code"])),
+            /** A description of the issue. */
+            message: v.optional(v.string()),
+            /** The resource IDs that the issue relates to. */
+            resourceIds: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: DescribeCluster doesn't return it.
+  /** The full description of the specified update */
+  Update: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A UUID that is used to track the update. */
+      id: v.optional(v.string()),
+      /** The current status of the update. */
+      status: v.optional(v.picklist(values["update.status"])),
+      /** The type of the update. */
+      type: v.optional(v.picklist(values["update.type"])),
+      /** A key-value map that contains the parameters associated with the update. */
+      params: v.optional(
+        v.array(
+          v.object({
+            /** The keys associated with an update request. */
+            type: v.optional(v.picklist(values["update.params[].type"])),
+            /** The value of the keys submitted as part of an update request. */
+            value: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The Unix epoch timestamp at object creation. */
+      createdAt: v.optional(v.date()),
+      /** Any errors associated with a Failed update. */
+      errors: v.optional(
+        v.array(
+          v.object({
+            /** A brief description of the error. */
+            errorCode: v.optional(
+              v.picklist(values["update.errors[].errorCode"]),
+            ),
+            /** A more complete description of the error. */
+            errorMessage: v.optional(v.string()),
+            /** An optional field that contains the resource IDs associated with the error. */
+            resourceIds: v.optional(v.array(v.string())),
+          }),
+        ),
+      ),
+      /** The latest cancellation information for the update. */
+      cancellation: v.optional(
+        v.object({
+          /** The current status of the cancellation. */
+          status: v.optional(v.picklist(values["update.cancellation.status"])),
+          /** A message providing additional details about the cancellation, such as the reason for the cancellation or failure details. */
+          reason: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (params: EKSClusterCreateParams): CreateClusterInput => ({
+  name: params.ClusterName,
+  version: params.Version,
+  roleArn: params.RoleArn,
+  resourcesVpcConfig: params.ResourcesVpcConfig,
+  kubernetesNetworkConfig: params.KubernetesNetworkConfig,
+  logging: params.Logging,
+  tags: params.Tags,
+  encryptionConfig: params.EncryptionConfig,
+  outpostConfig: params.OutpostConfig,
+  accessConfig: params.AccessConfig,
+  bootstrapSelfManagedAddons: params.BootstrapSelfManagedAddons,
+  upgradePolicy: params.UpgradePolicy,
+  zonalShiftConfig: params.ZonalShiftConfig,
+  remoteNetworkConfig: params.RemoteNetworkConfig,
+  computeConfig: params.ComputeConfig,
+  storageConfig: params.StorageConfig,
+  deletionProtection: params.DeletionProtection,
+  controlPlaneScalingConfig: params.ControlPlaneScalingConfig,
+  kubeApiServerConfig: params.KubeApiServerConfig,
+  kubeSchedulerConfig: params.KubeSchedulerConfig,
+  kubeControllerManagerConfig: params.KubeControllerManagerConfig,
+});
+
+const updateRequest = (
+  key: EKSClusterKey,
+  params: EKSClusterUpdateParams,
+): UpdateClusterConfigInput => ({
+  name: key.ClusterName,
+  resourcesVpcConfig: params.ResourcesVpcConfig,
+  logging: params.Logging,
+  accessConfig: params.AccessConfig,
+  upgradePolicy: params.UpgradePolicy,
+  zonalShiftConfig: params.ZonalShiftConfig,
+  computeConfig: params.ComputeConfig,
+  kubernetesNetworkConfig: params.KubernetesNetworkConfig,
+  storageConfig: params.StorageConfig,
+  remoteNetworkConfig: params.RemoteNetworkConfig,
+  deletionProtection: params.DeletionProtection,
+  controlPlaneScalingConfig: params.ControlPlaneScalingConfig,
+  kubeApiServerConfig: params.KubeApiServerConfig,
+  kubeSchedulerConfig: params.KubeSchedulerConfig,
+  kubeControllerManagerConfig: params.KubeControllerManagerConfig,
+});
+
+const keyRequest = (key: EKSClusterKey) => ({ name: key.ClusterName });
+
+const readParams = (output: DescribeClusterOutput) => ({
+  Version: output.cluster?.version,
+  RoleArn: output.cluster?.roleArn,
+  ResourcesVpcConfig: output.cluster?.resourcesVpcConfig,
+  KubernetesNetworkConfig: output.cluster?.kubernetesNetworkConfig,
+  Logging: output.cluster?.logging,
+  Tags: output.cluster?.tags,
+  EncryptionConfig: output.cluster?.encryptionConfig,
+  OutpostConfig: output.cluster?.outpostConfig,
+  AccessConfig: output.cluster?.accessConfig,
+  UpgradePolicy: output.cluster?.upgradePolicy,
+  ZonalShiftConfig: output.cluster?.zonalShiftConfig,
+  RemoteNetworkConfig: output.cluster?.remoteNetworkConfig,
+  ComputeConfig: output.cluster?.computeConfig,
+  StorageConfig: output.cluster?.storageConfig,
+  DeletionProtection: output.cluster?.deletionProtection,
+  ControlPlaneScalingConfig: output.cluster?.controlPlaneScalingConfig,
+  KubeApiServerConfig: output.cluster?.kubeApiServerConfig,
+  KubeSchedulerConfig: output.cluster?.kubeSchedulerConfig,
+  KubeControllerManagerConfig: output.cluster?.kubeControllerManagerConfig,
+  Arn: output.cluster?.arn,
+  CreatedAt: output.cluster?.createdAt,
+  Endpoint: output.cluster?.endpoint,
+  Identity: output.cluster?.identity,
+  Status: output.cluster?.status,
+  CertificateAuthority: output.cluster?.certificateAuthority,
+  ClientRequestToken: output.cluster?.clientRequestToken,
+  PlatformVersion: output.cluster?.platformVersion,
+  ConnectorConfig: output.cluster?.connectorConfig,
+  ClusterId: output.cluster?.id,
+  Health: output.cluster?.health,
+});
+
+/**
+ * An AWS-managed Kubernetes control plane.
+ *
+ * Follows the blueprint `aws/eks/cluster` at version 1.0.0.
+ */
+export const EKSCluster = eksCluster
+  .defineSchema(eksClusterItems)
+  .defineOperations({
+    // TODO: the request of CreateCluster leaves out clientRequestToken, which
+    //   no field maps. A unique, case-sensitive identifier that you provide to
+    //   ensure the idempotency of the request.
+    create: async (params) => {
+      const eks = eksClient();
+      try {
+        await eks.createCluster(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeClusterOutput | undefined;
+      const eks = eksClient();
+      try {
+        output = await eks.describeCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eks.describeCluster);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EKSCluster was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateClusterConfig only when Cluster configuration changes.
+    // TODO: after UpdateClusterConfig, make UpdateClusterVersion when The
+    //   Kubernetes version changes.
+    // TODO: after UpdateClusterConfig, make AssociateEncryptionConfig when
+    //   Customer-managed secrets encryption is enabled on an existing eligible
+    //   cluster.
+    // TODO: Run asynchronous updates separately and wait for the current update
+    //   to finish before starting the next.
+    // TODO: the request of UpdateClusterConfig leaves out clientRequestToken,
+    //   which no field maps. A unique, case-sensitive identifier that you provide
+    //   to ensure the idempotency of the request.
+    update: async (key, _patch, params) => {
+      const eks = eksClient();
+      try {
+        await eks.updateClusterConfig(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Disable deletion protection and remove managed node groups and
+    //   Fargate profiles before deleting the control plane. Delete Kubernetes
+    //   services and ingress resources with load balancers before cluster
+    //   deletion so their cloud resources can be cleaned up.
+    delete: async (key) => {
+      const eks = eksClient();
+      try {
+        await eks.deleteCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eks.deleteCluster);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EKSClusterDependencies>()
+  .deriveParams(async () => ({}));
+
+export type EKSClusterInstance = InstanceType<typeof EKSCluster>;

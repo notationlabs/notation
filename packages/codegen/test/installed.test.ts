@@ -36,6 +36,8 @@ const refused: Record<string, string> = {
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elasticache/cache-parameter-group":
+    "ModifyCacheParameterGroup sends Parameters, which the request can't set",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
@@ -92,6 +94,14 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The draft takes each ID of a list from one other resource.
+  "aws/elasticache/cache-cluster": [
+    "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
+  ],
+  "aws/elasticache/replication-group": [
+    "TS2741 Property 'ApplyImmediately' is missing",
+    "TS2322 Type 'Promise<{ PrimaryClusterId: string; ",
+  ],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [

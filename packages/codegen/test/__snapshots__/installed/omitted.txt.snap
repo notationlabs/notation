@@ -190,6 +190,23 @@ aws/ecr/repository read: DescribeRepositories leaves out repositoryNames, which 
 aws/ecr/repository read: DescribeRepositories leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeRepositories request where maxResults was used and the results exceeded the value of that parameter.
 aws/ecr/repository read: DescribeRepositories leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositories in paginated output.
 aws/ecr/repository delete: DeleteRepository leaves out force, which no field maps. If true, deleting the repository force deletes the contents of the repository.
+aws/eks/cluster create: CreateCluster leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/eks/cluster update: UpdateClusterConfig leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out Marker, which no field maps. An optional marker returned from a prior request.
+aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out ShowCacheNodeInfo, which no field maps. An optional flag that can be included in the DescribeCacheCluster request to retrieve information about the individual cache nodes.
+aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out ShowCacheClustersNotInReplicationGroups, which no field maps. An optional flag that can be included in the DescribeCacheCluster request to show only nodes (API/CLI: clusters) that are not members of a replication group.
+aws/elasticache/cache-cluster delete: DeleteCacheCluster leaves out FinalSnapshotIdentifier, which no field maps. The user-supplied name of a final cluster snapshot.
+aws/elasticache/replication-group read: DescribeReplicationGroups leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/elasticache/replication-group read: DescribeReplicationGroups leaves out Marker, which no field maps. An optional marker returned from a prior request.
+aws/elasticache/replication-group delete: DeleteReplicationGroup leaves out RetainPrimaryCluster, which no field maps. If set to true, all of the read replicas are deleted, but the primary node is retained.
+aws/elasticache/replication-group delete: DeleteReplicationGroup leaves out FinalSnapshotIdentifier, which no field maps. The name of a final node group (shard) snapshot.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration, which no field maps. A list of ConfigureShard objects that can be used to configure each shard in a Valkey or Redis OSS (cluster mode enabled) replication group.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].NodeGroupId, which no field maps, though IncreaseReplicaCount requires it. The 4-digit id for the node group you are configuring.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].NewReplicaCount, which no field maps, though IncreaseReplicaCount requires it. The number of replicas you want in this node group at the end of this operation.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].PreferredAvailabilityZones, which no field maps. A list of PreferredAvailabilityZone strings that specify which availability zones the replication group's nodes are to be in.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].PreferredOutpostArns, which no field maps. The outpost ARNs in which the cache cluster is created.
+aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ApplyImmediately, which no field maps, though IncreaseReplicaCount requires it. If True, the number of replica nodes is increased immediately.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
