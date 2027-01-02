@@ -173,6 +173,22 @@ const typeErrors: Record<string, string[]> = {
     "TS2440 Import declaration conflicts",
     "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
   ],
+  // These blueprints also refer to another resource of their own kind, such as
+  // the source of a copy. The draft imports the type that it declares.
+  "aws/neptune/db-cluster-parameter-group": [
+    "TS2440 Import declaration conflicts",
+  ],
+  "aws/neptune/db-parameter-group": ["TS2440 Import declaration conflicts"],
+  "aws/neptune/db-instance": ["TS2440 Import declaration conflicts"],
+  "aws/neptune/db-cluster": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type 'Promise<{ DBClusterParameterGroup: string; ",
+  ],
+  // The drafts take one ID where the service takes a list.
+  "aws/redshift-serverless/namespace": ["TS2322 Type 'Promise<{ KmsKeyId: "],
+  "aws/redshift-serverless/workgroup": [
+    "TS2322 Type 'Promise<{ NamespaceName: string; SecurityGroupIds: string; ",
+  ],
   // The draft calls SetSubscriptionAttributes without the attribute.
   "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
   // The draft calls UntagResource without the keys.

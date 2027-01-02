@@ -57,7 +57,11 @@ export function fakeDeploys(
   });
   const events: unknown[] = [];
   let executions = 0;
-  const run = async (workflowId: "deploy" | "destroy", declare: () => void) => {
+  const run = async (
+    workflowId: "deploy" | "destroy",
+    declare: () => void,
+    params: { driftDetection?: boolean } = {},
+  ) => {
     const { resources } = await collectResourceGraph(declare, { scope });
     const options = {
       runtime,
@@ -67,7 +71,7 @@ export function fakeDeploys(
       executionId: `${workflowId}-${++executions}`,
     };
     await (workflowId === "deploy"
-      ? runHoldingDeployment({ ...options, workflowId })
+      ? runHoldingDeployment({ ...options, workflowId, params })
       : runHoldingDeployment({
           ...options,
           workflowId,
@@ -79,6 +83,9 @@ export function fakeDeploys(
     writes,
     calls: () => writes.map(([call]) => call),
     deploy: (declare: () => void) => run("deploy", declare),
+    /** A deploy that also reads what was changed outside it. */
+    deployWithDrift: (declare: () => void) =>
+      run("deploy", declare, { driftDetection: true }),
     destroy: () => run("destroy", () => {}),
     /** What state holds of each resource, whose ID ends in the given one. */
     record: async (id: string): Promise<any> =>

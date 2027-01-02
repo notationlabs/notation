@@ -15,10 +15,11 @@ import {
 } from "src/resources/utils/errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { tagList, tagTarget, type Tags } from "src/resources/utils/tags";
+import { knownError } from "src/resources/utils/database/errors";
+import { databaseName } from "src/resources/utils/database/names";
+import { createGroup, groupExists } from "src/resources/utils/database/group";
 import { rdsClient } from "./client";
-import { knownError } from "./errors";
-import { createGroup, groupExists, rejectGroupChange } from "./group";
-import { rdsName } from "./names";
+import { rejectGroupChange } from "./group";
 import { readTags, writeTags } from "./tags";
 
 const values = (
@@ -124,7 +125,7 @@ const rdsOptionGroupSchema = rdsOptionGroup.defineSchema({
     presence: "required",
     primaryKey: true,
     immutable: true,
-    value: rdsName(255),
+    value: databaseName(255),
   },
   EngineName: {
     propertyType: "param",

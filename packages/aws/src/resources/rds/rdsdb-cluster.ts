@@ -22,43 +22,45 @@ import {
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { tagList, tagsOfList, type Tags } from "src/resources/utils/tags";
 import { keepContext, waiting } from "src/resources/utils/wait";
-import { rdsClient } from "./client";
+import { knownError } from "src/resources/utils/database/errors";
+import { databaseName } from "src/resources/utils/database/names";
 import {
-  applyFields,
   asOne,
   assertApplied,
   assertDeletable,
   assertDeletion,
-  assertPassword,
   assertSameDatabase,
   assertSet,
-  assertShowsWait,
   assertTogether,
   assertUnset,
   changedParams,
   databaseExists,
   deletable,
-  deletionFields,
   finalSnapshot,
   fixed,
   logExportRequest,
-  lostData,
-  MOVE,
   notApplied,
   onlyManaged,
-  passwordFields,
-  passwordRequest,
   readVersion,
-  rejectDatabaseChange,
-  RESETS,
   settled,
   withoutUndefined,
+} from "src/resources/utils/database/database";
+import { rdsClient } from "./client";
+import {
+  applyFields,
+  assertPassword,
+  assertShowsWait,
+  deletionFields,
+  lostData,
+  MOVE,
+  passwordFields,
+  passwordRequest,
+  rejectDatabaseChange,
+  RESETS,
   type ApplyParams,
   type DeletionParams,
   type PasswordParams,
 } from "./database";
-import { knownError } from "./errors";
-import { rdsName } from "./names";
 import { writeTags } from "./tags";
 
 const values = (
@@ -270,7 +272,7 @@ const rdsDBClusterSchema = rdsDBCluster.defineSchema({
     presence: "required",
     primaryKey: true,
     immutable: true,
-    value: rdsName(63),
+    value: databaseName(63),
     rejectReplace: fixed("DBClusterIdentifier"),
   },
   /**

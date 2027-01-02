@@ -307,7 +307,7 @@ describe("an update", () => {
     answer.modify = () => {};
     const upgrade = { EngineVersion: "18.1", AllowMajorVersionUpgrade: true };
     await expect(deploy(upgrade)).rejects.toThrow(
-      "RDS accepted the change of EngineVersion, but the DB instance still doesn't have it",
+      "AWS accepted the change of EngineVersion, but the DB instance still doesn't have it",
     );
     expect(rds.writes).toEqual([
       [

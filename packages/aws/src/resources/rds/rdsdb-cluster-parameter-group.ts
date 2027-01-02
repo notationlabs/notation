@@ -5,6 +5,7 @@ import { tagsValue } from "src/resources/tags";
 import { tagList, type Tags } from "src/resources/utils/tags";
 import { rdsClient } from "./client";
 import { rejectGroupChange } from "./group";
+import { rdsTags } from "./tags";
 import {
   createParameterGroup,
   deleteParameterGroup,
@@ -14,7 +15,7 @@ import {
   updateParameterGroup,
   type GroupParameter,
   type ParameterGroupApi,
-} from "./parameter-group";
+} from "src/resources/utils/database/parameter-group";
 
 export type RDSDBClusterParameterGroupKey = {
   DBClusterParameterGroupName: string;
@@ -180,6 +181,7 @@ export type RDSDBClusterParameterGroupInstance = InstanceType<
 const api: ParameterGroupApi = {
   kind: "DB cluster parameter group",
   user: "DB cluster",
+  tags: rdsTags,
   find: async (DBClusterParameterGroupName) => {
     const { DBClusterParameterGroups } =
       await rdsClient().describeDBClusterParameterGroups({
