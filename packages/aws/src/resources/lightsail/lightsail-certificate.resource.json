@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/lightsail/certificate",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["certificateStatuses", "includeCertificateDetails"],
+  "tags": false,
+  "waitStates": {}
+}
