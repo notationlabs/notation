@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/redshift-serverless/custom-domain-association",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "workgroupName": { "external": true },
+    "customDomainCertificateArn": { "external": true }
+  }
+}

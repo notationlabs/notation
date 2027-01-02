@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/sagemaker/inference-experiment",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Schedule": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "EndpointName": {
+      "external": true
+    },
+    "ModelVariants": {
+      "external": true
+    },
+    "DataStorageConfig": {
+      "required": true
+    }
+  },
+  "tags": {
+    "resource": "Arn"
+  },
+  "waitForDelete": true
+}

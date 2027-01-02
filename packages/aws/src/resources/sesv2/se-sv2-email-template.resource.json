@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/sesv2/email-template",
+  "level": "untested",
+  "deletes": false,
+  "tags": false
+}

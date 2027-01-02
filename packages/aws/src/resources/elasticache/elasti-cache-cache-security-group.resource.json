@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/elasticache/cache-security-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CacheSecurityGroupName": {
+      "pattern": "^[^A-Z]*$"
+    }
+  }
+}
