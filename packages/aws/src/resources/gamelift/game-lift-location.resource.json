@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/gamelift/location",
+  "level": "untested",
+  "deletes": false
+}

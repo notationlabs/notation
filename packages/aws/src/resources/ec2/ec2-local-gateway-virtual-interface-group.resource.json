@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/ec2/local-gateway-virtual-interface-group",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "LocalGatewayVirtualInterfaceGroupIds"],
+  "waitForDelete": true,
+  "deletedStates": {
+    "ConfigurationState": ["deleted"]
+  }
+}

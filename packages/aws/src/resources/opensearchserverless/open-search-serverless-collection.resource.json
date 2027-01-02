@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/opensearchserverless/collection",
+  "level": "untested",
+  "omitRequests": [
+    "clientToken",
+    "names",
+    "encryptionConfig",
+    "encryptionConfig.aWSOwnedKey",
+    "encryptionConfig.kmsKeyArn"
+  ],
+  "deletes": "indexes and documents",
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "vectorOptions": {
+      "clearByOmission": true
+    },
+    "deletionProtection": {
+      "required": true
+    },
+    "collectionGroupName": {
+      "external": true
+    },
+    "encryptionConfig": {
+      "external": true
+    }
+  },
+  "outputs": ["arn", "collectionEndpoint", "dashboardEndpoint"],
+  "missingReasons": {
+    "collectionErrorDetails[].errorCode": ["NOT_FOUND"]
+  }
+}

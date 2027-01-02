@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/elastic-beanstalk/application",
+  "level": "untested",
+  "deletes": "application versions and saved configurations",
+  "tags": false,
+  "omitRequests": ["TerminateEnvByForce"],
+  "updateCalls": ["UpdateApplication", "UpdateApplicationResourceLifecycle"],
+  "fields": {
+    "ResourceLifecycleConfig": {
+      "external": true
+    }
+  }
+}

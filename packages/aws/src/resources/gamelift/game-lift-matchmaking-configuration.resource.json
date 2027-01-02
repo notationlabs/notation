@@ -1,0 +1,43 @@
+{
+  "blueprint": "aws/gamelift/matchmaking-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["RuleSetName"],
+  "fields": {
+    "RuleSetName": {
+      "external": true
+    },
+    "GameSessionQueueArns": {
+      "external": true,
+      "required": true
+    },
+    "NotificationTarget": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "AcceptanceTimeoutSeconds": {
+      "required": true
+    },
+    "AdditionalPlayerCount": {
+      "required": true
+    },
+    "CustomEventData": {
+      "required": true
+    },
+    "GameProperties": {
+      "required": true
+    },
+    "GameSessionData": {
+      "required": true
+    },
+    "BackfillMode": {
+      "required": true
+    },
+    "FlexMatchMode": {
+      "required": true
+    }
+  }
+}

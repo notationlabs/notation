@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/database-migration-service/replication-subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    },
+    "ReplicationSubnetGroupIdentifier": {
+      "pattern": "^(?!default$)[a-z0-9._-]{1,255}$"
+    }
+  }
+}

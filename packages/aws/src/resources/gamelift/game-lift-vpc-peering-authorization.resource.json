@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/gamelift/vpc-peering-authorization",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "PeerVpcId": {
+      "external": true
+    }
+  }
+}

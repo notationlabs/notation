@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/customer-profiles/recommender",
+  "level": "untested",
+  "deletes": "trained model and its versions",
+  "tags": false,
+  "omitRequests": ["TrainingMetricsCount", "RecommenderVersionName"],
+  "waitForDelete": true,
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "RecommenderSchemaName": {
+      "external": true
+    },
+    "RecommenderConfig": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

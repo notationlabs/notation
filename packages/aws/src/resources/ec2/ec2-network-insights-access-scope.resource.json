@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/ec2/network-insights-access-scope",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "NetworkInsightsAccessScopeIds"]
+}

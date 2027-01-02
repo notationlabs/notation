@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/ec2/vpn-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "VpnGatewayIds"]
+}

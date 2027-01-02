@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/ec2/vpc-endpoint-connection-notification",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken"],
+  "fields": {
+    "ServiceId": {
+      "external": true
+    },
+    "VpcEndpointId": {
+      "external": true
+    },
+    "ConnectionNotificationArn": {
+      "external": true
+    }
+  }
+}

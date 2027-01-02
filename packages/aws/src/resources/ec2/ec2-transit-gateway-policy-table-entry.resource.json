@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-policy-table-entry",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun"],
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "fields": {
+    "TransitGatewayPolicyTableId": {
+      "external": true
+    },
+    "TargetRouteTableId": {
+      "external": true
+    },
+    "PolicyRule": {
+      "required": true
+    },
+    "PolicyRuleNumber": {
+      "pattern": "^(0|[1-9][0-9]*)$"
+    }
+  }
+}

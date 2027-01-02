@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/codeartifact/package-group",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreatePackageGroup",
+  "updateCalls": ["UpdatePackageGroup"],
+  "fields": {
+    "domainName": {
+      "external": true
+    },
+    "domainOwner": {
+      "external": true
+    },
+    "contactInfo": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}

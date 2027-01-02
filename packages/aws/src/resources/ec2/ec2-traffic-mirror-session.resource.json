@@ -1,0 +1,31 @@
+{
+  "blueprint": "aws/ec2/traffic-mirror-session",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "ClientToken",
+    "DryRun",
+    "RemoveFields",
+    "TrafficMirrorSessionIds"
+  ],
+  "fields": {
+    "NetworkInterfaceId": {
+      "external": true
+    },
+    "TrafficMirrorTargetId": {
+      "external": true
+    },
+    "TrafficMirrorFilterId": {
+      "external": true
+    },
+    "PacketLength": {
+      "required": true
+    },
+    "VirtualNetworkId": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

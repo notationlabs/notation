@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/apigatewayv2/domain-name",
+  "level": "untested",
+  "deletes": "API mappings, routing rules and target hostname",
+  "fields": {
+    "DomainNameConfigurations": {
+      "external": true
+    },
+    "MutualTlsAuthentication": {
+      "clear": {
+        "TruststoreUri": ""
+      }
+    },
+    "RoutingMode": {
+      "clear": "API_MAPPING_ONLY"
+    }
+  }
+}

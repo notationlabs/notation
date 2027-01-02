@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/local-gateway-route-table-vpc-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "LocalGatewayRouteTableVpcAssociationIds"],
+  "fields": {
+    "LocalGatewayRouteTableId": {
+      "external": true
+    }
+  }
+}

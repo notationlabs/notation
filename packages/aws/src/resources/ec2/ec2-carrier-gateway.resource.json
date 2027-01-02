@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/ec2/carrier-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "CarrierGatewayIds"]
+}

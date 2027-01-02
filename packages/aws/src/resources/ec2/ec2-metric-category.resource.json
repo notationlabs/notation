@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/ec2/metric-category",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "DryRun", "MetricCategoryIds"]
+}

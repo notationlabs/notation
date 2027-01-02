@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/ec2/image-usage-report",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "ImageIds", "ReportIds"],
+  "fields": {}
+}

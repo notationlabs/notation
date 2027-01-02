@@ -66,7 +66,7 @@ export const decisions = z.strictObject({
   laterReadEvidence: z.record(text, text).default({}),
   readList: text.optional(),
   updateCall: text.optional(),
-  updateCalls: z.array(text).min(1).optional(),
+  updateCalls: z.array(text).optional(),
   leftOutCalls: z.record(text, text).optional(),
   deleteCall: text.optional(),
   beforeDelete: z

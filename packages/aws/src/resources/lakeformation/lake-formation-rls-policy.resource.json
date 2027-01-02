@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/lakeformation/rls-policy",
+  "level": "untested",
+  "deletes": "attachments"
+}

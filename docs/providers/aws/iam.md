@@ -11,6 +11,7 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | |
 | [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | **Untested** |
 | [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | **Untested** |
+| [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -227,6 +228,38 @@ The metadata expires at the time in the output `ValidUntil`. Replace the file be
 
 The other output is `Arn`. Notation doesn't manage encrypted assertions, their private keys or trusted identity propagation. Don't use this class for a provider with encrypted assertions, because AWS doesn't say whether an update of the metadata keeps the private keys.
 
+## Workload identity provider
+
+A workload identity provider is an issuer in IAM that gives identities to your workloads:
+
+```ts [infra/identity.ts]
+import { iam } from "@notation/aws/resources";
+
+export const payments = new iam.IAMWorkloadIdentityProvider("identity:payments", {
+  config: {
+    ProviderName: "payments",
+    Description: "Identities of the payment services",
+    Scheme: "SPIFFE",
+    WorkloadIdentityDomain: "payments.example.com",
+  },
+});
+
+export const paymentsArn = payments.outputRef("Arn");
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `ProviderName` | Required. 1 to 128 letters, digits and `_.-` |
+| `Scheme` | Required. `"NONE"` or `"SPIFFE"` |
+| `Description` | Up to 255 characters |
+| `WorkloadIdentityDomain` | The domain of the identities, up to 64 characters |
+| `ResourceScope` | `"ACCOUNT"` by default, or `"ORGANIZATION"`, which needs IAM's organization-level resources |
+
+- **Nothing can change after the create.** Deploy refuses a change of a parameter, and can't see whether one differs from your code. It only checks that the provider still exists.
+- **Deleting the provider deletes its signing keys and its issuer**, so the identities that it signed can no longer be checked. First remove its templates and X.509 signers.
+- IAM deletes the provider in the background, and deploy waits until it is gone. If it takes too long, check in IAM whether the deletion failed.
+- The resource doesn't manage tags, templates, resource policies or X.509 signers.
+
 ## AWS permissions
 
 Deploy needs these `iam` actions for each resource that you use:
@@ -240,5 +273,6 @@ Deploy needs these `iam` actions for each resource that you use:
 | Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |
 | OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
 | SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
+| Workload identity provider | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider` |
 
 **Anyone with these permissions can give themselves more access.** Limit `Resource` to the names and paths that you deploy.

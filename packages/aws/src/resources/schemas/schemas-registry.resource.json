@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/schemas/registry",
+  "level": "untested",
+  "deletes": "schemas",
+  "fields": {
+    "Description": {
+      "required": true
+    }
+  }
+}
