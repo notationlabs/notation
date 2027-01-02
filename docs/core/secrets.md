@@ -1,16 +1,16 @@
 # Secrets
 
-Notation wires external secrets and provider-minted credentials into deployed resources without storing plaintext values in state, plans, logs, or errors. Secret values remain strictly in process memory for the duration of the deploy that writes them.
+Notation wires external secrets and provider-minted credentials into deployed resources. It keeps the value of a credential out of state, plans, logs and errors, and only in the memory of the deploy that writes it.
 
 You can pass a secret to a resource in two ways:
 
 | | Plain value, such as `process.env.STRIPE_KEY` | Credential, such as `stripeKey.credentials.value` |
 | :--- | :--- | :--- |
 | Accepted by | Any parameter. Notation protects it only in a sensitive one, such as an environment variable of a Lambda function | Only sensitive parameters that can change |
-| In state | A [salted hash](./state.md#secret-values) of the value | The version of the credential |
+| In state | Usually a [salted hash](./state.md#secret-values) of the value, and in some cases plain text | The version of the credential |
 | Updated when | The value changes | The version changes |
 
-**Use a credential for a password or a token.** Someone who reads the state can guess a short value and check the guess against its hash. The rest of this page is about credentials.
+**Use a credential for a password or a token.** Someone who reads the state can guess a short value and check the guess against its hash, and [some values are still stored as plain text](./state.md#secret-values). The rest of this page is about credentials.
 
 ## External sources
 
