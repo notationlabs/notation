@@ -147,6 +147,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.boolean(),
   },
   /** Labels of the caller. */
@@ -206,6 +208,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.array(v.string()),
   },
   /** Destinations that outbound traffic may not reach: CIDR blocks or IP addresses. */
@@ -213,6 +217,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.array(v.string()),
   },
   /**
@@ -224,6 +230,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.array(v.string()),
   },
   /** The host mask of sandbox requests. */
@@ -250,6 +258,8 @@ const sandboxItems = {
     presence: "optional",
     immutable: true,
     sensitive: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.record(v.string(), v.unknown()),
   },
 } as const;

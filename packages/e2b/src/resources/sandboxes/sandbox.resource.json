@@ -17,16 +17,16 @@
       "writeOnly": true
     },
     "allow_internet_access": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "allowOut": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "denyOut": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "dnsServers": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "pausedRetentionSeconds": {
       "default": null,
@@ -36,7 +36,7 @@
       "external": true
     },
     "rules": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     }
   },
   "secrets": {
