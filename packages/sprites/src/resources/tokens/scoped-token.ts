@@ -219,8 +219,9 @@ export const ScopedToken = scopedTokenSchema.defineOperations({
   },
 
   delete: async ({ TokenId, ExpiresAt }) => {
-    // Sprites doesn't document its answer for an expired token, and a refusal
-    // would fail every deploy. The hour allows for clocks that differ.
+    // An expired token needs no call. Sprites accepted one in the live test, but
+    // doesn't document that, and a refusal would fail every deploy. The hour
+    // allows for clocks that differ.
     if (Date.parse(ExpiresAt) + 3_600_000 < Date.now()) return;
     try {
       await tokens.deleteToken({
