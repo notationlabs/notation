@@ -1,0 +1,31 @@
+import { matchError } from "@notation/blueprints-core";
+import { DAX, AwsError } from "@notation/blueprints-aws-dax";
+import { expect, it } from "vitest";
+import { matchByCode } from "src/resources/utils/match-by-code";
+
+const kindOf = (call: string, code: string, status: number) => {
+  const details = { service: "dax", call, code, status, message: "" };
+  const error = new AwsError(details);
+  matchByCode("dax", error);
+  return matchError(error, new DAX().describeClusters)?.kind;
+};
+
+it("recognises an error whose status differs from the blueprint", () => {
+  // The blueprint has the status 404 from AWS's documentation.
+  expect(kindOf("DescribeClusters", "ClusterNotFoundFault", 400)).toBe(
+    "not found",
+  );
+});
+
+it("leaves other errors unknown", () => {
+  // The blueprint doesn't list this code for the call.
+  expect(kindOf("DescribeClusters", "SubnetGroupNotFoundFault", 400)).toBe(
+    undefined,
+  );
+  expect(kindOf("DescribeClusters", "ClusterNotFoundFault", 503)).toBe(
+    undefined,
+  );
+  const error = new Error("offline");
+  matchByCode("dax", error);
+  expect(error).not.toHaveProperty("matched");
+});

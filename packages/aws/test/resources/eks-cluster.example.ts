@@ -12,19 +12,19 @@ export function example(prefix: string) {
     dependencies: { role },
     config: {
       ...settings,
-      ResourcesVpcConfig: network(["192.0.2.0/24"]),
+      ResourcesVpcConfig: network(["1.1.1.1/32"]),
       ZonalShiftConfig: { enabled: false },
       Tags: { Name: prefix, stage: "one" },
     },
     changed: {
       ...settings,
-      ResourcesVpcConfig: network(["198.51.100.0/24"]),
+      ResourcesVpcConfig: network(["8.8.8.8/32"]),
       ZonalShiftConfig: { enabled: true },
       Tags: { Name: prefix, stage: "two" },
     },
     drift: {
       ...settings,
-      ResourcesVpcConfig: network(["203.0.113.0/24"]),
+      ResourcesVpcConfig: network(["9.9.9.9/32"]),
       ZonalShiftConfig: { enabled: false },
       Tags: { Name: prefix, added: "outside" },
     },
