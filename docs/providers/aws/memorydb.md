@@ -8,6 +8,7 @@ Amazon MemoryDB is a database that keeps its data in memory and works with Valke
 | :--- | :--- | :--- |
 | [`MemoryDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
 | [`MemoryDBCluster`](#cluster) | A database in one region | **Untested** |
+| [`MemoryDBParameterGroup`](#parameter-group) | Settings of the engine for clusters | **Untested** |
 | [`MemoryDBACL`](#access-control-list) | Which users can connect to a cluster | **Untested** |
 | [`MemoryDBMultiRegionCluster`](#multi-region-cluster) | A group of clusters that copy data between regions | **Untested** |
 | [`MemoryDBUser`](#user) | Who can connect, and which commands they can use | **Untested** |
@@ -18,7 +19,7 @@ MemoryDB is an [optional service](./overview.md#optional-services), so install i
 @pm.add("@notation/blueprints-aws-memorydb")
 ```
 
-Notation doesn't manage parameter groups or snapshots. Create them outside Notation and use their names in your code.
+Notation doesn't manage snapshots. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -87,6 +88,33 @@ These settings can't change: `SubnetGroupName`, `Port`, `TLSEnabled`, `KmsKeyId`
 - AWS might refuse a deploy that changes several settings at once, such as the node type and the number of shards. Deploy them one after the other.
 
 **Leave out `MultiRegionClusterName`.** It adds the cluster to a multi-region cluster, but deploy can't delete such a cluster again, because AWS asks for this name in the delete.
+
+## Parameter group
+
+`MemoryDBParameterGroup` is **Untested**, and deploy never replaces it. A parameter group sets how the engine works, such as which keys it evicts when the memory is full:
+
+```ts [infra/cache.ts]
+import { MemoryDBParameterGroup } from "@notation/aws/resources/memorydb";
+
+export const settings = new MemoryDBParameterGroup("memorydb:settings", {
+  config: {
+    ParameterGroupName: `${app}-${stage}`,
+    Family: "memorydb_valkey7",
+    Parameters: { "maxmemory-policy": "volatile-lru" },
+  },
+});
+```
+
+Pass `settings.outputRef("ParameterGroupName")` as `ParameterGroupName` of a cluster that runs the same engine and version as `Family`.
+
+**A change applies to every cluster that uses the group.** Some policies evict keys, so a change of `maxmemory-policy` can lose data.
+
+- `Parameters` and `Tags` can change. `ParameterGroupName`, `Family` and `Description` can't, and deploy refuses the change.
+- Each value is a string. If MemoryDB returns a value in another form than in your code, deploy sets it again each time.
+- When you remove a parameter from your code, deploy resets it to its default. Deploy doesn't see parameters that someone set in AWS and that aren't in your code, because MemoryDB doesn't mark them.
+- If MemoryDB refuses a parameter of a new group, deploy deletes the group again and stops with the reason.
+
+MemoryDB refuses to delete a group that a cluster uses. Give the cluster another group first.
 
 ## User
 
@@ -160,6 +188,7 @@ The engine must be Valkey 7.3 or later, on R7g nodes of size `xlarge` or larger.
 | :--- | :--- |
 | Subnet group | `memorydb:CreateSubnetGroup`, `memorydb:DescribeSubnetGroups`, `memorydb:UpdateSubnetGroup`, `memorydb:DeleteSubnetGroup` |
 | Cluster | `memorydb:CreateCluster`, `memorydb:DescribeClusters`, `memorydb:UpdateCluster`, `memorydb:DeleteCluster` |
+| Parameter group | `memorydb:CreateParameterGroup`, `memorydb:DescribeParameterGroups`, `memorydb:DescribeParameters`, `memorydb:UpdateParameterGroup`, `memorydb:ResetParameterGroup`, `memorydb:DeleteParameterGroup` |
 | Access control list | `memorydb:CreateAcl`, `memorydb:DescribeAcls`, `memorydb:DeleteAcl` |
 | Multi-region cluster | `memorydb:CreateMultiRegionCluster`, `memorydb:DescribeMultiRegionClusters`, `memorydb:UpdateMultiRegionCluster`, `memorydb:DeleteMultiRegionCluster` |
 | Tags of these resources | `memorydb:ListTags`, `memorydb:TagResource`, `memorydb:UntagResource` |

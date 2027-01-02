@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/load-balancers/user-pool",
+  "level": "untested",
+  "name": "UserLoadBalancerPool",
+  "deletes": "pool ID, which load balancers use",
+  "updateCall": "PUT /user/load_balancers/pools/{pool_id}",
+  "fields": {
+    "origins": {
+      "external": true
+    },
+    "monitor": {
+      "external": true
+    },
+    "monitor_group": {
+      "external": true
+    }
+  }
+}

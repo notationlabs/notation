@@ -1,0 +1,1456 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDomainInput,
+  UpdateDomainConfigInput,
+  DescribeDomainOutput,
+} from "@notation/blueprints-aws-opensearch";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { amazonOpenSearchServiceClient } from "src/resources/opensearch/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "opensearch",
+    () => import("@notation/blueprints-aws-opensearch/domain"),
+  )
+).values;
+
+export type AmazonOpenSearchServiceDomainKey = {
+  DomainName: string;
+};
+
+export type AmazonOpenSearchServiceDomainCreateParams = {
+  DomainName: string;
+  EngineVersion?: string;
+  ClusterConfig?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ClusterConfig"]["value"]
+  >;
+  EBSOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["EBSOptions"]["value"]
+  >;
+  AccessPolicies?: string;
+  IPAddressType?: (typeof values)["IPAddressType"][number];
+  SnapshotOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["SnapshotOptions"]["value"]
+  >;
+  VPCOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["VPCOptions"]["value"]
+  >;
+  CognitoOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["CognitoOptions"]["value"]
+  >;
+  EncryptionAtRestOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["EncryptionAtRestOptions"]["value"]
+  >;
+  NodeToNodeEncryptionOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["NodeToNodeEncryptionOptions"]["value"]
+  >;
+  AdvancedOptions?: Record<string, string>;
+  LogPublishingOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["LogPublishingOptions"]["value"]
+  >;
+  CatalogOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["CatalogOptions"]["value"]
+  >;
+  DomainEndpointOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["DomainEndpointOptions"]["value"]
+  >;
+  AdvancedSecurityOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AdvancedSecurityOptions"]["value"]
+  >;
+  IdentityCenterOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["IdentityCenterOptions"]["value"]
+  >;
+  TagList?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["TagList"]["value"]
+  >;
+  AutoTuneOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AutoTuneOptions"]["value"]
+  >;
+  OffPeakWindowOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["OffPeakWindowOptions"]["value"]
+  >;
+  SoftwareUpdateOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["SoftwareUpdateOptions"]["value"]
+  >;
+  AIMLOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AIMLOptions"]["value"]
+  >;
+  DeploymentStrategyOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["DeploymentStrategyOptions"]["value"]
+  >;
+  AutomatedSnapshotPauseOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AutomatedSnapshotPauseOptions"]["value"]
+  >;
+  UseCase?: (typeof values)["UseCase"][number];
+  EngineMode?: (typeof values)["EngineMode"][number];
+};
+
+export type AmazonOpenSearchServiceDomainUpdateParams = {
+  ClusterConfig?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ClusterConfig"]["value"]
+  >;
+  EBSOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["EBSOptions"]["value"]
+  >;
+  AccessPolicies?: string;
+  IPAddressType?: (typeof values)["IPAddressType"][number];
+  SnapshotOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["SnapshotOptions"]["value"]
+  >;
+  VPCOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["VPCOptions"]["value"]
+  >;
+  CognitoOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["CognitoOptions"]["value"]
+  >;
+  EncryptionAtRestOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["EncryptionAtRestOptions"]["value"]
+  >;
+  NodeToNodeEncryptionOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["NodeToNodeEncryptionOptions"]["value"]
+  >;
+  AdvancedOptions?: Record<string, string>;
+  LogPublishingOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["LogPublishingOptions"]["value"]
+  >;
+  CatalogOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["CatalogOptions"]["value"]
+  >;
+  DomainEndpointOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["DomainEndpointOptions"]["value"]
+  >;
+  AdvancedSecurityOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AdvancedSecurityOptions"]["value"]
+  >;
+  IdentityCenterOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["IdentityCenterOptions"]["value"]
+  >;
+  AutoTuneOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AutoTuneOptions"]["value"]
+  >;
+  OffPeakWindowOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["OffPeakWindowOptions"]["value"]
+  >;
+  SoftwareUpdateOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["SoftwareUpdateOptions"]["value"]
+  >;
+  AIMLOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AIMLOptions"]["value"]
+  >;
+  DeploymentStrategyOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["DeploymentStrategyOptions"]["value"]
+  >;
+  AutomatedSnapshotPauseOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["AutomatedSnapshotPauseOptions"]["value"]
+  >;
+  UseCase?: (typeof values)["UseCase"][number];
+};
+
+export type AmazonOpenSearchServiceDomainReadResult = {
+  ARN?: string;
+  DomainId?: string;
+  Created?: boolean;
+  Deleted?: boolean;
+  Endpoint?: string;
+  EndpointV2?: string;
+  Endpoints?: Record<string, string>;
+  DomainEndpointV2HostedZoneId?: string;
+  Processing?: boolean;
+  UpgradeProcessing?: boolean;
+  ServiceSoftwareOptions?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ServiceSoftwareOptions"]["value"]
+  >;
+  ChangeProgressDetails?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ChangeProgressDetails"]["value"]
+  >;
+  DomainProcessingStatus?: (typeof values)["DomainProcessingStatus"][number];
+  ModifyingProperties?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ModifyingProperties"]["value"]
+  >;
+  ChangeProgressStatus?: v.InferOutput<
+    (typeof amazonOpenSearchServiceDomainItems)["ChangeProgressStatus"]["value"]
+  >;
+  UpgradeStepStatus?: (typeof values)["UpgradeStepStatus"][number];
+};
+
+export type AmazonOpenSearchServiceDomainSchema = {
+  Key: AmazonOpenSearchServiceDomainKey;
+  CreateParams: AmazonOpenSearchServiceDomainCreateParams;
+  UpdateParams: AmazonOpenSearchServiceDomainUpdateParams;
+  ReadResult: AmazonOpenSearchServiceDomainReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AmazonOpenSearchServiceDomainDependencies = {
+  vPC: EC2VpcInstance;
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  iAMRole: IAMRoleInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: UpgradeDeploymentStrategyOptions is not a param, since CreateDomain
+//   doesn't send it. It is set by UpgradeDomain.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+// TODO: depend on aws/cognito-identity/identity-pool, which has no resource in
+//   the package yet.
+// TODO: depend on aws/acm/certificate, which has no resource in the package
+//   yet.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const amazonOpenSearchServiceDomain =
+  resource<AmazonOpenSearchServiceDomainSchema>({
+    type: "aws/opensearch/AmazonOpenSearchServiceDomain",
+    provider: "@notation/aws/resources/opensearch",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const amazonOpenSearchServiceDomainItems = {
+  // TODO: check: 3 to 28 characters, matching ^[a-z][a-z0-9\-]+$.
+  /**
+   * Name of the OpenSearch Service domain to create.
+   *
+   * Constraint: 3 to 28 characters, matching ^[a-z][a-z0-9\-]+$
+   */
+  DomainName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpgradeDomain, which the update
+  //   doesn't make.
+  // TODO: check: 14 to 18 characters, matching
+  //   ^Elasticsearch_[0-9]{1}\.[0-9]{1,2}$|^OpenSearch_[0-9]{1,2}\.[0-9]{1,2}$.
+  // TODO: Select a compatible target version before starting an upgrade.
+  //   PerformCheckOnly checks eligibility without changing the version.
+  /**
+   * String of format Elasticsearch_X.Y or OpenSearch_X.Y to specify the engine version for the OpenSearch Service domain.
+   *
+   * Constraint: 14 to 18 characters, matching ^Elasticsearch_[0-9]{1}\.[0-9]{1,2}$|^OpenSearch_[0-9]{1,2}\.[0-9]{1,2}$
+   */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cold storage requires UltraWarm.
+  // TODO: ClusterConfig.MultiAZWithStandbyEnabled: Multi-AZ with Standby uses
+  //   three Availability Zones and three dedicated master nodes. Use three data
+  //   nodes or a multiple of three.
+  // TODO: ClusterConfig.Status: an output inside an input value, left out.
+  /** Container for the cluster configuration of a domain. */
+  ClusterConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Instance type of data nodes in the cluster. */
+      InstanceType: v.optional(
+        v.picklist(values["ClusterConfig.InstanceType"]),
+      ),
+      /** Number of data nodes in the cluster. */
+      InstanceCount: v.optional(v.pipe(v.number(), v.integer())),
+      /** Indicates whether dedicated master nodes are enabled for the cluster.True if the cluster will use a dedicated master node.False if the cluster will not. */
+      DedicatedMasterEnabled: v.optional(v.boolean()),
+      /** Indicates whether multiple Availability Zones are enabled. */
+      ZoneAwarenessEnabled: v.optional(v.boolean()),
+      /** Container for zone awareness configuration options. */
+      ZoneAwarenessConfig: v.optional(
+        v.object({
+          /** If you enabled multiple Availability Zones, this value is the number of zones that you want the domain to use. */
+          AvailabilityZoneCount: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** OpenSearch Service instance type of the dedicated master nodes in the cluster. */
+      DedicatedMasterType: v.optional(
+        v.picklist(values["ClusterConfig.DedicatedMasterType"]),
+      ),
+      /** Number of dedicated master nodes in the cluster. */
+      DedicatedMasterCount: v.optional(v.pipe(v.number(), v.integer())),
+      /** Whether to enable warm storage for the cluster. */
+      WarmEnabled: v.optional(v.boolean()),
+      /** The instance type for the cluster's warm nodes. */
+      WarmType: v.optional(v.picklist(values["ClusterConfig.WarmType"])),
+      /** The number of warm nodes in the cluster. */
+      WarmCount: v.optional(v.pipe(v.number(), v.integer())),
+      /** Container for cold storage configuration options. */
+      ColdStorageOptions: v.optional(
+        v.object({
+          /** Whether to enable or disable cold storage on the domain. */
+          Enabled: v.boolean(),
+        }),
+      ),
+      /** A boolean that indicates whether a multi-AZ domain is turned on with a standby AZ. */
+      MultiAZWithStandbyEnabled: v.optional(v.boolean()),
+      /** List of node options for the domain. */
+      NodeOptions: v.optional(
+        v.array(
+          v.object({
+            /** Defines the type of node, such as coordinating nodes. */
+            NodeType: v.optional(
+              v.picklist(values["ClusterConfig.NodeOptions[].NodeType"]),
+            ),
+            /** Configuration options for defining the setup of any node type. */
+            NodeConfig: v.optional(
+              v.object({
+                /** A boolean value indicating whether a specific node type is active or inactive. */
+                Enabled: v.optional(v.boolean()),
+                /** The instance type of a particular node within the cluster. */
+                Type: v.optional(
+                  v.picklist(
+                    values["ClusterConfig.NodeOptions[].NodeConfig.Type"],
+                  ),
+                ),
+                /** The number of nodes of a specific type within the cluster. */
+                Count: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: Set throughput for gp3 volumes. Supported size, IOPS and throughput
+  //   depend on the instance and volume type.
+  // TODO: EBSOptions.Status: an output inside an input value, left out.
+  /** Container for the parameters required to enable EBS-based storage for an OpenSearch Service domain. */
+  EBSOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Indicates whether EBS volumes are attached to data nodes in an OpenSearch Service domain. */
+      EBSEnabled: v.optional(v.boolean()),
+      /** Specifies the type of EBS volumes attached to data nodes. */
+      VolumeType: v.optional(v.picklist(values["EBSOptions.VolumeType"])),
+      /** Specifies the size (in GiB) of EBS volumes attached to data nodes. */
+      VolumeSize: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the baseline input/output (I/O) performance of EBS volumes attached to data nodes. */
+      Iops: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the throughput (in MiB/s) of the EBS volumes attached to data nodes. */
+      Throughput: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: check: 0 to 102400 characters, matching .*.
+  // TODO: VPC domain access policies cannot use IP-based rules. Control access
+  //   by IP with security groups.
+  /**
+   * Identity and Access Management (IAM) policy document specifying the access policies for the new domain.
+   *
+   * Constraint: 0 to 102400 characters, matching .*
+   */
+  AccessPolicies: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Dual-stack domains cannot be changed back to IPv4-only.
+  /** Specify either dual stack or IPv4 as your IP address type. */
+  IPAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IPAddressType),
+  },
+  // TODO: The configured automated snapshot start hour applies to legacy
+  //   Elasticsearch versions before 5.3. For later versions AWS takes hourly
+  //   automated snapshots.
+  // TODO: SnapshotOptions.Status: an output inside an input value, left out.
+  /** DEPRECATED. */
+  SnapshotOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The time, in UTC format, when OpenSearch Service takes a daily automated snapshot of the specified domain. */
+      AutomatedSnapshotStartHour: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Choose public access or VPC access when creating the domain. Changing
+  //   between them requires replacement. Use a default-tenancy VPC and place each
+  //   selected subnet in a different Availability Zone in the same Region.
+  // TODO: VPCOptions.VPCId: an output inside an input value, left out.
+  // TODO: VPCOptions.AvailabilityZones: an output inside an input value, left
+  //   out.
+  // TODO: VPCOptions.Status: an output inside an input value, left out.
+  /** Container for the values required to configure VPC access domains. */
+  VPCOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of subnet IDs associated with the VPC endpoints for the domain. */
+      SubnetIds: v.optional(v.array(v.string())),
+      /** The list of security group IDs associated with the VPC endpoints for the domain. */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+      /** Controls whether egress traffic from the domain is routed through the customer VPC. */
+      EgressEnabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: CognitoOptions.UserPoolId: check: 1 to 55 characters, matching
+  //   ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: CognitoOptions.IdentityPoolId: check: 1 to 55 characters, matching
+  //   ^[\w-]+:[0-9a-f-]+$.
+  // TODO: CognitoOptions.RoleArn: check: 20 to 2048 characters, matching
+  //   ^arn:(aws|aws\-cn|aws\-us\-gov|aws\-iso|aws\-iso\-b):iam::[0-9]+:role\/.
+  // TODO: CognitoOptions.Status: an output inside an input value, left out.
+  /** Key-value pairs to configure Amazon Cognito authentication. */
+  CognitoOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether to enable or disable Amazon Cognito authentication for OpenSearch Dashboards. */
+      Enabled: v.optional(v.boolean()),
+      /**
+       * The Amazon Cognito user pool ID that you want OpenSearch Service to use for OpenSearch Dashboards authentication.
+       *
+       * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+       */
+      UserPoolId: v.optional(v.string()),
+      /**
+       * The Amazon Cognito identity pool ID that you want OpenSearch Service to use for OpenSearch Dashboards authentication.
+       *
+       * Constraint: 1 to 55 characters, matching ^[\w-]+:[0-9a-f-]+$
+       */
+      IdentityPoolId: v.optional(v.string()),
+      /**
+       * The AmazonOpenSearchServiceCognitoAccess role that allows OpenSearch Service to configure your user pool and identity pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:(aws|aws\-cn|aws\-us\-gov|aws\-iso|aws\-iso\-b):iam::[0-9]+:role\/
+       */
+      RoleArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: Disable UltraWarm and cold storage before enabling encryption at rest
+  //   on an existing domain. Move indexes to hot storage first if you need to
+  //   retain them.
+  // TODO: EncryptionAtRestOptions.Enabled: You can enable this setting on an
+  //   existing eligible domain. After enabling it, you must replace the domain to
+  //   remove it.
+  // TODO: EncryptionAtRestOptions.KmsKeyId: check: 1 to 500 characters,
+  //   matching .*.
+  // TODO: EncryptionAtRestOptions.KmsKeyId: Once encryption at rest is enabled,
+  //   the KMS key cannot be changed for that domain. You can supply a key when
+  //   first enabling encryption on an existing unencrypted domain.
+  // TODO: EncryptionAtRestOptions.Status: an output inside an input value, left
+  //   out.
+  /** Key-value pairs to enable encryption at rest. */
+  EncryptionAtRestOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** True to enable encryption at rest. */
+      Enabled: v.optional(v.boolean()),
+      /**
+       * The KMS key ID.
+       *
+       * Constraint: 1 to 500 characters, matching .*
+       */
+      KmsKeyId: v.optional(v.string()),
+      /** The type of encryption at rest applied to the domain's data. */
+      EncryptionMode: v.optional(
+        v.picklist(values["EncryptionAtRestOptions.EncryptionMode"]),
+      ),
+    }),
+  },
+  // TODO: NodeToNodeEncryptionOptions.Enabled: You can enable this setting on
+  //   an existing eligible domain. After enabling it, you must replace the domain
+  //   to remove it.
+  // TODO: NodeToNodeEncryptionOptions.Status: an output inside an input value,
+  //   left out.
+  /** Enables node-to-node encryption. */
+  NodeToNodeEncryptionOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** True to enable node-to-node encryption. */
+      Enabled: v.optional(v.boolean()),
+    }),
+  },
+  /** Key-value pairs to specify advanced configuration options. */
+  AdvancedOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: CloudWatch Logs needs a resource policy allowing OpenSearch Service
+  //   to create streams and put log events into the destination log group.
+  // TODO: LogPublishingOptions[].CloudWatchLogsLogGroupArn: check: 20 to 2048
+  //   characters, matching .*.
+  /** Key-value pairs to configure log publishing. */
+  LogPublishingOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the CloudWatch Logs group to publish logs to.
+         *
+         * Constraint: 20 to 2048 characters, matching .*
+         */
+        CloudWatchLogsLogGroupArn: v.optional(v.string()),
+        /** Whether the log should be published. */
+        Enabled: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO:
+  //   CatalogOptions.Catalog.ServiceManagedS3Tables.EncryptionConfiguration.KmsKeyArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-zA-Z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$.
+  // TODO: CatalogOptions.Status: an output inside an input value, left out.
+  /** Options for publishing the domain's data to a data catalog, such as a service-managed Amazon S3 Tables catalog. */
+  CatalogOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether the domain publishes data to the catalog. */
+      Enabled: v.boolean(),
+      /** The catalog that the domain publishes to. */
+      Catalog: v.optional(
+        v.strictObject({
+          /** An Amazon S3 Tables catalog that OpenSearch Service creates and manages for the domain. */
+          ServiceManagedS3Tables: v.object({
+            /** Encryption settings for the tables in the catalog. */
+            EncryptionConfiguration: v.optional(
+              v.object({
+                /** Whether to encrypt the tables with the AWS KMS key specified in KmsKeyArn. */
+                Enabled: v.optional(v.boolean()),
+                /**
+                 * The ARN of the AWS KMS key to encrypt the tables with.
+                 *
+                 * Constraint: 20 to 2048 characters, matching ^arn:aws[a-zA-Z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$
+                 */
+                KmsKeyArn: v.optional(v.string()),
+              }),
+            ),
+          }),
+        }),
+      ),
+    }),
+  },
+  // TODO: DomainEndpointOptions.CustomEndpoint: check: 1 to 255 characters,
+  //   matching
+  //   ^(((?!-)[A-Za-z0-9-]{0,62}[A-Za-z0-9])\.)+((?!-)[A-Za-z0-9-]{1,62}[A-Za-z0-9])$.
+  // TODO: DomainEndpointOptions.CustomEndpointCertificateArn: check: 20 to 2048
+  //   characters, matching .*.
+  // TODO: DomainEndpointOptions.CustomEndpointCertificateArn: The certificate
+  //   must cover the custom hostname, be issued, and be in the same account as
+  //   the domain. Add a DNS record for the custom hostname.
+  // TODO: DomainEndpointOptions.Status: an output inside an input value, left
+  //   out.
+  /** Additional options for the domain endpoint, such as whether to require HTTPS for all traffic. */
+  DomainEndpointOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** True to require that all traffic to the domain arrive over HTTPS. */
+      EnforceHTTPS: v.optional(v.boolean()),
+      /** Specify the TLS security policy to apply to the HTTPS endpoint of the domain. */
+      TLSSecurityPolicy: v.optional(
+        v.picklist(values["DomainEndpointOptions.TLSSecurityPolicy"]),
+      ),
+      /** Whether to enable a custom endpoint for the domain. */
+      CustomEndpointEnabled: v.optional(v.boolean()),
+      /**
+       * The fully qualified URL for the custom endpoint.
+       *
+       * Constraint: 1 to 255 characters, matching ^(((?!-)[A-Za-z0-9-]{0,62}[A-Za-z0-9])\.)+((?!-)[A-Za-z0-9-]{1,62}[A-Za-z0-9])$
+       */
+      CustomEndpoint: v.optional(v.string()),
+      /**
+       * The ARN for your security certificate, managed in Amazon Web Services Certificate Manager (ACM).
+       *
+       * Constraint: 20 to 2048 characters, matching .*
+       */
+      CustomEndpointCertificateArn: v.optional(v.string()),
+    }),
+  },
+  // TODO: Fine-grained access control requires HTTPS, encryption at rest, and
+  //   node-to-node encryption.
+  // TODO: AdvancedSecurityOptions.Enabled: You can enable this setting on an
+  //   existing eligible domain. After enabling it, you must replace the domain to
+  //   remove it.
+  // TODO: AdvancedSecurityOptions.MasterUserOptions.MasterUserARN: check: 20 to
+  //   2048 characters, matching .*.
+  // TODO: AdvancedSecurityOptions.MasterUserOptions.MasterUserARN: The master
+  //   user ARN can identify an IAM user or role. When it identifies an IAM
+  //   principal, sign requests using AWS Signature Version 4.
+  // TODO: AdvancedSecurityOptions.MasterUserOptions.MasterUserName: check: 1 to
+  //   64 characters, matching .*.
+  // TODO: AdvancedSecurityOptions.MasterUserOptions.MasterUserPassword: check:
+  //   8 to 128 characters, matching .*.
+  // TODO: AdvancedSecurityOptions.SAMLOptions.Idp.MetadataContent: check: 1 to
+  //   1048576 characters.
+  // TODO: AdvancedSecurityOptions.SAMLOptions.Idp.EntityId: check: 8 to 512
+  //   characters.
+  // TODO: AdvancedSecurityOptions.SAMLOptions.MasterUserName: check: 1 to 64
+  //   characters, matching .*.
+  // TODO: AdvancedSecurityOptions.SAMLOptions.MasterBackendRole: check: 1 to
+  //   256 characters.
+  // TODO: AdvancedSecurityOptions.JWTOptions.SubjectKey: check: 1 to 64
+  //   characters.
+  // TODO: AdvancedSecurityOptions.JWTOptions.RolesKey: check: 1 to 64
+  //   characters.
+  // TODO: AdvancedSecurityOptions.JWTOptions.JwksUrl: check: 0 to 2048
+  //   characters, matching
+  //   ^$|^https://(?!(?:10|127|169\.254|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}(?::[0-9]{1,5})?(?:/[a-zA-Z0-9\-._~%!$&'()*+,;=:'@]*(?:/[a-zA-Z0-9\-._~%!$&'()*+,;=:'@]*)*)?(?:\?[a-zA-Z0-9\-._~%!$&'()*+,;=:'/@?]+)?$.
+  // TODO: AdvancedSecurityOptions.IAMFederationOptions.SubjectKey: check: 1 to
+  //   64 characters, matching ^(null|[A-Za-z][A-Za-z0-9_.:/=+\-@]*)$.
+  // TODO: AdvancedSecurityOptions.IAMFederationOptions.RolesKey: check: 1 to 64
+  //   characters, matching ^(null|[A-Za-z][A-Za-z0-9_.:/=+\-@]*)$.
+  // TODO: AdvancedSecurityOptions.AnonymousAuthDisableDate: an output inside an
+  //   input value, left out.
+  // TODO: AdvancedSecurityOptions.Status: an output inside an input value, left
+  //   out.
+  // TODO: DescribeDomain doesn't return it.
+  /** Options for fine-grained access control. */
+  AdvancedSecurityOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** True to enable fine-grained access control. */
+      Enabled: v.optional(v.boolean()),
+      /** True to enable the internal user database. */
+      InternalUserDatabaseEnabled: v.optional(v.boolean()),
+      /** Container for information about the master user. */
+      MasterUserOptions: v.optional(
+        v.object({
+          /**
+           * Amazon Resource Name (ARN) for the master user.
+           *
+           * Constraint: 20 to 2048 characters, matching .*
+           */
+          MasterUserARN: v.optional(v.string()),
+          /**
+           * User name for the master user.
+           *
+           * Constraint: 1 to 64 characters, matching .*
+           */
+          MasterUserName: v.optional(v.string()),
+          /**
+           * Password for the master user.
+           *
+           * Constraint: 8 to 128 characters, matching .*
+           */
+          MasterUserPassword: v.optional(v.string()),
+        }),
+      ),
+      /** Container for information about the SAML configuration for OpenSearch Dashboards. */
+      SAMLOptions: v.optional(
+        v.object({
+          /** True to enable SAML authentication for a domain. */
+          Enabled: v.optional(v.boolean()),
+          /** The SAML Identity Provider's information. */
+          Idp: v.optional(
+            v.object({
+              /**
+               * The metadata of the SAML application, in XML format.
+               *
+               * Constraint: 1 to 1048576 characters
+               */
+              MetadataContent: v.string(),
+              /**
+               * The unique entity ID of the application in the SAML identity provider.
+               *
+               * Constraint: 8 to 512 characters
+               */
+              EntityId: v.string(),
+            }),
+          ),
+          /**
+           * The SAML master user name, which is stored in the domain's internal user database.
+           *
+           * Constraint: 1 to 64 characters, matching .*
+           */
+          MasterUserName: v.optional(v.string()),
+          /**
+           * The backend role that the SAML master user is mapped to.
+           *
+           * Constraint: 1 to 256 characters
+           */
+          MasterBackendRole: v.optional(v.string()),
+          /** Element of the SAML assertion to use for the user name. */
+          SubjectKey: v.optional(v.string()),
+          /** Element of the SAML assertion to use for backend roles. */
+          RolesKey: v.optional(v.string()),
+          /** The duration, in minutes, after which a user session becomes inactive. */
+          SessionTimeoutMinutes: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Container for information about the JWT configuration of the Amazon OpenSearch Service. */
+      JWTOptions: v.optional(
+        v.object({
+          /** True to enable JWT authentication and authorization for a domain. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * Element of the JWT assertion to use for the user name.
+           *
+           * Constraint: 1 to 64 characters
+           */
+          SubjectKey: v.optional(v.string()),
+          /**
+           * Element of the JWT assertion to use for roles.
+           *
+           * Constraint: 1 to 64 characters
+           */
+          RolesKey: v.optional(v.string()),
+          /**
+           * The URL endpoint that hosts the JSON Web Key Set (JWKS) containing public keys used to verify JWT signatures.
+           *
+           * Constraint: 0 to 2048 characters, matching ^$|^https://(?!(?:10|127|169\.254|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}(?::[0-9]{1,5})?(?:/[a-zA-Z0-9\-._~%!$&'()*+,;=:'@]*(?:/[a-zA-Z0-9\-._~%!$&'()*+,;=:'@]*)*)?(?:\?[a-zA-Z0-9\-._~%!$&'()*+,;=:'/@?]+)?$
+           */
+          JwksUrl: v.optional(v.string()),
+          /** Element of the JWT assertion used by the cluster to verify JWT signatures. */
+          PublicKey: v.optional(v.string()),
+        }),
+      ),
+      /** Input configuration for IAM identity federation within advanced security options. */
+      IAMFederationOptions: v.optional(
+        v.object({
+          /** Specifies whether IAM identity federation is enabled for the OpenSearch domain. */
+          Enabled: v.optional(v.boolean()),
+          /**
+           * The key in the SAML assertion that contains the user's subject identifier.
+           *
+           * Constraint: 1 to 64 characters, matching ^(null|[A-Za-z][A-Za-z0-9_.:/=+\-@]*)$
+           */
+          SubjectKey: v.optional(v.string()),
+          /**
+           * The key in the SAML assertion that contains the user's role information.
+           *
+           * Constraint: 1 to 64 characters, matching ^(null|[A-Za-z][A-Za-z0-9_.:/=+\-@]*)$
+           */
+          RolesKey: v.optional(v.string()),
+        }),
+      ),
+      /** True to enable a 30-day migration period during which administrators can create role mappings. */
+      AnonymousAuthEnabled: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: IdentityCenterOptions.IdentityCenterInstanceARN: check: 20 to 2048
+  //   characters, matching
+  //   ^arn:aws[a-z\\-]*:[a-z]+:[a-z0-9\\-]*:[0-9]*:[a-z0-9\\-]+\/[a-z0-9\\-]+$.
+  // TODO: IdentityCenterOptions.IdentityCenterInstanceRegion: check: 5 to 30
+  //   characters, matching ^[a-z][a-z0-9\-]+$.
+  // TODO: IdentityCenterOptions.IdentityCenterApplicationARN: an output inside
+  //   an input value, left out.
+  // TODO: IdentityCenterOptions.IdentityStoreId: an output inside an input
+  //   value, left out.
+  // TODO: IdentityCenterOptions.Status: an output inside an input value, left
+  //   out.
+  /** Configuration options for enabling and managing IAM Identity Center integration within a domain. */
+  IdentityCenterOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Indicates whether IAM Identity Center is enabled for API access in Amazon OpenSearch Service. */
+      EnabledAPIAccess: v.optional(v.boolean()),
+      /**
+       * The ARN of the IAM Identity Center instance used to create an OpenSearch UI application that uses IAM Identity Center for authentication.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\\-]*:[a-z]+:[a-z0-9\\-]*:[0-9]*:[a-z0-9\\-]+\/[a-z0-9\\-]+$
+       */
+      IdentityCenterInstanceARN: v.optional(v.string()),
+      /**
+       * The Region of the IAM Identity Center instance.
+       *
+       * Constraint: 5 to 30 characters, matching ^[a-z][a-z0-9\-]+$
+       */
+      IdentityCenterInstanceRegion: v.optional(v.string()),
+      /** Specifies the attribute that contains the subject identifier (such as username, user ID, or email) in IAM Identity Center. */
+      SubjectKey: v.optional(
+        v.picklist(values["IdentityCenterOptions.SubjectKey"]),
+      ),
+      /** Specifies the attribute that contains the backend role identifier (such as group name or group ID) in IAM Identity Center. */
+      RolesKey: v.optional(
+        v.picklist(values["IdentityCenterOptions.RolesKey"]),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/opensearch/tag,
+  //   which the update doesn't make.
+  // TODO: Tag additions and updates can take several minutes to affect
+  //   authorization because AWS caches tags for authorization.
+  // TODO: TagList[].Key: check: 1 to 128 characters, matching .*.
+  // TODO: TagList[].Value: check: 0 to 256 characters, matching .*.
+  // TODO: DescribeDomain doesn't return it.
+  /** List of tags to add to the domain upon creation. */
+  TagList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching .*
+         */
+        Key: v.string(),
+        /**
+         * The value assigned to the corresponding tag key.
+         *
+         * Constraint: 0 to 256 characters, matching .*
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: AutoTuneOptions.MaintenanceSchedules: check: 0 to 100 entries.
+  // TODO: AutoTuneOptions.MaintenanceSchedules[].Duration.Value: check: 1 to
+  //   24.
+  // TODO: AutoTuneOptions.ErrorMessage: an output inside an input value, left
+  //   out.
+  // TODO: AutoTuneOptions.Status: an output inside an input value, left out.
+  // TODO: DescribeDomain doesn't return it.
+  /** Options for Auto-Tune. */
+  AutoTuneOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether Auto-Tune is enabled or disabled. */
+      DesiredState: v.optional(
+        v.picklist(values["AutoTuneOptions.DesiredState"]),
+      ),
+      /**
+       * A list of maintenance schedules during which Auto-Tune can deploy changes.
+       *
+       * Constraint: 0 to 100 entries
+       */
+      MaintenanceSchedules: v.optional(
+        v.array(
+          v.object({
+            /** The Epoch timestamp at which the Auto-Tune maintenance schedule starts. */
+            StartAt: v.optional(v.date()),
+            /** The duration of the maintenance schedule. */
+            Duration: v.optional(
+              v.object({
+                /**
+                 * Integer to specify the value of a maintenance schedule duration.
+                 *
+                 * Constraint: 1 to 24
+                 */
+                Value: v.optional(v.pipe(v.number(), v.integer())),
+                /** The unit of measurement for the duration of a maintenance schedule. */
+                Unit: v.optional(
+                  v.picklist(
+                    values[
+                      "AutoTuneOptions.MaintenanceSchedules[].Duration.Unit"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+            /** A cron expression for a recurring maintenance schedule during which Auto-Tune can deploy changes. */
+            CronExpressionForRecurrence: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** Whether to schedule Auto-Tune optimizations that require blue/green deployments during the domain's configured daily off-peak window. */
+      UseOffPeakWindow: v.optional(v.boolean()),
+      /** When disabling Auto-Tune, specify NO_ROLLBACK to retain all prior Auto-Tune settings or DEFAULT_ROLLBACK to revert to the OpenSearch Service defaults. */
+      RollbackOnDisable: v.optional(
+        v.picklist(values["AutoTuneOptions.RollbackOnDisable"]),
+      ),
+    }),
+  },
+  // TODO: OffPeakWindowOptions.OffPeakWindow.WindowStartTime.Hours: check: 0 to
+  //   23.
+  // TODO: OffPeakWindowOptions.OffPeakWindow.WindowStartTime.Minutes: check: 0
+  //   to 59.
+  // TODO: OffPeakWindowOptions.Status: an output inside an input value, left
+  //   out.
+  /** Specifies a daily 10-hour time block during which OpenSearch Service can perform configuration changes on the domain, including service software updates and Auto-Tune enhancements that require a blue/green deployment. */
+  OffPeakWindowOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether to enable an off-peak window. */
+      Enabled: v.optional(v.boolean()),
+      /** Off-peak window settings for the domain. */
+      OffPeakWindow: v.optional(
+        v.object({
+          /** A custom start time for the off-peak window, in Coordinated Universal Time (UTC). */
+          WindowStartTime: v.optional(
+            v.object({
+              /**
+               * The start hour of the window in Coordinated Universal Time (UTC), using 24-hour time.
+               *
+               * Constraint: 0 to 23
+               */
+              Hours: v.pipe(v.number(), v.integer()),
+              /**
+               * The start minute of the window, in UTC.
+               *
+               * Constraint: 0 to 59
+               */
+              Minutes: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: SoftwareUpdateOptions.Status: an output inside an input value, left
+  //   out.
+  /** Software update options for the domain. */
+  SoftwareUpdateOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether automatic service software updates are enabled for the domain. */
+      AutoSoftwareUpdateEnabled: v.optional(v.boolean()),
+      /** Whether the domain should use the latest service software version during a blue/green deployment. */
+      UseLatestServiceSoftwareForBlueGreen: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: AIMLOptions.NaturalLanguageQueryGenerationOptions.CurrentState: an
+  //   output inside an input value, left out.
+  // TODO: AIMLOptions.Status: an output inside an input value, left out.
+  /** Options for all machine learning features for the specified domain. */
+  AIMLOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Container for parameters required for natural language query generation on the specified domain. */
+      NaturalLanguageQueryGenerationOptions: v.optional(
+        v.object({
+          /** The desired state of the natural language query generation feature. */
+          DesiredState: v.optional(
+            v.picklist(
+              values[
+                "AIMLOptions.NaturalLanguageQueryGenerationOptions.DesiredState"
+              ],
+            ),
+          ),
+        }),
+      ),
+      /** Container for parameters required to enable S3 vectors engine features on the specified domain. */
+      S3VectorsEngine: v.optional(
+        v.object({
+          /** Enables S3 vectors engine features. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Specifies whether to enable serverless vector acceleration for the domain. */
+      ServerlessVectorAcceleration: v.optional(
+        v.object({
+          /** Specifies whether serverless vector acceleration is enabled for the domain. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: DeploymentStrategyOptions.Status: an output inside an input value,
+  //   left out.
+  /** Specifies the deployment strategy options for the domain. */
+  DeploymentStrategyOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the deployment strategy for the domain. Valid values are Default and CapacityOptimized. */
+      DeploymentStrategy: v.picklist(
+        values["DeploymentStrategyOptions.DeploymentStrategy"],
+      ),
+    }),
+  },
+  // TODO: OpenSearch Service cannot restore to points in time during a snapshot
+  //   pause.
+  // TODO: AutomatedSnapshotPauseOptions.State: an output inside an input value,
+  //   left out.
+  // TODO: AutomatedSnapshotPauseOptions.Status: an output inside an input
+  //   value, left out.
+  /** Specifies the automated snapshot pause options for the domain. */
+  AutomatedSnapshotPauseOptions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Whether to enable or disable automated snapshot pause for the domain. */
+      Enabled: v.boolean(),
+      /** The timestamp at which the automated snapshot pause should begin. */
+      StartTime: v.optional(v.date()),
+      /** The timestamp at which the automated snapshot pause should end. */
+      EndTime: v.optional(v.date()),
+    }),
+  },
+  /** The primary use case for the domain. */
+  UseCase: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.UseCase),
+  },
+  // TODO: UpdateDomainConfig sends it, and the update leaves it out, since
+  //   UpdateDomainConfig doesn't change it.
+  /** The engine mode for the domain. */
+  EngineMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.EngineMode),
+  },
+  /** The Amazon Resource Name (ARN) of the domain. */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Unique identifier for the domain. */
+  DomainId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Creation status of an OpenSearch Service domain. */
+  Created: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Deletion status of an OpenSearch Service domain. */
+  Deleted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Domain-specific endpoint used to submit index, search, and data upload requests to the domain. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** If IPAddressType to set to dualstack, a version 2 domain endpoint is provisioned. */
+  EndpointV2: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The key-value pair that exists if the OpenSearch Service domain uses VPC endpoints. */
+  Endpoints: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The dual stack hosted zone ID for the domain. */
+  DomainEndpointV2HostedZoneId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the domain configuration. */
+  Processing: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The status of a domain version upgrade to a new version of OpenSearch or Elasticsearch. */
+  UpgradeProcessing: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The current status of the domain's service software. */
+  ServiceSoftwareOptions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The current service software version present on the domain. */
+      CurrentVersion: v.optional(v.string()),
+      /** The new service software version, if one is available. */
+      NewVersion: v.optional(v.string()),
+      /** True if you're able to update your service software version. */
+      UpdateAvailable: v.optional(v.boolean()),
+      /** True if you're able to cancel your service software version update. */
+      Cancellable: v.optional(v.boolean()),
+      /** The status of your service software update. */
+      UpdateStatus: v.optional(
+        v.picklist(values["ServiceSoftwareOptions.UpdateStatus"]),
+      ),
+      /** A description of the service software update status. */
+      Description: v.optional(v.string()),
+      /** The timestamp, in Epoch time, until which you can manually request a service software update. */
+      AutomatedUpdateDate: v.optional(v.date()),
+      /** True if a service software is never automatically updated. */
+      OptionalDeployment: v.optional(v.boolean()),
+    }),
+  },
+  /** Information about a configuration change happening on the domain. */
+  ChangeProgressDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ID of the configuration change. */
+      ChangeId: v.optional(v.string()),
+      /** A message corresponding to the status of the configuration change. */
+      Message: v.optional(v.string()),
+      /** The current status of the configuration change. */
+      ConfigChangeStatus: v.optional(
+        v.picklist(values["ChangeProgressDetails.ConfigChangeStatus"]),
+      ),
+      /** The IAM principal who initiated the configuration change. */
+      InitiatedBy: v.optional(
+        v.picklist(values["ChangeProgressDetails.InitiatedBy"]),
+      ),
+      /** The time that the configuration change was initiated, in Universal Coordinated Time (UTC). */
+      StartTime: v.optional(v.date()),
+      /** The last time that the configuration change was updated. */
+      LastUpdatedTime: v.optional(v.date()),
+    }),
+  },
+  /** The status of any changes that are currently in progress for the domain. */
+  DomainProcessingStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.DomainProcessingStatus),
+  },
+  /** Information about the domain properties that are currently being modified. */
+  ModifyingProperties: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the property that is currently being modified. */
+        Name: v.optional(v.string()),
+        /** The current value of the domain property that is being modified. */
+        ActiveValue: v.optional(v.string()),
+        /** The value that the property that is currently being modified will eventually have. */
+        PendingValue: v.optional(v.string()),
+        /** The type of value that is currently being modified. */
+        ValueType: v.optional(
+          v.picklist(values["ModifyingProperties[].ValueType"]),
+        ),
+      }),
+    ),
+  },
+  // TODO: DescribeDomain doesn't return it.
+  /** Container for information about the stages of a configuration change happening on a domain. */
+  ChangeProgressStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The unique change identifier associated with a specific domain configuration change. */
+      ChangeId: v.optional(v.string()),
+      /** The time at which the configuration change is made on the domain. */
+      StartTime: v.optional(v.date()),
+      /** The overall status of the domain configuration change. */
+      Status: v.optional(v.picklist(values["ChangeProgressStatus.Status"])),
+      /** The list of properties in the domain configuration change that are still pending. */
+      PendingProperties: v.optional(v.array(v.string())),
+      /** The list of properties in the domain configuration change that have completed. */
+      CompletedProperties: v.optional(v.array(v.string())),
+      /** The total number of stages required for the configuration change. */
+      TotalNumberOfStages: v.optional(v.pipe(v.number(), v.integer())),
+      /** The specific stages that the domain is going through to perform the configuration change. */
+      ChangeProgressStages: v.optional(
+        v.array(
+          v.object({
+            /** The name of the stage. */
+            Name: v.optional(v.string()),
+            /** The status of the stage. */
+            Status: v.optional(v.string()),
+            /** The description of the stage. */
+            Description: v.optional(v.string()),
+            /** The most recent updated timestamp of the stage. */
+            LastUpdated: v.optional(v.date()),
+          }),
+        ),
+      ),
+      /** The last time that the status of the configuration change was updated. */
+      LastUpdatedTime: v.optional(v.date()),
+      /** The current status of the configuration change. */
+      ConfigChangeStatus: v.optional(
+        v.picklist(values["ChangeProgressStatus.ConfigChangeStatus"]),
+      ),
+      /** The IAM principal who initiated the configuration change. */
+      InitiatedBy: v.optional(
+        v.picklist(values["ChangeProgressStatus.InitiatedBy"]),
+      ),
+      /** Details about a cloned blue/green upgrade, when the change is one. */
+      ClonedBlueGreenUpgradeDetails: v.optional(
+        v.object({
+          /** The current split of search traffic between the primary and cloned clusters. */
+          TrafficSplit: v.optional(
+            v.object({
+              /** The percentage of search traffic sent to the primary cluster. */
+              PrimaryReadTrafficPercent: v.optional(
+                v.pipe(v.number(), v.integer()),
+              ),
+              /** The percentage of search traffic sent to the cloned cluster. */
+              CloneReadTrafficPercent: v.optional(
+                v.pipe(v.number(), v.integer()),
+              ),
+            }),
+          ),
+          /** The action that the service takes automatically if you don't act before the scheduled time. */
+          ScheduledAction: v.optional(
+            v.object({
+              /** The action that the service takes. */
+              Action: v.optional(
+                v.picklist(
+                  values[
+                    "ChangeProgressStatus.ClonedBlueGreenUpgradeDetails.ScheduledAction.Action"
+                  ],
+                ),
+              ),
+              /** The time at which the service takes the action. */
+              ScheduledTime: v.optional(v.date()),
+            }),
+          ),
+          /** The retention period, in hours, for the cluster that you cut over from. */
+          RetentionInHours: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The validation failures that occurred as a result of the configuration change. */
+      ValidationFailures: v.optional(
+        v.array(
+          v.object({
+            /** The error code of the failure. */
+            Code: v.optional(v.string()),
+            /** A message corresponding to the failure. */
+            Message: v.optional(v.string()),
+            /** The severity of the validation failure. */
+            Severity: v.optional(
+              v.picklist(
+                values["ChangeProgressStatus.ValidationFailures[].Severity"],
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** The list of advisory warning codes that were accepted for the configuration change. */
+      AcceptedWarnings: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: DescribeDomain doesn't return it.
+  /** The status of the current step that an upgrade is on. */
+  UpgradeStepStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.UpgradeStepStatus),
+  },
+} as const;
+
+const createRequest = (
+  params: AmazonOpenSearchServiceDomainCreateParams,
+): CreateDomainInput => ({
+  DomainName: params.DomainName,
+  EngineVersion: params.EngineVersion,
+  ClusterConfig: params.ClusterConfig,
+  EBSOptions: params.EBSOptions,
+  AccessPolicies: params.AccessPolicies,
+  IPAddressType: params.IPAddressType,
+  SnapshotOptions: params.SnapshotOptions,
+  VPCOptions: params.VPCOptions,
+  CognitoOptions: params.CognitoOptions,
+  EncryptionAtRestOptions: params.EncryptionAtRestOptions,
+  NodeToNodeEncryptionOptions: params.NodeToNodeEncryptionOptions,
+  AdvancedOptions: params.AdvancedOptions,
+  LogPublishingOptions: params.LogPublishingOptions,
+  CatalogOptions: params.CatalogOptions,
+  DomainEndpointOptions: params.DomainEndpointOptions,
+  AdvancedSecurityOptions: params.AdvancedSecurityOptions,
+  IdentityCenterOptions: params.IdentityCenterOptions,
+  TagList: params.TagList,
+  AutoTuneOptions: params.AutoTuneOptions,
+  OffPeakWindowOptions: params.OffPeakWindowOptions,
+  SoftwareUpdateOptions: params.SoftwareUpdateOptions,
+  AIMLOptions: params.AIMLOptions,
+  AutomatedSnapshotPauseOptions: params.AutomatedSnapshotPauseOptions,
+  UseCase: params.UseCase,
+  EngineMode: params.EngineMode,
+  DeploymentStrategyOptions: params.DeploymentStrategyOptions,
+});
+
+const updateRequest = (
+  key: AmazonOpenSearchServiceDomainKey,
+  params: AmazonOpenSearchServiceDomainUpdateParams,
+): UpdateDomainConfigInput => ({
+  DomainName: key.DomainName,
+  ClusterConfig: params.ClusterConfig,
+  EBSOptions: params.EBSOptions,
+  SnapshotOptions: params.SnapshotOptions,
+  VPCOptions: params.VPCOptions,
+  CognitoOptions: params.CognitoOptions,
+  AdvancedOptions: params.AdvancedOptions,
+  AccessPolicies: params.AccessPolicies,
+  IPAddressType: params.IPAddressType,
+  LogPublishingOptions: params.LogPublishingOptions,
+  CatalogOptions: params.CatalogOptions,
+  EncryptionAtRestOptions: params.EncryptionAtRestOptions,
+  DomainEndpointOptions: params.DomainEndpointOptions,
+  NodeToNodeEncryptionOptions: params.NodeToNodeEncryptionOptions,
+  AdvancedSecurityOptions: params.AdvancedSecurityOptions,
+  IdentityCenterOptions: params.IdentityCenterOptions,
+  AutoTuneOptions: params.AutoTuneOptions,
+  OffPeakWindowOptions: params.OffPeakWindowOptions,
+  SoftwareUpdateOptions: params.SoftwareUpdateOptions,
+  AIMLOptions: params.AIMLOptions,
+  AutomatedSnapshotPauseOptions: params.AutomatedSnapshotPauseOptions,
+  UseCase: params.UseCase,
+  DeploymentStrategyOptions: params.DeploymentStrategyOptions,
+});
+
+const keyRequest = (key: AmazonOpenSearchServiceDomainKey) => ({
+  DomainName: key.DomainName,
+});
+
+const readParams = (output: DescribeDomainOutput) => ({
+  EngineVersion: output.DomainStatus?.EngineVersion,
+  ClusterConfig: output.DomainStatus?.ClusterConfig,
+  EBSOptions: output.DomainStatus?.EBSOptions,
+  AccessPolicies: output.DomainStatus?.AccessPolicies,
+  IPAddressType: output.DomainStatus?.IPAddressType,
+  SnapshotOptions: output.DomainStatus?.SnapshotOptions,
+  VPCOptions: output.DomainStatus?.VPCOptions,
+  CognitoOptions: output.DomainStatus?.CognitoOptions,
+  EncryptionAtRestOptions: output.DomainStatus?.EncryptionAtRestOptions,
+  NodeToNodeEncryptionOptions: output.DomainStatus?.NodeToNodeEncryptionOptions,
+  AdvancedOptions: output.DomainStatus?.AdvancedOptions,
+  LogPublishingOptions: output.DomainStatus?.LogPublishingOptions,
+  CatalogOptions: output.DomainStatus?.CatalogOptions,
+  DomainEndpointOptions: output.DomainStatus?.DomainEndpointOptions,
+  IdentityCenterOptions: output.DomainStatus?.IdentityCenterOptions,
+  OffPeakWindowOptions: output.DomainStatus?.OffPeakWindowOptions,
+  SoftwareUpdateOptions: output.DomainStatus?.SoftwareUpdateOptions,
+  AIMLOptions: output.DomainStatus?.AIMLOptions,
+  DeploymentStrategyOptions: output.DomainStatus?.DeploymentStrategyOptions,
+  AutomatedSnapshotPauseOptions:
+    output.DomainStatus?.AutomatedSnapshotPauseOptions,
+  UseCase: output.DomainStatus?.UseCase,
+  EngineMode: output.DomainStatus?.EngineMode,
+  ARN: output.DomainStatus?.ARN,
+  DomainId: output.DomainStatus?.DomainId,
+  Created: output.DomainStatus?.Created,
+  Deleted: output.DomainStatus?.Deleted,
+  Endpoint: output.DomainStatus?.Endpoint,
+  EndpointV2: output.DomainStatus?.EndpointV2,
+  Endpoints: output.DomainStatus?.Endpoints,
+  DomainEndpointV2HostedZoneId:
+    output.DomainStatus?.DomainEndpointV2HostedZoneId,
+  Processing: output.DomainStatus?.Processing,
+  UpgradeProcessing: output.DomainStatus?.UpgradeProcessing,
+  ServiceSoftwareOptions: output.DomainStatus?.ServiceSoftwareOptions,
+  ChangeProgressDetails: output.DomainStatus?.ChangeProgressDetails,
+  DomainProcessingStatus: output.DomainStatus?.DomainProcessingStatus,
+  ModifyingProperties: output.DomainStatus?.ModifyingProperties,
+});
+
+/**
+ * A managed OpenSearch or Elasticsearch cluster and its configuration.
+ *
+ * Follows the blueprint `aws/opensearch/domain` at version 1.0.0.
+ */
+export const AmazonOpenSearchServiceDomain = amazonOpenSearchServiceDomain
+  .defineSchema(amazonOpenSearchServiceDomainItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceAlreadyExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const amazonOpenSearchService = amazonOpenSearchServiceClient();
+      try {
+        await amazonOpenSearchService.createDomain(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDomain, make DescribeDomainConfig when Reading
+    //   desired configuration and per-option deployment state.
+    // TODO: after DescribeDomain, make DescribeDomainChangeProgress when
+    //   Reading progress of a configuration change.
+    // TODO: after DescribeDomain, make GetUpgradeStatus when Reading status of
+    //   the current engine upgrade step.
+    read: async (key) => {
+      let output: DescribeDomainOutput | undefined;
+      const amazonOpenSearchService = amazonOpenSearchServiceClient();
+      try {
+        output = await amazonOpenSearchService.describeDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, amazonOpenSearchService.describeDomain);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AmazonOpenSearchServiceDomain was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateDomainConfig only when Changing domain configuration.
+    //   For a dry run, use the dry-run response and DescribeDryRunProgress.
+    // TODO: after UpdateDomainConfig, make UpgradeDomain when Changing to a
+    //   compatible engine version.
+    // TODO: after UpdateDomainConfig, make UpdateClone when Shifting clone
+    //   traffic, cutting over, or managing retention during a cloned upgrade.
+    // TODO: after UpdateDomainConfig, make StartServiceSoftwareUpdate when
+    //   Scheduling or starting an eligible service software update.
+    // TODO: after UpdateDomainConfig, make CancelServiceSoftwareUpdate when
+    //   Cancelling an eligible pending service software update.
+    // TODO: Use GetUpgradeStatus to monitor pre-upgrade checks, snapshots, and
+    //   the upgrade step. A successful pre-upgrade check alone does not indicate
+    //   completion of the upgrade.
+    // TODO: Dry-run validation identifies blocking failures and advisory
+    //   warnings. To proceed with an advisory warning, pass its code in
+    //   AcceptedWarnings. Critical validation failures must be resolved.
+    // TODO: the request of UpdateDomainConfig leaves out DryRun, which no field
+    //   maps. This flag, when set to True, specifies whether the UpdateDomain
+    //   request should return the results of a dry run analysis without actually
+    //   applying the change.
+    // TODO: the request of UpdateDomainConfig leaves out DryRunMode, which no
+    //   field maps. The type of dry run to perform.
+    // TODO: the request of UpdateDomainConfig leaves out AcceptedWarnings,
+    //   which no field maps. A list of advisory warning codes to accept for this
+    //   configuration change.
+    // TODO: the request of UpdateDomainConfig leaves out EngineMode, since the
+    //   param is immutable, and UpdateDomainConfig doesn't change it.
+    update: async (key, _patch, params) => {
+      const amazonOpenSearchService = amazonOpenSearchServiceClient();
+      try {
+        await amazonOpenSearchService.updateDomainConfig(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const amazonOpenSearchService = amazonOpenSearchServiceClient();
+      try {
+        await amazonOpenSearchService.deleteDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, amazonOpenSearchService.deleteDomain);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AmazonOpenSearchServiceDomainDependencies>()
+  .deriveParams(async () => ({}));
+
+export type AmazonOpenSearchServiceDomainInstance = InstanceType<
+  typeof AmazonOpenSearchServiceDomain
+>;

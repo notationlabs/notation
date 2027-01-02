@@ -1,0 +1,243 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApiKeyInput,
+  UpdateApiKeyInput,
+  GetApiKeyOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+
+export type APIGatewayApiKeyKey = {
+  ApiKeyId: string;
+};
+
+export type APIGatewayApiKeyCreateParams = {
+  ApiKeyName?: string;
+  Description?: string;
+  Enabled?: boolean;
+  Value?: string;
+  CustomerId?: string;
+  Tags?: Record<string, string>;
+};
+
+export type APIGatewayApiKeyUpdateParams = {
+  ApiKeyName?: string;
+  Description?: string;
+  Enabled?: boolean;
+  CustomerId?: string;
+};
+
+export type APIGatewayApiKeyReadResult = {
+  CreatedDate?: Date;
+  LastUpdatedDate?: Date;
+};
+
+export type APIGatewayApiKeySchema = {
+  Key: APIGatewayApiKeyKey;
+  CreateParams: APIGatewayApiKeyCreateParams;
+  UpdateParams: APIGatewayApiKeyUpdateParams;
+  ReadResult: APIGatewayApiKeyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ApiKeyId.
+// TODO: stageKeys is not a param, since CreateApiKey doesn't send it. It is set
+//   by UpdateApiKey.
+const apiGatewayApiKey = resource<APIGatewayApiKeySchema>({
+  type: "aws/apiGatewayRest/APIGatewayApiKey",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayApiKeyItems = {
+  /** The identifier of the API Key. */
+  ApiKeyId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the ApiKey. */
+  ApiKeyName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The description of the ApiKey. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies whether the ApiKey can be used by callers. */
+  Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: A supplied API key value must contain 20 to 128 alphanumeric
+  //   characters. API Gateway can generate a value.
+  // TODO: Pass includeValue to GetApiKey or includeValues to GetApiKeys to
+  //   retrieve key values.
+  /**
+   * Specifies a value of the API key.
+   *
+   * Default: chosen by the provider.
+   */
+  Value: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  /** An Amazon Web Services Marketplace customer identifier, when integrating with the Amazon Web Services SaaS Marketplace. */
+  CustomerId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/api-gateway/tags, UntagResource of aws/api-gateway/tags, which the
+  //   update doesn't make.
+  /** The key-value map of strings. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The timestamp when the API Key was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp when the API Key was last updated. */
+  LastUpdatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayApiKeyCreateParams,
+): CreateApiKeyInput => ({
+  name: params.ApiKeyName,
+  description: params.Description,
+  enabled: params.Enabled,
+  value: params.Value,
+  customerId: params.CustomerId,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: APIGatewayApiKeyKey,
+  params: APIGatewayApiKeyUpdateParams,
+): UpdateApiKeyInput => ({ apiKey: key.ApiKeyId });
+
+const keyRequest = (key: APIGatewayApiKeyKey) => ({ apiKey: key.ApiKeyId });
+
+const readParams = (output: GetApiKeyOutput) => ({
+  ApiKeyName: output.name,
+  Description: output.description,
+  Enabled: output.enabled,
+  CustomerId: output.customerId,
+  Tags: output.tags,
+  CreatedDate: output.createdDate,
+  LastUpdatedDate: output.lastUpdatedDate,
+});
+
+/**
+ * A key that identifies requests for metering and throttling under a usage
+ * plan.
+ *
+ * Follows the blueprint `aws/api-gateway/api-key` at version 1.0.0.
+ */
+export const APIGatewayApiKey = apiGatewayApiKey
+  .defineSchema(apiGatewayApiKeyItems)
+  .defineOperations({
+    // TODO: the request of CreateApiKey leaves out generateDistinctId, which no
+    //   field maps.
+    // TODO: the request of CreateApiKey leaves out stageKeys, which no field
+    //   maps. Legacy stage associations.
+    // TODO: the request of CreateApiKey leaves out stageKeys[].restApiId, which
+    //   no field maps.
+    // TODO: the request of CreateApiKey leaves out stageKeys[].stageName, which
+    //   no field maps.
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createApiKey(createRequest(params));
+        return { ApiKeyId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetApiKey leaves out includeValue, which no field
+    //   maps. A boolean flag to specify whether (true) or not (false) the result
+    //   contains the key value.
+    read: async (key) => {
+      let output: GetApiKeyOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getApiKey(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getApiKey);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayApiKey was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateApiKey leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateApiKey leaves out patchOperations[].op, which
+    //   no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateApiKey leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateApiKey leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateApiKey leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateApiKey(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteApiKey(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteApiKey);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayApiKeyInstance = InstanceType<typeof APIGatewayApiKey>;

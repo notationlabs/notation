@@ -1,0 +1,734 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClusterV2Input,
+  DescribeClusterV2Output,
+} from "@notation/blueprints-aws-kafka";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kafkaClient } from "src/resources/kafka/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "kafka",
+    () => import("@notation/blueprints-aws-kafka/cluster"),
+  )
+).values;
+
+export type KafkaClusterKey = {
+  ClusterArn: string;
+};
+
+export type KafkaClusterCreateParams = {
+  ClusterName: string;
+  Tags?: Record<string, string>;
+  BrokerNodeGroupInfo: v.InferOutput<
+    (typeof kafkaClusterItems)["BrokerNodeGroupInfo"]["value"]
+  >;
+  Rebalancing?: v.InferOutput<
+    (typeof kafkaClusterItems)["Rebalancing"]["value"]
+  >;
+  ClientAuthentication?: v.InferOutput<
+    (typeof kafkaClusterItems)["ClientAuthentication"]["value"]
+  >;
+  ConfigurationInfo?: v.InferOutput<
+    (typeof kafkaClusterItems)["ConfigurationInfo"]["value"]
+  >;
+  EncryptionInfo?: v.InferOutput<
+    (typeof kafkaClusterItems)["EncryptionInfo"]["value"]
+  >;
+  EnhancedMonitoring?: (typeof values)["EnhancedMonitoring"][number];
+  OpenMonitoring?: v.InferOutput<
+    (typeof kafkaClusterItems)["OpenMonitoring"]["value"]
+  >;
+  KafkaVersion: string;
+  LoggingInfo?: v.InferOutput<
+    (typeof kafkaClusterItems)["LoggingInfo"]["value"]
+  >;
+  NumberOfBrokerNodes: number;
+  StorageMode?: (typeof values)["StorageMode"][number];
+  Serverless?: v.InferOutput<(typeof kafkaClusterItems)["Serverless"]["value"]>;
+};
+
+export type KafkaClusterUpdateParams = {};
+
+export type KafkaClusterReadResult = {
+  State?: (typeof values)["State"][number];
+  ClusterType?: (typeof values)["ClusterType"][number];
+  ActiveOperationArn?: string;
+  CreationTime?: Date;
+  ZookeeperConnectString?: string;
+  ZookeeperConnectStringTls?: string;
+  CustomerActionStatus?: (typeof values)["CustomerActionStatus"][number];
+  StateInfo?: v.InferOutput<(typeof kafkaClusterItems)["StateInfo"]["value"]>;
+  OperationState?: string;
+};
+
+export type KafkaClusterSchema = {
+  Key: KafkaClusterKey;
+  CreateParams: KafkaClusterCreateParams;
+  UpdateParams: KafkaClusterUpdateParams;
+  ReadResult: KafkaClusterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KafkaClusterDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   UpdateBrokerCount, UpdateBrokerStorage, UpdateStorage, UpdateBrokerType,
+//   UpdateClusterConfiguration or UpdateClusterKafkaVersion, UpdateConnectivity,
+//   UpdateMonitoring, UpdateRebalancing, UpdateSecurity.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ClusterArn.
+// TODO: CurrentVersion is not a param, since CreateClusterV2 doesn't send it.
+//   It is set by UpdateBrokerCount, UpdateBrokerStorage, UpdateStorage,
+//   UpdateBrokerType, UpdateClusterConfiguration, UpdateClusterKafkaVersion,
+//   UpdateConnectivity, UpdateMonitoring, UpdateRebalancing, UpdateSecurity.
+// TODO: ZookeeperAccess is not a param, since CreateClusterV2 doesn't send it.
+//   It is set by UpdateConnectivity.
+// TODO: depend on aws/kafka/configuration, which has no resource in the package
+//   yet.
+const kafkaCluster = resource<KafkaClusterSchema>({
+  type: "aws/kafka/KafkaCluster",
+  provider: "@notation/aws/resources/kafka",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kafkaClusterItems = {
+  /** The Amazon Resource Name (ARN) of the cluster. */
+  ClusterArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters.
+  /**
+   * The name of the cluster.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  ClusterName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/kafka/tags,
+  //   UntagResource of aws/kafka/tags, which the update doesn't make.
+  /** A map of tags that you want the cluster to have. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: immutable, since it is changed by UpdateBrokerType,
+  //   UpdateBrokerStorage, UpdateStorage, UpdateConnectivity, which the update
+  //   doesn't make.
+  // TODO: BrokerNodeGroupInfo.InstanceType: check: 5 to 64 characters.
+  // TODO: BrokerNodeGroupInfo.InstanceType: For an in-place upgrade from
+  //   Standard to Express, use the documented composite instance type to enter
+  //   mixed mode. The upgrade has additional prerequisites, including Kafka 3.9
+  //   with KRaft. A normal broker-size change uses a size within the supported
+  //   broker type.
+  // TODO: BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo.VolumeSize: check: 1
+  //   to 16384.
+  // TODO: BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo.VolumeSize: EBS
+  //   storage can increase for all brokers together. A storage increase requires
+  //   a cooldown of at least six hours before another increase.
+  // TODO: BrokerNodeGroupInfo.ConnectivityInfo.PublicAccess: Enable public
+  //   access after creation through UpdateConnectivity on a provisioned cluster
+  //   with Kafka 2.6.0 or later. Use public subnets, authenticated access and
+  //   encryption. For SCRAM or mTLS, configure Kafka ACLs and deny access when no
+  //   ACL matches before enabling public access.
+  // TODO: BrokerNodeGroupInfo.ConnectivityInfo.VpcConnectivity: Multi-VPC
+  //   private connectivity requires IAM, TLS or SASL/SCRAM. Turning it off for a
+  //   scheme removes its service-side infrastructure and makes the relevant
+  //   client connections INACTIVE.
+  // TODO: BrokerNodeGroupInfo.ConnectivityInfo.NetworkType: New clusters use
+  //   IPv4. On Kafka 3.6.0 or later, UpdateConnectivity can enable dual-stack
+  //   when all cluster subnets support it. Returning to IPv4 requires recreating
+  //   the cluster.
+  /** Information about the brokers. */
+  BrokerNodeGroupInfo: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /** The distribution of broker nodes across Availability Zones. */
+      BrokerAZDistribution: v.optional(
+        v.picklist(values["BrokerNodeGroupInfo.BrokerAZDistribution"]),
+      ),
+      /** The list of subnets to connect to in the client virtual private cloud (VPC). */
+      ClientSubnets: v.array(v.string()),
+      /**
+       * The type of Amazon EC2 instances to use for Apache Kafka brokers.
+       *
+       * Constraint: 5 to 64 characters
+       */
+      InstanceType: v.string(),
+      /** The AWS security groups to associate with the elastic network interfaces in order to specify who can connect to and communicate with the Amazon MSK cluster. */
+      SecurityGroups: v.optional(v.array(v.string())),
+      /** Contains information about storage volumes attached to MSK broker nodes. */
+      StorageInfo: v.optional(
+        v.object({
+          /** EBS volume information. */
+          EbsStorageInfo: v.optional(
+            v.object({
+              /** EBS volume provisioned throughput information. */
+              ProvisionedThroughput: v.optional(
+                v.object({
+                  /** Provisioned throughput is enabled or not. */
+                  Enabled: v.optional(v.boolean()),
+                  /** Throughput value of the EBS volumes for the data drive on each kafka broker node in MiB per second. */
+                  VolumeThroughput: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+              /**
+               * The size in GiB of the EBS volume for the data drive on each broker node.
+               *
+               * Constraint: 1 to 16384
+               */
+              VolumeSize: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+        }),
+      ),
+      /** Information about the broker access configuration. */
+      ConnectivityInfo: v.optional(
+        v.object({
+          /** Public access control for brokers. */
+          PublicAccess: v.optional(
+            v.object({
+              /** The value DISABLED indicates that public access is turned off. */
+              Type: v.optional(v.string()),
+            }),
+          ),
+          /** VPC connectivity access control for brokers. */
+          VpcConnectivity: v.optional(
+            v.object({
+              /** Includes all client authentication information for VPC connectivity. */
+              ClientAuthentication: v.optional(
+                v.object({
+                  /** SASL authentication type details for VPC connectivity. */
+                  Sasl: v.optional(
+                    v.object({
+                      /** Details for SASL/SCRAM client authentication for VPC connectivity. */
+                      Scram: v.optional(
+                        v.object({
+                          /** SASL/SCRAM authentication is on or off for VPC connectivity. */
+                          Enabled: v.optional(v.boolean()),
+                        }),
+                      ),
+                      /** Details for SASL/IAM client authentication for VPC connectivity. */
+                      Iam: v.optional(
+                        v.object({
+                          /** SASL/IAM authentication is on or off for VPC connectivity. */
+                          Enabled: v.optional(v.boolean()),
+                        }),
+                      ),
+                    }),
+                  ),
+                  /** TLS authentication type details for VPC connectivity. */
+                  Tls: v.optional(
+                    v.object({
+                      /** TLS authentication is on or off for VPC connectivity. */
+                      Enabled: v.optional(v.boolean()),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** The network type of the cluster, which is IPv4 or DUAL. */
+          NetworkType: v.optional(
+            v.picklist(
+              values["BrokerNodeGroupInfo.ConnectivityInfo.NetworkType"],
+            ),
+          ),
+        }),
+      ),
+      /** The list of zoneIds for the cluster in the virtual private cloud (VPC). */
+      ZoneIds: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateRebalancing, which the update
+  //   doesn't make.
+  /** Specifies if intelligent rebalancing is turned on for your MSK Provisioned cluster with Express brokers. */
+  Rebalancing: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Intelligent rebalancing status. */
+      Status: v.optional(v.picklist(values["Rebalancing.Status"])),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateSecurity, which the update
+  //   doesn't make.
+  // TODO: Enable client-to-broker encryption when using IAM, SASL/SCRAM or
+  //   mTLS. IAM and SCRAM require TLS, while mTLS supports TLS or TLS_PLAINTEXT
+  //   with inter-broker encryption enabled.
+  /** Includes all client authentication information. */
+  ClientAuthentication: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Details for ClientAuthentication using SASL. */
+      Sasl: v.optional(
+        v.object({
+          /** Details for SASL/SCRAM client authentication. */
+          Scram: v.optional(
+            v.object({
+              /** SASL/SCRAM authentication is enabled or not. */
+              Enabled: v.optional(v.boolean()),
+            }),
+          ),
+          /** Indicates whether IAM access control is enabled. */
+          Iam: v.optional(
+            v.object({
+              /** Indicates whether IAM access control is enabled. */
+              Enabled: v.optional(v.boolean()),
+            }),
+          ),
+        }),
+      ),
+      /** Details for ClientAuthentication using TLS. */
+      Tls: v.optional(
+        v.object({
+          /** List of ACM Certificate Authority ARNs. */
+          CertificateAuthorityArnList: v.optional(v.array(v.string())),
+          /** Specifies whether you want to turn on or turn off TLS authentication. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Contains information about unauthenticated traffic to the cluster. */
+      Unauthenticated: v.optional(
+        v.object({
+          /** Specifies whether you want to turn on or turn off unauthenticated traffic to your cluster. */
+          Enabled: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateClusterConfiguration,
+  //   UpdateClusterKafkaVersion, which the update doesn't make.
+  // TODO: DescribeClusterV2 doesn't return it.
+  /** Represents the configuration that you want Amazon MSK to use for the brokers in a cluster. */
+  ConfigurationInfo: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** ARN of the configuration to use. */
+      Arn: v.string(),
+      /** The revision of the configuration to use. */
+      Revision: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateSecurity, which the update
+  //   doesn't make.
+  /** Includes all encryption-related information. */
+  EncryptionInfo: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The data-volume encryption details. */
+      EncryptionAtRest: v.optional(
+        v.object({
+          /** The ARN of the AWS KMS key for encrypting data at rest. */
+          DataVolumeKMSKeyId: v.string(),
+        }),
+      ),
+      /** The details for encryption in transit. */
+      EncryptionInTransit: v.optional(
+        v.object({
+          /** Indicates the encryption setting for data in transit between clients and brokers. */
+          ClientBroker: v.optional(
+            v.picklist(
+              values["EncryptionInfo.EncryptionInTransit.ClientBroker"],
+            ),
+          ),
+          /** When set to true, it indicates that data communication among the broker nodes of the cluster is encrypted. */
+          InCluster: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateMonitoring, which the update
+  //   doesn't make.
+  /** Specifies the level of monitoring for the MSK cluster. */
+  EnhancedMonitoring: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.EnhancedMonitoring),
+  },
+  // TODO: immutable, since it is changed by UpdateMonitoring, which the update
+  //   doesn't make.
+  /** The settings for open monitoring. */
+  OpenMonitoring: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Prometheus settings. */
+      Prometheus: v.object({
+        /** Indicates whether you want to turn on or turn off the JMX Exporter. */
+        JmxExporter: v.optional(
+          v.object({
+            /** Indicates whether you want to turn on or turn off the JMX Exporter. */
+            EnabledInBroker: v.boolean(),
+          }),
+        ),
+        /** Indicates whether you want to turn on or turn off the Node Exporter. */
+        NodeExporter: v.optional(
+          v.object({
+            /** Indicates whether you want to turn on or turn off the Node Exporter. */
+            EnabledInBroker: v.boolean(),
+          }),
+        ),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateClusterKafkaVersion, which
+  //   the update doesn't make.
+  // TODO: check: 1 to 128 characters.
+  // TODO: Choose a compatible upgrade target. Amazon MSK does not support
+  //   downgrading the Apache Kafka version.
+  /**
+   * The Apache Kafka version that you want for the cluster.
+   *
+   * Constraint: 1 to 128 characters
+   */
+  KafkaVersion: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by UpdateMonitoring, which the update
+  //   doesn't make.
+  /** Log delivery information for the cluster. */
+  LoggingInfo: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** You can configure your MSK cluster to send authorizer logs to different destination types. */
+      AuthorizerLogs: v.optional(
+        v.object({
+          /** Details of the CloudWatch Logs destination for authorizer logs. */
+          CloudWatchLogs: v.optional(
+            v.object({
+              Enabled: v.boolean(),
+              LogGroup: v.optional(v.string()),
+            }),
+          ),
+          /** Details of the Kinesis Data Firehose delivery stream that is the destination for authorizer logs. */
+          Firehose: v.optional(
+            v.object({
+              DeliveryStream: v.optional(v.string()),
+              Enabled: v.boolean(),
+            }),
+          ),
+          /** Details of the Amazon S3 destination for authorizer logs. */
+          S3: v.optional(
+            v.object({
+              Bucket: v.optional(v.string()),
+              Enabled: v.boolean(),
+              Prefix: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      BrokerLogs: v.object({
+        CloudWatchLogs: v.optional(
+          v.object({
+            Enabled: v.boolean(),
+            LogGroup: v.optional(v.string()),
+          }),
+        ),
+        Firehose: v.optional(
+          v.object({
+            DeliveryStream: v.optional(v.string()),
+            Enabled: v.boolean(),
+          }),
+        ),
+        S3: v.optional(
+          v.object({
+            Bucket: v.optional(v.string()),
+            Enabled: v.boolean(),
+            Prefix: v.optional(v.string()),
+          }),
+        ),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateBrokerCount, which the update
+  //   doesn't make.
+  // TODO: check: 1 to 15.
+  // TODO: Target broker count must be a multiple of the Availability Zone
+  //   count. A supported scale-down removes one broker per Availability Zone per
+  //   operation. Check that candidate brokers have no partition replicas before
+  //   removing them.
+  /**
+   * The number of broker nodes in the cluster.
+   *
+   * Constraint: 1 to 15
+   */
+  NumberOfBrokerNodes: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by UpdateStorage, which the update
+  //   doesn't make.
+  /** This controls storage mode for supported storage tiers. */
+  StorageMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.StorageMode),
+  },
+  // TODO: Serverless.ConnectivityInfo.NetworkType: New clusters use IPv4. On
+  //   Kafka 3.6.0 or later, UpdateConnectivity can enable dual-stack when all
+  //   cluster subnets support it. Returning to IPv4 requires recreating the
+  //   cluster.
+  /** Information about the serverless cluster. */
+  Serverless: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The configuration of the Amazon VPCs for the cluster. */
+      VpcConfigs: v.array(
+        v.object({
+          /** The IDs of the subnets associated with the cluster. */
+          SubnetIds: v.array(v.string()),
+          /** The IDs of the security groups associated with the cluster. */
+          SecurityGroupIds: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** Includes all client authentication information. */
+      ClientAuthentication: v.optional(
+        v.object({
+          /** Details for ClientAuthentication using SASL. */
+          Sasl: v.optional(
+            v.object({
+              /** Indicates whether IAM access control is enabled. */
+              Iam: v.optional(
+                v.object({
+                  /** Indicates whether IAM access control is enabled. */
+                  Enabled: v.optional(v.boolean()),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** Describes the cluster's connectivity information, such as its network type, which is IPv4 or DUAL. */
+      ConnectivityInfo: v.optional(
+        v.object({
+          /** The network type of the cluster, which is IPv4 or DUAL. */
+          NetworkType: v.optional(
+            v.picklist(values["Serverless.ConnectivityInfo.NetworkType"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** The state of the cluster. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The type of the cluster. */
+  ClusterType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ClusterType),
+  },
+  /** The Amazon Resource Name (ARN) that uniquely identifies a cluster operation. */
+  ActiveOperationArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: CreationTime is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  /** The time when the cluster was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The connection string to use to connect to the Apache ZooKeeper cluster. */
+  ZookeeperConnectString: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The connection string to use to connect to the Apache ZooKeeper cluster on a TLS port. */
+  ZookeeperConnectStringTls: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Determines if there is an action required from the customer. */
+  CustomerActionStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.CustomerActionStatus),
+  },
+  /** The code and message that explain the cluster state. */
+  StateInfo: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      Code: v.optional(v.string()),
+      Message: v.optional(v.string()),
+    }),
+  },
+  // TODO: DescribeClusterV2 doesn't return it.
+  /** State of an asynchronous cluster operation selected by its operation ARN. */
+  OperationState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: KafkaClusterCreateParams,
+): CreateClusterV2Input => ({
+  ClusterName: params.ClusterName,
+  Tags: params.Tags,
+  Provisioned: {
+    BrokerNodeGroupInfo: params.BrokerNodeGroupInfo,
+    Rebalancing: params.Rebalancing,
+    ClientAuthentication: params.ClientAuthentication,
+    ConfigurationInfo: params.ConfigurationInfo,
+    EncryptionInfo: params.EncryptionInfo,
+    EnhancedMonitoring: params.EnhancedMonitoring,
+    OpenMonitoring: params.OpenMonitoring,
+    KafkaVersion: params.KafkaVersion,
+    LoggingInfo: params.LoggingInfo,
+    NumberOfBrokerNodes: params.NumberOfBrokerNodes,
+    StorageMode: params.StorageMode,
+  },
+  Serverless: params.Serverless,
+});
+
+const keyRequest = (key: KafkaClusterKey) => ({ ClusterArn: key.ClusterArn });
+
+const readParams = (output: DescribeClusterV2Output) => ({
+  ClusterName: output.ClusterInfo?.ClusterName,
+  Tags: output.ClusterInfo?.Tags,
+  BrokerNodeGroupInfo: output.ClusterInfo?.Provisioned?.BrokerNodeGroupInfo,
+  Rebalancing: output.ClusterInfo?.Provisioned?.Rebalancing,
+  ClientAuthentication: output.ClusterInfo?.Provisioned?.ClientAuthentication,
+  EncryptionInfo: output.ClusterInfo?.Provisioned?.EncryptionInfo,
+  EnhancedMonitoring: output.ClusterInfo?.Provisioned?.EnhancedMonitoring,
+  OpenMonitoring: output.ClusterInfo?.Provisioned?.OpenMonitoring,
+  KafkaVersion:
+    output.ClusterInfo?.Provisioned?.CurrentBrokerSoftwareInfo?.KafkaVersion,
+  LoggingInfo: output.ClusterInfo?.Provisioned?.LoggingInfo,
+  NumberOfBrokerNodes: output.ClusterInfo?.Provisioned?.NumberOfBrokerNodes,
+  StorageMode: output.ClusterInfo?.Provisioned?.StorageMode,
+  Serverless: output.ClusterInfo?.Serverless,
+  State: output.ClusterInfo?.State,
+  ClusterType: output.ClusterInfo?.ClusterType,
+  ActiveOperationArn: output.ClusterInfo?.ActiveOperationArn,
+  CreationTime: output.ClusterInfo?.CreationTime,
+  ZookeeperConnectString:
+    output.ClusterInfo?.Provisioned?.ZookeeperConnectString,
+  ZookeeperConnectStringTls:
+    output.ClusterInfo?.Provisioned?.ZookeeperConnectStringTls,
+  CustomerActionStatus: output.ClusterInfo?.Provisioned?.CustomerActionStatus,
+  StateInfo: output.ClusterInfo?.StateInfo,
+});
+
+/**
+ * An Amazon MSK Provisioned or Serverless cluster.
+ *
+ * Follows the blueprint `aws/kafka/cluster` at version 1.0.0.
+ */
+export const KafkaCluster = kafkaCluster
+  .defineSchema(kafkaClusterItems)
+  .defineOperations({
+    // TODO: CreateCluster can make the step instead of CreateClusterV2.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException refused.
+    // TODO: Use CreateClusterV2 with a Provisioned or Serverless request.
+    //   CreateCluster creates a Provisioned cluster. On both paths, use the
+    //   returned ARN to read the cluster and wait for it to become ACTIVE.
+    create: async (params) => {
+      const kafka = kafkaClient();
+      try {
+        const output = await kafka.createClusterV2(createRequest(params));
+        return { ClusterArn: output.ClusterArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeClusterV2Output | undefined;
+      const kafka = kafkaClient();
+      try {
+        output = await kafka.describeClusterV2(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.describeClusterV2);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KafkaCluster was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: DeleteCluster accepts the ARN and an optional current cluster
+    //   version. The response includes the cluster state while AWS removes the
+    //   cluster.
+    // TODO: the request of DeleteCluster leaves out CurrentVersion, since the
+    //   request is built from the key.
+    delete: async (key) => {
+      const kafka = kafkaClient();
+      try {
+        await kafka.deleteCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kafka.deleteCluster);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KafkaClusterDependencies>()
+  .deriveParams(async () => ({}));
+
+export type KafkaClusterInstance = InstanceType<typeof KafkaCluster>;

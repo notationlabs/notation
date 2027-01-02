@@ -1,12 +1,14 @@
 # AWS EKS
 
-Amazon EKS runs Kubernetes clusters. These resources manage a cluster, who can use it, the software that AWS installs in it, and which pods run on Fargate.
+Amazon EKS runs Kubernetes clusters. These resources manage a cluster, its nodes, who can use it, the software that AWS installs in it, and which pods run on Fargate.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a cluster without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`EKSCluster`](#cluster) | The Kubernetes control plane | **Untested** |
+| [`EKSNodegroup`](#node-group) | EC2 instances that run the pods | **Untested** |
+| [`EKSIdentityProviderConfig`](#identity-provider) | Sign-in with an OpenID Connect provider | **Untested** |
 | [`EKSAccessEntry`](#access-entry) | The access of an IAM role or user to the cluster | **Untested** |
 | [`EKSAccessPolicyAssociation`](#access-policy) | The permissions of an access entry | **Untested** |
 | [`EKSPodIdentityAssociation`](#pod-identity) | The IAM role of a Kubernetes service account | **Untested** |
@@ -26,7 +28,7 @@ Import the classes from `@notation/aws/resources/eks`. Every resource except the
 
 ## Cluster
 
-`EKSCluster` is **Untested**, and deploy never replaces it. It makes the control plane, which is the Kubernetes API server and its database. The nodes that run your pods are separate, unless you turn on [Auto Mode](#auto-mode).
+`EKSCluster` is **Untested**, and deploy never replaces it. It makes the control plane, which is the Kubernetes API server and its database. Add a [node group](#node-group) or a [Fargate profile](#fargate-profile) to run pods, or turn on [Auto Mode](#auto-mode).
 
 ```ts [infra/cluster.ts]
 import { EKSCluster } from "@notation/aws/resources/eks";
@@ -87,7 +89,7 @@ KubernetesNetworkConfig: { elasticLoadBalancing: { enabled: true } },
 **Deleting a cluster deletes everything that Kubernetes stores in it.** With `DeletionProtection: true`, deploy refuses to delete the cluster, and never turns the protection off itself. To delete the cluster:
 
 1. Delete the Kubernetes services and ingresses that have a load balancer. Otherwise the load balancers stay in your account.
-2. Delete the node groups and Fargate profiles.
+2. Delete the node groups and Fargate profiles. Deploy removes those in your code before the cluster.
 3. Set `DeletionProtection` to `false` and deploy.
 4. Remove the cluster from your code.
 
@@ -114,6 +116,125 @@ KubernetesNetworkConfig: { elasticLoadBalancing: { enabled: true } },
 | `Tags` | The tags as an object |
 
 Notation can't make a local cluster on an Outpost.
+
+## Node group
+
+`EKSNodegroup` is **Untested**, and deploy never replaces it. It runs EC2 instances as nodes of the cluster, and EKS installs and updates them:
+
+```ts [infra/cluster.ts]
+import { EKSNodegroup } from "@notation/aws/resources/eks";
+
+export const workers = new EKSNodegroup("shop:workers", {
+  config: {
+    ClusterName: shop.outputRef("Name"),
+    NodegroupName: "workers",
+    NodeRole: "arn:aws:iam::123456789012:role/shop-nodes",
+    Subnets: ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+    ScalingConfig: { minSize: 2, maxSize: 6 },
+    InstanceTypes: ["m7g.large"],
+    AmiType: "AL2023_ARM_64_STANDARD",
+    Labels: { pool: "workers" },
+    UpdateConfig: { maxUnavailable: 1 },
+  },
+});
+```
+
+The outputs are `NodegroupArn`, `AutoScalingGroupNames` and `RemoteAccessSecurityGroupId`. If EKS reports a problem with a running group, such as a missing IAM permission, deploy doesn't fail. Check the health of the group in EKS.
+
+### Number of nodes
+
+Cluster Autoscaler also changes the number of nodes, so deploy leaves the live number alone. It only changes the number when you change `desiredSize`, or when you move `minSize` or `maxSize` past it. Without `desiredSize`, a new group starts with `minSize` nodes.
+
+**EKS can stop nodes without regard to Pod disruption budgets when you lower the number.** So deploy refuses to remove nodes that something else added. It tells you the live number, which you can put in your code first.
+
+### Update the nodes
+
+A change of `Version`, `ReleaseVersion` or the version of `LaunchTemplate` replaces the nodes one after another, and **the data on their disks is lost**. EKS moves the pods first. If a Pod disruption budget blocks that, the update fails, because deploy never forces it.
+
+- **Upgrade the cluster first.** The nodes can't have a newer version than the cluster.
+- **Change `Version` and `ReleaseVersion` together** if you set both. With `Version` alone, EKS takes its newest AMI for that version.
+- **Deploy never goes back to an older version**, and ignores a newer one than in your code.
+- **Deploy waits for about 25 minutes.** If a large group takes longer, check the update in EKS, and deploy again when it is done.
+
+To use a launch template, refer to its default version. Each change of the [template](./ec2.md#launch-template) then also updates the nodes:
+
+```ts [infra/cluster.ts]
+LaunchTemplate: {
+  id: template.outputRef("LaunchTemplateId"),
+  version: template.outputRef("DefaultVersion"),
+},
+```
+
+If the template has an AMI of your own, leave out `Version` and `ReleaseVersion`.
+
+Deploy refuses these changes:
+
+- A change to a fixed parameter in the table below. Declare a second group, move the pods to it, and then remove the first one. Deploy doesn't notice if a fixed parameter differs in AWS
+- Another launch template, or the removal of one
+- The removal of a member of `UpdateConfig`, `NodeRepairConfig` or `WarmPoolConfig`, because AWS doesn't document what it does. You can swap a count for its percentage, but check the result in EKS
+
+### Delete a node group
+
+**When you remove a node group, EKS stops its nodes, and the data on their disks is lost.** Pods move only if other nodes have room for them.
+
+If it is the last managed group that uses its node role, nodes of your own with the same role can lose access to the cluster. Give that role an access entry first.
+
+### Node group reference
+
+| Parameter | Description |
+| :--- | :--- |
+| `ClusterName`, `NodegroupName` | Required, fixed |
+| `NodeRole` | Required, fixed. The ARN of the IAM role of the nodes |
+| `Subnets` | Required, fixed |
+| `ScalingConfig` | Required. `minSize`, `maxSize` and optionally `desiredSize` |
+| `InstanceTypes`, `AmiType`, `CapacityType` | Fixed. The instances, their AMI, and `"ON_DEMAND"`, `"SPOT"` or `"CAPACITY_BLOCK"` |
+| `DiskSize` | Fixed. The size of the root disk in GiB. Not with a launch template |
+| `RemoteAccess` | Fixed. SSH with the key `ec2SshKey` from `sourceSecurityGroups`. Both are required, because EKS would otherwise open SSH to the internet. Not with a launch template |
+| `Version`, `ReleaseVersion` | The Kubernetes version, such as `"1.33"`, and the version of the AMI |
+| `LaunchTemplate` | Either `id` or `name`, and the number of the `version` |
+| `Labels`, `Taints` | The complete labels and taints of the nodes. Deploy removes the others that EKS has for the group |
+| `UpdateConfig` | Either `maxUnavailable` or `maxUnavailablePercentage`, and optionally `updateStrategy` |
+| `NodeRepairConfig` | `enabled`, to replace unhealthy nodes, and its limits |
+| `WarmPoolConfig` | `enabled`, to keep stopped instances ready, and the size of the pool |
+| `Tags` | The tags as an object |
+
+## Identity provider
+
+`EKSIdentityProviderConfig` is **Untested**, and deploy never replaces it. It lets people sign in to the cluster with an OpenID Connect (OIDC) provider, such as Okta or Keycloak, instead of IAM:
+
+```ts [infra/cluster.ts]
+import { EKSIdentityProviderConfig } from "@notation/aws/resources/eks";
+
+export const staff = new EKSIdentityProviderConfig("shop:staff", {
+  config: {
+    ClusterName: shop.outputRef("Name"),
+    IdentityProviderConfigName: "staff",
+    IssuerUrl: "https://login.shop.example",
+    ClientId: "kubernetes",
+    UsernameClaim: "email",
+    GroupsClaim: "groups",
+    GroupsPrefix: "staff:",
+  },
+});
+```
+
+The provider only says who someone is. Give the groups, such as `staff:developers`, permissions with role bindings in the cluster. EKS must be able to reach `IssuerUrl` over the internet.
+
+| Parameter | Description |
+| :--- | :--- |
+| `ClusterName`, `IdentityProviderConfigName` | Required |
+| `IssuerUrl` | Required. The `https` address of the provider. Each provider of a cluster needs another one |
+| `ClientId` | Required. The client ID that the tokens are for |
+| `UsernameClaim`, `GroupsClaim` | The claims of the token with the user name and the groups |
+| `UsernamePrefix`, `GroupsPrefix` | What Kubernetes puts before the names |
+| `RequiredClaims` | Claims that a token must have, with their values |
+| `Tags` | The tags as an object |
+
+The output is `IdentityProviderConfigArn`.
+
+**Only `Tags` can change**, and deploy doesn't notice if other settings differ in AWS. To change them, remove the resource and deploy, then declare it again. Nobody can sign in with the provider in between.
+
+**When you remove the provider, its users lose their access to the cluster.** Keep an access entry for an IAM role, so that you can still get in. EKS can take many minutes to add or remove a provider.
 
 ## Access entry
 
@@ -291,6 +412,8 @@ The identity that deploys needs these actions of `eks`:
 | Used for | Actions |
 | :--- | :--- |
 | `EKSCluster` | `CreateCluster`, `DescribeCluster`, `UpdateClusterConfig`, `UpdateClusterVersion`, `AssociateEncryptionConfig`, `DescribeUpdate`, `DeleteCluster`, `CreateAccessEntry`, and `iam:PassRole` for its roles |
+| `EKSNodegroup` | `CreateNodegroup`, `DescribeNodegroup`, `UpdateNodegroupConfig`, `UpdateNodegroupVersion`, `DescribeUpdate`, `DeleteNodegroup`, and `iam:PassRole` for the node role. |
+| `EKSIdentityProviderConfig` | `AssociateIdentityProviderConfig`, `DescribeIdentityProviderConfig`, `DisassociateIdentityProviderConfig`, `DescribeUpdate` |
 | `EKSAccessEntry` | `CreateAccessEntry`, `DescribeAccessEntry`, `UpdateAccessEntry`, `DeleteAccessEntry` |
 | `EKSAccessPolicyAssociation` | `AssociateAccessPolicy`, `ListAssociatedAccessPolicies`, `DisassociateAccessPolicy` |
 | `EKSPodIdentityAssociation` | `CreatePodIdentityAssociation`, `DescribePodIdentityAssociation`, `ListPodIdentityAssociations`, `UpdatePodIdentityAssociation`, `DeletePodIdentityAssociation`, and `iam:PassRole` for its roles. A template also needs `iam:PassWorkloadIdentityTemplate` |

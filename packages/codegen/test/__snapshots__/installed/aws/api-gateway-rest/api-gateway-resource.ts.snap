@@ -1,0 +1,348 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateResourceInput,
+  UpdateResourceInput,
+  GetResourceOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayResourceInstance } from "src/resources/api-gateway-rest/api-gateway-resource";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/resource"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayResourceKey = {
+  RestApiId: string;
+  ResourceId: string;
+};
+
+export type APIGatewayResourceCreateParams = {
+  RestApiId: string;
+  ParentId: string;
+  PathPart: string;
+};
+
+export type APIGatewayResourceUpdateParams = {
+  ParentId: string;
+  PathPart: string;
+};
+
+export type APIGatewayResourceReadResult = {
+  Path?: string;
+  ResourceMethods?: v.InferOutput<
+    (typeof apiGatewayResourceItems)["ResourceMethods"]["value"]
+  >;
+};
+
+export type APIGatewayResourceSchema = {
+  Key: APIGatewayResourceKey;
+  CreateParams: APIGatewayResourceCreateParams;
+  UpdateParams: APIGatewayResourceUpdateParams;
+  ReadResult: APIGatewayResourceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayResourceDependencies = {
+  resource: APIGatewayResourceInstance;
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ResourceId.
+const apiGatewayResource = resource<APIGatewayResourceSchema>({
+  type: "aws/apiGatewayRest/APIGatewayResource",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayResourceItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The resource's identifier. */
+  ResourceId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The parent resource's identifier. */
+  ParentId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Use one path segment. A greedy path variable such as {proxy+} must be
+  //   at the end of a resource path.
+  /** The last path segment for this resource. */
+  PathPart: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The full path for this resource. */
+  Path: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Gets an API resource's method of a given HTTP verb. */
+  ResourceMethods: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /** The method's HTTP verb. */
+        httpMethod: v.optional(v.string()),
+        /** The method's authorization type. */
+        authorizationType: v.optional(v.string()),
+        /** The identifier of an Authorizer to use on this method. */
+        authorizerId: v.optional(v.string()),
+        /** A boolean flag specifying whether a valid ApiKey is required to invoke this method. */
+        apiKeyRequired: v.optional(v.boolean()),
+        /** The identifier of a RequestValidator for request validation. */
+        requestValidatorId: v.optional(v.string()),
+        /** A human-friendly operation identifier for the method. */
+        operationName: v.optional(v.string()),
+        /** A key-value map defining required or optional method request parameters that can be accepted by API Gateway. */
+        requestParameters: v.optional(v.record(v.string(), v.boolean())),
+        /** A key-value map specifying data schemas, represented by Model resources, (as the mapped value) of the request payloads of given content types (as the mapping key). */
+        requestModels: v.optional(v.record(v.string(), v.string())),
+        /** Gets a method response associated with a given HTTP status code. */
+        methodResponses: v.optional(
+          v.record(
+            v.string(),
+            v.object({
+              /** The method response's status code. */
+              statusCode: v.optional(v.string()),
+              /** A key-value map specifying required or optional response parameters that API Gateway can send back to the caller. */
+              responseParameters: v.optional(v.record(v.string(), v.boolean())),
+              /** Specifies the Model resources used for the response's content-type. */
+              responseModels: v.optional(v.record(v.string(), v.string())),
+            }),
+          ),
+        ),
+        /** Gets the method's integration responsible for passing the client-submitted request to the back end and performing necessary transformations to make the request compliant with the back end. */
+        methodIntegration: v.optional(
+          v.object({
+            /** Specifies an API method integration type. */
+            type: v.optional(
+              v.picklist(values["resourceMethods[].methodIntegration.type"]),
+            ),
+            /** Specifies the integration's HTTP method type. */
+            httpMethod: v.optional(v.string()),
+            /** Specifies Uniform Resource Identifier (URI) of the integration endpoint. */
+            uri: v.optional(v.string()),
+            /** The type of the network connection to the integration endpoint. */
+            connectionType: v.optional(
+              v.picklist(
+                values["resourceMethods[].methodIntegration.connectionType"],
+              ),
+            ),
+            /** The ID of the VpcLink used for the integration when connectionType=VPC_LINK and undefined, otherwise. */
+            connectionId: v.optional(v.string()),
+            /** Specifies the credentials required for the integration, if any. */
+            credentials: v.optional(v.string()),
+            /** A key-value map specifying request parameters that are passed from the method request to the back end. */
+            requestParameters: v.optional(v.record(v.string(), v.string())),
+            /** Represents a map of Velocity templates that are applied on the request payload based on the value of the Content-Type header sent by the client. */
+            requestTemplates: v.optional(v.record(v.string(), v.string())),
+            /** Specifies how the method request body of an unmapped content type will be passed through the integration request to the back end without transformation. */
+            passthroughBehavior: v.optional(v.string()),
+            /** Specifies how to handle request payload content type conversions. */
+            contentHandling: v.optional(
+              v.picklist(
+                values["resourceMethods[].methodIntegration.contentHandling"],
+              ),
+            ),
+            /** Custom timeout between 50 and 29,000 milliseconds. */
+            timeoutInMillis: v.optional(v.pipe(v.number(), v.integer())),
+            /** Specifies a group of related cached parameters. */
+            cacheNamespace: v.optional(v.string()),
+            /** A list of request parameters whose values API Gateway caches. */
+            cacheKeyParameters: v.optional(v.array(v.string())),
+            /** Specifies the integration's responses. */
+            integrationResponses: v.optional(
+              v.record(
+                v.string(),
+                v.object({
+                  /** Specifies the status code that is used to map the integration response to an existing MethodResponse. */
+                  statusCode: v.optional(v.string()),
+                  /** Specifies the regular expression (regex) pattern used to choose an integration response based on the response from the back end. */
+                  selectionPattern: v.optional(v.string()),
+                  /** A key-value map specifying response parameters that are passed to the method response from the back end. */
+                  responseParameters: v.optional(
+                    v.record(v.string(), v.string()),
+                  ),
+                  /** Specifies the templates used to transform the integration response body. */
+                  responseTemplates: v.optional(
+                    v.record(v.string(), v.string()),
+                  ),
+                  /** Specifies how to handle response payload content type conversions. */
+                  contentHandling: v.optional(
+                    v.picklist(
+                      values[
+                        "resourceMethods[].methodIntegration.integrationResponses[].contentHandling"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+            /** Specifies the TLS configuration for an integration. */
+            tlsConfig: v.optional(
+              v.object({
+                /** Specifies whether or not API Gateway skips verification that the certificate for an integration endpoint is issued by a supported certificate authority. */
+                insecureSkipVerification: v.optional(v.boolean()),
+              }),
+            ),
+            /** The response transfer mode of the integration. */
+            responseTransferMode: v.optional(
+              v.picklist(
+                values[
+                  "resourceMethods[].methodIntegration.responseTransferMode"
+                ],
+              ),
+            ),
+            /** The ALB or NLB ARN to send the request to. */
+            integrationTarget: v.optional(v.string()),
+          }),
+        ),
+        /** A list of authorization scopes configured on the method. */
+        authorizationScopes: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayResourceCreateParams,
+): CreateResourceInput => ({
+  restApiId: params.RestApiId,
+  parentId: params.ParentId,
+  pathPart: params.PathPart,
+});
+
+const updateRequest = (
+  key: APIGatewayResourceKey,
+  params: APIGatewayResourceUpdateParams,
+): UpdateResourceInput => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+});
+
+const keyRequest = (key: APIGatewayResourceKey) => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+});
+
+const readParams = (output: GetResourceOutput) => ({
+  ParentId: output.parentId,
+  PathPart: output.pathPart,
+  Path: output.path,
+  ResourceMethods: output.resourceMethods,
+});
+
+/**
+ * A node in a REST API resource tree, optionally with HTTP methods.
+ *
+ * Follows the blueprint `aws/api-gateway/resource` at version 1.0.0.
+ */
+export const APIGatewayResource = apiGatewayResource
+  .defineSchema(apiGatewayResourceItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createResource(createRequest(params));
+        return { ResourceId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetResource leaves out embed, which no field maps. A
+    //   query parameter to retrieve the specified resources embedded in the
+    //   returned Resource representation in the response.
+    read: async (key) => {
+      let output: GetResourceOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getResource(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getResource);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayResource was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateResource leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateResource leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateResource leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateResource leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateResource leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateResource(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteResource(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteResource);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayResourceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.resource.output.RestApiId,
+    ParentId: deps.resource.output.ResourceId,
+  }));
+
+export type APIGatewayResourceInstance = InstanceType<
+  typeof APIGatewayResource
+>;

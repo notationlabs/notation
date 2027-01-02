@@ -1,8 +1,8 @@
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 
-// The blueprints record these errors with the codes of the API, without the
-// ending `Fault`. The client compares them with the names that the SDK gives
-// them, so it doesn't recognise them.
+// The blueprints of RDS and Neptune record these errors with the codes of the
+// API, without the ending `Fault`. The client compares them with the names that
+// the SDK gives them, so it doesn't recognise them.
 const KINDS: Record<
   string,
   "not found" | "already exists" | "refused" | "retry"

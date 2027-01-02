@@ -1,0 +1,28 @@
+{
+  "blueprint": "cloudflare/access/mcp-portal",
+  "level": "untested",
+  "deletes": "endpoint, which MCP clients use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A portal can't move to another account. Replacing it would disconnect its MCP clients. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "allow_code_mode": {
+      "rejectClear": "AllowCodeMode can't be removed, because Cloudflare doesn't document what an update without it does. Set it to the value that fits CodeMode."
+    },
+    "code_mode": {
+      "rejectClear": "CodeMode can't be removed, because Cloudflare doesn't document what an update without it does. Set it to opt_in, which a new portal has."
+    },
+    "description": {
+      "rejectClear": "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one."
+    },
+    "secure_web_gateway": {
+      "default": false,
+      "clear": false
+    },
+    "servers": {
+      "external": true,
+      "default": [],
+      "clear": []
+    }
+  }
+}
