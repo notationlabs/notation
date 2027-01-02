@@ -301,6 +301,9 @@ export type Param = {
 
   /** The update that changes the param, in a generated resource. */
   update?: DraftOperation;
+
+  /** The call that removes the value, if `update` can only set it. */
+  clear?: Call;
   todos: string[];
 };
 
@@ -1075,11 +1078,13 @@ export function generate(
     const choice = spec.fields[path];
     return choice?.replace || choice?.rejectReplace;
   });
+  const clears = params.flatMap(({ clear }) => (clear ? [clear] : []));
   const idle =
     spec.updateCalls &&
     updates.find(
       (op) =>
         !needed.includes(op) &&
+        !clears.includes(op.call) &&
         !replaced.some(({ field }) => namesCall(field.updatedBy, op.call.name)),
     );
   if (idle) {
@@ -1090,7 +1095,7 @@ export function generate(
   checkPrerequisites(
     context,
     spec,
-    needed.map((op) => op.call.name),
+    [...needed.map((op) => op.call), ...clears].map(({ name }) => name),
     [read.call.name, ...(tags?.calls.keys() ?? [])],
     unsupported,
   );
@@ -1281,6 +1286,14 @@ export function generate(
       unsupported(`${param.path} is not an unreadable mutable input`);
     }
   }
+  const unseen = params.find(
+    ({ name, clear }) => clear && !values.at.has(name),
+  );
+  if (unseen) {
+    unsupported(
+      `${unseen.clear!.name} can't be in updateCalls, because ${read.call.name} doesn't return ${unseen.path}`,
+    );
+  }
   if (values.missing.size) {
     const listed = [...values.missing].filter((name) =>
       values.inEntries.has(name),
@@ -1309,6 +1322,16 @@ export function generate(
     unsupported(
       `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
+  }
+  for (const path of Object.keys(spec.unordered)) {
+    const returned = [
+      values.at,
+      ...operations.laterReads.map((later) => later.values),
+    ];
+    const problem = unorderedProblem(index, path, params, (name) =>
+      returned.some((read) => read.has(name)),
+    );
+    if (problem) unsupported(problem);
   }
   // Deploy would lose the resource if the create threw, and would report an input
   // that the service didn't apply as made if it didn't.
@@ -1613,8 +1636,9 @@ function generatedParams(
       }
       continue;
     }
-    const changes = updates.filter((op) =>
-      namesCall(field.updatedBy, op.call.name),
+    const clear = clearingCall(context, updates, path);
+    const changes = updates.filter(
+      (op) => op.call !== clear && namesCall(field.updatedBy, op.call.name),
     );
     const choice = spec.fields[path];
     // The blueprint names a call that changes the field, but not where the call
@@ -1732,8 +1756,13 @@ function generatedParams(
         ),
       immutable,
       update: changes[0],
+      clear,
       todos: [],
     });
+  }
+  for (const param of params.filter(({ clear }) => clear)) {
+    const problem = clearProblem(context, param, params);
+    if (problem) unsupported(problem);
   }
   for (const path of Object.keys(spec.fields)) {
     if (!params.some((param) => param.path === path)) {
@@ -1756,6 +1785,67 @@ function generatedParams(
     );
   }
   return params;
+}
+
+/**
+ * Returns the call of the updates that removes the value of an AWS field, such as
+ * `DeleteRolePermissionsBoundary`, if the blueprint says that it does and another
+ * update sets the value.
+ */
+function clearingCall(
+  { blueprint, index }: Context,
+  updates: DraftOperation[],
+  path: string,
+): Call | undefined {
+  const field = index.get(path);
+  if (
+    blueprint.provider !== "AWS" ||
+    field === tagsField(blueprint) ||
+    !field.clearRequest?.removes ||
+    !updates.some((op) => sentFields(index, op.call).includes(path))
+  ) {
+    return undefined;
+  }
+  return updates.find(
+    ({ call }) =>
+      namesCall(field.clearedBy, call.name) &&
+      !sentFields(index, call).includes(path),
+  )?.call;
+}
+
+/** Returns why deploy can't make the call that removes the value, if so. */
+function clearProblem(
+  context: Context,
+  { path, field, clear, update, required }: Param,
+  params: Param[],
+): string | undefined {
+  const { blueprint, index, keys } = context;
+  const { name, sends, returns } = clear!;
+  const step = context.operations
+    .get("update")!
+    .steps.find((step) => step.oneOfCalls.includes(name));
+  if (required) {
+    return `Leave ${name} out of updateCalls, because the config always has ${path}`;
+  }
+  // Otherwise a read would hide that someone removed the value.
+  if (!field.readWhenNeverSet?.omitted) {
+    return `The blueprint doesn't say that a read leaves out ${path} when it isn't set, so ${name} can't be in updateCalls`;
+  }
+  if (
+    !update ||
+    params.some((param) => param.path !== path && param.update === update) ||
+    step?.poll ||
+    sends.some((entry) => !isMapped(entry) || !keys.includes(entry.field)) ||
+    returns.some((entry) => FAILURES.test(entry.path.split("[]")[0]!)) ||
+    blueprint.fields.some(
+      (one) =>
+        one.name !== path &&
+        [one.updatedBy, one.clearedBy].some((calls) => namesCall(calls, name)),
+    )
+  ) {
+    return `${name} must take only the key and change only ${path} to be in updateCalls`;
+  }
+  return undefined;
 }
 
 /**
@@ -1813,6 +1903,33 @@ function memberProblem(
     first &&
     `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields${advice}`
   );
+}
+
+/**
+ * Returns why deploy can't compare a list without its order, if so. An entry of
+ * another list has no fixed place, so a list inside it has no counterpart in the
+ * config.
+ */
+function unorderedProblem(
+  index: FieldIndex,
+  path: string,
+  params: Param[],
+  isRead: (name: string) => boolean,
+): string | undefined {
+  const isList =
+    index.blueprint.provider === "AWS" &&
+    index.has(path) &&
+    index.get(path).role === "input" &&
+    parseType(index.get(path).type).collections[0] === "list" &&
+    index.ancestors(path).every((other) => index.get(other).type === "object");
+  if (!isList) {
+    return `Remove ${path} from unordered, which needs an AWS input that is a list and isn't inside another list or a map`;
+  }
+  const param = params.find((param) => param.path === topField(index, path));
+  if (!param || param.tags || param.immutable || !isRead(param.name)) {
+    return `Remove ${path} from unordered, because deploy doesn't compare it with a read`;
+  }
+  return undefined;
 }
 
 /** Returns an object that has no input left without the fields, if any. */
@@ -2408,6 +2525,44 @@ function changesPart(
     : undefined;
 }
 
+/** Returns why the decision on a URL-encoded field is missing or wrong, if so. */
+function encodingProblem(
+  index: FieldIndex,
+  { path, field, propertyType, immutable }: Param,
+  choice: Decisions["fields"][string] | undefined,
+  read: Call,
+): string | undefined {
+  const { provider, operations } = index.blueprint;
+  const isCompared =
+    provider === "AWS" &&
+    propertyType === "param" &&
+    !immutable &&
+    field.type === "string" &&
+    !choice?.writeOnly;
+  if (choice?.urlEncoded !== undefined) {
+    return isCompared
+      ? undefined
+      : `Leave out urlEncoded for ${path}, which needs an AWS string that an update changes and a read returns`;
+  }
+  if (!isCompared) return undefined;
+  // A note of the read names the field in words, such as `policy document`.
+  const words = path.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  const notes = [
+    ...field.notes,
+    ...[
+      ...(operations.find((op) => op.name === "read")?.notes ?? []),
+      ...(read.notes ?? []),
+    ].filter(({ behaviour }) => behaviour.toLowerCase().includes(words)),
+  ];
+  const note = notes.find(({ behaviour }) =>
+    /return[^.]*(URL|percent)-encoded/i.test(behaviour),
+  );
+  return (
+    note &&
+    `The blueprint says about ${path}: "${note.behaviour}" If it is JSON that ${read.name} returns URL-encoded, set urlEncoded in fields.${path} to the evidence. Otherwise, set it to false`
+  );
+}
+
 function applyFieldChoices(
   index: FieldIndex,
   params: Param[],
@@ -2423,6 +2578,8 @@ function applyFieldChoices(
     const { update } = param;
     const choice = spec.fields[path];
     param.name = choice?.name ?? param.name;
+    const encoding = encodingProblem(index, param, choice, read.call);
+    if (encoding) unsupported(encoding);
     if (choice?.required) {
       if (param.propertyType !== "param") {
         unsupported(`${path} is not an input`);
@@ -2543,6 +2700,21 @@ function applyFieldChoices(
       (param.required || param.propertyType !== "param")
     ) {
       unsupported(`${path} cannot have a default`);
+    }
+    if (param.clear) {
+      if (
+        choice?.required ||
+        (choice?.default ?? null) !== null ||
+        choice?.clear !== undefined ||
+        choice?.clearByOmission ||
+        choice?.rejectClear
+      ) {
+        unsupported(
+          `${param.clear.name} removes ${path}, so leave out required, default, clear, clearByOmission and rejectClear`,
+        );
+      }
+      spec.fields[path] = { ...choice, default: null };
+      continue;
     }
     const clear = field.clearRequest?.value;
     const clearsUnset =
@@ -5034,10 +5206,12 @@ ${kept
       leavesOutputs: [read, ...laterReads].some(({ code }) =>
         code.includes("withoutOutputs("),
       ),
+      decodesJson: body.code.some((code) => code.includes("withDecodedJson(")),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       checksFailures: body.code.some((code) => code.includes("checkFailures(")),
+      ordersLists: body.code.some((code) => code.includes("inConfigOrder(")),
       findsEntry:
         Boolean(spec) &&
         (shape.list !== undefined || context.lookup !== undefined),
@@ -5145,6 +5319,9 @@ type ImportedNames = {
   /** Whether the read leaves out the outputs inside an input. */
   leavesOutputs: boolean;
 
+  /** Whether the read decodes JSON. */
+  decodesJson: boolean;
+
   /** The functions that make deploy wait. */
   waits: string[];
 
@@ -5153,6 +5330,9 @@ type ImportedNames = {
 
   /** Whether the read finds the resource in a list. */
   findsEntry: boolean;
+
+  /** Whether the read puts lists in the order of the config. */
+  ordersLists: boolean;
 
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
@@ -5242,11 +5422,22 @@ function resourceImports(
     ...(names.findsEntry && !sharedLayout
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
       : []),
+    ...(names.ordersLists
+      ? [{ from: "src/resources/utils/config-order", names: ["inConfigOrder"] }]
+      : []),
     ...(names.leavesOutputs
       ? [
           {
             from: "src/resources/utils/without-outputs",
             names: ["withoutOutputs"],
+          },
+        ]
+      : []),
+    ...(names.decodesJson
+      ? [
+          {
+            from: "src/resources/utils/decoded-json",
+            names: ["withDecodedJson"],
           },
         ]
       : []),
@@ -5885,7 +6076,7 @@ function insideEntries(
   expression: string,
   mappings: Mapping[],
 ): [string, string][] {
-  const value = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+  const value = /^[\w$.]+!?$/.test(expression) ? expression : `(${expression})`;
   const inEntries = mappings.filter((entry) => entry.field.includes("[]"));
   const inside = mappings.filter((entry) => !inEntries.includes(entry));
   const projected =
@@ -5909,7 +6100,12 @@ function insideEntries(
     return [
       ...projected,
       ...inside.map((entry): [string, string] => [
-        binaryAs(index, entry.field, access(entry, true), "bytes"),
+        binaryAs(
+          index,
+          entry.field,
+          access(entry, !expression.endsWith("!")),
+          "bytes",
+        ),
         entry.path,
       ]),
     ];
@@ -6081,9 +6277,31 @@ function entryProjections(
   });
 }
 
+/**
+ * Whether a call fails without the param. The call can also take a required
+ * member of the param by itself, such as the ARN in a permissions boundary. It
+ * is then made only when this param changes.
+ */
+function needsValue(index: FieldIndex, { path, field }: Param, call: Call) {
+  return (
+    isRequiredBy(field, call.name) ||
+    (sentFields(index, call).every(
+      (other) => other === path || index.get(other).createOnly,
+    ) &&
+      call.sends
+        .filter(isMapped)
+        .some(
+          (entry) =>
+            index.ancestors(entry.field)[0] === path &&
+            isRequiredBy(index.get(entry.field), call.name),
+        ))
+  );
+}
+
 // A param left out of the config is unset with the value that the blueprint
 // lists for the update call.
 function updateSource(
+  index: FieldIndex,
   update: DraftOperation,
   repeated: Param[],
   spec?: Decisions,
@@ -6099,7 +6317,10 @@ function updateSource(
       if (choice?.clear !== undefined) {
         return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
       }
-      if (choice?.rejectClear && isRequiredBy(param.field, update.call.name)) {
+      if (
+        param.clear ||
+        (choice?.rejectClear && needsValue(index, param, update.call))
+      ) {
         return `params.${param.name}!`;
       }
       return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
@@ -6279,7 +6500,7 @@ function requestBuilders(
             immutable: param.immutable || param.update !== update,
           }))
         : params,
-      updateSource(update, repeated, context.spec),
+      updateSource(context.index, update, repeated, context.spec),
       omitted,
       false,
       Boolean(context.spec),
@@ -6374,7 +6595,9 @@ function readParams(
         `output${memberOf(readValues.get(param.name)!)}`,
         "text",
       );
-      const unset = context.spec && valueOfNull(param, context.spec);
+      const unset = param.clear
+        ? null
+        : context.spec && valueOfNull(param, context.spec);
       const outputs =
         context.spec && context.blueprint.provider === "AWS"
           ? outputsInside(context.index, param.path).map((path) =>
@@ -6575,6 +6798,15 @@ function operationBodies(
     ];
   };
 
+  const unordered = Object.keys(spec?.unordered ?? {}).map((path) => {
+    const top = topField(context.index, path);
+    const { name } = params.find((param) => param.path === top)!;
+    return `${name}${path.slice(top.length)}`;
+  });
+  const inOrderOfConfig = (value: string) =>
+    unordered.length
+      ? `inConfigOrder(${value}, params, ${JSON.stringify(unordered)})`
+      : value;
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A GraphQL answer has no status, so a delete whose blueprint has no `not
   // found` error can't tell a missing resource from a real failure.
@@ -6590,12 +6822,28 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
+  const encoded = params.filter(
+    (param) => spec?.fields[param.path]?.urlEncoded,
+  );
+  const inForm = (value: string) =>
+    encoded.length
+      ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`
+      : value;
+  const readArguments =
+    encoded.length || unordered.length
+      ? `, ${waits?.create ? "context" : "_context"}, params`
+      : waits?.create
+        ? ", context"
+        : "";
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
     operations.beforeDelete ||
     (spec &&
-      (checksOf(remove).length > 0 ||
+      (encoded.length > 0 ||
+        unordered.length > 0 ||
+        params.some((param) => param.clear) ||
+        checksOf(remove).length > 0 ||
         shape.list !== undefined ||
         shape.deleted ||
         shape.waits ||
@@ -6711,9 +6959,9 @@ function operationBodies(
       "mapToStandardCreateError",
       !preflight || sharedRead || Boolean(context.lookup),
     )}\n    },`,
-    `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
+    `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
@@ -6839,7 +7087,12 @@ ${
   }
 
   function updateOperation(): string {
-    if (operations.laterUpdates?.length) return updateOperations();
+    if (
+      operations.laterUpdates?.length ||
+      params.some((param) => param.clear)
+    ) {
+      return updateOperations();
+    }
     const wait = update && waits?.updates[0];
     const sent =
       update &&
@@ -6890,12 +7143,18 @@ ${sent}
         .filter((param) => param.update?.call.name === op.call.name)
         .map((param) => `${JSON.stringify(param.name)} in patch`);
       const wait = waits?.updates[i];
-      const sent = tryCall(
+      const cleared = params.find(
+        (param) => param.clear && param.update?.call.name === op.call.name,
+      );
+      const set = tryCall(
         make(op, `${updateRequest(updates, op)}(key, params${outputFor(op)})`),
         ["throw mapToStandardError(error);"],
         "mapToStandardError",
         false,
       );
+      const sent = cleared
+        ? `if (params.${cleared.name} == null) {\n${removed(cleared)}\n} else {\n${set}\n}`
+        : set;
       return `${todoLines(op.todos, "      ")}      if (${names.join(" || ")}) {
 ${waiting ? `        if (done < ${i + 1}) {\n` : ""}${sent}
 ${
@@ -6925,6 +7184,27 @@ ${checkState(wait)}        }`
       ...(tags ? tagUpdate(tags) : []),
       `    ${bodyEnd(waiting)},`,
     ].join("\n");
+  }
+
+  // The service can refuse the call if an interrupted update or someone else has
+  // already removed the value.
+  function removed({ name, clear }: Param): string {
+    const request = literal(
+      clear!.sends.filter(isMapped).map((entry): [string, string] => {
+        const key = keys.find((param) => param.path === entry.field)!;
+        return [`key.${key.name}`, entry.path];
+      }),
+      clear!.name,
+    );
+    return tryCall(
+      `await ${client.method(clear!)}(${request});`,
+      [
+        "const output = await readOutput(key);",
+        `if (readParams(output).${name} !== null) throw mapToStandardError(error);`,
+      ],
+      "mapToStandardError",
+      false,
+    );
   }
 
   function tagUpdate(tags: TagsCode): string[] {
