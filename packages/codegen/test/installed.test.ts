@@ -497,6 +497,10 @@ const typeErrors: Record<string, string[]> = {
   // These blueprints also refer to another resource of their own kind, such as
   // the source of a copy. The draft imports the type that it declares.
   "aws/glue/table": ["TS2440 Import declaration conflicts"],
+  // The draft can't tell that the create always answers with an ID.
+  "aws/route53/reusable-delegation-set": [
+    "TS2322 Type '(params: { readonly CallerReference: string; ",
+  ],
   "aws/rds/db-cluster-snapshot": ["TS2440 Import declaration conflicts"],
   "aws/rds/db-snapshot": ["TS2440 Import declaration conflicts"],
   "aws/neptune/db-cluster-parameter-group": [

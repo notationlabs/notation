@@ -2,21 +2,21 @@
 
 Route 53 answers DNS queries for your domains. A hosted zone holds the DNS records of a domain, and a health check lets Route 53 leave out a server that is down. A traffic policy describes how Route 53 answers queries, such as by location or weight.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them with a domain that no production traffic uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still update and destroy them.
-
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`AmazonRoute53HostedZone`](#hosted-zone) | The DNS zone of a domain | **Untested** |
-| [`AmazonRoute53ResourceRecordSet`](#record-set) | The records with the same name and type | **Untested** |
+| [`AmazonRoute53HostedZone`](#hosted-zone) | The DNS zone of a domain | |
+| [`AmazonRoute53ResourceRecordSet`](#record-set) | The records with the same name and type | |
 | [`AmazonRoute53HealthCheck`](#health-check) | A check that records can follow | **Untested** |
 | [`AmazonRoute53QueryLoggingConfig`](#query-logging) | The log of the DNS queries of a zone | **Untested** |
-| [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | **Untested** |
+| [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | |
 | [`AmazonRoute53TrafficPolicyInstance`](#traffic-policy-instance) | The records that a traffic policy makes for a name | **Untested** |
 | [`AmazonRoute53VPCAssociationAuthorization`](#vpc-association-authorization) | Lets a VPC of another account use a private zone | **Untested** |
-| [`AmazonRoute53ReusableDelegationSet`](#reusable-delegation-set) | Name servers that several zones share | **Untested** |
+| [`AmazonRoute53ReusableDelegationSet`](#reusable-delegation-set) | Name servers that several zones share | |
 | [`AmazonRoute53KeySigningKey`](#dnssec) | A key that DNSSEC needs to sign a zone | **Untested** |
 | [`AmazonRoute53DNSSEC`](#dnssec) | Whether Route 53 signs the answers of a zone | **Untested** |
-| [`AmazonRoute53CidrCollection`](#cidr-collection) | A named list of IP ranges for IP-based routing | **Untested** |
+| [`AmazonRoute53CidrCollection`](#cidr-collection) | A named list of IP ranges for IP-based routing | |
+
+> **An Untested resource only follows AWS's documentation.** Try it with a domain that no production traffic uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -25,6 +25,14 @@ Route 53 is an [optional service](./overview.md#optional-services), so install i
 ```
 
 Import the classes from the path of the service, `@notation/aws/resources/route53`.
+
+## Replacement
+
+Deploy also refuses to replace the resources that are tested, because that would take a domain offline or give it other name servers. Declare another resource with its own ID, move to it, and then remove the old one. Each section below says which changes need this.
+
+If you accept the loss, [`--replace` with `--override-loss-protection`](../../core/reconciliation.md#loss-protection) still replaces them. Only the `Name` of a CIDR collection can't change even then.
+
+**If someone deletes a zone outside Notation, deploy creates it again with another ID.** It then refuses to move the record sets of that zone to the new one. Pass both options for each of these record sets to create them again.
 
 ## Hosted zone
 
@@ -52,13 +60,15 @@ The output `NameServers` lists the zone's name servers. Set them at the registra
 | `Comment` | Up to 256 characters |
 | `Tags` | Up to 10 tags as an object. Deploy removes a tag that isn't in your code |
 
-Deploy refuses a change of `Name`, `VPC` or `DelegationSetId`.
+Deploy refuses a change of `Name`, `VPC` or `DelegationSetId`, because a new zone would have no records and other name servers. Route 53 doesn't create a zone for `example.com` or a name below it, because AWS reserves that domain.
 
 **An account can have several zones with the same name.** Deploy always creates a new zone, even if you already have one for the domain. If a create is interrupted, check for a zone that it left behind before you deploy again.
 
 **If you delete a zone, its name servers are gone.** A new zone for the domain gets others, and you have to set them at the registrar again. Route 53 refuses to delete a zone that has records other than its own `NS` and `SOA` records, or that has DNSSEC signing or accelerated recovery turned on. Notation never deletes records that it didn't create.
 
 Notation doesn't manage more VPCs of a private zone, its tier, Change Guardrails, public DNS fallback or accelerated recovery. Deploy leaves them as they are.
+
+The live tests cover a public zone, a private zone with one VPC, and a zone with a reusable delegation set. They don't query the name servers, and don't cover DNSSEC or accelerated recovery.
 
 ## Record set
 
@@ -99,7 +109,26 @@ new AmazonRoute53ResourceRecordSet("apex", {
 
 ### Routing policies
 
-With a routing policy, several record sets have the same name and type, and Route 53 chooses one for each query. Give each a `SetIdentifier` of its own, and the parameter of one policy:
+With a routing policy, several record sets have the same name and type, and Route 53 chooses one for each query. Give each a `SetIdentifier` of its own, and the parameter of one policy. This sends a tenth of the queries to a new server:
+
+```ts [infra/dns.ts]
+const shares = { old: 90, new: 10 };
+const servers = { old: "192.0.2.10", new: "192.0.2.20" };
+
+for (const name of ["old", "new"] as const) {
+  new AmazonRoute53ResourceRecordSet(`api-${name}`, {
+    config: {
+      HostedZoneId: zone.outputRef("Id"),
+      Name: "api.example.com",
+      Type: "A",
+      SetIdentifier: name,
+      Weight: shares[name],
+      TTL: 60,
+      ResourceRecords: [{ Value: servers[name] }],
+    },
+  });
+}
+```
 
 | Policy | Parameter |
 | :--- | :--- |
@@ -118,12 +147,14 @@ With a routing policy, several record sets have the same name and type, and Rout
 
 - **It never takes over a record set.** Deploy fails if one with the same name, type and `SetIdentifier` exists. This includes the `NS` and `SOA` records that Route 53 creates with the zone. Notation can't change them.
 - **It owns the whole record set.** An update replaces all of its values, so a value that someone added in the AWS console is lost.
-- **It refuses a change of `HostedZoneId`, `Name`, `Type` or `SetIdentifier`.** Declare a record set with another ID, and remove the old one.
+- **It refuses a change of `HostedZoneId`, `Name`, `Type` or `SetIdentifier`**, because the old name would stop resolving. Declare a record set with another ID, and remove the old one once nothing needs it.
 - **It doesn't wait for the name servers.** A change usually reaches them within 60 seconds. Resolvers can keep the old answer until its TTL is over.
 
 `Name` takes lowercase letters, digits, `-` and `_`, and `*` as the first label.
 
 If each deploy plans the same change, Route 53 stores the value in another form. Use the form that the plan shows as the current value.
+
+The live tests cover `A` and `TXT` records, a wildcard, an alias to a record set of the same zone, and every routing policy except Availability Zone affinity. They don't query the records. They also don't cover health checks, a `"PRIMARY"` failover record set, other record types or aliases to AWS resources.
 
 ## Health check
 
@@ -212,9 +243,9 @@ export const weighted = new Route53TrafficPolicyVersion("weighted-v2", {
 });
 ```
 
-**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your [traffic policy instances](#traffic-policy-instance) at its `Version`, then remove the old one. Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
+**Only `Comment` can change.** Deploy refuses any other change, because it would delete the old version first, and Route 53 deletes a traffic policy with its last version. To change the document, declare another version with another ID in your code. Point your [traffic policy instances](#traffic-policy-instance) at its `Version`, then remove the old one. Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
 
-Route 53 can still return a version after it is deleted. If someone deletes the version outside Notation, deploy might not notice. Deploy also can't see whether the document differs from your code.
+If someone deletes the version outside Notation, deploy creates a new one with another number. Deploy can't see whether the document differs from your code.
 
 If a deploy stops while it creates a version, Route 53 might have made it although Notation has no record of it. Look at the versions of the policy before you deploy again, and delete the one that you don't need.
 
@@ -222,9 +253,11 @@ If a deploy stops while it creates a version, Route 53 might have made it althou
 | :--- | :--- |
 | `Id` | Required. The ID of the traffic policy. Can't change |
 | `Document` | Required. The policy as JSON text, up to 102,400 characters. Can't change |
-| `Comment` | Required. Up to 1,024 characters |
+| `Comment` | Up to 1,024 characters |
 
 The output `Version` is the number that Route 53 gave the version.
+
+The live test doesn't cover a version that a traffic policy instance uses, because AWS charges for instances.
 
 ## Traffic policy instance
 
@@ -291,7 +324,6 @@ import { AmazonRoute53ReusableDelegationSet } from "@notation/aws/resources/rout
 
 export const nameServers = new AmazonRoute53ReusableDelegationSet(
   "name-servers",
-  { config: { CallerReference: "shop-name-servers-1" } },
 );
 
 export const shopZone = new AmazonRoute53HostedZone("shop-zone", {
@@ -302,9 +334,13 @@ export const shopZone = new AmazonRoute53HostedZone("shop-zone", {
 });
 ```
 
-`CallerReference` is required, and is a text of up to 128 characters that no earlier set has used. To make a set from the name servers of an existing zone, also give its ID as `HostedZoneId`. The output `NameServers` lists the name servers.
+The outputs are `Id` and `NameServers`, which lists the name servers. No parameter is required. To make a set from the name servers of an existing zone, give the ID of the zone as `HostedZoneId`. Deploy refuses to change it later, because a new set gets other name servers.
 
-Deploy refuses a change of both parameters. Route 53 refuses to delete a set that a zone uses. If you delete the set, a new one gets other name servers.
+**Route 53 refuses to delete a set that a zone uses, including the zone that it was made from.** So don't set `HostedZoneId` to a zone of the same deployment. Destroy deletes the set before that zone, and fails. If this happened, delete the zone in Route 53 and destroy again.
+
+If a deploy stops while it creates a set, Route 53 might have made it although Notation has no record of it. Look for it in Route 53 before you deploy again, and delete it if it is yours.
+
+The live tests cover a set with new name servers, and a zone that uses it. They don't cover a set that is made from a zone.
 
 ## DNSSEC
 
@@ -405,6 +441,8 @@ export const offices = new AmazonRoute53CidrCollection("offices", {
 
 **Notation doesn't manage the locations and IP ranges yet.** A new collection is empty, so add them with another tool, such as the AWS console. Deploy leaves them as they are. Route 53 refuses to delete a collection that still has IP ranges, so delete them yourself before you destroy the collection.
 
+The live tests cover the name, a record set that uses the collection, and the refusal to delete a collection with IP ranges.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -415,7 +453,7 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Record set | `ListResourceRecordSets`, `ChangeResourceRecordSets` |
 | Health check | `CreateHealthCheck`, `GetHealthCheck`, `UpdateHealthCheck`, `DeleteHealthCheck`, `ListTagsForResource`, `ChangeTagsForResource` |
 | Query logging | `CreateQueryLoggingConfig`, `GetQueryLoggingConfig`, `DeleteQueryLoggingConfig` |
-| Traffic policy version | `CreateTrafficPolicyVersion`, `GetTrafficPolicy`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |
+| Traffic policy version | `CreateTrafficPolicyVersion`, `ListTrafficPolicyVersions`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |
 | Traffic policy instance | `CreateTrafficPolicyInstance`, `GetTrafficPolicyInstance`, `UpdateTrafficPolicyInstance`, `DeleteTrafficPolicyInstance` |
 | VPC association authorization | `CreateVPCAssociationAuthorization`, `ListVPCAssociationAuthorizations`, `DeleteVPCAssociationAuthorization` |
 | Reusable delegation set | `CreateReusableDelegationSet`, `GetReusableDelegationSet`, `DeleteReusableDelegationSet` |

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { randomUUID } from "node:crypto";
 import {
   resource,
@@ -30,7 +30,6 @@ const amazonRoute53CidrCollection = resource<AmazonRoute53CidrCollectionSchema>(
     provider: "@notation/aws/resources/route53",
     // Route 53 refuses to delete a collection that has CIDR blocks.
     deletes: false,
-    untested: true,
   },
 );
 
@@ -65,10 +64,10 @@ const amazonRoute53CidrCollectionSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. A named collection of IP ranges for
- * IP-based routing. Create fails if the account has a collection with the
- * name. Deploy doesn't manage the locations and CIDR blocks in it, and can't
- * delete a collection that has any.
+ * A named collection of IP ranges for IP-based routing. Create fails if the
+ * account has a collection with the name. Deploy doesn't manage the locations
+ * and CIDR blocks in it, refuses to replace it, and can't delete a collection
+ * that has any.
  *
  * Follows the blueprint `aws/route53/cidr-collection` at version 1.0.1.
  */
@@ -131,6 +130,11 @@ export const AmazonRoute53CidrCollection =
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CIDR collection would change its ID, and a new one would have no CIDR blocks. Declare another collection with its own ID, move the record sets to it, then remove this one."
+        : undefined,
   });
 
 export type AmazonRoute53CidrCollectionInstance = InstanceType<

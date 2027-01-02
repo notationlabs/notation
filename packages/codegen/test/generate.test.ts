@@ -2058,6 +2058,38 @@ it("leaves out the members that AWS fills in", () => {
   ).toThrow("Leave out filledIn for RequireTLS");
 });
 
+it("finds a deleted resource and a removed value of a read", () => {
+  const version = loadBlueprint(
+    join(repo, `${awsInstalled}route53/traffic-policy-version.json`),
+  );
+  const choose = (choice: object, comment: object) =>
+    generate(version, {
+      blueprint: version.id,
+      deletes: false,
+      fields: {
+        Id: { external: true },
+        Comment: { default: "", clear: "", ...comment },
+      },
+      ...choice,
+    }).code;
+  const omittedWhenUnset = "The live test.";
+
+  // GetTrafficPolicy still returns a version that was deleted.
+  expect(choose({}, {})).toContain("getTrafficPolicy(");
+  const listed = { readCall: "ListTrafficPolicyVersions" };
+  const code = choose(listed, { omittedWhenUnset });
+  expect(code).not.toContain("getTrafficPolicy(");
+  expect(code).toMatch(
+    /\(entry\) => \[entry\.Id, entry\.Version\],\s+\[key\.Id, key\.Version\]/,
+  );
+
+  expect(choose(listed, {})).toContain("Comment: output.Comment,");
+  expect(code).toContain('Comment: output.Comment ?? "",');
+  expect(() => choose(listed, { default: null, omittedWhenUnset })).toThrow(
+    "omittedWhenUnset needs an AWS field with a default other than null, not Comment",
+  );
+});
+
 describe("an IAM role", () => {
   const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
   const encoded = { urlEncoded: "GetRole returns it URL-encoded." };

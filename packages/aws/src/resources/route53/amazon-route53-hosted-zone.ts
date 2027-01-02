@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import {
@@ -55,7 +55,6 @@ const amazonRoute53HostedZone = resource<AmazonRoute53HostedZoneSchema>({
   provider: "@notation/aws/resources/route53",
   // Route 53 refuses to delete a zone that has records of its own.
   deletes: "zone ID and assigned name servers",
-  untested: true,
 });
 
 const amazonRoute53HostedZoneSchema = amazonRoute53HostedZone.defineSchema({
@@ -119,10 +118,10 @@ const amazonRoute53HostedZoneSchema = amazonRoute53HostedZone.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A public or private DNS zone. An account
- * can have several zones with the same name, so create always makes another
- * one. Delete fails while the zone has records other than its own NS and SOA
- * records.
+ * A public or private DNS zone. An account can have several zones with the same
+ * name, so create always makes another one. Deploy refuses to replace a zone,
+ * because the new one would have other name servers. Delete fails while the
+ * zone has records other than its own NS and SOA records.
  *
  * The resource doesn't manage the tier, guardrails, public DNS fallback or
  * accelerated recovery of the zone. Deploy leaves them as they are.
@@ -186,6 +185,11 @@ export const AmazonRoute53HostedZone =
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this hosted zone would delete its records and give it other name servers, so its names would stop resolving. Declare another zone with its own ID, move the records and the registrar to it, then remove this one."
+        : undefined,
   });
 
 export type AmazonRoute53HostedZoneInstance = InstanceType<

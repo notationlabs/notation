@@ -504,13 +504,13 @@ export function generate(
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     // A read can find the resource in a list. The decisions can choose the
-    // list if the read doesn't take the key that they choose.
+    // list, such as when the read still returns a deleted resource.
     const lists =
       lifecycle === "read"
         ? context.operations.get("list" as Lifecycle)
         : undefined;
     const declared =
-      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+      selected && lists?.steps[0]?.oneOfCalls.includes(selected)
         ? lists
         : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
@@ -3381,6 +3381,16 @@ function applyFieldChoices(
       (param.required || param.propertyType !== "param")
     ) {
       unsupported(`${path} cannot have a default`);
+    }
+    if (
+      choice?.omittedWhenUnset &&
+      (index.blueprint.provider !== "AWS" ||
+        param.clear ||
+        (choice.default ?? null) === null)
+    ) {
+      unsupported(
+        `omittedWhenUnset needs an AWS field with a default other than null, not ${path}`,
+      );
     }
     if (param.clear) {
       if (
@@ -7433,11 +7443,17 @@ function saysUnset(nullWhen: string): boolean {
 
 /**
  * Returns the default to use when the provider reads an unset param as null.
- * Otherwise, every plan would show a change from null to the default.
+ * Otherwise, every plan would show a change from null to the default. The same
+ * goes for a field that a read leaves out only when it isn't set, as deploy
+ * otherwise takes it for one that wasn't read, and misses that someone removed
+ * the value.
  */
 export function valueOfNull(param: Param, spec: Decisions) {
-  const value = spec.fields[param.path]?.default;
-  return param.field.readWhenNeverSet?.value === "null" && value !== null
+  const choice = spec.fields[param.path];
+  const value = choice?.default;
+  return (param.field.readWhenNeverSet?.value === "null" ||
+    choice?.omittedWhenUnset) &&
+    value !== null
     ? value
     : undefined;
 }
