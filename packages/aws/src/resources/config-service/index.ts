@@ -5,4 +5,8 @@ export * from "./aws-config-configuration-recorder";
 export * from "./aws-config-conformance-pack";
 export * from "./aws-config-connector";
 export * from "./aws-config-delivery-channel";
+export * from "./aws-config-organization-config-rule";
+export * from "./aws-config-organization-conformance-pack";
 export * from "./aws-config-remediation-configuration";
+export * from "./aws-config-retention-configuration";
+export * from "./aws-config-stored-query";

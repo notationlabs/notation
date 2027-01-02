@@ -49,9 +49,14 @@ export function testLifecycle<T extends Options>(
   Resource: Constructor<T>,
   prefix: string,
   example: Example<NoInfer<T>>,
+  /** How many milliseconds the provider can take for each change. */
+  timeout?: number,
 ) {
-  it("deploys, reconciles and destroys", { tags: ["lifecycle"] }, () =>
-    runLifecycle(Resource, prefix, example),
+  it(
+    "deploys, reconciles and destroys",
+    // The test makes several changes, so it can need more than the usual limit.
+    { tags: ["lifecycle"], ...(timeout && { timeout: timeout * 4 }) },
+    () => runLifecycle(Resource, prefix, example, timeout),
   );
 }
 

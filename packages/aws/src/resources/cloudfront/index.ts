@@ -4,6 +4,7 @@ export * from "./cloud-front-continuous-deployment-policy";
 export * from "./cloud-front-distribution";
 export * from "./cloud-front-field-level-encryption-profile";
 export * from "./cloud-front-key-group";
+export * from "./cloud-front-key-value-store";
 export * from "./cloud-front-monitoring-subscription";
 export * from "./cloud-front-origin-access-control";
 export * from "./cloud-front-origin-request-policy";

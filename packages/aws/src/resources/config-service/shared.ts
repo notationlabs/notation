@@ -71,3 +71,30 @@ export async function setTags(
     }),
   );
 }
+
+/** Returns undefined unless the text is a JSON object. */
+export function parsedJson(text: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The order of the members and white space mean nothing to a rule. */
+export function sameJson(live: string | undefined, wanted: string): boolean {
+  const actual = parsedJson(live || "{}");
+  const config = parsedJson(wanted);
+  return (
+    actual !== undefined &&
+    config !== undefined &&
+    JSON.stringify(Object.entries(actual).sort(byName)) ===
+      JSON.stringify(Object.entries(config).sort(byName))
+  );
+}
+
+const byName = ([a]: [string, unknown], [b]: [string, unknown]) =>
+  a < b ? -1 : 1;
