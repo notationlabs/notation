@@ -2494,7 +2494,7 @@ function applyFieldChoices(
             !(
               isSharedLayout(
                 layoutOf(index.blueprint.provider.toLowerCase()),
-              ) && field.type === "map<string, string>"
+              ) && /^map<string, (string|json)>$/.test(field.type)
             )) ||
           choice?.default !== undefined ||
           choice?.clear !== undefined))

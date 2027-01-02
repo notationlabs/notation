@@ -592,16 +592,21 @@ describe("a provider without a layout of its own", () => {
     expect(() => generate(source, decisions)).toThrow("might reset policy");
   });
 
-  it("hides a map of secrets", () => {
+  it.each(["string", "json"])("hides a map of secret %s values", (value) => {
     const source = structuredClone(milestone);
     source.fields.push(
-      field("env", "input", "map<string, string>", {
+      field("env", "input", `map<string, ${value}>`, {
         sensitive: true,
       }) as never,
     );
     source.calls[0]!.sends.push(map("env") as never);
+    source.calls
+      .find(({ name }) => name === calls.read)!
+      .returns.push(map("env") as never);
     const { code } = generate(source, { blueprint: source.id, deletes: false });
     expect(code).toMatch(/Env: \{[^}]*sensitive: true/);
+    // State would otherwise hold what the provider returns as text.
+    expect(code.split("readParams = ")[1]!.split("});")[0]).not.toMatch(/env/i);
   });
 
   it("still refuses an existing resource if the create returns only a secret", () => {

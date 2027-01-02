@@ -1,0 +1,54 @@
+{
+  "blueprint": "e2b/sandboxes/sandbox",
+  "level": "untested",
+  "name": "Sandbox",
+  "deletes": "files and memory",
+  "updateCalls": [
+    "POST /sandboxes/{sandboxID}/timeout",
+    "PUT /sandboxes/{sandboxID}/paused-retention"
+  ],
+  "waitStates": {},
+  "fields": {
+    "templateID": {
+      "external": true
+    },
+    "timeout": {
+      "required": true,
+      "writeOnly": true
+    },
+    "allow_internet_access": {
+      "replace": true
+    },
+    "allowOut": {
+      "replace": true
+    },
+    "denyOut": {
+      "replace": true
+    },
+    "dnsServers": {
+      "replace": true
+    },
+    "pausedRetentionSeconds": {
+      "default": null,
+      "clear": null
+    },
+    "volumeMounts": {
+      "external": true
+    },
+    "rules": {
+      "replace": true
+    }
+  },
+  "secrets": {
+    "envVars": true,
+    "rules": true
+  },
+  "omitFields": [
+    "mcp",
+    "egressProxy",
+    "iam",
+    "envdAccessToken",
+    "trafficAccessToken"
+  ],
+  "omitRequests": ["Idempotency-Key"]
+}
