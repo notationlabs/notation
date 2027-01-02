@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/transfer/host-key",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ServerId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "StorageType": {
+      "rejectClear": "AWS doesn't say how an update removes StorageType. Set it to another value instead."
+    },
+    "KmsKey": {
+      "external": true,
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes KmsKey. Set it to another value instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint says that ImportHostKey creates the host key, and AWS assigns its ID. The blueprint lists ResourceExistsException for the create if the resource already exists. The request has no idempotency token.",
+  "readLagsCreate": true
+}

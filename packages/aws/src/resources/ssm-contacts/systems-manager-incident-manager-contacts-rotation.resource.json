@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ssm-contacts/rotation",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["IdempotencyToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is IdempotencyToken, which the blueprint describes as \"Token for retrying the same create request. Maximum length is 2,048 characters.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "omitFields": ["Recurrence.ShiftCoverages"],
+  "tags": {
+    "resource": "RotationArn"
+  },
+  "fields": {
+    "ContactIds": {
+      "external": true
+    },
+    "StartTime": {
+      "rejectClear": "AWS doesn't say how an update removes StartTime. Set it to another value instead."
+    }
+  }
+}
