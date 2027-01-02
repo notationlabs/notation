@@ -8,5 +8,10 @@
     "PUT /zones/{id_or_name}/rrsets/{rr_name}/{rr_type}",
     "POST /zones/{id_or_name}/rrsets/{rr_name}/{rr_type}/actions/set_records",
     "POST /zones/{id_or_name}/rrsets/{rr_name}/{rr_type}/actions/change_ttl"
-  ]
+  ],
+  "fields": {
+    "records": {
+      "membersEvidence": "Hetzner's API reference says of set_records: \"Overwrites the resource records (RRs) of an existing RRSet in the Zone.\""
+    }
+  }
 }

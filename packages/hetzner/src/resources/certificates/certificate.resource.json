@@ -11,5 +11,15 @@
     "labels": {
       "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     }
+  },
+  "waitStates": {
+    "status.issuance": [
+      "pending"
+    ]
+  },
+  "failedStates": {
+    "status.issuance": [
+      "failed"
+    ]
   }
 }

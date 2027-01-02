@@ -7,5 +7,10 @@
   "updateCalls": [
     "PUT /firewalls/{id}",
     "POST /firewalls/{id}/actions/set_rules"
-  ]
+  ],
+  "fields": {
+    "rules": {
+      "membersEvidence": "Hetzner's API reference says of set_rules: \"Overwrites the existing rules with the given ones. Pass an empty array to remove all rules.\""
+    }
+  }
 }

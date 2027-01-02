@@ -8,5 +8,11 @@
     "PUT /zones/{id_or_name}",
     "POST /zones/{id_or_name}/actions/change_ttl",
     "POST /zones/{id_or_name}/actions/change_primary_nameservers"
-  ]
+  ],
+  "fields": {
+    "primary_nameservers": {
+      "membersEvidence": "Hetzner's API reference says of change_primary_nameservers: \"Overwrites the primary nameservers of a Zone.\""
+    }
+  },
+  "newKeyEvidence": "Hetzner's API reference says that this POST creates a Zone, and that a name that is taken answers uniqueness_error."
 }

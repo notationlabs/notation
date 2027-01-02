@@ -19,5 +19,8 @@
     "labels": {
       "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
     }
-  }
+  },
+  "omitRequests": [
+    "server"
+  ]
 }

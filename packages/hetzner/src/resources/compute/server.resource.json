@@ -8,6 +8,45 @@
     "PUT /servers/{id}"
   ],
   "secrets": {
-    "root_password": false
-  }
+    "root_password": false,
+    "private_net[].network": false,
+    "private_net[].ip": false,
+    "private_net[].alias_ips": false,
+    "private_net[].mac_address": false
+  },
+  "fields": {
+    "server_type": {
+      "rejectReplace": "Notation can't change ServerType yet, because a new Server would lose the disk. Put ServerType back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "image": {
+      "rejectReplace": "Notation can't change Image yet, because a new Server would lose the disk. Put Image back, or add a Server with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "placement_group": {
+      "rejectReplace": "Notation can't change PlacementGroup yet, because a new Server would lose the disk. Put PlacementGroup back, or add a Server with another ID and remove this one when nothing uses it",
+      "external": true
+    },
+    "user_data": {
+      "rejectReplace": "Notation can't change UserData yet, because a new Server would lose the disk. Put UserData back, or add a Server with another ID and remove this one when nothing uses it"
+    },
+    "ssh_keys": {
+      "external": true
+    },
+    "volumes": {
+      "external": true
+    },
+    "networks": {
+      "external": true
+    },
+    "firewalls": {
+      "external": true
+    },
+    "labels": {
+      "rejectClear": "Notation can't remove Labels yet. Set a value instead of removing it"
+    },
+    "public_net": {
+      "external": true
+    }
+  },
+  "waitForDelete": true
 }
