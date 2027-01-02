@@ -130,6 +130,15 @@ const refused: Record<string, string> = {
     "DescribeLoadBalancers sends LoadBalancerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/target-group":
     "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/target-registration":
+    "RegisterTargets sends Targets[].Id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing/backend-server-policies":
+    "The blueprint has no read operation",
+  "aws/elastic-load-balancing/instance-registration":
+    "RegisterInstancesWithLoadBalancer sends Instances[].InstanceId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing/listener": "The blueprint has no read operation",
+  "aws/elastic-load-balancing/load-balancer":
+    "DescribeLoadBalancers sends LoadBalancerNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elasticache/cache-parameter-group":
     "ModifyCacheParameterGroup sends Parameters, which the request can't set",
   "aws/emr/cluster":
@@ -202,6 +211,12 @@ const refused: Record<string, string> = {
     "EnableSecurityHub doesn't return HubArn, a key that AWS assigns",
   "aws/securityhub/standard":
     "BatchEnableStandards sends StandardsSubscriptionRequests[].StandardsArn, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/servicediscovery/http-namespace":
+    "CreateHttpNamespace doesn't return Id, a key that AWS assigns",
+  "aws/servicediscovery/private-dns-namespace":
+    "The blueprint has no read operation",
+  "aws/servicediscovery/public-dns-namespace":
+    "The blueprint has no read operation",
   "aws/sesv2/email-identity-policy": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",

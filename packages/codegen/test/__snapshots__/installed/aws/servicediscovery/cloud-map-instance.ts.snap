@@ -1,0 +1,247 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  RegisterInstanceInput,
+  GetInstanceOutput,
+} from "@notation/blueprints-aws-servicediscovery";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudMapClient } from "src/resources/servicediscovery/client";
+import type { CloudMapServiceInstance } from "src/resources/servicediscovery/cloud-map-service";
+
+export type CloudMapInstanceKey = {
+  ServiceId: string;
+  InstanceId: string;
+};
+
+export type CloudMapInstanceCreateParams = {
+  ServiceId: string;
+  InstanceId: string;
+  Attributes: Record<string, string>;
+};
+
+export type CloudMapInstanceUpdateParams = {
+  Attributes: Record<string, string>;
+};
+
+export type CloudMapInstanceReadResult = {
+  ResourceOwner?: string;
+  CreatorRequestId?: string;
+  CreatedByAccount?: string;
+};
+
+export type CloudMapInstanceSchema = {
+  Key: CloudMapInstanceKey;
+  CreateParams: CloudMapInstanceCreateParams;
+  UpdateParams: CloudMapInstanceUpdateParams;
+  ReadResult: CloudMapInstanceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudMapInstanceDependencies = {
+  cloudMapService: CloudMapServiceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const cloudMapInstance = resource<CloudMapInstanceSchema>({
+  type: "aws/servicediscovery/CloudMapInstance",
+  provider: "@notation/aws/resources/servicediscovery",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const cloudMapInstanceItems = {
+  // TODO: check: 0 to 255 characters.
+  /**
+   * The ID or Amazon Resource Name (ARN) of the service that you want to use for settings for the instance.
+   *
+   * Constraint: 0 to 255 characters
+   */
+  ServiceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 64 characters, matching ^[0-9a-zA-Z_/:.@-]+$.
+  // TODO: DNS exposes the instance ID for SRV records in a public DNS
+  //   namespace. Public DNS namespaces can also expose registration attributes.
+  /**
+   * An identifier that you want to associate with the instance.
+   *
+   * Constraint: 0 to 64 characters, matching ^[0-9a-zA-Z_/:.@-]+$
+   */
+  InstanceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Supply AWS_INSTANCE_CNAME for CNAME records. Supply AWS_INSTANCE_IPV4
+  //   for A records and AWS_INSTANCE_IPV6 for AAAA records. SRV requires at least
+  //   one IP address plus AWS_INSTANCE_PORT. Route 53 health checks also require
+  //   AWS_INSTANCE_PORT.
+  // TODO: AWS_ALIAS_DNS_NAME takes an Elastic Load Balancing DNS name and
+  //   requires WEIGHTED routing and an A or AAAA record. Leave out AWS_INSTANCE
+  //   attributes when sending it. Cloud Map does not support this key in AWS
+  //   GovCloud (US).
+  // TODO: In an HTTP namespace, AWS_EC2_INSTANCE_ID takes the EC2 instance ID
+  //   and fills AWS_INSTANCE_IPV4 with its primary private IPv4 address.
+  //   AWS_INIT_HEALTH_STATUS is the only other key you can send with it.
+  // TODO: With a custom health check, AWS_INIT_HEALTH_STATUS accepts HEALTHY or
+  //   UNHEALTHY as the initial state and defaults to HEALTHY.
+  /** A string map that contains the following information for the service that you specify in ServiceId: */
+  Attributes: {
+    propertyType: "param",
+    presence: "required",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The ID of the Amazon Web Services account that created the namespace that contains the service that the instance is associated with. */
+  ResourceOwner: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetInstance returns a stored creator request ID. RegisterInstance
+  //   takes a request token for retrying registration requests.
+  /** A unique string that identifies the request and that allows failed RegisterInstance requests to be retried without the risk of executing the operation twice. */
+  CreatorRequestId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Amazon Web Services account that registered the instance. */
+  CreatedByAccount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudMapInstanceCreateParams,
+): RegisterInstanceInput => ({
+  ServiceId: params.ServiceId,
+  InstanceId: params.InstanceId,
+  Attributes: params.Attributes,
+});
+
+const updateRequest = (
+  key: CloudMapInstanceKey,
+  params: CloudMapInstanceUpdateParams,
+): RegisterInstanceInput => ({
+  ServiceId: key.ServiceId,
+  InstanceId: key.InstanceId,
+  Attributes: params.Attributes,
+});
+
+const keyRequest = (key: CloudMapInstanceKey) => ({
+  ServiceId: key.ServiceId,
+  InstanceId: key.InstanceId,
+});
+
+const readParams = (output: GetInstanceOutput) => ({
+  Attributes: output.Instance?.Attributes,
+  ResourceOwner: output.ResourceOwner,
+  CreatorRequestId: output.Instance?.CreatorRequestId,
+  CreatedByAccount: output.Instance?.CreatedByAccount,
+});
+
+/**
+ * Registers an endpoint and its attributes with a Cloud Map service.
+ *
+ * Follows the blueprint `aws/servicediscovery/instance` at version 1.0.0.
+ */
+export const CloudMapInstance = cloudMapInstance
+  .defineSchema(cloudMapInstanceItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: Pass the returned OperationId to GetOperation. Continue polling
+    //   during SUBMITTED or PENDING. SUCCESS completes the operation. FAIL ends
+    //   the operation and provides an ErrorMessage and an associated ErrorCode
+    //   when available. For a shared namespace, also pass its owner account as
+    //   OwnerAccount.
+    // TODO: Cloud Map creates or updates the DNS records configured on the
+    //   service and creates a Route 53 health check if configured.
+    // TODO: the request of RegisterInstance leaves out CreatorRequestId, which
+    //   no field maps. A unique string that identifies the request and that
+    //   allows failed RegisterInstance requests to be retried without the risk of
+    //   executing the operation twice.
+    create: async (params) => {
+      const cloudMap = cloudMapClient();
+      try {
+        await cloudMap.registerInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetInstanceOutput | undefined;
+      const cloudMap = cloudMapClient();
+      try {
+        output = await cloudMap.getInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudMap.getInstance);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("CloudMapInstance was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Pass the returned OperationId to GetOperation. Continue polling
+    //   during SUBMITTED or PENDING. SUCCESS completes the operation. FAIL ends
+    //   the operation and provides an ErrorMessage and an associated ErrorCode
+    //   when available. For a shared namespace, also pass its owner account as
+    //   OwnerAccount.
+    // TODO: Cloud Map updates the existing DNS records and replaces an existing
+    //   Route 53 health check. The old check can remain visible through Route 53
+    //   for a short time.
+    // TODO: the request of RegisterInstance leaves out CreatorRequestId, which
+    //   no field maps. A unique string that identifies the request and that
+    //   allows failed RegisterInstance requests to be retried without the risk of
+    //   executing the operation twice.
+    update: async (key, _patch, params) => {
+      const cloudMap = cloudMapClient();
+      try {
+        await cloudMap.registerInstance(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Pass the returned OperationId to GetOperation. Continue polling
+    //   during SUBMITTED or PENDING. SUCCESS completes the operation. FAIL ends
+    //   the operation and provides an ErrorMessage and an associated ErrorCode
+    //   when available. For a shared namespace, also pass its owner account as
+    //   OwnerAccount.
+    // TODO: Cloud Map deletes the DNS records and health check that it created
+    //   for the instance, if present.
+    delete: async (key) => {
+      const cloudMap = cloudMapClient();
+      try {
+        await cloudMap.deregisterInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudMap.deregisterInstance);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudMapInstanceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ServiceId: deps.cloudMapService.output.Id,
+  }));
+
+export type CloudMapInstanceInstance = InstanceType<typeof CloudMapInstance>;
