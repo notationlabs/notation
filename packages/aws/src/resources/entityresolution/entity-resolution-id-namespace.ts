@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { entityResolutionClient } from "src/resources/entityresolution/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -276,6 +280,25 @@ const readParams = (output: NonNullable<GetIdNamespaceOutput>) => ({
   IdNamespaceArn: output.idNamespaceArn,
 });
 
+const readOutput = async (key: EntityResolutionIdNamespaceKey) => {
+  let output: GetIdNamespaceOutput | undefined;
+  const entityResolution = entityResolutionClient();
+  try {
+    output = await entityResolution.getIdNamespace(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, entityResolution.getIdNamespace);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "EntityResolutionIdNamespace was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Describes a source or target dataset, and
  * how it can be used, in an ID mapping workflow.
@@ -286,18 +309,16 @@ export const EntityResolutionIdNamespace = entityResolutionIdNamespace
   .defineSchema(entityResolutionIdNamespaceItems)
   .defineOperations({
     create: async (params) => {
-      const entityResolution = entityResolutionClient();
-      try {
-        await entityResolution.getIdNamespace(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing EntityResolutionIdNamespace.",
         );
-      } catch (error) {
-        const known = matchError(error, entityResolution.getIdNamespace);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const entityResolution = entityResolutionClient();
       try {
         await entityResolution.createIdNamespace(createRequest(params));
       } catch (error) {
@@ -308,21 +329,7 @@ export const EntityResolutionIdNamespace = entityResolutionIdNamespace
     },
 
     read: async (key) => {
-      let output: GetIdNamespaceOutput | undefined;
-      const entityResolution = entityResolutionClient();
-      try {
-        output = await entityResolution.getIdNamespace(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, entityResolution.getIdNamespace);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "EntityResolutionIdNamespace was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -345,11 +352,19 @@ export const EntityResolutionIdNamespace = entityResolutionIdNamespace
         throw new Error(
           "AWS does not document how to remove the role. Set it to the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "InputSourceConfig",
+        "IdMappingWorkflowProperties",
+        "RoleArn",
+      ]);
       const entityResolution = entityResolutionClient();
       try {
-        await entityResolution.updateIdNamespace(updateRequest(key, params));
+        await entityResolution.updateIdNamespace(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

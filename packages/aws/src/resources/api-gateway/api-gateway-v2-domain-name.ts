@@ -20,6 +20,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type APIGatewayV2DomainNameKey = {
   DomainName: string;
@@ -241,10 +245,16 @@ export const APIGatewayV2DomainName = apiGatewayV2DomainName
     update: async (key, patch, params) => {
       const apiGatewayV2 = apiGatewayV2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "MutualTlsAuthentication",
+        ]);
         try {
-          await apiGatewayV2.updateDomainName(updateRequest(key, params));
+          await apiGatewayV2.updateDomainName(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

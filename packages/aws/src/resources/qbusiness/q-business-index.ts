@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -278,10 +282,17 @@ export const QBusinessIndex = qBusinessIndex
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+              "CapacityConfiguration",
+            ]);
             try {
-              await qBusiness.updateIndex(updateRequest(key, params));
+              await qBusiness.updateIndex(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update QBusinessIndex", context, {
               updated: true,

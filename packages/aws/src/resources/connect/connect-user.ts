@@ -28,6 +28,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -575,19 +579,33 @@ export const ConnectUser = connectUser
         "PersistentConnectionConfigs" in patch ||
         "VoiceEnhancementConfigs" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "AutoAcceptConfigs",
+          "AfterContactWorkConfigs",
+          "PhoneNumberConfigs",
+          "PersistentConnectionConfigs",
+          "VoiceEnhancementConfigs",
+        ]);
         try {
-          await connect.updateUserConfig(updateUserConfigRequest(key, params));
+          await connect.updateUserConfig(
+            updateUserConfigRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("HierarchyGroupId" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "HierarchyGroupId",
+        ]);
         try {
           await connect.updateUserHierarchy(
-            updateUserHierarchyRequest(key, params),
+            updateUserHierarchyRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("IdentityInfo" in patch) {

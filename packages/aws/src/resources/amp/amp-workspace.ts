@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AMPWorkspaceKey = {
   WorkspaceId: string;
@@ -223,10 +227,16 @@ export const AMPWorkspace = ampWorkspace
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Alias",
+            ]);
             try {
-              await amp.updateWorkspaceAlias(updateRequest(key, params));
+              await amp.updateWorkspaceAlias(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update AMPWorkspace", context, {
               updated: true,

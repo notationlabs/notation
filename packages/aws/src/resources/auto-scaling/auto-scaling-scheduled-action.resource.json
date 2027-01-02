@@ -32,7 +32,8 @@
       "rejectClear": "AWS doesn't say how to remove TimeZone. Set it to another value instead."
     },
     "Time": {
-      "rejectClear": "AWS doesn't say how to remove Time. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove Time. Set it to another value instead.",
+      "notSentBack": "AWS no longer uses it. It repeats StartTime, and AWS refuses it if the two differ."
     }
   },
   "acceptCreateRace": {

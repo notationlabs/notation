@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { kendraClient } from "src/resources/kendra/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -212,6 +216,25 @@ const readParams = (
   HierarchicalAccessControlList: output.HierarchicalAccessControlList,
 });
 
+const readOutput = async (key: KendraAccessControlConfigurationKey) => {
+  let output: DescribeAccessControlConfigurationOutput | undefined;
+  const kendra = kendraClient();
+  try {
+    output = await kendra.describeAccessControlConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, kendra.describeAccessControlConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "KendraAccessControlConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines the users and groups that can
  * access associated documents.
@@ -241,26 +264,7 @@ export const KendraAccessControlConfiguration = kendraAccessControlConfiguration
     },
 
     read: async (key) => {
-      let output: DescribeAccessControlConfigurationOutput | undefined;
-      const kendra = kendraClient();
-      try {
-        output = await kendra.describeAccessControlConfiguration(
-          keyRequest(key),
-        );
-      } catch (error) {
-        const known = matchError(
-          error,
-          kendra.describeAccessControlConfiguration,
-        );
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "KendraAccessControlConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -283,13 +287,19 @@ export const KendraAccessControlConfiguration = kendraAccessControlConfiguration
         throw new Error(
           "AWS doesn't document how an update removes HierarchicalAccessControlList. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "AccessControlList",
+        "HierarchicalAccessControlList",
+      ]);
       const kendra = kendraClient();
       try {
         await kendra.updateAccessControlConfiguration(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { nextGenerationResilienceHubClient } from "src/resources/resiliencehubv2/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ResilienceHubV2UserJourneyKey = {
   SystemArn: string;
@@ -134,6 +138,23 @@ const readParams = (output: NonNullable<GetUserJourneyOutput>) => ({
   PolicyArn: output.userJourney?.policyArn,
 });
 
+const readOutput = async (key: ResilienceHubV2UserJourneyKey) => {
+  let output: GetUserJourneyOutput | undefined;
+  const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
+  try {
+    output = await nextGenerationResilienceHub.getUserJourney(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, nextGenerationResilienceHub.getUserJourney);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ResilienceHubV2UserJourney was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines a user journey within a system and
  * its resilience policy.
@@ -167,26 +188,7 @@ export const ResilienceHubV2UserJourney = resilienceHubV2UserJourney
     },
 
     read: async (key) => {
-      let output: GetUserJourneyOutput | undefined;
-      const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
-      try {
-        output = await nextGenerationResilienceHub.getUserJourney(
-          keyRequest(key),
-        );
-      } catch (error) {
-        const known = matchError(
-          error,
-          nextGenerationResilienceHub.getUserJourney,
-        );
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ResilienceHubV2UserJourney was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -199,13 +201,18 @@ export const ResilienceHubV2UserJourney = resilienceHubV2UserJourney
         throw new Error(
           "It isn't known what AWS does when an update leaves out the policy. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "PolicyArn",
+      ]);
       const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
       try {
         await nextGenerationResilienceHub.updateUserJourney(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

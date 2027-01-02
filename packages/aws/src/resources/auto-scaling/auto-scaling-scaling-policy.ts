@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { autoScalingClient } from "src/resources/auto-scaling/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -721,7 +725,8 @@ const readOutput = async (key: AutoScalingScalingPolicyKey) => {
  * predictive scaling policy for an Auto Scaling group. Deploy reads the
  * resource before it creates it, and refuses one that exists. If someone else
  * creates it between the read and the create, deploy overwrites it or takes it
- * over.
+ * over. An update might remove a value that someone sets outside deploy for
+ * MinAdjustmentStep, if the config leaves it out.
  *
  * Follows the blueprint `aws/auto-scaling/scaling-policy` at version 1.0.0.
  */
@@ -815,11 +820,25 @@ export const AutoScalingScalingPolicy = autoScalingScalingPolicy
         throw new Error(
           "AWS doesn't say how to remove PredictiveScalingConfiguration. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "AdjustmentType",
+        "MinAdjustmentMagnitude",
+        "ScalingAdjustment",
+        "Cooldown",
+        "MetricAggregationType",
+        "StepAdjustments",
+        "EstimatedInstanceWarmup",
+        "TargetTrackingConfiguration",
+        "PredictiveScalingConfiguration",
+      ]);
       const autoScaling = autoScalingClient();
       try {
-        await autoScaling.putScalingPolicy(updateRequest(key, params));
+        await autoScaling.putScalingPolicy(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

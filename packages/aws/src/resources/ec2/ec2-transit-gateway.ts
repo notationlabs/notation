@@ -24,6 +24,10 @@ import {
   tagSpecifications,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EC2TransitGatewayKey = {
   TransitGatewayId: string;
@@ -208,10 +212,16 @@ export const EC2TransitGateway = ec2TransitGateway
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+            ]);
             try {
-              await ec2.modifyTransitGateway(updateRequest(key, params));
+              await ec2.modifyTransitGateway(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update EC2TransitGateway", context, {
               updated: true,

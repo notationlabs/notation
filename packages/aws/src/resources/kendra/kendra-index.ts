@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { kendraClient } from "src/resources/kendra/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -367,11 +371,20 @@ export const KendraIndex = kendraIndex
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "UserTokenConfigurations",
+            "UserContextPolicy",
+            "UserGroupResolutionConfiguration",
+          ]);
           const kendra = kendraClient();
           try {
-            await kendra.updateIndex(updateRequest(key, params));
+            await kendra.updateIndex(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update KendraIndex", context, {
             updated: true,

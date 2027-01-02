@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BucketInventoryConfigurationKey = {
   Bucket: string;
@@ -222,6 +226,25 @@ const readParams = (
   Schedule: output.InventoryConfiguration?.Schedule,
 });
 
+const readOutput = async (key: BucketInventoryConfigurationKey) => {
+  let output: GetBucketInventoryConfigurationOutput | undefined;
+  const s3 = s3Client();
+  try {
+    output = await s3.getBucketInventoryConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, s3.getBucketInventoryConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "BucketInventoryConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A daily or weekly report of a bucket's
  * objects and their metadata, written to a destination bucket. Deploy reads the
@@ -235,18 +258,16 @@ export const BucketInventoryConfiguration = bucketInventoryConfiguration
   .defineSchema(bucketInventoryConfigurationItems)
   .defineOperations({
     create: async (params) => {
-      const s3 = s3Client();
-      try {
-        await s3.getBucketInventoryConfiguration(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing BucketInventoryConfiguration.",
         );
-      } catch (error) {
-        const known = matchError(error, s3.getBucketInventoryConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const s3 = s3Client();
       try {
         await s3.putBucketInventoryConfiguration(createRequest(params));
       } catch (error) {
@@ -257,30 +278,23 @@ export const BucketInventoryConfiguration = bucketInventoryConfiguration
     },
 
     read: async (key) => {
-      let output: GetBucketInventoryConfigurationOutput | undefined;
-      const s3 = s3Client();
-      try {
-        output = await s3.getBucketInventoryConfiguration(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, s3.getBucketInventoryConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "BucketInventoryConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Filter",
+        "OptionalFields",
+      ]);
       const s3 = s3Client();
       try {
-        await s3.putBucketInventoryConfiguration(updateRequest(key, params));
+        await s3.putBucketInventoryConfiguration(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

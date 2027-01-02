@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EventBridgeApiDestinationKey = {
   Name: string;
@@ -159,6 +163,23 @@ const readParams = (output: NonNullable<DescribeApiDestinationOutput>) => ({
   ApiDestinationArn: output.ApiDestinationArn,
 });
 
+const readOutput = async (key: EventBridgeApiDestinationKey) => {
+  let output: DescribeApiDestinationOutput | undefined;
+  const eventBridge = eventBridgeClient();
+  try {
+    output = await eventBridge.describeApiDestination(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, eventBridge.describeApiDestination);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("EventBridgeApiDestination was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. An HTTPS endpoint that EventBridge invokes
  * using a connection.
@@ -169,18 +190,16 @@ export const EventBridgeApiDestination = eventBridgeApiDestination
   .defineSchema(eventBridgeApiDestinationItems)
   .defineOperations({
     create: async (params) => {
-      const eventBridge = eventBridgeClient();
-      try {
-        await eventBridge.describeApiDestination(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing EventBridgeApiDestination.",
         );
-      } catch (error) {
-        const known = matchError(error, eventBridge.describeApiDestination);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const eventBridge = eventBridgeClient();
       try {
         await eventBridge.createApiDestination(createRequest(params));
       } catch (error) {
@@ -191,21 +210,7 @@ export const EventBridgeApiDestination = eventBridgeApiDestination
     },
 
     read: async (key) => {
-      let output: DescribeApiDestinationOutput | undefined;
-      const eventBridge = eventBridgeClient();
-      try {
-        output = await eventBridge.describeApiDestination(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, eventBridge.describeApiDestination);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "EventBridgeApiDestination was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -221,11 +226,18 @@ export const EventBridgeApiDestination = eventBridgeApiDestination
         throw new Error(
           "It isn't known what AWS does when an update leaves out the rate limit. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "InvocationRateLimitPerSecond",
+      ]);
       const eventBridge = eventBridgeClient();
       try {
-        await eventBridge.updateApiDestination(updateRequest(key, params));
+        await eventBridge.updateApiDestination(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

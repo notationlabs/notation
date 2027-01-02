@@ -20,6 +20,10 @@ import { storageGatewayClient } from "src/resources/storage-gateway/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type StorageGatewayFileSystemAssociationKey = {
   FileSystemAssociationARN: string;
@@ -327,12 +331,17 @@ export const StorageGatewayFileSystemAssociation =
                 context,
               );
             } else {
+              const current = await readOutput(key);
+              const unset = unsetSettings(patch, params, readParams(current), [
+                "AuditDestinationARN",
+                "CacheAttributes",
+              ]);
               try {
                 await storageGateway.updateFileSystemAssociation(
-                  updateRequest(key, params),
+                  updateRequest(key, { ...params, ...unset }),
                 );
               } catch (error) {
-                throw mapToStandardError(error);
+                throw explainUnsetSettings(mapToStandardError(error), unset);
               }
               throw waiting(
                 "the service to update StorageGatewayFileSystemAssociation",

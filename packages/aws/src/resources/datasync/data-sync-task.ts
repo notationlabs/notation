@@ -24,6 +24,10 @@ import {
   tagList,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -576,10 +580,23 @@ export const DataSyncTask = dataSyncTask
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "CloudWatchLogGroupArn",
+              "Name",
+              "Options",
+              "Excludes",
+              "Schedule",
+              "Includes",
+              "ManifestConfig",
+              "TaskReportConfig",
+            ]);
             try {
-              await dataSync.updateTask(updateRequest(key, params));
+              await dataSync.updateTask(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update DataSyncTask", context, {
               updated: true,

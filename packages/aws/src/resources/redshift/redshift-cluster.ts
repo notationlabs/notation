@@ -21,6 +21,10 @@ import {
 import { redshiftClient } from "src/resources/redshift/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -715,6 +719,12 @@ const readOutput = async (key: RedshiftClusterKey) => {
 /**
  * Untested. Replacement is disabled. Provisions and manages a Redshift data
  * warehouse cluster, including restores, resizing, maintenance and IAM roles.
+ * An update might remove a value that someone sets outside deploy for
+ * ClusterType, MasterUserPassword, ClusterSecurityGroups, VpcSecurityGroupIds,
+ * ClusterParameterGroupName, Port, HsmClientCertificateIdentifier,
+ * HsmConfigurationIdentifier, ElasticIp, AvailabilityZoneRelocation,
+ * ManageMasterPassword, MultiAZ, ExtraComputeForAutomaticOptimization, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/redshift/cluster` at version 1.0.0.
  */
@@ -988,10 +998,30 @@ export const RedshiftCluster = redshiftCluster
           "IdentityConfiguration" in patch
         ) {
           if (done < 1) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "AvailabilityZone",
+              "PreferredMaintenanceWindow",
+              "AutomatedSnapshotRetentionPeriod",
+              "ManualSnapshotRetentionPeriod",
+              "ClusterVersion",
+              "AllowVersionUpgrade",
+              "NumberOfNodes",
+              "PubliclyAccessible",
+              "Encrypted",
+              "KmsKeyId",
+              "EnhancedVpcRouting",
+              "MaintenanceTrackName",
+              "MasterPasswordSecretKmsKeyId",
+              "IpAddressType",
+              "IdentityConfiguration",
+            ]);
             try {
-              await redshift.modifyCluster(modifyClusterRequest(key, params));
+              await redshift.modifyCluster(
+                modifyClusterRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update RedshiftCluster", context, {
               done: 1,
@@ -1023,12 +1053,16 @@ export const RedshiftCluster = redshiftCluster
         }
         if ("DefaultIamRoleArn" in patch) {
           if (done < 2) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DefaultIamRoleArn",
+            ]);
             try {
               await redshift.modifyClusterIamRoles(
-                modifyClusterIamRolesRequest(key, params),
+                modifyClusterIamRolesRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update RedshiftCluster", context, {
               done: 2,
@@ -1060,12 +1094,19 @@ export const RedshiftCluster = redshiftCluster
         }
         if ("SnapshotScheduleIdentifier" in patch) {
           if (done < 3) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "SnapshotScheduleIdentifier",
+            ]);
             try {
               await redshift.modifyClusterSnapshotSchedule(
-                modifyClusterSnapshotScheduleRequest(key, params),
+                modifyClusterSnapshotScheduleRequest(key, {
+                  ...params,
+                  ...unset,
+                }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update RedshiftCluster", context, {
               done: 3,

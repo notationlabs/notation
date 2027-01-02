@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { lambdaWebClient } from "src/resources/lambda-web/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -346,13 +350,20 @@ export const LambdaWebFunctionEndpoint = lambdaWebFunctionEndpoint
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "RevisionWeights",
+            "ScalingConfig",
+            "ThrottleConfig",
+          ]);
           const lambdaWeb = lambdaWebClient();
           try {
             await lambdaWeb.updateWebFunctionEndpoint(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update LambdaWebFunctionEndpoint",

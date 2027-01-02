@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CleanRoomsIntermediateTableKey = {
   MembershipId: string;
@@ -297,10 +301,17 @@ export const CleanRoomsIntermediateTable = cleanRoomsIntermediateTable
         );
       const cleanRooms = cleanRoomsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "KmsKeyArn",
+        ]);
         try {
-          await cleanRooms.updateIntermediateTable(updateRequest(key, params));
+          await cleanRooms.updateIntermediateTable(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

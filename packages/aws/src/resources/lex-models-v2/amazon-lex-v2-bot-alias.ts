@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { amazonLexV2Client } from "src/resources/lex-models-v2/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AmazonLexV2BotAliasKey = {
   BotId: string;
@@ -380,11 +384,21 @@ export const AmazonLexV2BotAlias = amazonLexV2BotAlias
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "BotVersion",
+            "BotAliasLocaleSettings",
+            "ConversationLogSettings",
+            "SentimentAnalysisSettings",
+          ]);
           const amazonLexV2 = amazonLexV2Client();
           try {
-            await amazonLexV2.updateBotAlias(updateRequest(key, params));
+            await amazonLexV2.updateBotAlias(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update AmazonLexV2BotAlias", context, {
             updated: true,

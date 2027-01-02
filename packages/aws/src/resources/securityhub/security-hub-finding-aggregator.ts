@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { securityHubClient } from "src/resources/securityhub/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -121,6 +125,25 @@ const readParams = (output: NonNullable<GetFindingAggregatorOutput>) => ({
   FindingAggregationRegion: output.FindingAggregationRegion,
 });
 
+const readOutput = async (key: SecurityHubFindingAggregatorKey) => {
+  let output: GetFindingAggregatorOutput | undefined;
+  const securityHub = securityHubClient();
+  try {
+    output = await securityHub.getFindingAggregator(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, securityHub.getFindingAggregator);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "SecurityHubFindingAggregator was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. The home Region and linked Regions for
  * Security Hub CSPM finding aggregation.
@@ -154,21 +177,7 @@ export const SecurityHubFindingAggregator = securityHubFindingAggregator
     },
 
     read: async (key) => {
-      let output: GetFindingAggregatorOutput | undefined;
-      const securityHub = securityHubClient();
-      try {
-        output = await securityHub.getFindingAggregator(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, securityHub.getFindingAggregator);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "SecurityHubFindingAggregator was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -177,11 +186,17 @@ export const SecurityHubFindingAggregator = securityHubFindingAggregator
         throw new Error(
           "Deploy can't remove Regions once it is set. Set it to [] for a mode that takes no list of Regions.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Regions",
+      ]);
       const securityHub = securityHubClient();
       try {
-        await securityHub.updateFindingAggregator(updateRequest(key, params));
+        await securityHub.updateFindingAggregator(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

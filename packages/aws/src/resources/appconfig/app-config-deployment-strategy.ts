@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appConfigClient } from "src/resources/appconfig/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -175,6 +179,25 @@ const readParams = (output: NonNullable<GetDeploymentStrategyOutput>) => ({
   GrowthType: output.GrowthType,
 });
 
+const readOutput = async (key: AppConfigDeploymentStrategyKey) => {
+  let output: GetDeploymentStrategyOutput | undefined;
+  const appConfig = appConfigClient();
+  try {
+    output = await appConfig.getDeploymentStrategy(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, appConfig.getDeploymentStrategy);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "AppConfigDeploymentStrategy was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Set the rollout rate, deployment duration,
  * and time to monitor for alarms after rollout.
@@ -204,21 +227,7 @@ export const AppConfigDeploymentStrategy = appConfigDeploymentStrategy
     },
 
     read: async (key) => {
-      let output: GetDeploymentStrategyOutput | undefined;
-      const appConfig = appConfigClient();
-      try {
-        output = await appConfig.getDeploymentStrategy(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, appConfig.getDeploymentStrategy);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "AppConfigDeploymentStrategy was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -238,11 +247,19 @@ export const AppConfigDeploymentStrategy = appConfigDeploymentStrategy
         throw new Error(
           "AWS doesn't document how to remove the growth type. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "FinalBakeTimeInMinutes",
+        "GrowthType",
+      ]);
       const appConfig = appConfigClient();
       try {
-        await appConfig.updateDeploymentStrategy(updateRequest(key, params));
+        await appConfig.updateDeploymentStrategy(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

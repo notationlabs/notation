@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -324,7 +328,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. An Amazon Q Business application
- * environment with identity, encryption and chat feature settings.
+ * environment with identity, encryption and chat feature settings. An update
+ * might remove a value that someone sets outside deploy for
+ * IdentityCenterInstanceArn, if the config leaves it out.
  *
  * Follows the blueprint `aws/qbusiness/application` at version 1.0.0.
  */
@@ -421,10 +427,20 @@ export const QBusinessApplication = qBusinessApplication
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "RoleArn",
+              "Description",
+              "AttachmentsConfiguration",
+              "QAppsConfiguration",
+              "PersonalizationConfiguration",
+            ]);
             try {
-              await qBusiness.updateApplication(updateRequest(key, params));
+              await qBusiness.updateApplication(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update QBusinessApplication",

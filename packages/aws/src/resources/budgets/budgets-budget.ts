@@ -19,6 +19,10 @@ import {
 import { budgetsClient } from "src/resources/budgets/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { hideSentBack } from "src/resources/utils/sent-back";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -457,13 +461,35 @@ export const BudgetsBudget = budgetsBudget
           "AWS doesn't document how an update removes the billing view. Set another value instead.",
         );
       const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "BudgetLimit",
+          "BudgetLimitDimensions",
+          "SpendAttributions",
+          "PlannedBudgetLimits",
+          "CostTypes",
+          "TimePeriod",
+          "AutoAdjustData",
+          "Metrics",
+          "BillingViewArn",
+        ],
+        [["PlannedBudgetLimits", "BudgetLimit"]],
+      );
       const budgets = budgetsClient();
       try {
-        await budgets.updateBudget(updateRequest(key, params, current));
+        await budgets.updateBudget(
+          updateRequest(key, { ...params, ...unset }, current),
+        );
       } catch (error) {
-        throw hideSentBack(mapToStandardError(error), [
-          current.Budget?.FilterExpression,
-        ]);
+        throw explainUnsetSettings(
+          hideSentBack(mapToStandardError(error), [
+            current.Budget?.FilterExpression,
+          ]),
+          unset,
+        );
       }
     },
 

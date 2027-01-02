@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -160,6 +164,23 @@ const readParams = (output: NonNullable<GetGlossaryOutput>) => ({
   Status: output.status,
 });
 
+const readOutput = async (key: DataZoneGlossaryKey) => {
+  let output: GetGlossaryOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getGlossary(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getGlossary);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneGlossary was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A project-owned collection of business
  * terms that catalog users can attach to assets.
@@ -187,28 +208,22 @@ export const DataZoneGlossary = dataZoneGlossary
     },
 
     read: async (key) => {
-      let output: GetGlossaryOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getGlossary(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getGlossary);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneGlossary was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateGlossary(updateRequest(key, params));
+        await dataZone.updateGlossary(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { bedrockAgentCoreControlClient } from "src/resources/bedrock-agentcore-control/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -224,7 +228,8 @@ const readOutput = async (key: BedrockAgentCoreControlPolicyKey) => {
 
 /**
  * Untested. Replacement is disabled. Creates a policy within the AgentCore
- * Policy system.
+ * Policy system. An update might remove a value that someone sets outside
+ * deploy for ValidationMode, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agentcore-control/policy` at version 1.0.0.
  */
@@ -290,13 +295,17 @@ export const BedrockAgentCoreControlPolicy = bedrockAgentCoreControlPolicy
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "EnforcementMode",
+          ]);
           const bedrockAgentCoreControl = bedrockAgentCoreControlClient();
           try {
             await bedrockAgentCoreControl.updatePolicy(
-              updateRequest(key, params),
+              updateRequest(key, { ...params, ...unset }),
             );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update BedrockAgentCoreControlPolicy",

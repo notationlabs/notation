@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BucketIntelligentTieringConfigurationKey = {
   Bucket: string;
@@ -186,6 +190,28 @@ const readParams = (
   Tierings: output.IntelligentTieringConfiguration?.Tierings,
 });
 
+const readOutput = async (key: BucketIntelligentTieringConfigurationKey) => {
+  let output: GetBucketIntelligentTieringConfigurationOutput | undefined;
+  const s3 = s3Client();
+  try {
+    output = await s3.getBucketIntelligentTieringConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(
+      error,
+      s3.getBucketIntelligentTieringConfiguration,
+    );
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "BucketIntelligentTieringConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. The archive access tiers that S3
  * Intelligent-Tiering moves a bucket's objects into, for all of them or a
@@ -200,21 +226,16 @@ export const BucketIntelligentTieringConfiguration =
     .defineSchema(bucketIntelligentTieringConfigurationItems)
     .defineOperations({
       create: async (params) => {
-        const s3 = s3Client();
-        try {
-          await s3.getBucketIntelligentTieringConfiguration(keyRequest(params));
+        const existing = await readOutput(params).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (existing) {
           throw new Error(
             "Refusing to take over an existing BucketIntelligentTieringConfiguration.",
           );
-        } catch (error) {
-          const known = matchError(
-            error,
-            s3.getBucketIntelligentTieringConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
         }
+        const s3 = s3Client();
         try {
           await s3.putBucketIntelligentTieringConfiguration(
             createRequest(params),
@@ -227,37 +248,22 @@ export const BucketIntelligentTieringConfiguration =
       },
 
       read: async (key) => {
-        let output: GetBucketIntelligentTieringConfigurationOutput | undefined;
-        const s3 = s3Client();
-        try {
-          output = await s3.getBucketIntelligentTieringConfiguration(
-            keyRequest(key),
-          );
-        } catch (error) {
-          const known = matchError(
-            error,
-            s3.getBucketIntelligentTieringConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "BucketIntelligentTieringConfiguration was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Filter",
+        ]);
         const s3 = s3Client();
         try {
           await s3.putBucketIntelligentTieringConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

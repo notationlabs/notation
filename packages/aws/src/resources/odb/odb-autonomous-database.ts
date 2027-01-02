@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -865,7 +869,10 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. An Autonomous Database Serverless instance
- * reached through an ODB network.
+ * reached through an ODB network. An update might remove a value that someone
+ * sets outside deploy for AdminPassword, EncryptionKeyProvider,
+ * EncryptionKeyConfiguration, AdminPasswordSource,
+ * AdminPasswordSourceConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/odb/autonomous-database` at version 1.0.0.
  */
@@ -1160,10 +1167,43 @@ export const OdbAutonomousDatabase = odbAutonomousDatabase
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DisplayName",
+              "DbName",
+              "ComputeCount",
+              "DataStorageSizeInTBs",
+              "DataStorageSizeInGBs",
+              "DbWorkload",
+              "IsAutoScalingEnabled",
+              "IsAutoScalingForStorageEnabled",
+              "LicenseModel",
+              "DbVersion",
+              "DatabaseEdition",
+              "StandbyAllowlistedIpsSource",
+              "AutonomousMaintenanceScheduleType",
+              "BackupRetentionPeriodInDays",
+              "ByolComputeCountLimit",
+              "CpuCoreCount",
+              "CustomerContactsToSendToOCI",
+              "PrivateEndpointIp",
+              "PrivateEndpointLabel",
+              "ResourcePoolLeaderId",
+              "ResourcePoolSummary",
+              "ScheduledOperations",
+              "StandbyAllowlistedIps",
+              "AllowlistedIps",
+              "IsBackupRetentionLocked",
+              "IsLocalDataGuardEnabled",
+              "IsMtlsConnectionRequired",
+              "DbToolsDetails",
+            ]);
             try {
-              await odb.updateAutonomousDatabase(updateRequest(key, params));
+              await odb.updateAutonomousDatabase(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update OdbAutonomousDatabase",

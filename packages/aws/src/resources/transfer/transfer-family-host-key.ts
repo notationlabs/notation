@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -193,7 +197,8 @@ const readOutput = async (key: TransferFamilyHostKeyKey) => {
 
 /**
  * Untested. Replacement is disabled. Identifies an SFTP server to clients
- * through an imported SSH host key.
+ * through an imported SSH host key. An update might remove a value that someone
+ * sets outside deploy for KmsKey, if the config leaves it out.
  *
  * Follows the blueprint `aws/transfer/host-key` at version 1.0.0.
  */
@@ -247,10 +252,17 @@ export const TransferFamilyHostKey = transferFamilyHostKey
         );
       const transferFamily = transferFamilyClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "StorageType",
+        ]);
         try {
-          await transferFamily.updateHostKey(updateRequest(key, params));
+          await transferFamily.updateHostKey(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

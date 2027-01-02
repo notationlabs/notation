@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GlueIntegrationResourcePropertyKey = {
   ResourceArn: string;
@@ -141,6 +145,25 @@ const readParams = (
   TargetProcessingProperties: output.TargetProcessingProperties,
 });
 
+const readOutput = async (key: GlueIntegrationResourcePropertyKey) => {
+  let output: GetIntegrationResourcePropertyOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getIntegrationResourceProperty(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getIntegrationResourceProperty);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "GlueIntegrationResourceProperty was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Source or target processing configuration
  * shared by integrations using the same resource.
@@ -151,18 +174,16 @@ export const GlueIntegrationResourceProperty = glueIntegrationResourceProperty
   .defineSchema(glueIntegrationResourcePropertyItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getIntegrationResourceProperty(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing GlueIntegrationResourceProperty.",
         );
-      } catch (error) {
-        const known = matchError(error, glue.getIntegrationResourceProperty);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createIntegrationResourceProperty(createRequest(params));
       } catch (error) {
@@ -173,32 +194,23 @@ export const GlueIntegrationResourceProperty = glueIntegrationResourceProperty
     },
 
     read: async (key) => {
-      let output: GetIntegrationResourcePropertyOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getIntegrationResourceProperty(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getIntegrationResourceProperty);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "GlueIntegrationResourceProperty was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "SourceProcessingProperties",
+        "TargetProcessingProperties",
+      ]);
       const glue = glueClient();
       try {
         await glue.updateIntegrationResourceProperty(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

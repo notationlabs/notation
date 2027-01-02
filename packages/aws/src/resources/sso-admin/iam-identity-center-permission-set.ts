@@ -22,6 +22,10 @@ import {
   tagList,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IAMIdentityCenterPermissionSetKey = {
   InstanceArn: string;
@@ -264,12 +268,18 @@ export const IAMIdentityCenterPermissionSet = iamIdentityCenterPermissionSet
         );
       const iamIdentityCenter = iamIdentityCenterClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "SessionDuration",
+          "RelayState",
+        ]);
         try {
           await iamIdentityCenter.updatePermissionSet(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

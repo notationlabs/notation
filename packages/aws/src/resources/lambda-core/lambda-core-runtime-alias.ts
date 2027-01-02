@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { lambdaCoreClient } from "src/resources/lambda-core/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -246,7 +250,7 @@ export const LambdaCoreRuntimeAlias = lambdaCoreRuntimeAlias
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -265,11 +269,17 @@ export const LambdaCoreRuntimeAlias = lambdaCoreRuntimeAlias
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "ReleaseLifecycle",
+          ]);
           const lambdaCore = lambdaCoreClient();
           try {
-            await lambdaCore.updateRuntimeAlias(updateRequest(key, params));
+            await lambdaCore.updateRuntimeAlias(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update LambdaCoreRuntimeAlias",

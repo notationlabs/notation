@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -333,10 +337,18 @@ export const MediaTailorChannel = mediaTailorChannel
         );
       const mediaTailor = mediaTailorClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "FillerSlate",
+          "TimeShiftConfiguration",
+          "Audiences",
+        ]);
         try {
-          await mediaTailor.updateChannel(updateRequest(key, params));
+          await mediaTailor.updateChannel(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

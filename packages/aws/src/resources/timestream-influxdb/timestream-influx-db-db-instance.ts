@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -571,12 +575,21 @@ export const TimestreamInfluxDBDbInstance = timestreamInfluxDBDbInstance
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DbStorageType",
+              "DbParameterGroupIdentifier",
+              "DeploymentType",
+              "LogDeliveryConfiguration",
+              "MaintenanceSchedule",
+              "DbBackupConfigurations",
+            ]);
             try {
               await timestreamInfluxDB.updateDbInstance(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update TimestreamInfluxDBDbInstance",

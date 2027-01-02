@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IoTPackageVersionKey = {
   PackageName: string;
@@ -298,10 +302,19 @@ export const IoTPackageVersion = ioTPackageVersion
         );
       const ioT = ioTClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "Attributes",
+          "Artifact",
+          "Recipe",
+        ]);
         try {
-          await ioT.updatePackageVersion(updateRequest(key, params));
+          await ioT.updatePackageVersion(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

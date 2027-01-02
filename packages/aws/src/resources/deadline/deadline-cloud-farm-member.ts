@@ -193,7 +193,9 @@ const readOutput = async (key: DeadlineCloudFarmMemberKey) => {
  * Untested. Replacement is disabled. The access level that a user or group of
  * IAM Identity Center has on a farm. Deploy reads the resource before it
  * creates it, and refuses one that exists. If someone else creates it between
- * the read and the create, deploy overwrites it or takes it over.
+ * the read and the create, deploy overwrites it or takes it over. An update
+ * might remove a value that someone sets outside deploy for
+ * IdentityCenterRegion, if the config leaves it out.
  *
  * Follows the blueprint `aws/deadline/farm-member` at version 1.0.0.
  */

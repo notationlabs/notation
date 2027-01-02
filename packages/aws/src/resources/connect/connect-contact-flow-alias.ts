@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectContactFlowAliasKey = {
   InstanceId: string;
@@ -142,6 +146,23 @@ const readParams = (output: NonNullable<DescribeContactFlowAliasOutput>) => ({
   Name: output.ContactFlowAlias?.Name,
 });
 
+const readOutput = async (key: ConnectContactFlowAliasKey) => {
+  let output: DescribeContactFlowAliasOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.describeContactFlowAlias(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.describeContactFlowAlias);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ConnectContactFlowAlias was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates a named alias that points to a
  * specific version of a flow.
@@ -171,21 +192,7 @@ export const ConnectContactFlowAlias = connectContactFlowAlias
     },
 
     read: async (key) => {
-      let output: DescribeContactFlowAliasOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.describeContactFlowAlias(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, connect.describeContactFlowAlias);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ConnectContactFlowAlias was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -194,11 +201,17 @@ export const ConnectContactFlowAlias = connectContactFlowAlias
         throw new Error(
           "Connect might keep the old description. Set another one instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const connect = connectClient();
       try {
-        await connect.updateContactFlowAlias(updateRequest(key, params));
+        await connect.updateContactFlowAlias(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

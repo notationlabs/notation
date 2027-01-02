@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { deviceFarmClient } from "src/resources/device-farm/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -152,6 +156,23 @@ const readParams = (output: NonNullable<GetDevicePoolOutput>) => ({
   MaxDevices: output.devicePool?.maxDevices,
 });
 
+const readOutput = async (key: DeviceFarmDevicePoolKey) => {
+  let output: GetDevicePoolOutput | undefined;
+  const deviceFarm = deviceFarmClient();
+  try {
+    output = await deviceFarm.getDevicePool(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, deviceFarm.getDevicePool);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DeviceFarmDevicePool was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Selects devices for a mobile test run
  * using rules and an optional device count cap.
@@ -183,19 +204,7 @@ export const DeviceFarmDevicePool = deviceFarmDevicePool
     },
 
     read: async (key) => {
-      let output: GetDevicePoolOutput | undefined;
-      const deviceFarm = deviceFarmClient();
-      try {
-        output = await deviceFarm.getDevicePool(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, deviceFarm.getDevicePool);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DeviceFarmDevicePool was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -208,11 +217,18 @@ export const DeviceFarmDevicePool = deviceFarmDevicePool
         throw new Error(
           "This resource can't remove the limit. Set another limit instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "MaxDevices",
+      ]);
       const deviceFarm = deviceFarmClient();
       try {
-        await deviceFarm.updateDevicePool(updateRequest(key, params));
+        await deviceFarm.updateDevicePool(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

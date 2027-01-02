@@ -2,5 +2,8 @@
   "blueprint": "aws/cloudfront/response-headers-policy",
   "level": "untested",
   "deletes": false,
-  "readCall": "GetResponseHeadersPolicy"
+  "readCall": "GetResponseHeadersPolicy",
+  "emptyWhenUnset": {
+    "SecurityHeadersConfig": "A read returns {} for each security header that is not set. The update refuses such an object, because its members are required. Tested on AWS."
+  }
 }

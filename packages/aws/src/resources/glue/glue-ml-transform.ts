@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -370,12 +374,19 @@ export const GlueMLTransform = glueMLTransform
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "MaxCapacity",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateMLTransform(updateRequest(key, params));
+        await glue.updateMLTransform(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

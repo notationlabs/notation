@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { amazonLexV2Client } from "src/resources/lex-models-v2/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -337,11 +341,19 @@ export const AmazonLexV2Bot = amazonLexV2Bot
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+            "BotMembers",
+            "ErrorLogSettings",
+          ]);
           const amazonLexV2 = amazonLexV2Client();
           try {
-            await amazonLexV2.updateBot(updateRequest(key, params));
+            await amazonLexV2.updateBot(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update AmazonLexV2Bot", context, {
             updated: true,

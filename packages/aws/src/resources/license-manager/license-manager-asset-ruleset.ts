@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { licenseManagerClient } from "src/resources/license-manager/client";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type LicenseManagerAssetRulesetKey = {
   LicenseAssetRulesetArn: string;
@@ -453,12 +457,16 @@ export const LicenseManagerAssetRuleset = licenseManagerAssetRuleset
         );
       const licenseManager = licenseManagerClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await licenseManager.updateLicenseAssetRuleset(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

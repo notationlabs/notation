@@ -24,6 +24,10 @@ import {
   tagSpecifications,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EC2IpamPrefixListResolverTargetKey = {
   IpamPrefixListResolverTargetId: string;
@@ -268,12 +272,16 @@ export const EC2IpamPrefixListResolverTarget = ec2IpamPrefixListResolverTarget
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DesiredVersion",
+            ]);
             try {
               await ec2.modifyIpamPrefixListResolverTarget(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update EC2IpamPrefixListResolverTarget",

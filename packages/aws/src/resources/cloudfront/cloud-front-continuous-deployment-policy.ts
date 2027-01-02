@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudFrontContinuousDeploymentPolicyKey = {
   Id: string;
@@ -254,14 +258,18 @@ export const CloudFrontContinuousDeploymentPolicy =
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "TrafficConfig",
+        ]);
         const cloudFront = cloudFrontClient();
         try {
           await cloudFront.updateContinuousDeploymentPolicy(
-            updateRequest(key, params, await readOutput(key)),
+            updateRequest(key, { ...params, ...unset }, current),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

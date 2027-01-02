@@ -18,6 +18,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -2429,6 +2433,23 @@ const readParams = (output: NonNullable<DescribeAnalyticsDashboardOutput>) => ({
   Widgets: output.Dashboard?.Widgets,
 });
 
+const readOutput = async (key: ConnectAnalyticsDashboardKey) => {
+  let output: DescribeAnalyticsDashboardOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.describeAnalyticsDashboard(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.describeAnalyticsDashboard);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ConnectAnalyticsDashboard was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates an analytics dashboard for the
  * specified Amazon Connect instance. A dashboard contains data segments,
@@ -2463,21 +2484,7 @@ export const ConnectAnalyticsDashboard = connectAnalyticsDashboard
     },
 
     read: async (key) => {
-      let output: DescribeAnalyticsDashboardOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.describeAnalyticsDashboard(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, connect.describeAnalyticsDashboard);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ConnectAnalyticsDashboard was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -2523,12 +2530,24 @@ export const ConnectAnalyticsDashboard = connectAnalyticsDashboard
         "TemplateVersion" in patch ||
         "Widgets" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "DataSegments",
+          "Filters",
+          "FilterOptions",
+          "TemplateType",
+          "TemplateVersion",
+          "Widgets",
+        ]);
         try {
           await connect.updateAnalyticsDashboardContent(
-            updateAnalyticsDashboardContentRequest(key, params),
+            updateAnalyticsDashboardContentRequest(key, {
+              ...params,
+              ...unset,
+            }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (
@@ -2537,12 +2556,20 @@ export const ConnectAnalyticsDashboard = connectAnalyticsDashboard
         "Status" in patch ||
         "OwnerId" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "OwnerId",
+        ]);
         try {
           await connect.updateAnalyticsDashboardMetadata(
-            updateAnalyticsDashboardMetadataRequest(key, params),
+            updateAnalyticsDashboardMetadataRequest(key, {
+              ...params,
+              ...unset,
+            }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
     },

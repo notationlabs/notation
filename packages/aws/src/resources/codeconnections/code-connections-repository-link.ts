@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CodeConnectionsRepositoryLinkKey = {
   RepositoryLinkId: string;
@@ -235,12 +239,16 @@ export const CodeConnectionsRepositoryLink = codeConnectionsRepositoryLink
         );
       const codeConnections = codeConnectionsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "EncryptionKeyArn",
+        ]);
         try {
           await codeConnections.updateRepositoryLink(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

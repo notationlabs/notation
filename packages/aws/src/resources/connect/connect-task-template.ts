@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -333,6 +337,23 @@ const readParams = (output: NonNullable<GetTaskTemplateOutput>) => ({
   Fields: output.Fields,
 });
 
+const readOutput = async (key: ConnectTaskTemplateKey) => {
+  let output: GetTaskTemplateOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.getTaskTemplate(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.getTaskTemplate);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ConnectTaskTemplate was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates a new task template in the
  * specified Amazon Connect instance.
@@ -360,28 +381,28 @@ export const ConnectTaskTemplate = connectTaskTemplate
     },
 
     read: async (key) => {
-      let output: GetTaskTemplateOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.getTaskTemplate(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, connect.getTaskTemplate);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("ConnectTaskTemplate was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "ContactFlowId",
+        "SelfAssignFlowId",
+        "ContactHooks",
+        "Constraints",
+        "Defaults",
+        "Status",
+      ]);
       const connect = connectClient();
       try {
-        await connect.updateTaskTemplate(updateRequest(key, params));
+        await connect.updateTaskTemplate(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

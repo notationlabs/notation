@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { transcribeClient } from "src/resources/transcribe/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -188,7 +192,8 @@ const readOutput = async (key: TranscribeVocabularyKey) => {
 
 /**
  * Untested. Replacement is disabled. Adds custom terms and display forms to
- * transcription.
+ * transcription. An update might remove a value that someone sets outside
+ * deploy for Phrases, VocabularyFileUri, if the config leaves it out.
  *
  * Follows the blueprint `aws/transcribe/vocabulary` at version 1.0.0.
  */
@@ -226,7 +231,7 @@ export const TranscribeVocabulary = transcribeVocabulary
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -237,11 +242,18 @@ export const TranscribeVocabulary = transcribeVocabulary
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "DataAccessRoleArn",
+            "EncryptionConfiguration",
+          ]);
           const transcribe = transcribeClient();
           try {
-            await transcribe.updateVocabulary(updateRequest(key, params));
+            await transcribe.updateVocabulary(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update TranscribeVocabulary", context, {
             updated: true,

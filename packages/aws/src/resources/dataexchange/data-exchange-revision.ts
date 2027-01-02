@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataExchangeRevisionKey = {
   DataSetId: string;
@@ -171,10 +175,16 @@ export const DataExchangeRevision = dataExchangeRevision
     update: async (key, patch, params) => {
       const dataExchange = dataExchangeClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Comment",
+        ]);
         try {
-          await dataExchange.updateRevision(updateRequest(key, params));
+          await dataExchange.updateRevision(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

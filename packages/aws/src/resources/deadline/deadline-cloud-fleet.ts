@@ -687,7 +687,9 @@ const readOutput = async (key: DeadlineCloudFleetKey) => {
 
 /**
  * Untested. Replacement is disabled. A group of workers of a farm, either
- * managed by Deadline Cloud on Amazon EC2 or by the customer.
+ * managed by Deadline Cloud on Amazon EC2 or by the customer. An update might
+ * remove a value that someone sets outside deploy for Description, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/deadline/fleet` at version 1.0.0.
  */

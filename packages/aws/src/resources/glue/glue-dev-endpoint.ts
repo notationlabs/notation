@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -232,6 +236,23 @@ const readParams = (output: NonNullable<GetDevEndpointOutput>) => ({
   ExtraJarsS3Path: output.DevEndpoint?.ExtraJarsS3Path,
 });
 
+const readOutput = async (key: GlueDevEndpointKey) => {
+  let output: GetDevEndpointOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getDevEndpoint(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getDevEndpoint);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueDevEndpoint was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A Glue development endpoint for
  * interactive ETL development.
@@ -242,16 +263,14 @@ export const GlueDevEndpoint = glueDevEndpoint
   .defineSchema(glueDevEndpointItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getDevEndpoint(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing GlueDevEndpoint.");
-      } catch (error) {
-        const known = matchError(error, glue.getDevEndpoint);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createDevEndpoint(createRequest(params));
       } catch (error) {
@@ -262,19 +281,7 @@ export const GlueDevEndpoint = glueDevEndpoint
     },
 
     read: async (key) => {
-      let output: GetDevEndpointOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getDevEndpoint(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getDevEndpoint);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GlueDevEndpoint was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -290,11 +297,19 @@ export const GlueDevEndpoint = glueDevEndpoint
         throw new Error("Glue might keep the old libraries.");
       if ("ExtraJarsS3Path" in patch && params.ExtraJarsS3Path === undefined)
         throw new Error("Glue might keep the old libraries.");
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "PublicKey",
+        "ExtraPythonLibsS3Path",
+        "ExtraJarsS3Path",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateDevEndpoint(updateRequest(key, params));
+        await glue.updateDevEndpoint(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

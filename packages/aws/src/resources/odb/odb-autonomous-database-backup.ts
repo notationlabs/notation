@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type OdbAutonomousDatabaseBackupKey = {
   AutonomousDatabaseBackupId: string;
@@ -267,12 +271,16 @@ export const OdbAutonomousDatabaseBackup = odbAutonomousDatabaseBackup
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "RetentionPeriodInDays",
+            ]);
             try {
               await odb.updateAutonomousDatabaseBackup(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update OdbAutonomousDatabaseBackup",
