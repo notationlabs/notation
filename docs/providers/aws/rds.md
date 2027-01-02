@@ -361,7 +361,7 @@ export const proxy = new RDSDBProxy("proxy", {
 | `EndpointNetworkType`         | Fixed. `"IPV4"`, `"IPV6"` or `"DUAL"`. Defaults to `"IPV4"`                                          |
 | `TargetConnectionNetworkType` | Fixed. `"IPV4"` or `"IPV6"`. Defaults to `"IPV4"`                                                    |
 
-Set `AuthScheme`, `SecretArn`, `IAMAuth` and `ClientPasswordAuthType` of each entry in `Auth`. If you leave one out and AWS returns its default, every deploy shows a change.
+Each entry in `Auth` can have `AuthScheme`, `SecretArn`, `IAMAuth` and `ClientPasswordAuthType`. Deploy ignores the ones that you leave out, so it doesn't notice if someone sets them in AWS.
 
 RDS probably turns `DebugLogging` off after 24 hours. If your code has `true`, the next deploy turns it on again.
 

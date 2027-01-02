@@ -73,7 +73,7 @@ Deploy can change these in place:
 
 - **Deletion protection** – With `deletion_protection.enabled` set to `"true"`, Notation refuses to delete the load balancer, and never turns the protection off by itself. Set it to `"false"` and deploy before you remove the load balancer from your code. [`notation destroy`](../../cli/destroy.md) deletes the listeners first, so the protection keeps the load balancer but not its listeners.
 - **What a delete removes** – AWS deletes the listeners and rules of the load balancer too, and its DNS name stops working. The targets stay in their target groups.
-- **Subnets and security groups** – Deploy deletes the load balancer before the subnets and security groups that it uses. AWS can hold on to them for a few minutes, so a delete of them can fail. Run it again later.
+- **Subnets and security groups** – Deploy deletes the load balancer before the subnets and security groups that it uses. AWS keeps them in use for some minutes after that, and deploy waits for up to 7 minutes. If the delete still fails, run it again later.
 - **Gateways** – AWS can't remove a subnet from a Gateway Load Balancer, so deploy refuses that.
 - **Static addresses** – Deploy compares the subnets of `SubnetMappings` with AWS, but not their addresses.
 - **Capacity** – You can't reserve a minimum capacity with Notation, because AWS charges for the reservation.

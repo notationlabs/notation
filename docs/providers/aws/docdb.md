@@ -110,18 +110,13 @@ export const writer = new DocDBInstance("docdb:writer", {
     Engine: "docdb",
     PreferredMaintenanceWindow: "sun:03:00-sun:04:00",
     PromotionTier: 1,
-    CopyTagsToSnapshot: true,
-    CACertificateIdentifier: "rds-ca-rsa2048-g1",
-    EnablePerformanceInsights: true,
-    PerformanceInsightsKMSKeyId:
-      "arn:aws:kms:eu-west-1:123456789012:key/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
   },
 });
 ```
 
 **Deploy makes changes at once**, and doesn't wait for the maintenance window. It also applies changes that were waiting for the window. A change such as a new `DBInstanceClass` interrupts the instance.
 
-`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. The key is required, and AWS doesn't document whether it accepts one while `EnablePerformanceInsights` is `false`.
+`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. Once you have set one of the other parameters, deploy refuses to remove it. Set it to another value instead.
 
 A delete removes the server. The data stays in the cluster, but without an instance nothing can read it. Start a stopped cluster before you delete an instance.
 

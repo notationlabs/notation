@@ -28,7 +28,7 @@ Notation doesn't manage snapshots. Create them outside Notation and use their na
 Import the classes from the path of the service, `@notation/aws/resources/memorydb`.
 
 - **Names are in lowercase and can't change.** Deploy refuses to take over an existing resource.
-- **Most settings are required.** An update keeps a setting that the request leaves out, so deploy couldn't clear it.
+- **Deploy refuses to remove most settings of a cluster once they are set.** An update keeps a setting that the request leaves out, so deploy couldn't clear it. Set another value instead.
 - **`Tags` is an object**, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code.
 
 ## Subnet group
@@ -70,11 +70,8 @@ export const sessions = new MemoryDBCluster("memorydb:sessions", {
     NumReplicasPerShard: 1,
     SubnetGroupName: `${app}-${stage}`,
     SecurityGroupIds: ["sg-0a1b2c3d4e5f60001"],
-    IpDiscovery: "ipv4",
     MaintenanceWindow: "sun:03:00-sun:04:00",
-    SnapshotWindow: "01:00-02:00",
     SnapshotRetentionLimit: 7,
-    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
   },
 });
 ```
