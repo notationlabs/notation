@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/eks/certificate-authority",
+  "level": "untested",
+  "deletes": false,
+  "deletionRefused": "EKS doesn't delete the certificate authority that signs, or the only successor if AWS added it.",
+  "omitRequests": ["clientRequestToken"],
+  "fields": { "clusterName": { "external": true } }
+}

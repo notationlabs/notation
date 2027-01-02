@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/sesv2/dedicated-ip-pool",
+  "level": "untested",
+  "deletes": "pool that holds your dedicated IP addresses",
+  "tags": false
+}

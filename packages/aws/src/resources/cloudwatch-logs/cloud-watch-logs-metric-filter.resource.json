@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/cloudwatch-logs/metric-filter",
+  "level": "standard",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutMetricFilter updates the existing filter with the same identity, which is its name within its log group. The request names no other resource that it changes.",
+    "readEvidence": "DescribeMetricFilters takes the same logGroupName as PutMetricFilter and returns the filterName of each filter of the log group. The pattern of logGroupName allows no colon, so the key can't be an ARN. The resource sends none of the options that leave filters out."
+  },
+  "omitRequests": ["filterNamePrefix", "metricName", "metricNamespace"],
+  "fields": {
+    "logGroupName": { "external": true },
+    "applyOnTransformedLogs": { "default": false, "clear": false },
+    "fieldSelectionCriteria": { "clearByOmission": true },
+    "emitSystemFieldDimensions": { "clearByOmission": true }
+  }
+}

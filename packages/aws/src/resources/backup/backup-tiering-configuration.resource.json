@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/backup/tiering-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["CreatorRequestId"],
+  "fields": { "BackupVaultName": { "external": true } }
+}

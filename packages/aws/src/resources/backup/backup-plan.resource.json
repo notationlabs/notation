@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/backup/backup-plan",
+  "level": "untested",
+  "name": "BackupPlan",
+  "deletes": false,
+  "omitRequests": ["CreatorRequestId", "VersionId", "MaxScheduledRunsPreview"],
+  "deletedWhenSet": "DeletionDate",
+  "fields": {
+    "Rules": { "external": true },
+    "AdvancedBackupSettings": { "clear": [] },
+    "ScanSettings": { "external": true, "clear": [] }
+  }
+}

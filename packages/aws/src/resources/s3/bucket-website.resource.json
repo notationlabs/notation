@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/s3/website",
+  "name": "BucketWebsite",
+  "level": "standard",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "PutBucketWebsite identifies the configuration by its bucket alone, and a bucket has one. The blueprint's identity has only Bucket.",
+    "readEvidence": "GetBucketWebsite takes the same Bucket value as PutBucketWebsite, so both reach the same bucket in every form of the name. It returns the whole configuration, or NoSuchWebsiteConfiguration if the bucket has none. The blueprint's tests saw no stale read after a put."
+  },
+  "omitRequests": ["ExpectedBucketOwner", "ContentMD5", "ChecksumAlgorithm"],
+  "fields": {
+    "Bucket": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "blueprint": "aws/appsync/resolver",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "apiId": {
+      "external": true
+    },
+    "typeName": {
+      "external": true
+    },
+    "dataSourceName": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "pipelineConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "syncConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "metricsConfig": {
+      "required": true
+    },
+    "requestMappingTemplate": {
+      "clearByOmission": true
+    },
+    "responseMappingTemplate": {
+      "clearByOmission": true
+    },
+    "cachingConfig": {
+      "clearByOmission": true
+    },
+    "maxBatchSize": {
+      "clearByOmission": true
+    },
+    "runtime": {
+      "clearByOmission": true
+    },
+    "code": {
+      "clearByOmission": true
+    },
+    "kind": {
+      "default": "UNIT",
+      "clear": "UNIT"
+    }
+  }
+}
