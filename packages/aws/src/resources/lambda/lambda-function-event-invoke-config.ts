@@ -5,6 +5,10 @@ import { lambdaClient } from "src/resources/utils/aws-clients";
 import { orMissing, readOrMissing, remove } from "src/resources/utils/calls";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { iamPropagationError } from "src/resources/utils/lambda-mutation";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { LambdaFunction } from "./lambda";
 import { createError, existsError, functionName, qualifier } from "./shared";
 
@@ -149,11 +153,21 @@ export const LambdaFunctionEventInvokeConfig =
     },
 
     // The put removes what the request leaves out.
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const live = await getConfig(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        { DestinationConfig: destinationsOf(live.DestinationConfig) },
+        ["DestinationConfig"],
+      );
       try {
-        await putConfig({ ...params, ...key });
+        await putConfig({ ...params, ...unset, ...key });
       } catch (error) {
-        throw iamPropagationError(error) ?? mapToStandardError(error);
+        throw (
+          iamPropagationError(error) ??
+          explainUnsetSettings(mapToStandardError(error), unset)
+        );
       }
     },
 

@@ -286,6 +286,21 @@ describe("SecretsManagerRotation", () => {
     ).rejects.toThrow("either");
   });
 
+  it("keeps the duration that someone else set, while the schedule is the same", async () => {
+    await deploy();
+    secret!.rotation.RotationRules.Duration = "3h";
+    await deploy({ RotationLambdaARN: `${RotationLambdaARN}-2` });
+    expect(secret!.rotation).toMatchObject({
+      RotationLambdaARN: `${RotationLambdaARN}-2`,
+      RotationRules: { ...weekly, Duration: "3h" },
+    });
+    // The window could be too long for another schedule.
+    await deploy({
+      RotationRules: { ScheduleExpression: "rate(4 hours)" },
+    });
+    expect(secret!.rotation.RotationRules).not.toHaveProperty("Duration");
+  });
+
   it("deletes the rotation of a secret that is gone", async () => {
     await deploy();
     secret = undefined;

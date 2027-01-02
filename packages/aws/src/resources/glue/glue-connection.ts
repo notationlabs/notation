@@ -10,6 +10,7 @@ import { readOrMissing, remove } from "src/resources/utils/calls";
 import { inConfigOrder } from "src/resources/utils/config-order";
 import { refusePlainSecret } from "src/resources/utils/config-params";
 import { mapToStandardError } from "src/resources/utils/errors";
+import { withLiveMembers } from "src/resources/utils/live-members";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { resourceArn } from "src/resources/utils/resource-arn";
@@ -25,7 +26,6 @@ import {
   readTags,
   setTags,
   textsOfOthers,
-  withLiveMembers,
 } from "./shared";
 
 const values = (

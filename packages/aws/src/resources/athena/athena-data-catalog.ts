@@ -16,6 +16,7 @@ import {
 } from "src/resources/utils/errors";
 import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { tagList, type Tags } from "src/resources/utils/tags";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 import { athenaClient } from "./client";
 import { change, find, found, isMissing, readTags, setTags } from "./shared";
 
@@ -161,7 +162,8 @@ const athenaDataCatalogOperations = athenaDataCatalogSchema.defineOperations({
     };
   },
 
-  // An update removes a description that it leaves out.
+  // An update removes a description that it leaves out. It isn't documented what
+  // it does with a parameter.
   update: async ({ Name }, patch, params, state) => {
     if ("Parameters" in patch || "Description" in patch) {
       const problem = invalidParameters(params);
@@ -170,15 +172,20 @@ const athenaDataCatalogOperations = athenaDataCatalogSchema.defineOperations({
       checkType(live, params.Type);
       const removed =
         state.Description !== undefined && params.Description === undefined;
-      await change(() =>
-        athenaClient().updateDataCatalog({
-          Name,
-          Type: params.Type,
-          Description:
-            params.Description ?? (removed ? undefined : live.Description),
-          Parameters: params.Parameters,
-        } as UpdateDataCatalogInput),
-      );
+      const version = unsetVersion(live, params, state.Parameters);
+      try {
+        await change(() =>
+          athenaClient().updateDataCatalog({
+            Name,
+            Type: params.Type,
+            Description:
+              params.Description ?? (removed ? undefined : live.Description),
+            Parameters: { ...params.Parameters, ...version },
+          } as UpdateDataCatalogInput),
+        );
+      } catch (error) {
+        throw explainUnsetSettings(error, version);
+      }
     }
     if ("Tags" in patch) await setTags("datacatalog", Name, params.Tags ?? {});
   },
@@ -251,6 +258,24 @@ function observedParameters(
       actual[name] === undefined ? [] : [[name, actual[name]]],
     ),
   );
+}
+
+/**
+ * Returns the live `sdk-version` if config never had one. Athena derives the
+ * other parameters that config can leave out.
+ */
+function unsetVersion(
+  live: LiveCatalog,
+  { Type, Parameters }: { Type?: CatalogType; Parameters: Parameters },
+  previous: Partial<Parameters> | undefined,
+): Parameters {
+  const version = live.Parameters?.["sdk-version"];
+  return Type === "HIVE" &&
+    version &&
+    Parameters["sdk-version"] === undefined &&
+    previous?.["sdk-version"] === undefined
+    ? { "sdk-version": version }
+    : {};
 }
 
 const FORMS: Record<CatalogType, { sets: string[][]; optional: string[] }> = {

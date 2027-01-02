@@ -14,6 +14,8 @@ const ID = "b-1234";
 const ARN = `arn:aws:mq:us-east-1:123456789012:broker:shop:${ID}`;
 
 let broker: Live | undefined;
+/** The user that the broker started with. */
+let user: Live;
 /** The states of the next reads. */
 let states: string[];
 let endsAs: string;
@@ -32,6 +34,7 @@ const withoutPassword = (metadata: Live | undefined) => {
 
 beforeEach(() => {
   broker = undefined;
+  user = { Username: "admin", ConsoleAccess: false, Groups: [] };
   states = [];
   endsAs = "RUNNING";
   errors = {};
@@ -97,6 +100,7 @@ beforeEach(() => {
           } else broker![pending[name] ?? name] = value;
         }
       },
+      DescribeUser: () => ({ BrokerId: ID, ...user }),
       UpdateUser: () => failing("UpdateUser"),
       CreateTags: ({ Tags }) => void Object.assign(broker!.Tags, Tags),
       DeleteTags({ TagKeys }) {
@@ -287,6 +291,43 @@ describe("the passwords", () => {
       ],
     ]);
     expect(await everything()).not.toContain("hunter");
+  });
+
+  it("keeps the access of the user that the config doesn't set", async () => {
+    const config = withUser();
+    await deploy(config, { InitialUserPassword: "1" });
+    user.ConsoleAccess = true;
+    user.Groups = ["old"];
+    taken();
+    await deploy(config, { InitialUserPassword: "2" });
+    expect(taken()[0]![1]).toMatchObject({
+      ConsoleAccess: true,
+      Groups: ["old"],
+    });
+    // A change that waits for a restart.
+    user.Pending = {
+      ConsoleAccess: false,
+      Groups: ["new"],
+      PendingChange: "UPDATE",
+    };
+    await deploy(config, { InitialUserPassword: "3" });
+    expect(taken()[0]![1]).toMatchObject({
+      ConsoleAccess: false,
+      Groups: ["new"],
+    });
+  });
+
+  it("removes the access of the user that the config had", async () => {
+    const InitialUser = { Username: "admin" };
+    const access = { ConsoleAccess: true, Groups: ["shop"] };
+    await deploy(
+      { ...base, InitialUser: { ...InitialUser, ...access } },
+      { InitialUserPassword: "1" },
+    );
+    Object.assign(user, access);
+    taken();
+    await deploy({ ...base, InitialUser }, { InitialUserPassword: "1" });
+    expect(taken()[0]![1]).toMatchObject({ ConsoleAccess: false, Groups: [] });
   });
 
   it("refuses another password for a RabbitMQ user", async () => {
