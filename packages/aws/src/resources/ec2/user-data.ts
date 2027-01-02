@@ -10,9 +10,8 @@ const userDataValue = v.pipe(
 
 /**
  * The script or cloud-init config that an instance runs when it first starts,
- * as plain text. Deploy encodes it. Plans hide it. Pass it from a credential
- * source if it holds a secret, because state stores a value that is written in
- * the config.
+ * as plain text. Deploy encodes it. Plans hide it, and state has a hash of it.
+ * Pass it from a credential source if it holds a secret.
  */
 export const userDataParam = {
   propertyType: "param",

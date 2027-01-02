@@ -1,0 +1,341 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AssociateFirewallRuleGroupInput,
+  UpdateFirewallRuleGroupAssociationInput,
+  GetFirewallRuleGroupAssociationOutput,
+} from "@notation/blueprints-aws-route53resolver";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { route53ResolverClient } from "src/resources/route53resolver/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { Route53ResolverFirewallRuleGroupInstance } from "src/resources/route53resolver/route53-resolver-firewall-rule-group";
+
+const values = (
+  await optionalPackage(
+    "route53resolver",
+    () =>
+      import("@notation/blueprints-aws-route53resolver/firewall-rule-group-association"),
+  )
+).values;
+
+export type Route53ResolverFirewallRuleGroupAssociationKey = {
+  Id: string;
+};
+
+export type Route53ResolverFirewallRuleGroupAssociationCreateParams = {
+  FirewallRuleGroupId: string;
+  VpcId: string;
+  Priority: number;
+  Name: string;
+  MutationProtection?: (typeof values)["MutationProtection"][number];
+  Tags?: v.InferOutput<
+    (typeof route53ResolverFirewallRuleGroupAssociationItems)["Tags"]["value"]
+  >;
+  CreatorRequestId: string;
+};
+
+export type Route53ResolverFirewallRuleGroupAssociationUpdateParams = {
+  Priority: number;
+  Name: string;
+  MutationProtection?: (typeof values)["MutationProtection"][number];
+};
+
+export type Route53ResolverFirewallRuleGroupAssociationReadResult = {
+  Arn?: string;
+  ManagedOwnerName?: string;
+  Status?: (typeof values)["Status"][number];
+  StatusMessage?: string;
+  CreationTime?: string;
+  ModificationTime?: string;
+};
+
+export type Route53ResolverFirewallRuleGroupAssociationSchema = {
+  Key: Route53ResolverFirewallRuleGroupAssociationKey;
+  CreateParams: Route53ResolverFirewallRuleGroupAssociationCreateParams;
+  UpdateParams: Route53ResolverFirewallRuleGroupAssociationUpdateParams;
+  ReadResult: Route53ResolverFirewallRuleGroupAssociationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type Route53ResolverFirewallRuleGroupAssociationDependencies = {
+  vpc: EC2VpcInstance;
+  firewallRuleGroup: Route53ResolverFirewallRuleGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+const route53ResolverFirewallRuleGroupAssociation =
+  resource<Route53ResolverFirewallRuleGroupAssociationSchema>({
+    type: "aws/route53resolver/Route53ResolverFirewallRuleGroupAssociation",
+    provider: "@notation/aws/resources/route53resolver",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const route53ResolverFirewallRuleGroupAssociationItems = {
+  /** The identifier for the association. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters.
+  /**
+   * The unique identifier of the firewall rule group.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  FirewallRuleGroupId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters.
+  /**
+   * The unique identifier of the VPC that you want to associate with the rule group.
+   *
+   * Constraint: 1 to 64 characters
+   */
+  VpcId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The setting that determines the processing order of the rule group among the rule groups that you associate with the specified VPC. */
+  Priority: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_'
+  //   ']+)$.
+  /**
+   * A name that lets you identify the association, to manage and use it.
+   *
+   * Constraint: 0 to 64 characters, matching ^(?!^[0-9]+$)([a-zA-Z0-9\-_' ']+)$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** If enabled, this setting disallows modification or removal of the association, to help prevent against accidentally altering DNS firewall protections. */
+  MutationProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.MutationProtection),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/route53resolver/tags, which the update doesn't make.
+  // TODO: check: 0 to 200 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetFirewallRuleGroupAssociation doesn't return it.
+  /**
+   * A list of the tag keys and values that you want to associate with the rule group association.
+   *
+   * Constraint: 0 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name for the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * The value for the tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the firewall rule group association. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The owner of the association, used only for associations that are not managed by you. */
+  ManagedOwnerName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The current status of the association. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** Additional information about the status of the response, if available. */
+  StatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A unique string defined by you to identify the request. */
+  CreatorRequestId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time that the association was created, in Unix time format and Coordinated Universal Time (UTC). */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the association was last modified, in Unix time format and Coordinated Universal Time (UTC). */
+  ModificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: Route53ResolverFirewallRuleGroupAssociationCreateParams,
+): AssociateFirewallRuleGroupInput => ({
+  FirewallRuleGroupId: params.FirewallRuleGroupId,
+  VpcId: params.VpcId,
+  Priority: params.Priority,
+  Name: params.Name,
+  MutationProtection: params.MutationProtection,
+  Tags: params.Tags,
+  CreatorRequestId: params.CreatorRequestId,
+});
+
+const updateRequest = (
+  key: Route53ResolverFirewallRuleGroupAssociationKey,
+  params: Route53ResolverFirewallRuleGroupAssociationUpdateParams,
+): UpdateFirewallRuleGroupAssociationInput => ({
+  FirewallRuleGroupAssociationId: key.Id,
+  Priority: params.Priority,
+  MutationProtection: params.MutationProtection,
+  Name: params.Name,
+});
+
+const keyRequest = (key: Route53ResolverFirewallRuleGroupAssociationKey) => ({
+  FirewallRuleGroupAssociationId: key.Id,
+});
+
+const readParams = (output: GetFirewallRuleGroupAssociationOutput) => ({
+  FirewallRuleGroupId: output.FirewallRuleGroupAssociation?.FirewallRuleGroupId,
+  VpcId: output.FirewallRuleGroupAssociation?.VpcId,
+  Priority: output.FirewallRuleGroupAssociation?.Priority,
+  Name: output.FirewallRuleGroupAssociation?.Name,
+  MutationProtection: output.FirewallRuleGroupAssociation?.MutationProtection,
+  Arn: output.FirewallRuleGroupAssociation?.Arn,
+  ManagedOwnerName: output.FirewallRuleGroupAssociation?.ManagedOwnerName,
+  Status: output.FirewallRuleGroupAssociation?.Status,
+  StatusMessage: output.FirewallRuleGroupAssociation?.StatusMessage,
+  CreatorRequestId: output.FirewallRuleGroupAssociation?.CreatorRequestId,
+  CreationTime: output.FirewallRuleGroupAssociation?.CreationTime,
+  ModificationTime: output.FirewallRuleGroupAssociation?.ModificationTime,
+});
+
+/**
+ * Applies a DNS Firewall rule group to a VPC in priority order.
+ *
+ * Follows the blueprint `aws/route53resolver/firewall-rule-group-association` at version 1.0.0.
+ */
+export const Route53ResolverFirewallRuleGroupAssociation =
+  route53ResolverFirewallRuleGroupAssociation
+    .defineSchema(route53ResolverFirewallRuleGroupAssociationItems)
+    .defineOperations({
+      // TODO: Reuse the same CreatorRequestId when retrying a failed create
+      //   request.
+      create: async (params) => {
+        const route53Resolver = route53ResolverClient();
+        try {
+          const output = await route53Resolver.associateFirewallRuleGroup(
+            createRequest(params),
+          );
+          return { Id: output.FirewallRuleGroupAssociation.Id };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetFirewallRuleGroupAssociationOutput | undefined;
+        const route53Resolver = route53ResolverClient();
+        try {
+          output = await route53Resolver.getFirewallRuleGroupAssociation(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            route53Resolver.getFirewallRuleGroupAssociation,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "Route53ResolverFirewallRuleGroupAssociation was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: Priorities must be unique among the groups associated with the same
+      //   VPC. Lower numbers are evaluated first.
+      update: async (key, _patch, params) => {
+        const route53Resolver = route53ResolverClient();
+        try {
+          await route53Resolver.updateFirewallRuleGroupAssociation(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Disable mutation protection before removing the association.
+      // TODO: The delete response can describe the resource while it is in
+      //   DELETING. Poll the read until AWS reports it missing.
+      delete: async (key) => {
+        const route53Resolver = route53ResolverClient();
+        try {
+          await route53Resolver.disassociateFirewallRuleGroup(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            route53Resolver.disassociateFirewallRuleGroup,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<Route53ResolverFirewallRuleGroupAssociationDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      VpcId: deps.vpc.output.VpcId,
+      FirewallRuleGroupId: deps.firewallRuleGroup.output.Id,
+    }));
+
+export type Route53ResolverFirewallRuleGroupAssociationInstance = InstanceType<
+  typeof Route53ResolverFirewallRuleGroupAssociation
+>;

@@ -65,7 +65,7 @@ export const stripeParameter = new SystemsManagerParameter("stripe-key", {
 });
 ```
 
-**State stores a `Value` that you write as plain text in the config.** Plans and logs hide it.
+If you write a `Value` as plain text in the config instead, the state has a [hash](../../core/state.md#secret-values) of it. Plans and logs hide it.
 
 ### Change a parameter
 

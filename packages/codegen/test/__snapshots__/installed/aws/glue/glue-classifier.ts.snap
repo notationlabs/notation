@@ -1,0 +1,347 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClassifierInput,
+  UpdateClassifierInput,
+  GetClassifierOutput,
+} from "@notation/blueprints-aws-glue";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { glueClient } from "src/resources/glue/client";
+
+const values = (
+  await optionalPackage(
+    "glue",
+    () => import("@notation/blueprints-aws-glue/classifier"),
+  )
+).values;
+
+export type GlueClassifierKey = {
+  Name: string;
+};
+
+export type GlueClassifierCreateParams = {
+  Name: string;
+  GrokClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["GrokClassifier"]["value"]
+  >;
+  XMLClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["XMLClassifier"]["value"]
+  >;
+  JsonClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["JsonClassifier"]["value"]
+  >;
+  CsvClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["CsvClassifier"]["value"]
+  >;
+};
+
+export type GlueClassifierUpdateParams = {
+  GrokClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["GrokClassifier"]["value"]
+  >;
+  XMLClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["XMLClassifier"]["value"]
+  >;
+  JsonClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["JsonClassifier"]["value"]
+  >;
+  CsvClassifier?: v.InferOutput<
+    (typeof glueClassifierItems)["CsvClassifier"]["value"]
+  >;
+};
+
+export type GlueClassifierReadResult = {};
+
+export type GlueClassifierSchema = {
+  Key: GlueClassifierKey;
+  CreateParams: GlueClassifierCreateParams;
+  UpdateParams: GlueClassifierUpdateParams;
+  ReadResult: GlueClassifierReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const glueClassifier = resource<GlueClassifierSchema>({
+  type: "aws/glue/GlueClassifier",
+  provider: "@notation/aws/resources/glue",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const glueClassifierItems = {
+  /** Name of the classifier to retrieve. */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GrokClassifier.GrokPattern: check: 1 to 2048 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\t]*$.
+  // TODO: GrokClassifier.CustomPatterns: check: 0 to 16000 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  // TODO: GrokClassifier.CreationTime: an output inside an input value, left
+  //   out.
+  // TODO: GrokClassifier.LastUpdated: an output inside an input value, left
+  //   out.
+  // TODO: GrokClassifier.Version: an output inside an input value, left out.
+  /** A GrokClassifier object specifying the classifier to create. */
+  GrokClassifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** An identifier of the data format that the classifier matches, such as Twitter, JSON, Omniture logs, Amazon CloudWatch Logs, and so on. */
+      Classification: v.string(),
+      /**
+       * The grok pattern used by this classifier.
+       *
+       * Constraint: 1 to 2048 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\t]*$
+       */
+      GrokPattern: v.string(),
+      /**
+       * Optional custom grok patterns used by this classifier.
+       *
+       * Constraint: 0 to 16000 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+       */
+      CustomPatterns: v.optional(v.string()),
+    }),
+  },
+  // TODO: XMLClassifier.CreationTime: an output inside an input value, left
+  //   out.
+  // TODO: XMLClassifier.LastUpdated: an output inside an input value, left out.
+  // TODO: XMLClassifier.Version: an output inside an input value, left out.
+  /** An XMLClassifier object specifying the classifier to create. */
+  XMLClassifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** An identifier of the data format that the classifier matches. */
+      Classification: v.string(),
+      /** The XML tag designating the element that contains each record in an XML document being parsed. */
+      RowTag: v.optional(v.string()),
+    }),
+  },
+  // TODO: JsonClassifier.CreationTime: an output inside an input value, left
+  //   out.
+  // TODO: JsonClassifier.LastUpdated: an output inside an input value, left
+  //   out.
+  // TODO: JsonClassifier.Version: an output inside an input value, left out.
+  /** A JsonClassifier object specifying the classifier to create. */
+  JsonClassifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A JsonPath string defining the JSON data for the classifier to classify. */
+      JsonPath: v.string(),
+    }),
+  },
+  // TODO: CsvClassifier.Delimiter: check: 1 characters, matching ^[^\r\n]$.
+  // TODO: CsvClassifier.QuoteSymbol: check: 1 characters, matching ^[^\r\n]$.
+  // TODO: CsvClassifier.Header: check: each entry 1 to 255 characters, each
+  //   entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: CsvClassifier.CustomDatatypes: check: each entry 1 to 255 characters,
+  //   each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: CsvClassifier.CreationTime: an output inside an input value, left
+  //   out.
+  // TODO: CsvClassifier.LastUpdated: an output inside an input value, left out.
+  // TODO: CsvClassifier.Version: an output inside an input value, left out.
+  /** A CsvClassifier object specifying the classifier to create. */
+  CsvClassifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A custom symbol to denote what separates each column entry in the row.
+       *
+       * Constraint: 1 characters, matching ^[^\r\n]$
+       */
+      Delimiter: v.optional(v.string()),
+      /**
+       * A custom symbol to denote what combines content into a single column value.
+       *
+       * Constraint: 1 characters, matching ^[^\r\n]$
+       */
+      QuoteSymbol: v.optional(v.string()),
+      /** Indicates whether the CSV file contains a header. */
+      ContainsHeader: v.optional(
+        v.picklist(values["CsvClassifier.ContainsHeader"]),
+      ),
+      /**
+       * A list of strings representing column names.
+       *
+       * Constraint: each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      Header: v.optional(v.array(v.string())),
+      /** Specifies not to trim values before identifying the type of column values. */
+      DisableValueTrimming: v.optional(v.boolean()),
+      /** Enables the processing of files that contain only one column. */
+      AllowSingleColumn: v.optional(v.boolean()),
+      /** Enables the configuration of custom datatypes. */
+      CustomDatatypeConfigured: v.optional(v.boolean()),
+      /**
+       * Creates a list of supported custom datatypes.
+       *
+       * Constraint: each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      CustomDatatypes: v.optional(v.array(v.string())),
+      /** Sets the SerDe for processing CSV in the classifier, which will be applied in the Data Catalog. */
+      Serde: v.optional(v.picklist(values["CsvClassifier.Serde"])),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: GlueClassifierCreateParams,
+): CreateClassifierInput => ({
+  GrokClassifier: params.GrokClassifier && {
+    Classification: params.GrokClassifier.Classification,
+    GrokPattern: params.GrokClassifier.GrokPattern,
+    CustomPatterns: params.GrokClassifier.CustomPatterns,
+  },
+  XMLClassifier: params.XMLClassifier && {
+    Classification: params.XMLClassifier.Classification,
+    RowTag: params.XMLClassifier.RowTag,
+  },
+  JsonClassifier: params.JsonClassifier && {
+    JsonPath: params.JsonClassifier.JsonPath,
+  },
+  CsvClassifier: params.CsvClassifier && {
+    Delimiter: params.CsvClassifier.Delimiter,
+    QuoteSymbol: params.CsvClassifier.QuoteSymbol,
+    ContainsHeader: params.CsvClassifier.ContainsHeader,
+    Header: params.CsvClassifier.Header,
+    DisableValueTrimming: params.CsvClassifier.DisableValueTrimming,
+    AllowSingleColumn: params.CsvClassifier.AllowSingleColumn,
+    CustomDatatypeConfigured: params.CsvClassifier.CustomDatatypeConfigured,
+    CustomDatatypes: params.CsvClassifier.CustomDatatypes,
+    Serde: params.CsvClassifier.Serde,
+  },
+});
+
+const updateRequest = (
+  key: GlueClassifierKey,
+  params: GlueClassifierUpdateParams,
+): UpdateClassifierInput => ({
+  GrokClassifier: params.GrokClassifier && {
+    Classification: params.GrokClassifier.Classification,
+    GrokPattern: params.GrokClassifier.GrokPattern,
+    CustomPatterns: params.GrokClassifier.CustomPatterns,
+  },
+  XMLClassifier: params.XMLClassifier && {
+    Classification: params.XMLClassifier.Classification,
+    RowTag: params.XMLClassifier.RowTag,
+  },
+  JsonClassifier: params.JsonClassifier && {
+    JsonPath: params.JsonClassifier.JsonPath,
+  },
+  CsvClassifier: params.CsvClassifier && {
+    Delimiter: params.CsvClassifier.Delimiter,
+    QuoteSymbol: params.CsvClassifier.QuoteSymbol,
+    ContainsHeader: params.CsvClassifier.ContainsHeader,
+    Header: params.CsvClassifier.Header,
+    DisableValueTrimming: params.CsvClassifier.DisableValueTrimming,
+    AllowSingleColumn: params.CsvClassifier.AllowSingleColumn,
+    CustomDatatypeConfigured: params.CsvClassifier.CustomDatatypeConfigured,
+    CustomDatatypes: params.CsvClassifier.CustomDatatypes,
+    Serde: params.CsvClassifier.Serde,
+  },
+});
+
+const keyRequest = (key: GlueClassifierKey) => ({ Name: key.Name });
+
+const readParams = (output: GetClassifierOutput) => ({
+  GrokClassifier: output.Classifier?.GrokClassifier,
+  XMLClassifier: output.Classifier?.XMLClassifier,
+  JsonClassifier: output.Classifier?.JsonClassifier,
+  CsvClassifier: output.Classifier?.CsvClassifier,
+});
+
+/**
+ * A custom schema classifier used by Glue crawlers.
+ *
+ * Follows the blueprint `aws/glue/classifier` at version 1.0.0.
+ */
+export const GlueClassifier = glueClassifier
+  .defineSchema(glueClassifierItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AlreadyExistsException already exists.
+    // TODO: Choose the request member for the classifier format. The choices
+    //   are GrokClassifier, XMLClassifier, JsonClassifier and CsvClassifier.
+    // TODO: the request of CreateClassifier leaves out GrokClassifier.Name,
+    //   which no field maps, though CreateClassifier requires it.
+    // TODO: the request of CreateClassifier leaves out XMLClassifier.Name,
+    //   which no field maps, though CreateClassifier requires it.
+    // TODO: the request of CreateClassifier leaves out JsonClassifier.Name,
+    //   which no field maps, though CreateClassifier requires it.
+    // TODO: the request of CreateClassifier leaves out CsvClassifier.Name,
+    //   which no field maps, though CreateClassifier requires it.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const glue = glueClient();
+      try {
+        await glue.createClassifier(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetClassifierOutput | undefined;
+      const glue = glueClient();
+      try {
+        output = await glue.getClassifier(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.getClassifier);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GlueClassifier was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Send the member for the existing classifier format and put its name
+    //   in that member.
+    // TODO: the request of UpdateClassifier leaves out GrokClassifier.Name,
+    //   which no field maps, though UpdateClassifier requires it.
+    // TODO: the request of UpdateClassifier leaves out XMLClassifier.Name,
+    //   which no field maps, though UpdateClassifier requires it.
+    // TODO: the request of UpdateClassifier leaves out JsonClassifier.Name,
+    //   which no field maps, though UpdateClassifier requires it.
+    // TODO: the request of UpdateClassifier leaves out CsvClassifier.Name,
+    //   which no field maps, though UpdateClassifier requires it.
+    update: async (key, _patch, params) => {
+      const glue = glueClient();
+      try {
+        await glue.updateClassifier(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const glue = glueClient();
+      try {
+        await glue.deleteClassifier(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.deleteClassifier);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type GlueClassifierInstance = InstanceType<typeof GlueClassifier>;

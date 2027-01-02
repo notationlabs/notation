@@ -13,6 +13,7 @@ import {
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  revealSensitive,
   type BaseResource,
   type ResourceOperationContext,
 } from "@notation/resource";
@@ -204,9 +205,10 @@ export async function runLifecycle<T extends Options>(
     const record = await runtime.state.get(resource.id);
     if (!record || record.lastOperation === "creating") return;
     const key = resource.keyOf(record.output);
-    const read = () => resource.read!(key, undefined, record.params);
+    const params = revealSensitive(record.params);
+    const read = () => resource.read!(key, undefined, params);
     observed.set(JSON.stringify([resource.id, key]), read);
-    return { key, read, params: record.params };
+    return { key, read, params };
   }
 
   async function deploy(graph: Graph, decision: string) {

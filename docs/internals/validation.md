@@ -158,6 +158,6 @@ function knownIssues(
 
 ## Validation error redaction
 
-`ValueValidationError` (`_tag = "ValueValidationError"`) formats each issue with `formatIssue(issue, sensitive)`. When `item.sensitive === true` or `item.propertyType === "credential"`, `formatIssue` replaces `issue.message` with `"Invalid sensitive value"` (keeping only the dotted field path prefix). Validator messages that embed the rejected value cannot leak secrets.
+`ValueValidationError` (`_tag = "ValueValidationError"`) formats each issue with `formatIssue(issue, sensitive)`. When the issue is at, inside or above a [sensitive path](../reference/resource-sdk.md#schema-modifiers-sensitive), or `item.propertyType === "credential"`, `formatIssue` replaces `issue.message` with `"Invalid sensitive value"` (keeping only the dotted field path prefix). Validator messages that embed the rejected value cannot leak secrets.
 
 `SchemaStructureError` (`_tag = "SchemaStructureError"`) is thrown by `assertParamFields`, `assertRequiredParams`, `assertComputedFields`, `assertRequiredOutputs`, and `create` credential checks when fields are missing, unexpected, or invalid. It records only `resourceId`, `resourceType`, and `fields: string[]`, never values or raw validator messages.
