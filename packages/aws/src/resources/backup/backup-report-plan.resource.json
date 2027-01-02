@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/backup/report-plan",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["IdempotencyToken"],
+  "waitForDelete": true,
+  "waitStates": {
+    "DeploymentStatus": [
+      "CREATE_IN_PROGRESS",
+      "UPDATE_IN_PROGRESS",
+      "DELETE_IN_PROGRESS"
+    ]
+  },
+  "fields": {
+    "ReportPlanDescription": { "required": true },
+    "ReportDeliveryChannel": { "external": true },
+    "ReportSetting": { "external": true }
+  }
+}

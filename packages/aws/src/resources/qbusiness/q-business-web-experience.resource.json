@@ -1,0 +1,41 @@
+{
+  "blueprint": "aws/qbusiness/web-experience",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["authenticationConfiguration", "clientToken"],
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true,
+      "required": true
+    },
+    "title": {
+      "required": true
+    },
+    "subtitle": {
+      "required": true
+    },
+    "welcomeMessage": {
+      "required": true
+    },
+    "samplePromptsControlMode": {
+      "required": true
+    },
+    "origins": {
+      "required": true
+    },
+    "identityProviderConfiguration": {
+      "external": true,
+      "required": true
+    },
+    "browserExtensionConfiguration": {
+      "required": true
+    },
+    "customizationConfiguration": {
+      "required": true
+    }
+  }
+}

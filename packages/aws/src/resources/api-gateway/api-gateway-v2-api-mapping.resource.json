@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/apigatewayv2/api-mapping",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "ApiId": {
+      "external": true
+    },
+    "Stage": {
+      "external": true
+    }
+  }
+}

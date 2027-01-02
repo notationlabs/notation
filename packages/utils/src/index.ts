@@ -28,3 +28,4 @@ export {
   type NameSafe,
 } from "./id";
 export { awsPartition } from "./aws-partition";
+export { withoutOutputs } from "./without-outputs";

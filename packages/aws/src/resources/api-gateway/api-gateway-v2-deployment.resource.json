@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/apigatewayv2/deployment",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ApiId": {
+      "external": true
+    },
+    "StageName": {
+      "external": true
+    }
+  }
+}

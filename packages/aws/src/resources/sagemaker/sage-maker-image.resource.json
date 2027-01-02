@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/sagemaker/image",
+  "level": "untested",
+  "deletes": "image versions",
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "DisplayName": {
+      "required": true
+    },
+    "RoleArn": {
+      "external": true
+    }
+  },
+  "omitRequests": ["DeleteProperties"],
+  "outputs": ["ImageArn"]
+}

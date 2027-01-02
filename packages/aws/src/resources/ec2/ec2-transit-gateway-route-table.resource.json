@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-route-table",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayRouteTableIds"],
+  "fields": {
+    "TransitGatewayId": {
+      "external": true
+    }
+  }
+}

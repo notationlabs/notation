@@ -1,0 +1,59 @@
+{
+  "blueprint": "aws/imagebuilder/infrastructure-configuration",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "infrastructureConfigurationArn"
+  },
+  "fields": {
+    "instanceProfileName": {
+      "external": true
+    },
+    "securityGroupIds": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "subnetId": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "logging": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "keyPair": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "snsTopicArn": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "parentInstance": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "description": {
+      "clearByOmission": true
+    },
+    "terminateInstanceOnFailure": {
+      "clearByOmission": true
+    },
+    "terminateInstanceOnCompletion": {
+      "clearByOmission": true
+    },
+    "instanceTypes": {
+      "clearByOmission": true
+    },
+    "resourceTags": {
+      "clearByOmission": true
+    },
+    "placement": {
+      "clearByOmission": true
+    },
+    "instanceMetadataOptions": {
+      "clearByOmission": true
+    }
+  },
+  "name": "ImageBuilderInfrastructureConfiguration"
+}

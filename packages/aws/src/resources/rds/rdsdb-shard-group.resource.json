@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/rds/db-shard-group",
+  "level": "untested",
+  "deletes": "routers and shards",
+  "updateCalls": ["ModifyDBShardGroup"],
+  "fields": {
+    "DBClusterIdentifier": {
+      "external": true
+    },
+    "MinACU": {
+      "required": true
+    },
+    "ComputeRedundancy": {
+      "clear": 0
+    }
+  },
+  "waitStates": {
+    "Status": ["creating", "modifying"]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/lightsail/contact-method",
+  "level": "untested",
+  "deletes": false,
+  "tags": false
+}

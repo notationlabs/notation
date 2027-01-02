@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/lightsail/load-balancer-tls-certificate",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["force"],
+  "fields": {
+    "loadBalancerName": {
+      "external": true
+    }
+  }
+}

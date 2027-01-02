@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/lightsail/instance-snapshot",
+  "level": "untested",
+  "deletes": "data",
+  "createCall": "CreateInstanceSnapshot",
+  "tags": false,
+  "fields": {
+    "fromInstanceName": {
+      "external": true
+    }
+  }
+}

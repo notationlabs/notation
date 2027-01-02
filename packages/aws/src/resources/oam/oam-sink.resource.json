@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/oam/sink",
+  "level": "untested",
+  "deletes": "sink policy",
+  "omitRequests": ["IncludeTags"],
+  "tags": false
+}

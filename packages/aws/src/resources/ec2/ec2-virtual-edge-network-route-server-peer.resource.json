@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ec2/virtual-edge-network-route-server-peer",
+  "level": "untested",
+  "waitStates": {
+    "State": ["create-in-progress", "delete-in-progress"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "VirtualEdgeNetworkRouteServerPeerIds"
+  ],
+  "fields": {
+    "SecondarySubnetId": {
+      "external": true
+    }
+  }
+}

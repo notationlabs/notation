@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/connect/notification",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "outputs": ["NotificationArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    }
+  }
+}

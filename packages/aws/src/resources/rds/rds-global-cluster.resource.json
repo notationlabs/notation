@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/rds/global-cluster",
+  "level": "untested",
+  "beforeDelete": false,
+  "deletes": false,
+  "updateCalls": ["ModifyGlobalCluster"],
+  "deleteCall": "DeleteGlobalCluster",
+  "fields": {
+    "SourceDBClusterIdentifier": {
+      "external": true
+    },
+    "GlobalClusterIdentifier": {
+      "pattern": "^[^A-Z]*$"
+    },
+    "EngineVersion": {
+      "required": true
+    },
+    "DeletionProtection": {
+      "required": true
+    }
+  },
+  "omitRequests": ["NewGlobalClusterIdentifier", "AllowMajorVersionUpgrade"],
+  "deletionRefused": "AWS only deletes a global database without member clusters and with DeletionProtection off. Remove its clusters first, the primary last.",
+  "waitStates": {
+    "Status": ["creating"]
+  }
+}

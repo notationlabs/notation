@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/redshift/snapshot-schedule",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": [
+    "DryRun",
+    "NextInvocations",
+    "ClusterIdentifier",
+    "TagKeys",
+    "TagValues"
+  ]
+}

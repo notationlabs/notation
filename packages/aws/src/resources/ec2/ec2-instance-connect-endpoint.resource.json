@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/ec2/instance-connect-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken"],
+  "fields": {
+    "SubnetId": {
+      "external": true
+    },
+    "SecurityGroupIds": {
+      "external": true,
+      "required": true
+    },
+    "PreserveClientIp": {
+      "required": true
+    },
+    "IpAddressType": {
+      "required": true
+    }
+  }
+}

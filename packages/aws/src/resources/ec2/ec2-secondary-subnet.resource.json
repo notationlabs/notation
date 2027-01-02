@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ec2/secondary-subnet",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["delete-complete"]
+  },
+  "waitStates": {
+    "State": ["create-in-progress"]
+  },
+  "omitRequests": ["ClientToken", "DryRun", "SecondarySubnetIds"],
+  "fields": {
+    "SecondaryNetworkId": {
+      "external": true
+    }
+  }
+}

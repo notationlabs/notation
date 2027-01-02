@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/ec2/route-server-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "RouteServerEndpointIds"],
+  "fields": {
+    "RouteServerId": {
+      "external": true
+    },
+    "SubnetId": {
+      "external": true
+    }
+  }
+}

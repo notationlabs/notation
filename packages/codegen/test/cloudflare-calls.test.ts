@@ -25,7 +25,7 @@ describe("the update of a Cloudflare resource", () => {
     },
     deleteCall: `DELETE ${secrets}/{secret_id}`,
   };
-  const updateCalls = [`PATCH ${secrets}/{secret_id}`];
+  const updateCalls: [string] = [`PATCH ${secrets}/{secret_id}`];
 
   it("is made by the calls that the decisions list", () => {
     expect(() => code(secret, decisions)).toThrow("updateCalls");
@@ -81,6 +81,36 @@ describe("the update of a Cloudflare resource", () => {
     expect(() =>
       code(b, { ...decisions, updateCalls: [`POST ${secrets}/{secret_id}`] }),
     ).toThrow("might add to");
+    // A PATCH can add to a list too.
+    const added = structuredClone(secret);
+    for (const entry of added.calls.flatMap((call) =>
+      call.name === updateCalls[0] ? call.sends : [],
+    )) {
+      if (entry.path === "scopes") entry.path = "add_scopes";
+    }
+    expect(() => code(added, { ...decisions, updateCalls })).toThrow(
+      "changes only a part of scopes, with add_scopes",
+    );
+  });
+
+  it("can leave out a call that the delete needs first", () => {
+    const b = structuredClone(secret);
+    const { steps } = b.operations.find((op) => op.name === "delete")!;
+    steps[0]!.dependsOn = { calls: updateCalls, claims: {} as never };
+    steps.unshift({ oneOfCalls: updateCalls, when: "The secret is in use." });
+    const chosen = { ...decisions, updateCalls };
+    expect(() => code(b, chosen)).toThrow(
+      "The secret is in use. Set beforeDelete to false to let the delete fail",
+    );
+    expect(code(b, { ...chosen, beforeDelete: false })).toBe(
+      code(secret, chosen),
+    );
+  });
+
+  it("is refused if the decisions leave out a call that changes a field", () => {
+    expect(() => code(secret, { ...decisions, updateCalls: [] })).toThrow(
+      "Cannot determine how to update",
+    );
   });
 });
 
