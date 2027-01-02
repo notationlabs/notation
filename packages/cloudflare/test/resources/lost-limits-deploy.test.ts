@@ -9,7 +9,7 @@ import {
   AccessMcpPortal,
   AccessPolicy,
 } from "src/resources/access";
-import { GatewayRule } from "src/resources/gateway";
+import { GatewayRule } from "src/resources/gateway/gateway-rule";
 import { AccountToken } from "src/resources/tokens";
 import { fail, mockFetch, ok } from "../mock-api";
 

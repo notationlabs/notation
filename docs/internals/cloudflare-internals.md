@@ -510,7 +510,7 @@ Cloudflare can answer a delete with status 500 and code `10001` when it fails to
 
 The class has no `find`, because a list with the same name can belong to something else.
 
-`GatewayRule` (`packages/cloudflare/src/resources/gateway/gateway-rule.ts`) is hand-written, because its update has to read the rule first. The `PUT` removes what the request leaves out.
+`GatewayRule` (`packages/cloudflare/src/resources/gateway/gateway-rule.ts`) is hand-written, because its update has to read the rule first. The `PUT` removes what the request leaves out. The package doesn't export the class yet, because its update should first keep the settings that someone made in the dashboard.
 
 - `unmanagedSettings` (`packages/cloudflare/src/resources/utils/settings.ts`) finds the members of `rule_settings` that the schema doesn't have, such as `add_headers`. `update` sends them back. They can hold secrets, so `read` never returns them, and `hideSentBack` removes their text from an error of the `PUT`.
 - `update` sends back the live precedence if config has none, because the blueprint doesn't say what Cloudflare does without one. `read` returns it only if config sets it.

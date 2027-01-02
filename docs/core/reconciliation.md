@@ -99,7 +99,7 @@ An update can undo a change that someone made outside Notation. This matters mos
 
 To avoid this, change a resource that controls access in your code, and not in the console. If someone had to change it in the console, make the same change in your code before the next deploy. To see whether someone changed a setting that your code has, run `notation plan` before you edit your code.
 
-Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a setting that your code never had, if the setting can limit access. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
+Cloudflare API tokens and most Access resources are stricter. Deploy refuses an update that would remove a setting that your code never had, if the setting can limit access. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
 
 Deploy still removes a few settings that clearly give more access, such as a linked policy that allows everyone. There is a gap after a destroy that failed, or a write whose result deploy couldn't read. If the Blood engine or v0.45.0 ran the deploy after that, a later deploy can remove a setting that someone else made. A replacement creates a new resource without any of these settings.
 
