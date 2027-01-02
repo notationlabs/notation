@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/qbusiness/data-accessor",
+  "level": "untested",
+  "deletes": "access of the vendor",
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "principal": {
+      "external": true
+    },
+    "authenticationDetail": {
+      "rejectClear": "AWS doesn't document how to remove the authentication details. Set another value instead.",
+      "external": true
+    }
+  },
+  "newKeyEvidence": "AWS assigns dataAccessorId, and the blueprint records no unique lookup by name. Its only recorded link between two CreateDataAccessor requests is clientToken, and the resource doesn't set one.",
+  "omitRequests": ["clientToken"],
+  "omitFields": [
+    "actionConfigurations[].filterConfiguration.documentAttributeFilter.andAllFilters",
+    "actionConfigurations[].filterConfiguration.documentAttributeFilter.orAllFilters",
+    "actionConfigurations[].filterConfiguration.documentAttributeFilter.notFilter"
+  ]
+}

@@ -1,12 +1,13 @@
 # AWS X-Ray
 
-AWS X-Ray traces requests through your application. A sampling rule decides how many requests it records.
+AWS X-Ray traces requests through your application. A sampling rule decides how many requests it records, and a group collects the traces that match a filter.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                | Manages                      | Status       |
-| :----------------------------------- | :--------------------------- | :----------- |
-| [`XRaySamplingRule`](#sampling-rule) | Which requests X-Ray records | **Untested** |
+| Class                                | Manages                        | Status       |
+| :----------------------------------- | :----------------------------- | :----------- |
+| [`XRaySamplingRule`](#sampling-rule) | Which requests X-Ray records   | **Untested** |
+| [`XRayGroup`](#group)                | The traces that match a filter | **Untested** |
 
 X-Ray is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,7 +15,7 @@ X-Ray is an [optional service](./overview.md#optional-services), so install its 
 @pm.add("@notation/blueprints-aws-xray")
 ```
 
-Import the class from the path of the service, `@notation/aws/resources/xray`.
+Import the classes from the path of the service, `@notation/aws/resources/xray`.
 
 ## Sampling rule
 
@@ -46,6 +47,40 @@ export const checkout = new XRaySamplingRule("xray:checkout", {
 
 Deploy refuses a rule that already exists, such as the built-in rule `Default`. If someone else creates a rule with the same name during the deploy, deploy might take it over.
 
+## Group
+
+This collects the slow traces of a service, and lets X-Ray look for anomalies in them:
+
+```ts [infra/tracing.ts]
+import { XRayGroup } from "@notation/aws/resources/xray";
+
+export const slow = new XRayGroup("xray:slow", {
+  config: {
+    GroupName: "slow-checkout",
+    FilterExpression: 'service("shop") AND responsetime > 5',
+    InsightsConfiguration: {
+      InsightsEnabled: true,
+      NotificationsEnabled: false,
+    },
+  },
+});
+```
+
+`InsightsEnabled` turns on insights, and `NotificationsEnabled` sends them to Amazon EventBridge. Notifications need insights. `FilterExpression`, `InsightsConfiguration` and `Tags` are optional.
+
+A new filter applies only to later traces. Earlier ones stay in the group, so its graph can show traces of both filters.
+
+`GroupName` is the key of the group, and is case-sensitive and fixed. To change it, declare another group with a new ID, then remove the old one. An account can have 25 groups in a region.
+
+Deploy refuses to remove `FilterExpression` or `InsightsConfiguration`, because AWS doesn't say what happens then. To turn insights off, set both of its values to `false`.
+
+Deploy refuses a group that already exists, such as the built-in group `Default`. If someone else creates a group with the same name during the deploy, deploy might take it over.
+
 ## Permissions
 
-Deploy needs `CreateSamplingRule`, `GetSamplingRules`, `UpdateSamplingRule`, `DeleteSamplingRule`, `ListTagsForResource`, `TagResource` and `UntagResource` of `xray`.
+| Resource      | Permissions of `xray`                                                                |
+| :------------ | :----------------------------------------------------------------------------------- |
+| Sampling rule | `CreateSamplingRule`, `GetSamplingRules`, `UpdateSamplingRule`, `DeleteSamplingRule` |
+| Group         | `CreateGroup`, `GetGroups`, `UpdateGroup`, `DeleteGroup`                             |
+
+Both also need `ListTagsForResource`, `TagResource` and `UntagResource`.

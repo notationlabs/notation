@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/personalize/filter",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "datasetGroupArn": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateFilter. The request has no idempotency token."
+}

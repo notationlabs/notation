@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/mediatailor/playback-configuration",
+  "level": "untested",
+  "outputs": [
+    "PlaybackConfigurationArn",
+    "PlaybackEndpointPrefix",
+    "SessionInitializationEndpointPrefix"
+  ],
+  "deletes": false,
+  "createCall": "PutPlaybackConfiguration",
+  "updateCalls": ["PutPlaybackConfiguration"],
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutPlaybackConfiguration replaces the configuration of the same Name. The request changes no other configuration.",
+    "readEvidence": "GetPlaybackConfiguration takes the same Name as PutPlaybackConfiguration, and the blueprint records it as the whole identity of a configuration."
+  },
+  "secrets": {
+    "AdDecisionServerConfiguration.HttpRequest.Headers": true,
+    "AdDecisionServerConfiguration.HttpRequest.Body": true
+  },
+  "omitFields": [
+    "AdDecisionServerConfiguration.HttpRequest.Headers",
+    "AdDecisionServerConfiguration.HttpRequest.Body"
+  ],
+  "fields": {
+    "FunctionMapping": {
+      "external": true
+    }
+  }
+}

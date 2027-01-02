@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/qbusiness/chat-response-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "responseConfigurations": {
+      "writeOnly": true
+    }
+  },
+  "newKeyEvidence": "AWS assigns chatResponseConfigurationId, and the blueprint records no unique lookup by name. Its only recorded link between two CreateChatResponseConfiguration requests is clientToken, and the resource doesn't set one.",
+  "omitRequests": ["clientToken"]
+}

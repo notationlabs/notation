@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/comprehend/flywheel",
+  "level": "untested",
+  "deletes": "datasets and model history",
+  "newKeyEvidence": "The blueprint says that CreateFlywheel refuses a new request with ResourceInUseException when the flywheel name is already in use. Deploy never repeats a ClientRequestToken.",
+  "fields": {
+    "DataAccessRoleArn": {
+      "external": true
+    },
+    "ActiveModelArn": {
+      "rejectClear": "AWS doesn't document how an update removes the active model. Set another value instead."
+    },
+    "DataSecurityConfig": {
+      "rejectClear": "AWS doesn't document how an update removes the data security configuration. Set another value instead.",
+      "external": true
+    }
+  },
+  "omitFields": ["DataSecurityConfig.DataLakeKmsKeyId"],
+  "omitRequests": ["ClientRequestToken"]
+}

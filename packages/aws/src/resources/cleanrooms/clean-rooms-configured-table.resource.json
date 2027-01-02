@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/cleanrooms/configured-table",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "tableReference": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "selectedAnalysisMethods": {
+      "rejectClear": "AWS doesn't document how an update removes SelectedAnalysisMethods. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateConfiguredTable returns for the created resource. CreateConfiguredTable takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

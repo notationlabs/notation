@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { amazonRoute53Client } from "src/resources/route53/client";
 import type { AmazonRoute53HealthCheckInstance } from "src/resources/route53/amazon-route53-health-check";
+import type { Route53ApplicationRecoveryControllerRoutingControlInstance } from "src/resources/route53-recovery-control-config/route53-application-recovery-controller-routing-control";
 
 const values = (
   await optionalPackage(
@@ -55,6 +56,7 @@ export type AmazonRoute53HealthCheckSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type AmazonRoute53HealthCheckDependencies = {
   healthCheck: AmazonRoute53HealthCheckInstance;
+  routingControl: Route53ApplicationRecoveryControllerRoutingControlInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
@@ -69,8 +71,6 @@ export type AmazonRoute53HealthCheckDependencies = {
 // TODO: ResourceTagSet is not a param, since CreateHealthCheck doesn't send it.
 // TODO: depend on aws/route53/health-check-source, which has no resource in the
 //   package yet.
-// TODO: depend on aws/route53-recovery-control-config/routing-control, which
-//   has no resource in the package yet.
 // TODO: HealthCheckConfig.HealthCheckSourceId: optional, since the validator
 //   can't check that it is required when HealthCheckConfig.EndpointType is
 //   PRIVATE.

@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/amp/anomaly-detector",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "evaluationIntervalInSeconds": {
+      "clear": 60
+    },
+    "missingDataAction": {
+      "rejectClear": "AWS doesn't say how an update removes MissingDataAction. Set it to another value instead."
+    },
+    "labels": {
+      "rejectClear": "AWS doesn't say how an update removes Labels. Set it to another value instead."
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/resiliencehub/resiliency-policy",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "policyArn"
+  },
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint records no lookup by name. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "policyDescription": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    },
+    "dataLocationConstraint": {
+      "rejectClear": "AWS doesn't say how to remove the constraint. Set it to another value instead."
+    }
+  }
+}

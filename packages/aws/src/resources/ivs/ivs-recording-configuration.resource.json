@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ivs/recording-configuration",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that IVS assigns an ARN to the recording configuration, and that names don't have to be unique. It records no idempotency token, and lists ConflictException with status 409 for CreateRecordingConfiguration as a refusal.",
+  "fields": {
+    "destinationConfiguration": {
+      "external": true
+    }
+  }
+}

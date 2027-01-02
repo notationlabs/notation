@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/workspaces/agentic-persona-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ModelIds": {
+      "external": true
+    },
+    "AgenticConnectorIds": {
+      "external": true
+    },
+    "AgenticContextIds": {
+      "external": true
+    },
+    "WorkspaceEnforcedPolicyId": {
+      "external": true
+    },
+    "AgentEnforcedPolicyId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint says that CreateAgenticPersonaConfiguration answers ConflictException for a name that is taken, and returns an earlier result only for a repeated ClientToken. The resource doesn't set one.",
+  "missingReasons": {
+    "Errors[].ErrorCode": ["NOT_FOUND"]
+  },
+  "omitRequests": ["ClientToken"]
+}

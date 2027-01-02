@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/cleanrooms/intermediate-table",
+  "level": "untested",
+  "deletes": "stored data",
+  "waitStates": {},
+  "omitRequests": ["columns"],
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "populationAnalysisConfiguration": {
+      "external": true
+    },
+    "kmsKeyArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes KmsKeyArn. Set the value that you want instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateIntermediateTable returns for the created resource. It says that the name must be unique in the collaboration. CreateIntermediateTable takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

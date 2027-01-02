@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/cleanroomsml/configured-model-algorithm-association",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records configuredModelAlgorithmAssociationArn as the identifier that CreateConfiguredModelAlgorithmAssociation returns. It records no lookup by name and no idempotency token, and lists ConflictException with status 409 for a conflict.",
+  "fields": {
+    "membershipIdentifier": {
+      "external": true
+    },
+    "configuredModelAlgorithmArn": {
+      "external": true
+    },
+    "privacyConfiguration": {
+      "external": true
+    }
+  }
+}

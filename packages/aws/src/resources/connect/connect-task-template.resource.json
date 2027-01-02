@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/connect/task-template",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "SnapshotVersion"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateTaskTemplate to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one.",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "clearByOmission": true
+    },
+    "ContactHooks": {
+      "clearByOmission": true
+    },
+    "Constraints": {
+      "clearByOmission": true
+    },
+    "Defaults": {
+      "clearByOmission": true
+    },
+    "Status": {
+      "clearByOmission": true
+    },
+    "ContactFlowId": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "SelfAssignFlowId": {
+      "external": true,
+      "clearByOmission": true
+    }
+  }
+}
