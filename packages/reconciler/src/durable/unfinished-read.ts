@@ -68,9 +68,21 @@ export async function* finishRead(
     ...driftRead.output,
   });
   assertRequiredOutputs(resource, output);
-  resource.setOutput(output);
+  // An update gets these outputs as its state. If a param differs from the
+  // record, someone changed it outside notation. The record keeps the value that
+  // deploy sent, as it does after any other read. Otherwise, the update would
+  // take a setting that someone else made for one that the code has removed.
+  const settledOutput = {
+    ...output,
+    ...Object.fromEntries(
+      Object.keys(output)
+        .filter((name) => resource.schema[name]?.propertyType === "param")
+        .map((name) => [name, node.output[name]]),
+    ),
+  };
+  resource.setOutput(settledOutput);
   const { needsRead: _, pendingDelete: _deleted, ...settled } = node;
-  const observed = { ...settled, output: resource.toState(output) };
+  const observed = { ...settled, output: resource.toState(settledOutput) };
   if (!opts.dryRun) {
     yield* session.persist(
       toPersistedState(observed, node.dependsOn ?? []),
