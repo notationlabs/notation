@@ -1,5 +1,1078 @@
 # @notation/aws
 
+## 0.46.0
+
+### Minor Changes
+
+- 716b377: **Most of the new resources weren't tested against the real AWS or Cloudflare.** They only follow the provider's documentation, and are marked **Untested**. Some entries below call a resource Untested that a later live test covers. The docs page of each service has the current status.
+
+  Before you upgrade, read the notes of `@notation/core` for this version. Everyone who deploys an app has to upgrade all `@notation/*` packages together, CI included, and you can't go back after the first deploy.
+
+- e5ef31b: Add AWS AppSync and Amazon SES as optional services.
+
+  - Install `@notation/blueprints-aws-appsync` and import `AppSyncApiCache`, `AppSyncChannelNamespace`, `AppSyncDataSource`, `AppSyncDomainName` and `AppSyncResolver` from `@notation/aws/resources/appsync`.
+  - Install `@notation/blueprints-aws-sesv2` and import `SESv2ConfigurationSetEventDestination`, `SESv2ContactList`, `SESv2CustomVerificationEmailTemplate`, `SESv2DedicatedIpPool`, `SESv2EmailTemplate`, `SESv2MultiRegionEndpoint` and `SESv2TenantResourceAssociation` from `@notation/aws/resources/sesv2`.
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 412ba17: Add the REST APIs of API Gateway as an optional service. Install `@notation/blueprints-aws-api-gateway` and import from `@notation/aws/resources/api-gateway-rest`:
+
+  - `APIGatewayRestApi`, `APIGatewayResource`, `APIGatewayResourceMethod`, `APIGatewayMethodResponse`, `APIGatewayIntegration`, `APIGatewayIntegrationResponse` and `APIGatewayGatewayResponse`
+  - `APIGatewayDeployment` and `APIGatewayStage`. `restApiDeployment` makes another deployment each time the API changes
+  - `APIGatewayModel`, `APIGatewayRequestValidator` and `APIGatewayAuthorizer`
+  - `APIGatewayApiKey`, `APIGatewayUsagePlan` and `APIGatewayUsagePlanKey`
+  - `APIGatewayDomainName` and `APIGatewayBasePathMapping`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version. Headers and stage variables that hold a secret have params of their own, `SecretRequestHeaders` and `SecretVariables`, which only take credentials.
+
+- c928457: Add 23 resources of 14 optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-mq`, and import its classes from the path of the service, such as `@notation/aws/resources/mq`:
+
+  - `appflow`: `AppflowFlow`
+  - `application-signals`: `ApplicationSignalsServiceLevelObjective`
+  - `config-service`: `AWSConfigAggregationAuthorization` and `AWSConfigConnector`
+  - `dataexchange`: `DataExchangeEventAction` and `DataExchangeRevision`
+  - `deadline`: `DeadlineCloudFarmMember`, `DeadlineCloudFleetMember`, `DeadlineCloudLicenseEndpoint`, `DeadlineCloudMeteredProduct`, `DeadlineCloudQueueEnvironment` and `DeadlineCloudQueueMember`
+  - `ecr-public`: `ECRPublicPremiumRepository` and `ECRPublicRepository`
+  - `fis`: `FisExperimentTemplate` and `FisTargetAccountConfiguration`
+  - `gameliftstreams`: `GameLiftStreamsApplication`
+  - `greengrassv2`: `GreengrassV2ComponentVersion`
+  - `location`: `LocationKey`
+  - `macie2`: `Macie2Member`
+  - `mq`: `MQUser`
+  - `s3tables`: `S3TablesNamespace`
+  - `xray`: `XRaySamplingRule`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 6d35d0d: Mark the main AWS AppSync resources as tested, because their live tests now pass: `AppSyncGraphqlApi`, `AppSyncGraphqlSchema`, `AppSyncDataSource`, `AppSyncFunction`, `AppSyncResolver`, `AppSyncApi`, `AppSyncChannelNamespace` and `AppSyncAccessKey`. The AppSync page says what the tests cover. None has a Blood version.
+
+  The tests found these problems, which are fixed:
+
+  - An `AppSyncDataSource` couldn't be used with an Event API, because it required `MetricsConfig`, which Event APIs refuse. `MetricsConfig` and `Description` are now optional, and so is the `MetricsConfig` of an `AppSyncResolver`.
+  - Each deploy updated an API with an OpenID Connect provider, a Lambda authorizer or a `LogConfig`, and a data source with a `DynamodbConfig`, if the config left out a member that AppSync fills in.
+  - Deploy refused to remove most optional settings, so you couldn't move an API from one way to sign in to another, or a function from mapping templates to code. It now removes them. Deploy can also remove the `Description` of an `AppSyncAccessKey`.
+  - Deploy couldn't repair a function or resolver that someone had moved between mapping templates and code, or between a unit and a pipeline resolver.
+
+  Deploy still refuses to replace these resources, because that would cut off clients. You can now override that with `--override-loss-protection`. Only an `AppSyncGraphqlSchema` can move to another API, because the old API keeps its schema.
+
+- f6923f5: Add 27 AWS resources. All are **Untested**, and none has a Blood version.
+
+  - Athena: `AthenaNamedQuery`
+  - Budgets: `BudgetsBudget`
+  - CloudHSM: `CloudHSMV2Cluster`
+  - CloudTrail: `CloudTrailDashboard`
+  - CodeArtifact: `CodeArtifactDomain`
+  - CodeCommit: `CodeCommitApprovalRuleTemplateAssociation`
+  - CodePipeline: `CodePipelineWebhook`
+  - Cost Explorer: `CostExplorerCostCategory`
+  - DevOps Guru: `DevOpsGuruNotificationChannel`
+  - DocumentDB: `DocDBElasticCluster`
+  - Elastic VMware Service: `EVSEnvironment`
+  - HealthLake: `HealthLakeFhirDatastore`
+  - IAM Roles Anywhere: `RolesAnywhereCrl`
+  - Inspector: `Inspector2CodeSecurityScanConfiguration`
+  - Kinesis Video Streams: `KinesisVideoSignalingChannel`
+  - MemoryDB: `MemoryDBUser`
+  - MWAA Serverless: `MWAAServerlessWorkflow`
+  - Neptune Analytics: `NeptuneAnalyticsGraphSnapshot`
+  - Network Manager: `NetworkManagerNetworkScope`
+  - OpenSearch memory: `AmazonOpenSearchMemorySpace`
+  - Parallel Computing Service: `PCSQueue`
+  - Payment Cryptography: `PaymentCryptographyAlias`
+  - QuickSight: `QuickSightRoleMembership`
+  - Rekognition: `RekognitionProject`
+  - Resource Groups: `ResourceGroupsTagSyncTask`
+  - S3 Files: `S3FilesMountTarget`
+  - User Notifications contacts: `NotificationsContactsEmailContact`
+
+  Some settings can hold a secret that Notation would store as plain text, so these resources leave them out: the passwords of a MemoryDB user, the token of a CodePipeline webhook, the licence keys of an EVS environment, the environment variables of an MWAA Serverless workflow, the memory strategies of an OpenSearch memory space and the filter of a budget.
+
+  These services are optional. Install the package of the service, such as `@notation/blueprints-aws-pcs`, and import the classes from its path, such as `@notation/aws/resources/pcs`.
+
+- 883ec8e: Add 31 resources of 16 optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-datasync`, and import its classes from the path of the service, such as `@notation/aws/resources/datasync`:
+
+  - `backup`: `BackupAccessPoint` and `BackupSelection`
+  - `backup-gateway`: `BackupGatewayGateway` and `BackupGatewayHypervisor`
+  - `bedrock-data-automation`: `BedrockDataAutomationLibrary` and `BedrockDataAutomationProject`
+  - `billingconductor`: `BillingConductorPricingRule`
+  - `codebuild`: `CodeBuildFleet` and `CodeBuildReportGroup`
+  - `codedeploy`: `CodeDeployApplication` and `CodeDeployDeploymentGroup`
+  - `database-migration-service`: `DatabaseMigrationServiceEndpoint` and `DatabaseMigrationServiceReplicationTask`
+  - `dataexchange`: `DataExchangeDataGrant` and `DataExchangeDataSet`
+  - `datasync`: `DataSyncAgent` and `DataSyncTask`
+  - `devops-agent`: `DevOpsAgentAgentSpace` and `DevOpsAgentRegisteredService`
+  - `directory-service`: `DirectoryServiceAdAssessment` and `DirectoryServiceCertificate`
+  - `emr`: `EMRStudio`
+  - `eventbridgev2`: `EventBridgeV2EventBus` and `EventBridgeV2EventSource`
+  - `global-accelerator`: `GlobalAcceleratorAccelerator` and `GlobalAcceleratorCustomRoutingAccelerator`
+  - `wafv2`: `WAFV2IPSet` and `WAFV2RegexPatternSet`
+  - `workspaces-web`: `WorkSpacesWebDataProtectionSettings`, `WorkSpacesWebIpAccessSettings` and `WorkSpacesWebSessionLogger`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 9724c98: Add 7 AWS resources. None has a Blood version.
+
+  - AWS Batch: `BatchComputeEnvironment`, `BatchJobQueue` and `BatchJobDefinition`
+  - CodeBuild: `CodeBuildProject`
+  - CodePipeline: `CodePipelinePipeline`, which is **Untested**
+  - EC2: `EC2VpcEndpoint`, and `EC2FlowLog`, which is **Untested**
+
+  The services are optional. Install the package of the service, such as `@notation/blueprints-aws-batch`, and import the classes from its path, such as `@notation/aws/resources/batch`.
+
+  These classes refuse settings that can hold a secret, such as the plain environment variables of a job or a build, because the state would store them as text. Their docs say what to use instead.
+
+- 59c118c: Add 12 resources of 4 optional AWS services:
+
+  - `codebuild`: `CodeBuildWebhook`, `CodeBuildManualWebhook` and `CodeBuildSourceCredential`
+  - `database-migration-service`: `DatabaseMigrationServiceReplicationConfig` and `DatabaseMigrationServiceReplicationInstance`
+  - `elastic-beanstalk`: `ElasticBeanstalkConfigurationTemplate` and `ElasticBeanstalkEnvironment`
+  - `lightsail`: `LightsailDisk`, `LightsailGeneratedKeyPair`, `LightsailInstance`, `LightsailKeyPair` and `LightsailStaticIp`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version. The private key of `LightsailGeneratedKeyPair`, and the address and secret of `CodeBuildManualWebhook`, are credentials that the state never holds.
+
+- 6b3a451: Add resources for four optional services. Install the package of the service, such as `@notation/blueprints-aws-bedrock-agent`, and import the classes from its path:
+
+  - `@notation/aws/resources/bedrock-agent`: `BedrockAgentAgent`, `BedrockAgentAgentActionGroup`, `BedrockAgentAgentAlias`, `BedrockAgentDataSource`, `BedrockAgentFlow`, `BedrockAgentFlowAlias`, `BedrockAgentKnowledgeBase`, `BedrockAgentPrompt` and `BedrockAgentRetrievalInstruction`
+  - `@notation/aws/resources/bedrock-agentcore-control`: `BedrockAgentCoreControlBrowser`, `BedrockAgentCoreControlBrowserProfile`, `BedrockAgentCoreControlCapacityProvider`, `BedrockAgentCoreControlCodeInterpreter`, `BedrockAgentCoreControlConsentPortal`, `BedrockAgentCoreControlDataset`, `BedrockAgentCoreControlEvaluator`, `BedrockAgentCoreControlGatewayTarget`, `BedrockAgentCoreControlPaymentConnector`, `BedrockAgentCoreControlPaymentManager`, `BedrockAgentCoreControlPolicy` and `BedrockAgentCoreControlPolicyEngine`
+  - `@notation/aws/resources/guardduty`: `GuardDutyIpSet`, `GuardDutyThreatEntitySet`, `GuardDutyThreatIntelSet` and `GuardDutyTrustedEntitySet`
+  - `@notation/aws/resources/securityhub`: `SecurityHubActionTarget`, `SecurityHubAutomationRuleV2`, `SecurityHubConfigurationPolicy`, `SecurityHubConnectorV2` and `SecurityHubInsight`
+
+  All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the resources has a Blood version.
+
+- ca0f8ee: Add seven resources of Amazon Bedrock. Install `@notation/blueprints-aws-bedrock`, and import the classes from `@notation/aws/resources/bedrock`:
+
+  - `BedrockGuardrail` and `BedrockGuardrailVersion` check the prompts and answers of a model
+  - `BedrockImportedModel` imports a model from S3
+  - `BedrockCustomModelDeployment` serves a custom model on demand
+  - `BedrockProvisionedModelThroughput` buys capacity for a model. `CommitmentDuration` is required, because a commitment can't be ended early
+  - `BedrockPromptRouter` sends each prompt to one of two models
+  - `BedrockResourcePolicy` lets other accounts use a guardrail, a model or a knowledge base
+
+  All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- cbb0934: Add 17 resources of optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-transcribe`, and import its classes from the path of the service, such as `@notation/aws/resources/transcribe`:
+
+  - `bedrock`: `BedrockInferenceProfile`
+  - `bedrock-agent`: `BedrockAgentFlowVersion`
+  - `bedrock-agentcore-control`: `BedrockAgentCoreControlAgentRuntimeEndpoint`, `BedrockAgentCoreControlHarnessEndpoint`, `BedrockAgentCoreControlGatewayRule`, `BedrockAgentCoreControlGatewayRateLimit`, `BedrockAgentCoreControlWorkloadIdentity` and `BedrockAgentCoreControlApiKeyCredentialProvider`
+  - `lex-models-v2`: `AmazonLexV2BotVersion`, `AmazonLexV2BotReplica` and `AmazonLexV2ResourcePolicy`
+  - `transcribe`: `TranscribeVocabulary`, `TranscribeVocabularyFilter` and `TranscribeCallAnalyticsCategory`
+  - `rekognition`: `RekognitionCollection` and `RekognitionDataset`
+  - `qbusiness`: `QBusinessWebExperience`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 3317b54: Add 25 AWS resources. All of them are **Untested**, and none has a Blood version.
+
+  - Agent Registry: `AgentRegistryControlPublisher`
+  - AppFabric: `AppFabricAppBundle`
+  - Application Auto Scaling: `ApplicationAutoScalingScalingPolicy`
+  - AppRegistry: `ServiceCatalogAppRegistryApplication` and `ServiceCatalogAppRegistryAttributeGroup`
+  - CloudWatch Synthetics: `CloudWatchSyntheticsGroupMembership`
+  - IAM Identity Center: `IAMIdentityCenterApplication`, `IAMIdentityCenterPermissionSet` and `IdentityStoreGroupMembership`
+  - IVS Chat: `IVSChatRoom` and `IVSChatLoggingConfiguration`
+  - Lightsail: `LightsailContainerImage`
+  - Macie: `Macie2AllowList` and `Macie2FindingsFilter`
+  - MediaTailor: `MediaTailorPlaybackConfiguration` and `MediaTailorFunction`
+  - Amazon MQ: `MQConfiguration`
+  - OpenSearch Service: `OpenSearchApplication` and `OpenSearchIngestionStream`
+  - Resilience Hub: `ResilienceHubApp` and `ResilienceHubResiliencyPolicy`
+  - S3 Tables: `S3TablesTableBucket` and `S3TablesStorageLensConfiguration`
+  - Verified Permissions: `VerifiedPermissionsPolicy` and `VerifiedPermissionsPolicyTemplate`
+
+  The services are optional. Install the package of the service, such as `@notation/blueprints-aws-ivschat`, and import the classes from its path, such as `@notation/aws/resources/ivschat`.
+
+  The MediaTailor classes refuse the headers and the body of a request, because they can hold a secret that the state would store as text.
+
+- a0e54d4: Add 12 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - Classic Load Balancing: `ElasticLoadBalancingLoadBalancer`, `ElasticLoadBalancingListener`, `ElasticLoadBalancingBackendServerPolicies` and `ElasticLoadBalancingInstanceRegistration`
+  - Elastic Load Balancing: `ElasticLoadBalancingV2TargetRegistration`, `ElasticLoadBalancingV2TrustStore` and `ElasticLoadBalancingV2TrustStoreRevocation`
+  - AWS Cloud Map: `CloudMapHttpNamespace`, `CloudMapPrivateDnsNamespace`, `CloudMapPublicDnsNamespace`, `CloudMapService` and `CloudMapInstance`
+
+  Deploy waits until a removed instance or target has finished its requests, which can take up to an hour. Destroying a DNS namespace of Cloud Map also deletes its hosted zone in Route 53. The attributes of Cloud Map services and instances are plain text, so never put a secret there.
+
+  All three services are optional. Install the package of the service, such as `@notation/blueprints-aws-servicediscovery`, and import the classes from its path, such as `@notation/aws/resources/servicediscovery`.
+
+- 61aac13: Add 32 resources for 4 optional AWS services. Install the blueprint package of a service, such as `@notation/blueprints-aws-kendra`, and import its classes from the path of the service, such as `@notation/aws/resources/kendra`:
+
+  - `cleanrooms`: `CleanRoomsCollaboration`, `CleanRoomsConfiguredTable`, `CleanRoomsConfiguredTableAssociation`, `CleanRoomsAnalysisTemplate`, `CleanRoomsIntermediateTable`, `CleanRoomsIdNamespaceAssociation`, `CleanRoomsIdMappingTable` and `CleanRoomsConfiguredAudienceModelAssociation`
+  - `kendra`: `KendraIndex`, `KendraDataSource`, `KendraFaq`, `KendraThesaurus`, `KendraQuerySuggestionsBlockList`, `KendraFeaturedResultsSet`, `KendraAccessControlConfiguration` and `KendraExperience`
+  - `mailmanager`: `MailManagerIngressPoint`, `MailManagerTrafficPolicy`, `MailManagerRuleSet`, `MailManagerArchive`, `MailManagerRelay`, `MailManagerAddressList`, `MailManagerAddonSubscription` and `MailManagerAddonInstance`
+  - `mediaconnect`: `MediaConnectFlow`, `MediaConnectGateway`, `MediaConnectBridge`, `MediaConnectRouterNetworkInterface`, `MediaConnectRouterInput`, `MediaConnectRouterOutput`, `MediaConnectSourceEndpoint` and `MediaConnectDestinationEndpoint`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 435a530: Add CloudFront distributions, ACM certificates and AWS WAF web ACLs. None has a Blood version.
+
+  - `ACMCertificate` requests a public certificate with DNS validation, or one of a private CA. Import it from `@notation/aws/resources/acm`.
+  - `CloudFrontDistribution` is **Untested**. The value of a custom origin header must be a credential. Import it from `@notation/aws/resources/cloudfront`.
+  - `WAFV2WebACL` and `WAFV2WebACLAssociation` are **Untested**. Import them from `@notation/aws/resources/wafv2`.
+
+  Deploy refuses to replace any of them.
+
+- 18b557c: Mark `CloudFrontKeyGroup`, `CloudFrontResponseHeadersPolicy` and `CloudFrontKeyValueStore` as tested, because their live tests on AWS now pass. Deploy refuses to replace a `CloudFrontKeyValueStore`, also if its `Name` changes, because a new store would lose the key-value pairs. `CloudFrontDistribution` and `CloudFrontContinuousDeploymentPolicy` are still **Untested**.
+
+  The tests found these problems, which are fixed:
+
+  - Each deploy updated a resource if the config left out a member of an object for which AWS returns a default, such as `AccessControlExposeHeaders` of a `CloudFrontResponseHeadersPolicy` or `EnableAcceptEncodingBrotli` of a `CloudFrontCachePolicy`. Deploy now ignores a default that AWS documents, and still notices any other value. This also fixes resources of Managed Service for Prometheus, API Gateway, App Runner, Customer Profiles, EventBridge, Image Builder, IVS, Kinesis Video Streams, Location, MediaPackage, MediaTailor, Network Security Manager, Timestream and Transfer Family, and the `CloudFrontVpcOrigin`.
+  - Each deploy could update a `CloudFrontKeyGroup`, `CloudFrontCachePolicy`, `CloudFrontOriginRequestPolicy` or `CloudFrontRealtimeLogConfig`, because CloudFront returns their lists in another order. Deploy now ignores the order.
+
+- 57c6f93: Add nine resources for three optional services. All are **Untested**, and none has a Blood version. They only follow AWS's documentation, and deploy refuses to replace them. Install the package of the service, such as `@notation/blueprints-aws-cloudtrail`, and import the classes from its path:
+
+  - `@notation/aws/resources/cloudtrail`: `CloudTrailTrail` and `CloudTrailEventDataStore`
+  - `@notation/aws/resources/guardduty`: `GuardDutyDetector`, `GuardDutyFilter` and `GuardDutyMalwareProtectionPlan`
+  - `@notation/aws/resources/config-service`: `AWSConfigConfigurationRecorder`, `AWSConfigDeliveryChannel`, `AWSConfigConfigRule` and `AWSConfigConformancePack`
+
+  Deploy starts a new trail, and starts the configuration recorder once it has a delivery channel. Deploy lowers the retention of an event data store only if `DeleteOlderEvents` is `true`, because that deletes the older events.
+
+- 35cc32f: Add `cloudwatchLogs.CloudWatchLogsMetricFilter` to `@notation/aws/resources`. It publishes a CloudWatch metric from the events of a log group that match a pattern. Deploy refuses to create a filter whose name is taken in the log group. The resource has no Blood version.
+- c124333: Add 17 AWS resources. All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+  API Gateway is part of `@notation/aws/resources`, as `apiGateway.APIGatewayV2PortalProduct` and `apiGateway.APIGatewayV2VpcLink`. For the other services, install the blueprint package, such as `@notation/blueprints-aws-batch`, and import the classes from the path of the service, such as `@notation/aws/resources/batch`:
+
+  - `appsync`: `AppSyncApi`, `AppSyncFunction` and `AppSyncGraphqlApi`, without its schema and environment variables
+  - `batch`: `BatchConsumableResource`
+  - `bedrock`: `BedrockAutomatedReasoningPolicy`, `BedrockCustomModel` and `BedrockMarketplaceModelEndpoint`
+  - `emr-containers`: `EMRContainersVirtualCluster`, `EMRContainersSecurityConfiguration` and `EMRContainersManagedEndpoint`, without its application configuration
+  - `kms`: `KMSCustomKeyStore`, for AWS CloudHSM only
+  - `rds`: `RDSBranch`
+  - `redshift`: `RedshiftCluster`. A destroy deletes its databases without a final snapshot
+  - `route53`: `AmazonRoute53ReusableDelegationSet`
+  - `sagemaker`: `SageMakerLeaderboard`
+
+- 3d53245: Add Amazon Cognito user pools as an optional service. Install `@notation/blueprints-aws-cognito-identity-provider` and import `CognitoUserPool`, `CognitoUserPoolClient`, `CognitoGroup`, `CognitoResourceServer`, `CognitoIdentityProvider` and `CognitoUserPoolDomain` from `@notation/aws/resources/cognito-identity-provider`. Deploy refuses changes that would lose the users of a pool, and keeps the settings that your code doesn't set. If your code sets only some members of an object, such as `LambdaConfig`, a change to that object removes the others. It can't turn on authenticator apps, codes by email or passkeys. Deploy refuses to replace `CognitoIdentityProvider` and `CognitoUserPoolDomain`, because users couldn't sign in until the new one exists. A domain of your own and identity providers other than Google are untested. The resources have no Blood version.
+- addfa5b: Add 23 resources for Amazon Connect, to import from `@notation/aws/resources/connect` after you install `@notation/blueprints-aws-connect`:
+
+  - The instance: `ConnectInstance`, `ConnectApprovedOrigin`, `ConnectSecurityKey` and `ConnectLambdaFunctionAssociation`
+  - Contact points and hours: `ConnectPhoneNumber`, `ConnectEmailAddress` and `ConnectHoursOfOperationOverride`
+  - Users: `ConnectUser`, `ConnectUserHierarchyGroup` and `ConnectQuickConnect`
+  - Flows: `ConnectContactFlowAlias`, `ConnectContactFlowModuleAlias`, `ConnectPrompt`, `ConnectVocabulary`, `ConnectDataTable` and `ConnectTaskTemplate`
+  - Rules and analytics: `ConnectRule`, `ConnectExtractionDefinition`, `ConnectMetric`, `ConnectAnalyticsWidget` and `ConnectAnalyticsDashboard`
+  - Workspaces: `ConnectView` and `ConnectWorkspace`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 7a6a030: Add 25 resources of 11 optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-comprehend`, and import its classes from the path of the service, such as `@notation/aws/resources/comprehend`:
+
+  - `auditmanager`: `AuditManagerAssessment` and `AuditManagerControl`
+  - `codeconnections`: `CodeConnectionsHost` and `CodeConnectionsRepositoryLink`
+  - `comprehend`: `ComprehendDocumentClassifier`, `ComprehendEntityRecognizer` and `ComprehendFlywheel`
+  - `connectcases`: `ConnectCasesDomain`
+  - `controltower`: `ControlTowerEnabledBaseline` and `ControlTowerEnabledControl`
+  - `eks`: `EKSAccessPolicyAssociation` and `EKSPodIdentityAssociation`
+  - `gamelift`: `GameLiftAlias` and `GameLiftBuild`
+  - `notifications`: `NotificationsChannel`, `NotificationsEventRule` and `NotificationsNotificationConfiguration`
+  - `observabilityadmin`: `ObservabilityAdminConnector` and `ObservabilityAdminTelemetryRule`
+  - `pca-connector-ad`: `PCAConnectorADConnector`, `PCAConnectorADDirectoryRegistration` and `PCAConnectorADTemplate`
+  - `service-catalog`: `ServiceCatalogPortfolioProductAssociation`, `ServiceCatalogProvisioningArtifact` and `ServiceCatalogTagOptionAssociation`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- f1a35d1: Add resources of eight optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-memorydb`, and import its classes from `@notation/aws/resources/<service>`:
+
+  - `database-migration-service`: `DatabaseMigrationServiceReplicationSubnetGroup`, `DatabaseMigrationServiceInstanceProfile`, `DatabaseMigrationServiceMigrationProject`, `DatabaseMigrationServiceDataMigration` and `DatabaseMigrationServiceEventSubscription`
+  - `docdb`: `DocDBSubnetGroup`, `DocDBInstance` and `DocDBClusterSnapshot`
+  - `docdb-elastic`: `DocDBElasticClusterSnapshot`
+  - `neptune`: `NeptuneDBSubnetGroup`, `NeptuneDBClusterEndpoint`, `NeptuneDBClusterSnapshot` and `NeptuneGlobalCluster`
+  - `neptune-graph`: `NeptuneAnalyticsPrivateGraphEndpoint`
+  - `memorydb`: `MemoryDBSubnetGroup`, `MemoryDBCluster` and `MemoryDBMultiRegionCluster`
+  - `dax`: `DAXSubnetGroup` and `DAXParameterGroup`
+  - `keyspaces`: `KeyspacesUserDefinedType`
+
+  They are all untested, so deploy refuses to replace them. None of them has a Blood version.
+
+- da33dff: Add 27 optional AWS resources. Install the package of the service that you use, and import its classes from `@notation/aws/resources/<service>`:
+
+  - Amazon DataZone (`datazone`): `DataZoneDomain`, `DataZoneDomainUnit`, `DataZoneProject`, `DataZoneProjectProfile`, `DataZoneEnvironment`, `DataZoneEnvironmentAction`, `DataZoneEnvironmentBlueprint`, `DataZoneEnvironmentProfile`, `DataZoneDataSource`, `DataZoneSubscriptionTarget`, `DataZoneGlossaryTerm`, `DataZoneAsset`, `DataZoneAssetFilter`, `DataZoneDataProduct` and `DataZoneRule`
+  - AWS Elemental MediaLive (`medialive`): `MediaLiveInput`, `MediaLiveMultiplex`, `MediaLiveNetwork`, `MediaLiveCluster`, `MediaLiveNode`, `MediaLiveSdiSource`, `MediaLiveSignalMap`, `MediaLiveCloudWatchAlarmTemplate`, `MediaLiveCloudWatchAlarmTemplateGroup`, `MediaLiveEventBridgeRuleTemplate`, `MediaLiveEventBridgeRuleTemplateGroup` and `MediaLiveReservation`
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 040cc6c: Add seven optional AWS services. Install the package of each one that you use, and import its classes from `@notation/aws/resources/<service>`:
+
+  - Amazon DataZone (`datazone`): `DataZoneFormType`, `DataZoneAssetType`, `DataZoneGlossary`, `DataZoneDesignation` and `DataZoneSubscriptionGrant`
+  - WorkSpaces Secure Browser (`workspaces-web`): `WorkSpacesWebBrowserSettings`, `WorkSpacesWebUserSettings`, `WorkSpacesWebNetworkSettings`, `WorkSpacesWebTrustStore` and `WorkSpacesWebUserAccessLoggingSettings`
+  - S3 access points and Access Grants (`s3-control`): `S3ControlAccessPoint`, `S3ControlObjectLambdaAccessPoint`, `S3ControlAccessGrantsLocation` and `S3ControlAccessGrant`
+  - Amazon Q in Connect (`qconnect`): `QConnectAssistantAssociation`, `QConnectContentAssociation`, `QConnectAIPromptVersion`, `QConnectAIGuardrailVersion` and `QConnectAIAgentVersion`
+  - AWS HealthOmics (`omics`): `OmicsVariantStore`, `OmicsAnnotationStore`, `OmicsAnnotationStoreVersion` and `OmicsConfiguration`
+  - AWS Private CA (`acm-pca`): `ACMPCACertificateAuthority`, `ACMPCAPermission` and `ACMPCACertificateAuthorityAssociation`
+  - IAM Access Analyzer (`accessanalyzer`): `AccessAnalyzerArchiveRule`
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- ae82529: Add 18 AWS resources. All are Untested, and none has a Blood version.
+
+  - API Gateway, in `apiGateway` of `@notation/aws/resources`: `APIGatewayV2DomainName`, `APIGatewayV2ApiMapping`, `APIGatewayV2Deployment`, `APIGatewayV2Model`, `APIGatewayV2ProductPage` and `APIGatewayV2ProductRestEndpointPage`
+  - Amplify: `AmplifyDomainAssociation`, `AmplifyWebhook` and `AmplifyBackendEnvironment`
+  - CodeArtifact: `CodeArtifactRepository` and `CodeArtifactPackageGroup`
+  - CodeCommit: `CodeCommitBranch`
+  - CodeConnections: `CodeConnectionsSyncConfiguration`
+  - CodePipeline: `CodePipelineCustomActionType`
+  - CodeStar Notifications: `CodestarNotificationsNotificationRule`
+  - EventBridge Schemas: `SchemasRegistry`, `SchemasSchema` and `SchemasDiscoverer`
+
+  All services except API Gateway are optional. Install the package of the service, such as `@notation/blueprints-aws-amplify`, and import the classes from its path, such as `@notation/aws/resources/amplify`.
+
+- 8e02822: Add 31 resources of 5 optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-ivs`, and import its classes from the path of the service, such as `@notation/aws/resources/ivs`:
+
+  - `appconfig`: `AppConfigApplication`, `AppConfigConfigurationProfile`, `AppConfigDeploymentStrategy`, `AppConfigEnvironment` and `AppConfigExperimentDefinition`
+  - `cleanroomsml`: `CleanRoomsMLAudienceGenerationJob`, `CleanRoomsMLAudienceModel`, `CleanRoomsMLConfiguredAudienceModel`, `CleanRoomsMLConfiguredModelAlgorithm`, `CleanRoomsMLConfiguredModelAlgorithmAssociation` and `CleanRoomsMLTrainingDataset`
+  - `device-farm`: `DeviceFarmDevicePool`, `DeviceFarmInstanceProfile`, `DeviceFarmNetworkProfile`, `DeviceFarmProject`, `DeviceFarmTestGridProject` and `DeviceFarmVPCEConfiguration`
+  - `ivs`: `IvsAdConfiguration`, `IvsChannel`, `IvsFailoverSlateConfiguration`, `IvsPlaybackKeyPair`, `IvsPlaybackRestrictionPolicy`, `IvsRecordingConfiguration` and `IvsStreamKey`
+  - `workmail`: `WorkMailAlias`, `WorkMailAvailabilityConfiguration`, `WorkMailGroup`, `WorkMailImpersonationRole`, `WorkMailMobileDeviceAccessRule`, `WorkMailResource` and `WorkMailUser`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 0d3b3a7: Add 28 AWS resources. All are Untested, and none has a Blood version.
+
+  - Directory Service: `DirectoryServiceTrust`, `DirectoryServiceConditionalForwarder`, `DirectoryServiceLogSubscription`, `DirectoryServiceSnapshot`, `DirectoryServiceClientAuthentication`, `DirectoryServiceCaEnrollmentPolicy` and `DirectoryServiceDirectoryDataAccess`
+  - Entity Resolution: `EntityResolutionSchemaMapping`, `EntityResolutionIdNamespace` and `EntityResolutionIdMappingWorkflow`
+  - Elastic VMware Service: `EVSEnvironmentHost` and `EVSVmEntitlement`
+  - IoT Core: `IoTCommand`, `IoTPackageVersion`, `IoTProvisioningTemplate` and `IoTSecurityProfileAttachment`
+  - Lambda Core: `LambdaCoreRuntime`, `LambdaCoreRuntimeVersion`, `LambdaCoreRuntimeAlias` and `LambdaCoreNetworkConnector`
+  - MediaConvert: `MediaConvertQueue` and `MediaConvertPreset`
+  - MediaPackage VOD: `MediaPackageVodPackagingGroup`, `MediaPackageVodPackagingConfiguration` and `MediaPackageVodAsset`
+  - Resilience Hub: `ResilienceHubV2InputSource`, `ResilienceHubV2Assertion` and `ResilienceHubV2TestTemplate`
+
+  These services are optional. Install the package of the service, such as `@notation/blueprints-aws-evs`, and import the classes from its path, such as `@notation/aws/resources/evs`.
+
+- 925a8e5: Add EC2 instances and Auto Scaling groups.
+
+  - Import `EC2LaunchTemplate`, `EC2Instance`, `EC2Volume` and `EC2ElasticIp` from `@notation/aws/resources/ec2`.
+  - Import `AutoScalingGroup` from `@notation/aws/resources/auto-scaling`.
+
+  Deploy never takes over an existing launch template or group, never stops an instance, and never makes a volume smaller. `EC2Instance`, `EC2Volume` and `EC2ElasticIp` are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the five has a Blood version.
+
+- b0e28d7: Add 14 **Untested** AWS resources. They follow AWS's documentation, and deploy never replaces them:
+
+  - EC2: `EC2NatGateway`, `EC2SecurityGroupVpcAssociation`, `EC2RouteServerAssociation`, `EC2RouteServerPropagation`, `EC2TransitGatewayRouteTablePropagation`, `EC2TransitGatewayMulticastGroupMember`, `EC2IpamPrefixListResolverTarget`, `EC2SnapshotLock`, `EC2WindowsFastLaunch` and `EC2AwsNetworkPerformanceMetricSubscription`
+  - KMS: `KMSKey`
+  - RDS: `RDSEventSubscription`
+  - CloudFront: `CloudFrontFieldLevelEncryptionProfile` and `CloudFrontResourcePolicy`
+
+  Destroying a `KMSKey` makes everything encrypted with it unreadable after 30 days. None of the resources has a Blood version.
+
+- 1a718b9: Add 24 AWS resources. All are Untested, and none has a Blood version.
+
+  - EC2: `EC2CapacityManagerDataExport`, `EC2ClientVpnTargetNetwork`, `EC2InstanceEventWindow`, `EC2IpamExternalResourceVerificationToken`, `EC2IpamPrefixListResolver`, `EC2IpamScope`, `EC2NetworkInsightsAccessScopeAnalysis`, `EC2NetworkInsightsAnalysis`, `EC2PlacementGroup`, `EC2TransitGateway` and `EC2VerifiedAccessTrustProvider`
+  - Lambda Web Functions: `LambdaWebFunction`, `LambdaWebFunctionEndpoint` and `LambdaWebFunctionRevision`
+  - CloudFront: `CloudFrontConnectionGroup`, `CloudFrontResponseHeadersPolicy`, `CloudFrontTrustStore` and `CloudFrontVpcOrigin`
+  - CloudWatch: `CloudWatchAlarmMuteRule`
+  - CloudWatch Logs: `CloudWatchLogsDeliveryDestination`, `CloudWatchLogsDeliverySource` and `CloudWatchLogsScheduledQuery`
+  - ECR: `ECRPullTimeUpdateExclusion`
+  - IAM: `IAMServerCertificate`
+
+  CloudWatch Logs and IAM are included. The other services are optional. Install the package of the service, such as `@notation/blueprints-aws-lambda-web`, and import the classes from its path, such as `@notation/aws/resources/lambda-web`.
+
+- 59b61fe: Add EC2 networking as an optional AWS service, with the package `@notation/blueprints-aws-ec2`. Import these classes from `@notation/aws/resources/ec2`:
+
+  - `EC2Vpc`, `EC2Subnet` and `EC2InternetGateway`
+  - `EC2RouteTable`, `EC2Route` and `EC2RouteTableAssociation`
+  - `EC2SecurityGroup` and `EC2SecurityGroupRule`
+
+  Deploy never takes over an existing network resource. None of them has a Blood version.
+
+- 583c966: Add 16 more EC2 resources. Import them from `@notation/aws/resources/ec2`:
+
+  - Traffic mirroring: `EC2TrafficMirrorTarget`, `EC2TrafficMirrorFilterRule` and `EC2TrafficMirrorSession`
+  - Access and capacity: `EC2NetworkInterfacePermission`, `EC2CapacityReservationFleet` and `EC2MetricCategory`
+  - Secondary networks: `EC2SecondaryNetwork`, `EC2SecondarySubnet`, `EC2VirtualEdgeNetworkGateway`, `EC2VirtualEdgeNetworkGatewayRouteTable` and `EC2VirtualEdgeNetworkGatewayRouteTableAssociation`
+  - Outposts: `EC2LocalGatewayRouteTable`, `EC2LocalGatewayRouteTableVpcAssociation`, `EC2LocalGatewayVirtualInterfaceGroup`, `EC2LocalGatewayVirtualInterface` and `EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`
+
+  All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- b5c7f3a: Add 31 **Untested** EC2 resources to `@notation/aws/resources/ec2`. They follow AWS's documentation, and deploy never replaces them:
+
+  - Inside a VPC: `EC2DhcpOptions`, `EC2NetworkAcl`, `EC2InstanceConnectEndpoint`, `EC2VpcBlockPublicAccessExclusion`, `EC2VpcEndpointConnectionNotification`, `EC2VpcPeeringConnection` and `EC2CarrierGateway`
+  - VPN: `EC2VpnGateway` and `EC2VpnConcentrator`
+  - Route servers: `EC2RouteServer`, `EC2RouteServerEndpoint` and `EC2RouteServerPeer`
+  - Secondary networks: `EC2SecondaryNetworkAcl`, `EC2SecondaryNetworkAclAssociation` and `EC2VirtualEdgeNetworkRouteServerPeer`
+  - Transit gateways: `EC2TransitGatewayRouteTable`, `EC2TransitGatewayPrefixListReference`, `EC2TransitGatewayRouteTableAnnouncement`, `EC2TransitGatewayPolicyTable`, `EC2TransitGatewayPolicyTableEntry`, `EC2TransitGatewayPeeringAttachment`, `EC2TransitGatewayConnect`, `EC2TransitGatewayConnectPeer`, `EC2TransitGatewayMulticastDomain` and `EC2TransitGatewayMeteringPolicy`
+  - Instances and storage: `EC2KeyPair`, `EC2Snapshot`, `EC2ImageUsageReport` and `EC2PublicIpv4Pool`
+  - Network analysis: `EC2NetworkInsightsPath` and `EC2NetworkInsightsAccessScope`
+
+  Destroying an `EC2Snapshot` deletes the backup. None of the resources has a Blood version.
+
+- 0b51210: Add 12 **Untested** EC2 resources to `@notation/aws/resources/ec2`. They follow AWS's documentation, and deploy never replaces them:
+
+  - Instances and storage: `EC2VolumeAttachment` and `EC2NetworkInterface`
+  - Inside a VPC: `EC2NetworkAclEntry`, `EC2VpcCidrBlockAssociation`, `EC2ManagedPrefixList` and `EC2VpcEndpointService`
+  - VPN: `EC2CustomerGateway` and `EC2VpnConnection`
+  - Transit gateways: `EC2TransitGatewayVpcAttachment` and `EC2TransitGatewayRoute`
+  - IP addresses: `EC2Ipam` and `EC2IpamPool`
+
+  Notation never takes, shows or stores the pre-shared keys of a VPN connection. Deploy never forces a volume off an instance, and never deletes the pools of an IPAM with it. None of the resources has a Blood version.
+
+- f33b42d: Add 10 resources of Amazon EC2. Import them from `@notation/aws/resources/ec2`:
+
+  - `EC2ClientVpnEndpoint`, `EC2ClientVpnRoute` and `EC2ClientVpnAuthorizationRule`
+  - `EC2DhcpOptionsAssociation`, `EC2ElasticIpAssociation` and `EC2TransitGatewayRouteTableAssociation`
+  - `EC2EgressOnlyInternetGateway`
+  - `EC2Image`, which doesn't reboot the instance unless you set `NoReboot: false`
+  - `EC2VerifiedAccessInstance` and `EC2VerifiedAccessGroup`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 58639d2: Add 9 AWS resources. All are **Untested**: they only follow AWS's documentation, and deploy refuses to replace them. None has a Blood version.
+
+  - ECR: `ECRPullThroughCacheRule` and `ECRRepositoryCreationTemplate` from `@notation/aws/resources/ecr`
+  - DynamoDB: `DynamoDBResourcePolicy`, `DynamoDBKinesisStreamingDestination`, `DynamoDBContributorInsights` and `DynamoDBGlobalTable` in `dynamodb` from `@notation/aws/resources`
+  - CloudWatch Logs: `CloudWatchLogsDelivery`, `CloudWatchLogsDeliveryDestinationPolicy` and `CloudWatchLogsDestination` in `cloudwatchLogs` from `@notation/aws/resources`
+
+  `DynamoDBGlobalTable` manages global tables of the legacy version 2017.11.29. It adds replicas but never removes one. You can drop a region from your code after you remove its replica yourself. It can't delete a global table that still has replicas.
+
+- 77f9ee1: Add Amazon ECS as an optional service. Install `@notation/blueprints-aws-ecs` and import `ECSTaskDefinition` and `ECSService` from `@notation/aws/resources/ecs`. Deploy registers a new revision when a task definition changes, and moves the service to it.
+
+  Set environment variables and log options on the containers of `ECSTaskDefinition` and `ECSDaemonTaskDefinition`, and refer to values in Secrets Manager or SSM with `secrets` and `secretOptions`. State contains a hash in place of each environment variable and log option that can be a secret, plans and errors hide them, and a changed value registers a new revision of an `ECSTaskDefinition`. Other fields, such as `command`, are stored as plain text, also when their value is a secret of another resource. Use `secrets` for a password or a token. The `driverOpts` of a Docker volume are refused, because Notation would store their secrets in its state.
+
+  `ECSService` also sets up Service Connect, an EBS volume for each task, VPC Lattice target groups and the resolution of metrics. ECS doesn't return these settings, so deploy can't notice a change made outside Notation. The log options of Service Connect can only be those of the `awslogs` driver, because others can be secrets. `ECSService` doesn't manage gateway connectors.
+
+  The same path also exports:
+
+  - `ECSCluster` creates a cluster with its capacity providers and defaults
+  - `ECSGateway` creates a public or private gateway in the subnets that you choose
+
+  `ECSDaemonTaskDefinition` and `ECSGateway` are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them
+
+  None of these has a Blood version.
+
+- e53ce10: Add Amazon EFS, EKS and GuardDuty as optional services. Install the package of the service, such as `@notation/blueprints-aws-efs`, and import the classes from its path:
+
+  - `@notation/aws/resources/efs`: `EFSFileSystem`, `EFSAccessPoint`, `EFSMountTarget` and `EFSReplicationConfiguration`
+  - `@notation/aws/resources/eks`: `EKSAccessEntry`, `EKSAddon`, `EKSFargateProfile` and `EKSCertificateAuthority`
+  - `@notation/aws/resources/guardduty`: `GuardDutyCustomDetectionRuleAssociation`, `GuardDutyCustomDetectionRuleOrgConfiguration` and `GuardDutyPublishingDestination`
+
+  All of them except `EFSFileSystem` and `EFSAccessPoint` are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the resources has a Blood version.
+
+- c4578f2: Add Kubernetes clusters and node-based caches to the optional services EKS and ElastiCache:
+
+  - `EKSCluster` from `@notation/aws/resources/eks`
+  - `ElastiCacheReplicationGroup`, `ElastiCacheCacheCluster` and `ElastiCacheCacheParameterGroup` from `@notation/aws/resources/elasticache`
+
+  Deploy never takes over an existing one, and refuses changes that could lose data. It takes the AUTH token of a replication group only from a credential source, so that the token doesn't get into the state. All but `ElastiCacheCacheParameterGroup` are **Untested**, and deploy refuses to replace them. None of them has a Blood version.
+
+- c7c77d1: Add seven resources to the optional services EKS, ElastiCache and EFS:
+
+  - `EKSNodegroup` and `EKSIdentityProviderConfig` from `@notation/aws/resources/eks`
+  - `ElastiCacheUser` and `ElastiCacheUserGroup` from `@notation/aws/resources/elasticache`
+  - `EFSFileSystemPolicy`, `EFSLifecycleConfiguration` and `EFSBackupPolicy` from `@notation/aws/resources/efs`
+
+  They are all **Untested**, and deploy refuses to replace them. Deploy never takes over an existing one, and refuses to remove nodes that something else added to a node group. It takes the passwords of a user only from credential sources, so that they don't get into the state. None of them has a Blood version.
+
+- cea71e6: Add 26 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - Amazon FSx: `FSxBackup`, `FSxSnapshot`, `FSxDataRepositoryAssociation` and `FSxS3AccessPointAttachment`
+  - Clean Rooms: `CleanRoomsMembership`, `CleanRoomsConfiguredTableAnalysisRule`, `CleanRoomsConfiguredTableAssociationAnalysisRule`, `CleanRoomsIntermediateTableAnalysisRule` and `CleanRoomsPrivacyBudgetTemplate`
+  - CloudWatch Application Insights: `ApplicationInsightsApplication`, `ApplicationInsightsComponent`, `ApplicationInsightsLogPattern` and `ApplicationInsightsWorkload`
+  - Managed Service for Prometheus: `AMPRuleGroupsNamespace`, `AMPLoggingConfiguration` and `AMPQueryLoggingConfiguration`
+  - Timestream for InfluxDB: `TimestreamInfluxDBDbInstance`, `TimestreamInfluxDBDbCluster` and `TimestreamInfluxDBDbBackup`
+  - IAM Identity Center: `IAMIdentityCenterApplicationAssignment`, `IAMIdentityCenterAWSManagedPolicyAttachment`, `IAMIdentityCenterCustomerManagedPolicyAttachment` and `IAMIdentityCenterInstanceAccessControlAttributeConfiguration`
+  - Route 53 Recovery Readiness: `Route53RecoveryReadinessCell`, `Route53RecoveryReadinessRecoveryGroup` and `Route53RecoveryReadinessReadinessCheck`
+
+  All these services are optional. Install the package of the service, such as `@notation/blueprints-aws-fsx`, and import the classes from its path, such as `@notation/aws/resources/fsx`.
+
+- 1154916: Add 4 optional AWS services. Install the blueprint package of a service, such as `@notation/blueprints-aws-gamelift`, and import its classes from the path of the service, such as `@notation/aws/resources/gamelift`:
+
+  - `gamelift`: `GameLiftMatchmakingRuleSet`, `GameLiftMatchmakingConfiguration`, `GameLiftGameServerGroup`, `GameLiftLocation` and `GameLiftVpcPeeringAuthorization`
+  - `transfer`: `TransferFamilyProfile`, `TransferFamilyAgreement` and `TransferFamilyWorkflow`
+  - `pinpoint-sms-voice-v2`: `EndUserMessagingOptOutList`, `EndUserMessagingPool`, `EndUserMessagingProtectConfiguration`, `EndUserMessagingRcsAgent` and `EndUserMessagingRegistration`
+  - `imagebuilder`: `ImageBuilderComponent`, `ImageBuilderImageRecipe`, `ImageBuilderContainerRecipe`, `ImageBuilderInfrastructureConfiguration`, `ImageBuilderImagePipeline` and `ImageBuilderWorkflow`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- d14decd: Add 10 AWS resources. All are **Untested**, and none has a Blood version.
+
+  - Glue: `GlueTable`, `GlueConnection`, `GlueClassifier`, `GlueRegistry`, `GlueSchema` and `GlueResourcePolicy`
+  - Athena: `AthenaDataCatalog`
+  - Transfer Family: `TransferFamilyUser`, `TransferFamilySshPublicKey` and `TransferFamilyWebApp`
+
+  Deploy refuses to replace them. A password of a Glue connection must come from a credential source or AWS Secrets Manager, and never gets into the state.
+
+- 116ae81: Add AWS Glue as an optional service. Install `@notation/blueprints-aws-glue` and import its 21 classes from `@notation/aws/resources/glue`:
+
+  - Data Catalog: `GlueDatabase`, `GluePartition`, `GluePartitionIndex`, `GlueUserDefinedFunction`, `GlueTableOptimizer` and `GlueColumnStatisticsTaskSettings`
+  - Jobs: `GlueCrawler`, `GlueJob`, `GlueTrigger`, `GlueWorkflow`, `GlueBlueprint`, `GlueSecurityConfiguration` and `GlueUsageProfile`
+  - Data quality and detection: `GlueDataQualityRuleset`, `GlueDataQualityEvaluationConfig`, `GlueCustomEntityType` and `GlueMLTransform`
+  - Glossaries: `GlueGlossary` and `GlueGlossaryTerm`
+  - Zero-ETL integrations: `GlueIntegrationResourceProperty` and `GlueIntegrationTableProperties`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They don't manage tags. Connections aren't included, because Notation would store their passwords in its state. They have no Blood version.
+
+- a7f5708: Add 11 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - IAM: `IAMAccountAlias`, `IAMAccountPasswordPolicy`, `IAMOutboundWebIdentityFederation`, `IAMSSHPublicKey` and `IAMSigningCertificate`
+  - GuardDuty: `GuardDutyOrganizationAdminAccount`, `GuardDutyOrganizationConfiguration` and `GuardDutyMember`
+  - Macie: `Macie2Account`, `Macie2ClassificationJob` and `Macie2CustomDataIdentifier`
+
+  An AWS account has only one of some of these, such as the alias, the password policy and Macie in a region. Deploy fails if the account already has one, and doesn't take it over.
+
+  Removing `Macie2Account` deletes all findings, jobs and settings of Macie in the region. Deploy pauses Macie only with `CancelJobs: true`, because this cancels all its jobs for good.
+
+  GuardDuty and Macie are optional. Install the package of the service, such as `@notation/blueprints-aws-macie2`, and import the classes from its path, such as `@notation/aws/resources/macie2`.
+
+- c78cae0: Mark 9 IAM resources as tested, because their live tests now pass: `IAMUserPolicyAttachment`, `IAMGroupPolicyAttachment`, `IAMGroupMembership`, `IAMPolicyVersion`, `IAMAccessKey`, `IAMSSHPublicKey`, `IAMOpenIdConnectProvider`, `IAMSamlProvider` and `IAMServiceLinkedRole`. The IAM page says what the tests cover.
+
+  - Deploy still refuses to replace them, because users, apps or AWS services would lose access. The error now says what to do instead. To replace one anyway, pass `--override-loss-protection` with `--replace`.
+  - Deploy now replaces an `IAMPolicyVersion` whose document or policy changes. IAM refuses to delete the default version, so nobody loses access.
+  - A destroy of an `IAMServiceLinkedRole` could fail with "Cannot find deletion status for given id", because IAM can take a moment to find the deletion that it started. Deploy now waits for it.
+
+- 7218d2b: Add `iam.IAMRole` from `@notation/aws/resources`, a role with a trust policy, a permissions boundary, session limits and tags. It doesn't manage the policies of the role, and it has no Blood version.
+- 277534b: Add seven AWS resources:
+
+  - `IAMUser`, `IAMUserPolicy`, `IAMRolePolicy` and `IAMAccessKey` in `iam` of `@notation/aws/resources`. The secret of an access key is a credential, which state never stores. Store it with another resource in the deploy that creates the key.
+  - `LambdaVersion` and `LambdaLayerVersion` in `lambda` of `@notation/aws/resources`.
+  - `SecretsManagerResourcePolicy` in `@notation/aws/resources/secrets-manager`.
+
+  `IAMAccessKey` and `SecretsManagerResourcePolicy` are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the seven has a Blood version.
+
+- a7b285b: Add IAM policies, groups and identity providers. Import `iam` from `@notation/aws/resources`, and use `iam.IAMPolicy`, `iam.IAMPolicyVersion`, `iam.IAMGroup`, `iam.IAMGroupPolicy`, `iam.IAMInstanceProfile`, `iam.IAMOpenIdConnectProvider` and `iam.IAMSamlProvider`. The policy version and the two identity providers are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+- c60a138: Add 11 AWS resources. Those of Athena and Backup are **Untested**, and none of the 11 has a Blood version.
+
+  - Cognito user pools: `CognitoUser`, `CognitoGroupMembership` and `CognitoManagedLoginBranding`
+  - Cognito identity pools: `CognitoIdentityPool` and `CognitoIdentityPoolRoles`. Install `@notation/blueprints-aws-cognito-identity`, and import them from `@notation/aws/resources/cognito-identity`
+  - Athena: `AthenaWorkGroup` and `AthenaCapacityReservation`
+  - Backup: `BackupVault`, `BackupVaultAccessPolicy`, `BackupVaultLockConfiguration` and `BackupVaultNotifications`
+
+  Deploy refuses to replace them. It makes a lock that nobody can remove only when you set `AcceptPermanentLock: true`.
+
+- 177cb93: Add 23 optional AWS resources. Install the package of each service that you use, and import its classes from `@notation/aws/resources/<service>`:
+
+  - AWS IoT Wireless (`iot-wireless`): `IoTWirelessDeviceProfile`, `IoTWirelessServiceProfile`, `IoTWirelessMulticastGroup`, `IoTWirelessFuotaTask` and `IoTWirelessWirelessGatewayTaskDefinition`
+  - AWS IoT Core (`iot`): `IoTPolicyAttachment`, `IoTThingGroupMembership`, `IoTDomainConfiguration` and `IoTSecurityProfile`
+  - AWS IoT SiteWise (`iotsitewise`): `IoTSiteWiseGateway`, `IoTSiteWiseComputationModel`, `IoTSiteWiseProject`, `IoTSiteWiseDashboard` and `IoTSiteWiseApplication`
+  - Oracle Database@AWS (`odb`), a new service: `OdbAutonomousDatabase`, `OdbAutonomousDatabaseBackup`, `OdbCloudExadataInfrastructure`, `OdbCloudAutonomousVmCluster` and `OdbExascaleDbStorageVault`
+  - AWS HealthOmics (`omics`): `OmicsReferenceStore`, `OmicsSequenceStore`, `OmicsRunGroup` and `OmicsRunCache`
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 8e62b7d: Add 25 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - End User Messaging SMS: `EndUserMessagingPhoneNumber`, `EndUserMessagingKeyword`, `EndUserMessagingOptedOutNumber`, `EndUserMessagingProtectConfigurationNumberOverride` and `EndUserMessagingNotifyConfiguration`
+  - Amazon Q in Connect: `QConnectAssistant`, `QConnectAIPrompt`, `QConnectAIGuardrail`, `QConnectAIAgent` and `QConnectQuickResponse`
+  - Amazon FSx: `FSxStorageVirtualMachine`, `FSxSnapshotPolicy`, `FSxSnapmirrorPolicy`, `FSxClusterPeer` and `FSxStorageVirtualMachinePeer`
+  - IVS Real-Time Streaming: `IVSRealTimeStage`, `IVSRealTimeIngestConfiguration`, `IVSRealTimeStorageConfiguration` and `IVSRealTimeEncoderConfiguration`
+  - Amazon Lex: `AmazonLexV2Bot`, `AmazonLexV2BotAlias` and `AmazonLexV2Intent`
+  - License Manager: `LicenseManagerAssetRuleset`, `LicenseManagerAssetGroup` and `LicenseManagerReportGenerator`
+
+  All these services are optional. Install the package of the service, such as `@notation/blueprints-aws-ivs-realtime`, and import the classes from its path, such as `@notation/aws/resources/ivs-realtime`.
+
+- 8a6d20f: Add Untested resources for access to a data lake, for Cassandra tables, and for the replication between Kafka clusters. Install the Blueprints package of each service that you use, such as `@notation/blueprints-aws-keyspaces`, and import the classes from its path, such as `@notation/aws/resources/keyspaces`:
+
+  - `lakeformation`: `LakeFormationDataLakeSettings`, `LakeFormationPermissionGrant`, `LakeFormationDataCellsFilter`, `LakeFormationLFTag` and `LakeFormationLFTagAssignment`
+  - `keyspaces`: `KeyspacesKeyspace` and `KeyspacesTable`
+  - `kafka`: `KafkaReplicator`
+
+  They only follow AWS's documentation, and deploy refuses to replace them. Deploy refuses to delete a keyspace that has tables, and to remove a data lake administrator that it didn't add. They have no Blood version.
+
+- fb89a73: Add nine AWS resources. They are untested, so deploy refuses to replace them.
+
+  - From `@notation/aws/resources`: `lambda.LambdaAlias`, `lambda.LambdaFunctionUrl`, `lambda.LambdaCodeSigningConfig`, `lambda.LambdaCapacityProvider`, `eventBridge.EventBridgeArchive`, `eventBridge.EventBridgeEndpoint`, `cloudwatchLogs.CloudWatchLogsLogStream` and `iam.IAMWorkloadIdentityProvider`
+  - From `@notation/aws/resources/cloudwatch`, with the package `@notation/blueprints-aws-cloudwatch`: `CloudWatchResourceMetricsConfiguration`
+
+  None of them has a Blood version.
+
+- 3ff1a6f: Add ten resources. All are **Untested**, and none has a Blood version. They only follow AWS's documentation, and deploy refuses to replace them.
+
+  - `lambda` in `@notation/aws/resources`: `LambdaFunctionEventInvokeConfig`, `LambdaProvisionedConcurrencyConfig`, `LambdaResourcePolicy` and `LambdaLayerVersionPermission`
+  - `iam` in `@notation/aws/resources`: `IAMUserPolicyAttachment`, `IAMGroupPolicyAttachment`, `IAMGroupMembership` and `IAMServiceLinkedRole`
+  - `@notation/aws/resources/secrets-manager`: `SecretsManagerSecretVersion` and `SecretsManagerRotation`
+
+  Deploy refuses a policy, a value, a rotation or an attachment that already exists. `SecretsManagerSecretVersion` takes only a credential, and never replaces a value that a rotation or another tool wrote. `SecretsManagerRotation` sets the schedule without rotating the secret at once.
+
+- 5e5594e: Mark `LambdaAlias`, `LambdaFunctionUrl`, `LambdaFunctionEventInvokeConfig`, `LambdaCodeSigningConfig`, `LambdaLayerVersionPermission` and `LambdaResourcePolicy` as tested, because their live tests now pass. The Lambda page says what the tests cover.
+
+  - Deploy can now create a `LambdaFunctionEventInvokeConfig` that sets nothing, and remove its last setting. Lambda refuses a request without any setting, so deploy sends the defaults.
+  - Deploy refuses to replace any of them except `LambdaCodeSigningConfig`, because that would cut off callers, lose events or take access away. The error says what to do instead.
+  - The page said that Lambda refuses a resource policy that gives access to everyone. Lambda accepts it.
+
+- 919feb6: Add 12 optional AWS resources. Install the package of each service that you use, and import its classes from `@notation/aws/resources/<service>`:
+
+  - Amazon VPC Lattice (`vpc-lattice`): `VPCLatticeServiceNetwork`, `VPCLatticeService`, `VPCLatticeListener`, `VPCLatticeRule`, `VPCLatticeTargetGroup` for Lambda functions, `VPCLatticeResourceGateway`, `VPCLatticeResourceConfiguration` and `VPCLatticeDomainVerification`
+  - AWS Network Firewall (`network-firewall`): `NetworkFirewallFirewallPolicy`, `NetworkFirewallFirewallPolicyV2`, `NetworkFirewallTLSInspectionConfiguration` and `NetworkFirewallContainerAssociation`
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- a0b2788: Add resources for five optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-lightsail`, and import its classes from `@notation/aws/resources/<service>`:
+
+  - `lightsail`: `LightsailBucket`, `LightsailCertificate`, `LightsailContactMethod`, `LightsailDiskSnapshot`, `LightsailDomain`, `LightsailInstanceSnapshot`, `LightsailLoadBalancerTlsCertificate`, `LightsailRelationalDatabase` and `LightsailRelationalDatabaseSnapshot`
+  - `apprunner`: `AppRunnerAutoScalingConfiguration` and `AppRunnerObservabilityConfiguration`
+  - `elastic-beanstalk`: `ElasticBeanstalkApplication` and `ElasticBeanstalkApplicationVersion`
+  - `workspaces`: `WorkSpacesAccountLink`
+  - `elastic-load-balancing`: `ElasticLoadBalancingPolicy`
+
+  These resources are untested, so deploy refuses to replace them. None of them has a Blood version.
+
+- 4fe729a: Add `ElasticLoadBalancingV2LoadBalancer`, `ElasticLoadBalancingV2ListenerRule` and `ElasticLoadBalancingV2ListenerCertificate`, which are untested. Target groups and listeners now take `Attributes`, such as the deregistration delay and stickiness. Listeners and rules can sign users in with OpenID Connect, with the client secret as a credential in `OidcClientSecret`. None of them has a Blood version.
+- 52c3a7e: Add 28 resources of 7 optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-apprunner`, and import its classes from the path of the service, such as `@notation/aws/resources/apprunner`:
+
+  - `apprunner`: `AppRunnerCustomDomain`, `AppRunnerService` and `AppRunnerVpcConnector`
+  - `b2bi`: `B2BDataInterchangeCapability`, `B2BDataInterchangePartnership` and `B2BDataInterchangeProfile`
+  - `chatbot`: `ChatbotChimeWebhookConfiguration`, `ChatbotCustomAction`, `ChatbotMicrosoftTeamsChannelConfiguration` and `ChatbotSlackChannelConfiguration`
+  - `deadline`: `DeadlineCloudFarm`, `DeadlineCloudFleet`, `DeadlineCloudLimit` and `DeadlineCloudMonitor`
+  - `direct-connect`: `DirectConnectGateway`, `DirectConnectInterconnect`, `DirectConnectLag` and `DirectConnectResiliencyGroup`
+  - `location`: `LocationGeofenceCollection`, `LocationPlaceIndex`, `LocationRouteCalculator`, `LocationTracker` and `LocationTrackerConsumer`
+  - `resiliencehubv2`: `ResilienceHubV2Policy`, `ResilienceHubV2Service`, `ResilienceHubV2ServiceFunction`, `ResilienceHubV2System` and `ResilienceHubV2UserJourney`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- b9d6eef: Add 26 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - DevOps Agent: `DevOpsAgentTrigger`
+  - IoT Wireless: `IoTWirelessDestination` and `IoTWirelessWirelessGatewayTask`
+  - MediaLive: `MediaLiveInputSecurityGroup` and `MediaLiveMultiplexProgram`
+  - MediaPackage v1: `MediaPackageChannel` and `MediaPackageOriginEndpoint`
+  - MediaPackage v2: `MediaPackageV2ChannelGroup`, `MediaPackageV2Channel` and `MediaPackageV2OriginEndpoint`
+  - Observability Admin: `ObservabilityAdminDatasetIntegration`
+  - Organizations: `OrganizationsOrganizationalUnit` and `OrganizationsPolicy`
+  - Private CA Connector for Active Directory: `PCAConnectorADServicePrincipalName` and `PCAConnectorADTemplateGroupAccessControlEntry`
+  - Private CA Connector for SCEP: `PCAConnectorSCEPConnector` and `PCAConnectorSCEPChallenge`
+  - Service Catalog: `ServiceCatalogConstraint`, `ServiceCatalogTagOption`, `ServiceCatalogBudgetAssociation`, `ServiceCatalogPortfolioPrincipalAssociation` and `ServiceCatalogServiceActionAssociation`
+  - Timestream: `TimestreamWriteDatabase` and `TimestreamWriteTable`
+  - Verified Permissions: `VerifiedPermissionsPolicyStore` and `VerifiedPermissionsIdentitySource`
+
+  All services are optional. Install the package of the service, such as `@notation/blueprints-aws-organizations`, and import the classes from its path, such as `@notation/aws/resources/organizations`.
+
+- 1fc4022: Add 24 resources of six optional AWS services. Install the package of a service, such as `@notation/blueprints-aws-mediatailor`, and import its classes from the path of the service, such as `@notation/aws/resources/mediatailor`:
+
+  - `mediatailor`: `MediaTailorSourceLocation`, `MediaTailorVodSource`, `MediaTailorLiveSource`, `MediaTailorChannel` and `MediaTailorPrefetchSchedule`
+  - `appstream`: `AppStreamStack`, `AppStreamStackTheme`, `AppStreamEntitlement`, `AppStreamUser`, `AppStreamApplicationFleetAssociation` and `AppStreamAppBlockBuilderAppBlockAssociation`
+  - `ses`: `SESReceiptRule`, `SESReceiptFilter`, `SESEmailTemplate` and `SESCustomVerificationEmailTemplate`
+  - `securityhub`: `SecurityHubAggregatorV2` and `SecurityHubFindingAggregator`
+  - `securityagent`: `SecurityAgentApplication`, `SecurityAgentMembership`, `SecurityAgentCodeReview` and `SecurityAgentThreatModel`
+  - `iottwinmaker`: `IoTTwinMakerWorkspace`, `IoTTwinMakerScene` and `IoTTwinMakerSyncJob`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- e9b931a: Add Untested resources for four optional AWS services. Install the Blueprints package of each service that you use, such as `@notation/blueprints-aws-kafka`, and import the classes from its path, such as `@notation/aws/resources/kafka`:
+
+  - `kafka`: `KafkaCluster`, `KafkaClusterPolicy`, `KafkaScramSecretAssociation` and `KafkaTopic`
+  - `emr`: `EMRCluster`, `EMRManagedScalingPolicy` and `EMRSecurityConfiguration`
+  - `memorydb`: `MemoryDBParameterGroup`
+  - `dax`: `DAXCluster`
+
+  They only follow AWS's documentation, and deploy refuses to replace them. `EMRCluster` takes no steps, configurations or arguments, because they can hold secrets. They have no Blood version.
+
+- ff7bfeb: Add 10 AWS resources. All are Untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  - Network Firewall: `NetworkFirewallFirewall`, `NetworkFirewallRuleGroup`, `NetworkFirewallLoggingConfiguration` and `NetworkFirewallResourcePolicy`
+  - AWS WAF: `WAFV2RuleGroup`, `WAFV2LoggingConfiguration` and `WAFV2PermissionPolicy`
+  - Amazon FSx: `FSxFileSystem`, `FSxVolume` and `FSxFileSystemAlias`
+
+  Destroying a file system or a volume deletes its files. Both need `SkipFinalBackup`, which says whether AWS makes a last backup first. Deploy lowers the `AutomaticBackupRetentionDays` of a file system only with `DeleteOlderBackups: true`, because this can delete automatic backups.
+
+  All three services are optional. Install the package of the service, such as `@notation/blueprints-aws-fsx`, and import the classes from its path, such as `@notation/aws/resources/fsx`.
+
+- 4d23f11: Add 25 optional AWS resources. Install the package of each service that you use, and import its classes from `@notation/aws/resources/<service>`:
+
+  - AWS Network Security Manager (`network-security-manager`), a new service: `NetworkSecurityManagerTemplate`, `NetworkSecurityManagerScope` and `NetworkSecurityManagerDeployment`
+  - Route 53 Recovery Control Config (`route53-recovery-control-config`), a new service: `Route53ApplicationRecoveryControllerCluster`, `Route53ApplicationRecoveryControllerControlPanel` and `Route53ApplicationRecoveryControllerRoutingControl`
+  - Route 53 Global Resolver (`route53globalresolver`), a new service: `Route53GlobalResolverGlobalResolver`, `Route53GlobalResolverDNSView`, `Route53GlobalResolverAccessSource` and `Route53GlobalResolverAccessToken`
+  - AWS Security Agent (`securityagent`): `SecurityAgentAgentSpace` and `SecurityAgentSecurityRequirementPack`
+  - Incident Manager contacts (`ssm-contacts`), a new service: `SystemsManagerIncidentManagerContactsContactChannel`, `SystemsManagerIncidentManagerContactsRotation` and `SystemsManagerIncidentManagerContactsRotationOverride`
+  - AWS Storage Gateway (`storage-gateway`): `StorageGatewayChapCredentials`, `StorageGatewayFileSystemAssociation` and `StorageGatewayTapePool`
+  - AWS Transfer Family (`transfer`): `TransferFamilyCertificate`, `TransferFamilyConnector` and `TransferFamilyHostKey`
+  - Amazon Managed Service for Prometheus (`amp`): `AMPWorkspace` and `AMPAnomalyDetector`
+  - Amazon AppStream 2.0 (`appstream`): `AppStreamStackFleetAssociation` and `AppStreamImagePermission`
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- fcef996: Add six optional AWS services. Install the blueprint package of a service, such as `@notation/blueprints-aws-networkmanager`, and import its resources from `@notation/aws/resources/<service>`:
+
+  - `networkmanager`: `NetworkManagerGlobalNetwork`, `NetworkManagerSite`, `NetworkManagerLink`, `NetworkManagerDevice`, `NetworkManagerConnection`, `NetworkManagerCoreNetwork`, `NetworkManagerCoreNetworkPrefixListAssociation`, `NetworkManagerTransitGatewayPeering`, `NetworkManagerConnectPeer`, `NetworkManagerContextStore`, `NetworkManagerSseConnect` and `NetworkManagerSseConnectTransitGatewayAttachment`
+  - `global-accelerator`: `GlobalAcceleratorListener`, `GlobalAcceleratorEndpointGroup`, `GlobalAcceleratorCustomRoutingListener` and `GlobalAcceleratorCustomRoutingEndpointGroup`
+  - `vpc-lattice`: `VPCLatticeServiceNetworkServiceAssociation`, `VPCLatticeServiceNetworkVpcAssociation`, `VPCLatticeServiceNetworkResourceAssociation` and `VPCLatticeAccessLogSubscription`
+  - `network-firewall`: `NetworkFirewallVpcEndpointAssociation`
+  - `networkmonitor`: `NetworkMonitorMonitor` and `NetworkMonitorProbe`
+  - `oam`: `OAMSink` and `OAMLink`
+
+  All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- b2db673: Add OpenSearch domains and the policies of OpenSearch Serverless to the optional AWS services:
+
+  - `OpenSearchDomain`, `OpenSearchVpcEndpoint` and `OpenSearchPackageAssociation` from `@notation/aws/resources/opensearch`
+  - `OpenSearchServerlessAccessPolicy`, `OpenSearchServerlessSecurityPolicy` and `OpenSearchServerlessLifecyclePolicy` from `@notation/aws/resources/opensearchserverless`
+
+  Deploy never takes over an existing one, and refuses changes to a domain that could lose data. It takes the master password of a domain only from a credential source, so that the password doesn't get into the state. All of them are **Untested**, and deploy refuses to replace them. They have no Blood version.
+
+- 795e2d7: Add 9 resources for AWS accounts and who can use them. Install the package of a service, such as `@notation/blueprints-aws-organizations`, and import its classes from the path of the service, such as `@notation/aws/resources/organizations`:
+
+  - `identitystore`: `IdentityStoreUser`
+  - `organizations`: `OrganizationsAccount`, `OrganizationsDelegatedAdministrator`, `OrganizationsPolicyAttachment` and `OrganizationsResourcePolicy`
+  - `sso-admin`: `IAMIdentityCenterAccountAssignment`, `IAMIdentityCenterPermissionSetInlinePolicy`, `IAMIdentityCenterPermissionSetPermissionsBoundary` and `IAMIdentityCenterTrustedTokenIssuer`
+
+  Notation deletes an `OrganizationsAccount` only after you set `OnDelete` to `"CLOSE"` or `"REMOVE"`. Plans, logs and errors hide the personal data of an `IdentityStoreUser`, but the state stores it as plain text.
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 6ab2034: Mark the most used resources that AWS charges for as tested, because their live tests now pass: `KMSKey`, `SecretsManagerSecret`, Application Load Balancers with their listeners, rules and certificates, `EC2NatGateway`, `EC2Instance`, `WAFV2WebACL`, `WAFV2WebACLAssociation`, `KinesisStream`, `KinesisStreamConsumer`, `ElastiCacheCacheCluster`, `ElastiCacheReplicationGroup`, `ElastiCacheUser`, `ElastiCacheUserGroup`, `RDSDBInstance`, `RDSDBCluster`, `RDSDBClusterEndpoint`, `RDSDBProxy`, `DocDBCluster`, `DocDBInstance`, `NeptuneDBCluster`, `NeptuneDBInstance`, `MemoryDBCluster`, `DAXCluster`, `OpenSearchDomain`, `EKSCluster`, `EKSNodegroup`, `EKSAddon`, `KafkaCluster`, `KafkaTopic` and `KafkaClusterPolicy`. The pages of the services say what the tests cover.
+
+  The tests found these problems, which are fixed:
+
+  - Each deploy updated a `KMSKey`, because KMS returns the policy with other white space. Each deploy also updated an `RDSDBProxy` whose `Auth` left out `ClientPasswordAuthType`.
+  - Deploy couldn't change the `Subnets` of an Application Load Balancer.
+  - Deploy couldn't create a `DAXCluster`, `MemoryDBCluster` or `OpenSearchDomain`, because it took AWS's answer that the name doesn't exist yet for a failure. The same problem is fixed for other services whose errors have another HTTP status or name than AWS documents, such as RDS, Neptune and Redshift. Deploy also couldn't create a `SageMakerProcessingJob` or any Transcribe resource, for the same reason. Deploy now also notices if someone deleted an Athena named query, a Batch consumable resource, an EC2 IPAM, an IPAM pool or a VPC endpoint notification, or the Auto Scaling group of a policy or a scheduled action.
+  - Deploy couldn't update a `MemoryDBCluster`. MemoryDB refuses several kinds of changes in the same request, so deploy now makes them one after the other. It also notices if someone changed `NumReplicasPerShard`.
+  - Deploy gave up before a `KafkaCluster` was ready, which can take more than 30 minutes, and before DAX could use a new IAM role.
+  - Deploy couldn't add a replica to an `ElastiCacheReplicationGroup`, or change its tags right after another change.
+  - A destroy failed if AWS still kept a security group, subnet or internet gateway in use for a deleted load balancer. It now waits for up to 7 minutes.
+  - `DocDBInstance` and `MemoryDBCluster` required settings that AWS doesn't need, such as an SNS topic and a KMS key. They are now optional.
+
+  Deploy refuses to replace an `EC2NatGateway`, `RDSDBProxy`, `RDSDBClusterEndpoint`, `DocDBInstance` or `KinesisStreamConsumer`, because that would cut off what uses it.
+
+- 39268d0: Add 24 AWS resources, which are all **Untested**. None has a Blood version.
+
+  - Personalize: `PersonalizeDatasetGroup`, `PersonalizeSchema`, `PersonalizeDataset`, `PersonalizeEventTracker`, `PersonalizeSolution`, `PersonalizeCampaign`, `PersonalizeRecommender` and `PersonalizeFilter`
+  - Q Business: `QBusinessApplication`, `QBusinessIndex`, `QBusinessRetriever`, `QBusinessPlugin`, `QBusinessChatResponseConfiguration`, `QBusinessGroup` and `QBusinessDataAccessor`
+  - Route 53 Resolver: `Route53ResolverResolverRuleAssociation` and `Route53ResolverResolverQueryLogConfigAssociation`
+  - WorkSpaces: `WorkSpacesWorkspaceImage`, `WorkSpacesWorkspaceBundle`, `WorkSpacesConnectClientAddIn`, `WorkSpacesAgenticContext`, `WorkSpacesAgentEnforcedPolicy`, `WorkSpacesWorkspaceEnforcedPolicy` and `WorkSpacesAgenticPersonaConfiguration`
+
+  The services are optional. Install the package of the service, such as `@notation/blueprints-aws-personalize`, and import the classes from its path, such as `@notation/aws/resources/personalize`.
+
+- b9d79d5: Add EventBridge pipes, CloudFront functions and Firehose delivery streams. None has a Blood version.
+
+  - `CloudFrontFunction` publishes the function after each change. Import it from `@notation/aws/resources/cloudfront`.
+  - `EventBridgePipesPipe` connects a queue, a stream or a broker to a target. Deploy refuses to replace it. Import it from `@notation/aws/resources/pipes`.
+  - `AmazonDataFirehoseDeliveryStream` is **Untested**. It takes passwords and keys only from Secrets Manager. Import it from `@notation/aws/resources/firehose`.
+
+- baace41: Add more resources of optional AWS services. Install the blueprint package of a service, such as `@notation/blueprints-aws-rolesanywhere`, and import its resources from `@notation/aws/resources/<service>`:
+
+  - `quicksight`: `QuickSightFolder`, `QuickSightDataSet`, `QuickSightTemplate`, `QuickSightTheme` and `QuickSightAgent`
+  - `networkmanager`: `NetworkManagerLinkAssociation`, `NetworkManagerTransitGatewayRegistration`, `NetworkManagerCustomerGatewayAssociation`, `NetworkManagerTransitGatewayConnectPeerAssociation`, `NetworkManagerConnectPeerAssociation` and `NetworkManagerAttachmentRoutingPolicyLabel`
+  - `direct-connect`: `DirectConnectConnection`
+  - `rolesanywhere`: `RolesAnywhereTrustAnchor` and `RolesAnywhereProfile`
+  - `identitystore`: `IdentityStoreGroup`
+
+  All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 379d7d3: Add Amazon QuickSight as an optional AWS service, with the package `@notation/blueprints-aws-quicksight`. Import these classes from `@notation/aws/resources/quicksight`:
+
+  - `QuickSightNamespace`, `QuickSightGroup` and `QuickSightGroupMembership`
+  - `QuickSightCustomPermissions`, `QuickSightAccountCustomization`, `QuickSightApprovalPolicy`, `QuickSightDlpSetting` and `QuickSightLimitsProfile`
+  - `QuickSightSpace`, `QuickSightRefreshSchedule` and `QuickSightKnowledgeBaseRefreshSchedule`
+  - `QuickSightTemplateAlias`, `QuickSightThemeAlias` and `QuickSightVPCConnection`
+
+  They are all Untested, so deploy refuses to replace them. None of them has a Blood version.
+
+- 3fd3265: Add nine resources for RDS, Route 53 and ECS. All are **Untested**, and none has a Blood version. They only follow AWS's documentation, and deploy refuses to replace them. Import the classes from the path of the service:
+
+  - `@notation/aws/resources/rds`: `RDSDBSnapshot`, `RDSDBClusterSnapshot`, `RDSDBProxyTarget` and `RDSDBProxyTargetGroup`
+  - `@notation/aws/resources/route53`: `AmazonRoute53KeySigningKey`, `AmazonRoute53DNSSEC` and `AmazonRoute53CidrCollection`
+  - `@notation/aws/resources/ecs`: `ECSCapacityProvider` and `ECSTaskSet`
+
+  Deploy and destroy delete a snapshot only if `AllowDeletion` is `true`. They refuse to delete the DNSSEC signing of a zone until you turned it off, and a task set until you scaled it to 0.
+
+- 514fce7: Add ten resources for Redshift, AppSync and SES. All are **Untested**, and none has a Blood version. They only follow AWS's documentation, and deploy refuses to replace them. Import the classes from the path of the service:
+
+  - `@notation/aws/resources/redshift`: `RedshiftClusterParameterGroup`, `RedshiftClusterSnapshot`, `RedshiftLogging` and `RedshiftSnapshotCopyConfiguration`
+  - `@notation/aws/resources/appsync`: `AppSyncGraphqlSchema`, `AppSyncAccessKey`, `AppSyncDomainNameApiAssociation` and `AppSyncSourceApiAssociation`
+  - `@notation/aws/resources/sesv2`: `SESv2ConfigurationSet` and `SESv2SuppressedDestination`
+
+  Deploy and destroy delete a Redshift snapshot only if `AllowDeletion` is `true`. `AppSyncAccessKey` makes an API key. The key is a credential for other resources, and the state has only its hash.
+
+- ccf1e62: Add Amazon Redshift and Redshift Serverless as optional services. All the resources are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+  - Install `@notation/blueprints-aws-redshift` and import from `@notation/aws/resources/redshift`: `RedshiftAuthenticationProfile`, `RedshiftClusterSecurityGroup`, `RedshiftClusterSubnetGroup`, `RedshiftEndpointAccess`, `RedshiftEndpointAuthorization`, `RedshiftEventSubscription`, `RedshiftHsmClientCertificate`, `RedshiftIdcApplication`, `RedshiftIntegration`, `RedshiftQev2IdcApplication`, `RedshiftScheduledAction`, `RedshiftSnapshotCopyGrant`, `RedshiftSnapshotSchedule` and `RedshiftUsageLimit`
+  - Install `@notation/blueprints-aws-redshift-serverless` and import from `@notation/aws/resources/redshift-serverless`: `RedshiftServerlessCustomDomainAssociation`, `RedshiftServerlessEndpointAccess`, `RedshiftServerlessScheduledAction`, `RedshiftServerlessSnapshot` and `RedshiftServerlessUsageLimit`
+
+- d25d68b: Add 10 AWS resources. All are **Untested**: they only follow AWS's documentation, and deploy refuses to replace them. None has a Blood version.
+
+  - ECR: `ECRRegistryPolicy`, `ECRRegistryScanningConfiguration` and `ECRReplicationConfiguration` from `@notation/aws/resources/ecr`
+  - CloudWatch: `CloudWatchDashboard` and `CloudWatchInsightRule` from `@notation/aws/resources/cloudwatch`
+  - CloudFront: `CloudFrontKeyValueStore` from `@notation/aws/resources/cloudfront`
+  - AWS Config: `AWSConfigOrganizationConfigRule`, `AWSConfigOrganizationConformancePack`, `AWSConfigRetentionConfiguration` and `AWSConfigStoredQuery` from `@notation/aws/resources/config-service`
+
+  An account has the three ECR settings and the retention of AWS Config only once in each region. Deploy refuses an account that already has the setting. A lower `RetentionPeriodInDays` deletes the older history of AWS Config. Deploy therefore refuses to lower it, or to create the setting with fewer than 2557 days, unless you also set `DeleteOlderHistory: true`.
+
+- 20fb05e: Add 11 more Route 53 Resolver classes to `@notation/aws/resources/route53resolver`:
+
+  - DNS Firewall: `Route53ResolverFirewallDomainList`, `Route53ResolverFirewallRuleGroup`, `Route53ResolverFirewallRule` and `Route53ResolverFirewallRuleGroupAssociation`
+  - Settings of a VPC: `Route53ResolverFirewallConfig`, `Route53ResolverResolverConfig` and `Route53ResolverResolverDnssecConfig`
+  - Endpoints: `Route53ResolverResolverEndpoint`
+  - Sharing with other accounts: `Route53ResolverFirewallRuleGroupPolicy`, `Route53ResolverResolverRulePolicy` and `Route53ResolverResolverQueryLogConfigPolicy`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+  AWS has no call that deletes a sharing policy, so destroy fails until you stop the sharing in AWS. Deploy refuses a VPC setting that someone else has already changed.
+
+- 0b58154: Add Amazon Route 53 as an optional service, with the package `@notation/blueprints-aws-route53`. Import `AmazonRoute53HostedZone`, `AmazonRoute53ResourceRecordSet`, `AmazonRoute53HealthCheck` and `AmazonRoute53QueryLoggingConfig` from `@notation/aws/resources/route53`. They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. Deploy never takes over an existing resource. They have no Blood version.
+- 77eb152: Add three settings of S3 buckets to `s3` in `@notation/aws/resources`:
+
+  - `s3.BucketCors` manages the CORS rules.
+  - `s3.BucketLifecycleConfiguration` manages the rules that expire objects or move them to another storage class. S3 also applies them to the objects that are already in the bucket.
+  - `s3.BucketWebsite` manages static website hosting.
+
+  Deploy refuses a bucket that already has the setting. None of them has a Blood version.
+
+- 84c5d40: Mark seven settings of S3 buckets as tested, because their live tests now pass: `BucketNotificationConfiguration`, `BucketLogging`, `BucketReplicationConfiguration`, `BucketIntelligentTieringConfiguration`, `BucketInventoryConfiguration`, `BucketAnalyticsConfiguration` and `BucketRequestPayment`. The S3 page says what the tests cover. They have no Blood version.
+
+  - Deploy can now replace a `BucketIntelligentTieringConfiguration` or a `BucketInventoryConfiguration`, for example if you change its `Id`.
+  - Deploy still refuses to replace the other five, because events, log lines, copies or the analysis would be lost, or someone else would pay for the requests.
+  - `BucketObjectLockConfiguration` and `BucketAccelerateConfiguration` stay **Untested**. A live test turns Object Lock on for a bucket, but sets no default retention.
+
+- a882e3d: Add 10 resources of S3, SNS, EventBridge and SES.
+
+  From `@notation/aws/resources`:
+
+  - `s3.BucketNotificationConfiguration`, `s3.BucketLogging`, `s3.BucketObjectLockConfiguration`, `s3.BucketAccelerateConfiguration` and `s3.BucketRequestPayment`
+  - `sns.TopicPermission` and `sns.PlatformApplication`
+  - `eventBridge.EventBridgeApiDestination`
+
+  From `@notation/aws/resources/sesv2`, after you install `@notation/blueprints-aws-sesv2`:
+
+  - `SESv2EmailIdentity` and `SESv2EmailIdentityPolicy`
+
+  They are **Untested**. They only follow their blueprints, and deploy refuses to replace them. They have no Blood version. The credentials of a platform application and the private DKIM key of an email identity must be credentials, because the state would store plain text.
+
+- 44fa0ea: Add 11 more Amazon SageMaker AI classes to `@notation/aws/resources/sagemaker`:
+
+  - Hosting: `SageMakerEndpoint` and `SageMakerEndpointConfig`
+  - Studio: `SageMakerDomain`, `SageMakerSpace`, `SageMakerApp` and `SageMakerAppImageConfig`
+  - Notebooks: `SageMakerNotebookInstance` and `SageMakerCodeRepository`
+  - Features, models and review: `SageMakerFeatureGroup`, `SageMakerModelPackageGroup` and `SageMakerWorkteam`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 3493546: Add 9 more Amazon SageMaker AI classes to `@notation/aws/resources/sagemaker`:
+
+  - Experiments: `SageMakerTrial` and `SageMakerTrialComponent`
+  - Processing and Studio: `SageMakerProcessingJob`, `SageMakerUserProfile` and `SageMakerStudioLifecycleConfig`
+  - Monitoring: `SageMakerMonitoringSchedule`, `SageMakerModelMonitorConfig`, `SageMakerModelQualityJobDefinition` and `SageMakerModelExplainabilityJobDefinition`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 47151cc: Add Amazon SageMaker AI as an optional service. Install `@notation/blueprints-aws-sagemaker` and import its 14 classes from `@notation/aws/resources/sagemaker`:
+
+  - Lineage and experiments: `SageMakerAction`, `SageMakerContext` and `SageMakerExperiment`
+  - Training and images: `SageMakerHyperParameterTuningJob`, `SageMakerImage`, `SageMakerHub` and `SageMakerAiWorkloadConfig`
+  - Review and monitoring: `SageMakerHumanTaskUi`, `SageMakerFlowDefinition`, `SageMakerDataQualityJobDefinition` and `SageMakerModelBiasJobDefinition`
+  - Inference and tracking: `SageMakerInferenceExperiment`, `SageMakerInferenceRouter` and `SageMakerMlflowTrackingServer`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 567ba94: Add 21 AWS resources.
+
+  Five more settings of an S3 bucket, in `s3` of `@notation/aws/resources`: `BucketReplicationConfiguration`, `BucketIntelligentTieringConfiguration`, `BucketInventoryConfiguration`, `BucketAnalyticsConfiguration` and `BucketMetricsConfiguration`.
+
+  Resources of optional services. Install the package of a service, such as `@notation/blueprints-aws-dsql`, and import its classes from `@notation/aws/resources/<service>`:
+
+  - `auto-scaling`: `AutoScalingScalingPolicy`, `AutoScalingScheduledAction`, `AutoScalingLifecycleHook` and `AutoScalingNotificationConfiguration`
+  - `application-auto-scaling`: `ApplicationAutoScalingScalableTarget` and `ApplicationAutoScalingScheduledAction`
+  - `docdb`: `DocDBCluster` and `DocDBEventSubscription`
+  - `dsql`: `DSQLCluster` and `DSQLStream`
+  - `memorydb`: `MemoryDBACL`
+  - `neptune`: `NeptuneEventSubscription`
+  - `opensearch`: `OpenSearchInboundConnection`
+  - `opensearchserverless`: `OpenSearchServerlessVpcEndpoint`
+  - `sagemaker`: `SageMakerAssociation` and `SageMakerInferenceGateway`
+
+  They are all untested, so deploy refuses to replace them. None of them has a Blood version.
+
+- a3c4dc7: Add ten resources for four optional services. All are **Untested**, and none has a Blood version. They only follow AWS's documentation, and deploy refuses to replace them. Install the package of the service, such as `@notation/blueprints-aws-securityhub`, and import the classes from its path:
+
+  - `@notation/aws/resources/securityhub`: `SecurityHubHub`, `SecurityHubStandard`, `SecurityHubAutomationRule` and `SecurityHubConfigurationPolicyAssociation`
+  - `@notation/aws/resources/config-service`: `AWSConfigConfigurationAggregator` and `AWSConfigRemediationConfiguration`
+  - `@notation/aws/resources/inspector2`: `Inspector2Filter`
+  - `@notation/aws/resources/workspaces`: `WorkSpacesIpGroup`, `WorkSpacesWorkspaceDirectory` and `WorkSpacesWorkspace`
+
+  Destroying a `WorkSpacesWorkspace` deletes the files of its user, and destroying a `SecurityHubHub` turns off Security Hub CSPM for the account in the region.
+
+- 473f52f: Add 11 resources to three AWS services. Import them from `@notation/aws/resources/<service>`:
+
+  - Amazon SES version 1 (`ses`): `SESConfigurationSet`, `SESConfigurationSetEventDestination`, `SESReceiptRuleSet` and `SESActiveReceiptRuleSet`
+  - Systems Manager (`ssm`): `SystemsManagerDefaultPatchBaseline`, `SystemsManagerPatchGroupRegistration`, `SystemsManagerDocumentPermission` and `SystemsManagerMaintenanceWindowTask`
+  - S3 Control (`s3-control`): `S3ControlAccessPointPolicy`, `S3ControlAccessGrantsInstance` and `S3ControlMultiRegionAccessPoint`
+
+  `SystemsManagerDocumentPermission` shares a document with every AWS account only if you set `Public: true`. The input of a `SystemsManagerMaintenanceWindowTask` comes from a credential or a file, and the state doesn't store it.
+
+  They are all **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 7e99b69: Add 3 resources for optional AWS services. All of them are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version. Install the blueprint package of a service, such as `@notation/blueprints-aws-shield`, and import its classes from the path of the service, such as `@notation/aws/resources/shield`:
+
+  - `shield`: `ShieldProtectionGroup`
+  - `support-app`: `SupportAppSlackChannelConfiguration`
+  - `xray`: `XRayGroup`
+
+- 4934496: Add 10 AWS resources. All are **Untested**: they only follow AWS's documentation, and deploy refuses to replace them. None has a Blood version.
+
+  - Systems Manager: `SystemsManagerDocument` and `SystemsManagerAssociation` from `@notation/aws/resources/ssm`
+  - KMS: `KMSGrant` from `@notation/aws/resources/kms`
+  - Kinesis: `KinesisStreamConsumer` and `KinesisResourcePolicy` from `@notation/aws/resources/kinesis`
+  - CloudWatch: `CloudWatchAnomalyDetector` and `CloudWatchMetricStream` from `@notation/aws/resources/cloudwatch`
+  - CloudWatch Logs: `CloudWatchLogsQueryDefinition`, `CloudWatchLogsResourcePolicy` and `CloudWatchLogsLogAnomalyDetector` in `cloudwatchLogs` from `@notation/aws/resources`
+
+  State doesn't store what can hold a secret. A `SystemsManagerDocument` takes its text from a file, and state has only the path and a hash. A `SystemsManagerAssociation` has no `Parameters` or `TargetMaps`, and a `KMSGrant` doesn't keep the grant token.
+
+- 55e89bf: Add subscriptions, alarms and Kinesis streams.
+
+  - `sns.Subscription` from `@notation/aws/resources` delivers the messages of a topic to a queue, a function, a delivery stream, a mobile app, a phone number or an email address. It doesn't support `http` and `https`, because their URL often contains a secret.
+  - `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` from `@notation/aws/resources` sends the events of a log group to a function or a stream.
+  - `CloudWatchMetricAlarm` from `@notation/aws/resources/cloudwatch` watches a metric, an expression or a PromQL query. Install `@notation/blueprints-aws-cloudwatch` to use it.
+  - `KinesisStream` from `@notation/aws/resources/kinesis` manages a data stream. Install `@notation/blueprints-aws-kinesis` to use it. It is **Untested**, and deploy never replaces it.
+
+  Deploy refuses to create one of these resources if it already exists. None of them has a Blood version.
+
+- 7fe7adc: Add `ElasticLoadBalancingV2TargetGroup`, a target group of an Application, Network or Gateway Load Balancer, and `RDSDBSubnetGroup`, the subnets that an RDS database can use. Install `@notation/blueprints-aws-elastic-load-balancing-v2` or `@notation/blueprints-aws-rds`, and import the class from `@notation/aws/resources/elastic-load-balancing-v2` or `@notation/aws/resources/rds`. Neither of them has a Blood version.
+- 6336017: Add 7 AWS resources:
+
+  - `transfer`: `TransferFamilyServer` and `TransferFamilyAccess`
+  - `mq`: `MQBroker`
+  - `auto-scaling`: `AutoScalingWarmPool` and `AutoScalingInstanceAttachment`
+  - `batch`: `BatchSchedulingPolicy`
+  - `eventBridge`: `EventBridgeConnection`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. Host keys, passwords of brokers and the secrets of a connection take only credentials. They have no Blood version.
+
+- 5a895c8: Add 26 resources for optional AWS services. Install the blueprint package of a service, such as `@notation/blueprints-aws-workmail`, and import its classes from the path of the service, such as `@notation/aws/resources/workmail`:
+
+  - `chatbot`: `ChatbotConfigurationAssociation`
+  - `comprehend`: `ComprehendEndpoint`
+  - `connect`: `ConnectContactFlow`, `ConnectContactFlowModule`, `ConnectIntegrationAssociation`, `ConnectLexBotAssociation`, `ConnectAnalyticsDataAssociation` and `ConnectWorkspaceMedia`
+  - `cost-and-usage-report-service`: `CostAndUsageReportDefinition`
+  - `database-migration-service`: `DatabaseMigrationServiceConnection`
+  - `fms`: `FirewallManagerResourceSetAssociation`
+  - `gamelift`: `GameLiftScalingPolicy`
+  - `glue`: `GlueDevEndpoint`
+  - `imagebuilder`: `ImageBuilderLifecyclePolicy`
+  - `iotsitewise`: `IoTSiteWiseAssetAssociation`
+  - `kinesis-video`: `KinesisVideoStream`
+  - `lightsail`: `LightsailLoadBalancer`, without its instances
+  - `notifications`: `NotificationsNotificationHub`
+  - `s3vectors`: `S3VectorsVectorBucketPolicy`
+  - `storage-gateway`: `StorageGatewayAutomaticTapeCreationPolicy`
+  - `support-app`: `SupportAppSlackWorkspaceConfiguration`
+  - `transcribe`: `TranscribeMedicalVocabulary`
+  - `workmail`: `WorkMailAccessControlRule`, `WorkMailGroupMembership`, `WorkMailMailboxPermission` and `WorkMailResourceDelegate`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- bfb6477: Add seven AWS resources. They are untested, so plan and deploy refuse to replace them, and none has a Blood version.
+
+  From `@notation/aws/resources`:
+
+  - `dynamodb.DynamoDBBackup`
+  - `scheduler.ScheduleGroup`
+
+  From the path of an optional service, such as `@notation/aws/resources/kms`, which needs its own package:
+
+  - `ACMAcmeEndpoint` from `acm`, with `@notation/blueprints-aws-acm`
+  - `CodeDeployOnPremisesInstance` from `codedeploy`, with `@notation/blueprints-aws-codedeploy`
+  - `KMSAlias` from `kms`, with `@notation/blueprints-aws-kms`
+  - `Route53TrafficPolicyVersion` from `route53`, with `@notation/blueprints-aws-route53`
+  - `WAFV2APIKey` from `wafv2`, with `@notation/blueprints-aws-wafv2`
+
+- 6bce3e2: Add five AWS resources. They are **Untested**, so plan and deploy refuse to replace them, and none has a Blood version. Import each from the path of its optional service, such as `@notation/aws/resources/route53`, and install the package of the service:
+
+  - `ElasticLoadBalancingV2Listener` from `elastic-load-balancing-v2`, with `@notation/blueprints-aws-elastic-load-balancing-v2`
+  - `SecretsManagerSecret` from `secrets-manager`, with `@notation/blueprints-aws-secrets-manager`. It doesn't set the value of the secret
+  - `SystemsManagerMaintenanceWindowTarget` from `ssm`, with `@notation/blueprints-aws-ssm`
+  - `AmazonRoute53TrafficPolicyInstance` and `AmazonRoute53VPCAssociationAuthorization` from `route53`, with `@notation/blueprints-aws-route53`
+
+- e371239: Add Untested resources for AWS Backup (`BackupPlan`, `BackupFramework`, `BackupReportPlan`, `BackupRestoreTestingPlan`, `BackupRestoreTestingSelection` and `BackupTieringConfiguration`), Amazon Athena (`AthenaPreparedStatement` and `AthenaSystemTableConfiguration`) and AWS CloudTrail (`CloudTrailChannel`). Each service is optional, so install its Blueprints package. None of these resources has a Blood version.
+- Add `CloudFrontPublicKey` to `@notation/aws/resources/cloudfront`. It is a public key that CloudFront uses to check signed URLs and cookies. Use its `Id` in a `CloudFrontKeyGroup`. It has no Blood version.
+- 8b90e2e: Add Amazon Connect, its Customer Profiles and AWS IoT SiteWise as optional services.
+
+  - Install `@notation/blueprints-aws-customer-profiles` and import `CustomerProfilesCalculatedAttributeDefinition`, `CustomerProfilesEventStream`, `CustomerProfilesIntegrationWorkflow`, `CustomerProfilesRecommender`, `CustomerProfilesRecommenderFilter`, `CustomerProfilesRecommenderSchema` and `CustomerProfilesSegmentDefinition` from `@notation/aws/resources/customer-profiles`.
+  - Install `@notation/blueprints-aws-connect` and import `ConnectContactFlowModuleVersion`, `ConnectContactFlowVersion`, `ConnectNotification`, `ConnectPredefinedAttribute`, `ConnectUseCase` and `ConnectWorkspacePage` from `@notation/aws/resources/connect`.
+  - Install `@notation/blueprints-aws-iotsitewise` and import `IoTSiteWiseAccessPolicy` and `IoTSiteWiseAsset` from `@notation/aws/resources/iotsitewise`.
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- b1e9e31: Add Amazon ElastiCache and Amazon RDS as optional services. Install `@notation/blueprints-aws-elasticache` or `@notation/blueprints-aws-rds`, and import the classes from `@notation/aws/resources/elasticache` or `@notation/aws/resources/rds`:
+
+  - ElastiCache: `ElastiCacheServerlessCache`, `ElastiCacheServerlessCacheSnapshot`, `ElastiCacheSnapshot`, `ElastiCacheCacheSubnetGroup` and `ElastiCacheCacheSecurityGroup`
+  - RDS: `RDSDBProxy`, `RDSDBProxyEndpoint`, `RDSDBClusterEndpoint`, `RDSDBShardGroup`, `RDSGlobalCluster` and `RDSBlueGreenDeployment`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- 373d39b: For most AWS resources, an update now keeps the settings that your code leaves out, such as a filter that someone added in the console. Before, many updates removed them, and the plan didn't show it.
+
+  Deploy reads the resource before the update, and sends these settings back. It still removes a setting that you delete from your code. It doesn't send back a setting that can contain a secret, or that AWS doesn't return in full. The description of each resource names these.
+
+  If AWS refuses a setting that deploy sent back, the error names it. Set it in your code then.
+
+- 8daccac: Add databases and their settings to three optional AWS services:
+
+  - `NeptuneDBCluster`, `NeptuneDBInstance`, `NeptuneDBClusterParameterGroup` and `NeptuneDBParameterGroup` in `@notation/aws/resources/neptune`.
+  - `RedshiftServerlessNamespace` and `RedshiftServerlessWorkgroup` in `@notation/aws/resources/redshift-serverless`. The administrator's password never gets into the state, and Redshift can keep it in Secrets Manager.
+  - `DocDBClusterParameterGroup` in `@notation/aws/resources/docdb`.
+
+  A Neptune cluster and a Redshift Serverless namespace are only deleted with a final snapshot or an explicit `SkipFinalSnapshot`.
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of them has a Blood version.
+
+- 3c93832: Add Untested resources for more optional AWS services. Install the Blueprints package of each service that you use, such as `@notation/blueprints-aws-databrew`, and import the classes from its path, such as `@notation/aws/resources/databrew`:
+
+  - `opensearchserverless`: `OpenSearchServerlessCollection`, `OpenSearchServerlessCollectionGroup`, `OpenSearchServerlessIndex`, `OpenSearchServerlessIngestionStream` and `OpenSearchServerlessSecurityConfig`
+  - `kafka`: `KafkaVpcConnection` and `KafkaAssessment`
+  - `kafkaconnect`: `KafkaConnectCustomPlugin` and `KafkaConnectWorkerConfiguration`
+  - `lakeformation`: `LakeFormationRegisteredLocation`, `LakeFormationLFTagExpression`, `LakeFormationRLSPolicy` and `LakeFormationIdentityCenterConfiguration`
+  - `databrew`: `DataBrewDataset`, `DataBrewProject`, `DataBrewRuleset` and `DataBrewSchedule`
+  - `osis`: `OSISPipelineEndpoint`
+  - `kinesis-analytics-v2`: `KinesisAnalyticsV2Snapshot` and `KinesisAnalyticsV2ApplicationSnapshot`
+
+  They only follow AWS's documentation, and deploy refuses to replace them. They have no Blood version.
+
+- d292709: Add databases and their settings to `@notation/aws/resources/rds`:
+
+  - `RDSDBInstance` and `RDSDBCluster` manage MySQL, PostgreSQL and Aurora databases. The master password never gets into the state, and RDS can keep it in Secrets Manager. Deploy refuses to replace a database, and deletes one only with a final snapshot or an explicit `SkipFinalSnapshot`.
+  - `RDSDBParameterGroup` and `RDSDBClusterParameterGroup` manage settings of the engine.
+  - `RDSOptionGroup` manages optional features, such as the audit log of MySQL.
+
+  `RDSDBInstance` and `RDSDBCluster` are **Untested**. They only follow AWS's documentation. These classes have no Blood version.
+
+- b7b964f: Deploy now asks you to approve the delete or replacement of these resources, because other resources depend on them: `EC2Vpc`, `EC2Subnet`, `EC2SecurityGroup`, `EC2RouteTable`, `EC2InternetGateway`, `EC2NatGateway`, `ECSCluster`, `EFSAccessPoint`, `RDSDBProxy`, `RDSDBClusterEndpoint`, `IAMRole`, `IAMInstanceProfile`, `WAFV2WebACL` and `CognitoResourceServer`.
+
+  A replacement of `ECSCluster`, `EFSAccessPoint` or `IAMRole` also needs `--override-loss-protection`.
+
+  Deploy refuses to replace an `EC2Vpc` or `EC2Subnet` only because an IPv6 input changed, such as `AmazonProvidedIpv6CidrBlock`. To replace it anyway, pass `--replace` with its ID.
+
+- b0d293a: Add AWS Step Functions as an optional service. Install `@notation/blueprints-aws-sfn`, then import `StepFunctionsStateMachine`, `StepFunctionsActivity`, `StepFunctionsStateMachineVersion` and `StepFunctionsStateMachineAlias` from `@notation/aws/resources/sfn`. The version and the alias are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the four has a Blood version.
+
+### Patch Changes
+
+- Removing a variable from `StageVariables` of an API Gateway `Stage` no longer fails if API Gateway doesn't find the variable yet, just after the stage was created or changed. Deploy now waits and tries again.
+- 454e508: Updates of these resources no longer remove what someone else has set and your code leaves out:
+
+  - `EventBridgeRule` keeps its schedule or event pattern, its description and its role.
+  - `ECSService` keeps `EnableExecuteCommand`, `EnableECSManagedTags`, `PropagateTags` and `HealthCheckGracePeriodSeconds`. The grace period still goes back to 0 when your code removes the last load balancer.
+  - `Route` of an API Gateway HTTP API keeps its `AuthorizationScopes`.
+  - `SystemsManagerMaintenanceWindow` keeps its description, time zone, start and end. It keeps its offset if the schedule can have one, such as `TUE#3`.
+  - `SystemsManagerPatchBaseline` keeps its description and `AvailableSecurityUpdatesComplianceStatus`.
+  - `SystemsManagerParameter` keeps the KMS key of a `SecureString`.
+  - `EMRManagedScalingPolicy` keeps its strategy and its index.
+  - `CodePipelinePipeline` keeps the encryption key of an artifact store.
+
+  Deploy still removes a setting that you delete from your code, or refuses if AWS can't remove it.
+
+- b3fb65a: Updates of these resources no longer remove what someone else has set and your code leaves out:
+
+  - `LambdaFunctionEventInvokeConfig` keeps its `DestinationConfig`.
+  - `AthenaDataCatalog` keeps the `sdk-version` of a Hive metastore.
+  - `RedshiftLogging` keeps the `S3KeyPrefix` and the `LogExports` of logs in S3.
+  - `SecretsManagerRotation` keeps the `Duration` of the window while the schedule stays the same.
+  - `TransferFamilyUser` keeps the `SecondaryGids` in its `PosixProfile`.
+  - `AWSConfigRemediationConfiguration` keeps the limits in `ExecutionControls`.
+  - `NetworkFirewallRuleGroup` keeps variables, reference sets, custom actions and the `SourceUpdateToken`.
+  - `EC2VerifiedAccessInstance` keeps the version of its logs, and the prefix and owner of their bucket.
+  - `EC2ClientVpnEndpoint` keeps the log stream, and whether the logs have the context of the authorization policy.
+  - `FSxVolume` keeps the SnapLock settings, such as the retention period. It doesn't send back `PrivilegedDelete`.
+  - `MQBroker` keeps the `ConsoleAccess` and `Groups` of its initial user when the password changes. This needs the permission `mq:DescribeUser`.
+  - `CodeBuildWebhook` and `CodeBuildManualWebhook` keep the `approverRoles` of `PullRequestBuildPolicy`.
+
+  Deploy still removes a setting that you delete from your code, or refuses if AWS can't remove it.
+
+- Updated dependencies [e12fd29]
+- Updated dependencies [78ac7d1]
+- Updated dependencies [8cacdee]
+- Updated dependencies [7e45222]
+- Updated dependencies [60a39d2]
+  - @notation/core@0.46.0
+  - @notation/resource@0.46.0
+  - @notation/build@0.46.0
+  - @notation/std@0.46.0
+  - @notation/utils@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes

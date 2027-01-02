@@ -1,5 +1,123 @@
 # @notation/cloudflare
 
+## 0.46.0
+
+### Minor Changes
+
+- 716b377: **Most of the new resources weren't tested against the real AWS or Cloudflare.** They only follow the provider's documentation, and are marked **Untested**. Some entries below call a resource Untested that a later live test covers. The docs page of each service has the current status.
+
+  Before you upgrade, read the notes of `@notation/core` for this version. Everyone who deploys an app has to upgrade all `@notation/*` packages together, CI included, and you can't go back after the first deploy.
+
+- a6413e4: Declare more Cloudflare resources. All of them are **Untested**, so deploy refuses to replace them:
+
+  - `AccessCustomPage`, `AccessMcpServer` and `AccessMcpPortal`
+  - `AccountUserGroup` and `AccountSsoConnector`
+  - `DevicesProfile`
+
+  `AccessCustomPage` and `AccountUserGroup` also have a Blood version.
+
+- 950adaa: Add 15 Cloudflare resources. `firewall.FirewallZoneAccessRule` is tested against Cloudflare. The others are untested, so plan and deploy refuse to replace them:
+
+  - `apiShield.ApiShieldSchema`, `apiShield.ApiShieldTokenConfiguration` and `apiShield.ApiShieldUserLabel`
+  - `cache.CacheOriginCloudRegion`
+  - `dns.DNSCustomNameserver` and `dns.DNSNameserverSet`
+  - `healthchecks.HealthCheck`
+  - `loadBalancers.LoadBalancerMonitorGroup`, `loadBalancers.LoadBalancerPool` and `loadBalancers.UserLoadBalancerPool`
+  - `mtlsCertificates.MtlsCertificate`
+  - `notifications.NotificationPolicy`
+  - `ssl.SSLHostnameTlsSetting`
+  - `webAnalytics.WebAnalyticsRule`
+
+  `ApiShieldSchema`, `DNSNameserverSet` and `LoadBalancerMonitorGroup` also have a Blood version.
+
+- 4ef00d5: Add these Cloudflare resources:
+
+  - `AiGatewayDynamicRoute` chooses a model for each request to an AI Gateway.
+  - `AiGatewayProviderKey` lets an AI Gateway use a provider's key from the Secrets Store.
+  - `MagicTransitGreTunnel`, `MagicTransitRoute`, `MagicTransitSiteWan` and `MagicTransitSiteLan` connect your network to Cloudflare.
+  - `StreamLiveOutput` forwards a live broadcast to another platform.
+  - `CloudforceOneMonitoredDomain` watches a domain for leaked credentials.
+
+  All except `AiGatewayDynamicRoute` are **Untested**. They only follow Cloudflare's documentation, and deploy refuses to replace them.
+
+  `AiGatewayDynamicRoute` and `AiGatewayProviderKey` have a Blood version.
+
+- b0f033d: `FirewallUserAgentRule`, `EmailRoutingRule`, `PagesDomain`, `MtlsCertificate` and `NotificationPolicy` are no longer **Untested**. Their docs say what the live tests cover.
+
+  Deploy can now replace some of them. It still refuses a replacement that would do harm:
+
+  - `PagesDomain`, because the website wouldn't be available at the domain for a while.
+  - `EmailRoutingRule`, because Cloudflare could reject mail.
+  - `MtlsCertificate`, because Cloudflare would delete the private key.
+  - `FirewallUserAgentRule` with another `ZoneId`, because requests that it blocks could reach the old zone.
+
+  `--override-loss-protection` allows the first three, but a new `ZoneId` or account stays refused.
+
+  These faults are fixed:
+
+  - Deploy refuses to change a `FirewallZoneLockdown` that is paused or has a `Priority`. Before, Cloudflare's update turned a paused rule on, which blocks visitors, and removed the priority. Declare a second rule with the new values instead.
+  - Deploy no longer changes a firewall access rule or a user agent rule again each time if its `Notes` or `Description` has a quote or an `&`.
+  - Deploy no longer changes an `EmailRoutingRule` again each time if its address has a capital letter.
+  - Deploy no longer changes a `NotificationPolicy` with a webhook again each time. It also waits for Cloudflare to show a new or changed policy.
+
+  The fixes of the firewall rules also apply to their Blood versions.
+
+- 0dfeea2: Declare the public hostnames of a Cloudflare tunnel with `TunnelConfiguration`. It has no Blood version.
+- dc71d68: Manage Cloudflare zones and rulesets:
+
+  - `zones.ZoneSetting` sets one setting of a zone, such as `min_tls_version`. The zone keeps the value when you remove the resource.
+  - `rulesets.ZoneRuleset` has the rules of a zone in one phase, such as firewall, redirect or cache rules. Deploy refuses to take over, change or delete rules that it didn't make.
+  - `zones.Zone` adds a domain to your account. Deploy refuses a domain that is in the account already, and deletes one only with `AllowDelete: true`.
+  - `zones.ZoneHold` turns the hold of an Enterprise zone on or off.
+  - `rulesets.AccountRuleset` has the rules of an account.
+
+  `Zone`, `ZoneHold` and `AccountRuleset` are **Untested**. They only follow Cloudflare's documentation, and deploy refuses to replace them. None of the five has a Blood version.
+
+- e3e667d: An update of these Cloudflare resources now keeps the settings that your code leaves out, such as a description that someone added in the dashboard. Before, many updates removed them, and the plan didn't show it:
+
+  - Access MCP portals and servers
+  - API Shield user labels
+  - device posture rules, device profiles and digital experience tests
+  - Email Security allow policies, blocked senders, domains and trusted domains
+  - Gateway traffic profiles
+  - health checks, load balancer monitors and load balancer pools
+  - Magic Transit GRE tunnels, routes, site LANs and site WANs
+  - notification policies
+  - issue automations
+  - vulnerability scanner target environments
+  - leaked credential detections
+  - waiting rooms
+
+  Deploy reads the resource before the update, and sends these settings back. It still removes a setting that you delete from your code. It doesn't send back a setting that can contain a secret, or that Cloudflare doesn't return in full. An update that changes the type of a monitor, a posture rule or a notification policy also leaves out the settings that depend on the type. The description of each resource names these.
+
+  If Cloudflare refuses a setting that deploy sent back, the error names it. Set it in your code then.
+
+  A load balancer monitor without a `MonitorType` now has the type `http`, which is Cloudflare's default. The plan shows it if someone has changed the type in the dashboard.
+
+- f0ee922: Deploy now refuses an update that would remove a setting that your code never had, if the setting can limit access. Before, the update removed a limit that someone added in the dashboard, often without showing it in the plan. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
+
+  - `AccessPolicy` and `AccessApplicationPolicy`: `Exclude` and `Require` rules, approvals, the session duration and the connection rules. Deploy still removes an `Exclude` or `Require` rule from a policy that denies.
+  - `AccessGroup`: `Exclude` and `Require` rules.
+  - `AccessApplication`: the allowed login methods, a shorter session duration, destinations, target criteria, linked policies that deny and the cookie settings. Deploy still removes a linked policy that gives access.
+  - `AccessMcpPortal` and `AccessMcpServer`: `SecureWebGateway`.
+  - `AccountToken`: the IP ranges, the expiry, the not-before time and policies that deny.
+
+  If you remove a limit from your code, deploy still removes it.
+
+### Patch Changes
+
+- Deploy creates a Cloudflare certificate again if someone deleted it outside deploy and Cloudflare still returns it with the status `deleted`. This applies to `SSLCertificatePack`, `SSLKeylessCertificate`, `SSLOriginPullCertificate`, `SSLHostnameOriginPullCertificate` and `SSLOriginTrustStoreCertificate`.
+- Updated dependencies [e12fd29]
+- Updated dependencies [78ac7d1]
+- Updated dependencies [8cacdee]
+- Updated dependencies [7e45222]
+- Updated dependencies [60a39d2]
+  - @notation/core@0.46.0
+  - @notation/resource@0.46.0
+  - @notation/build@0.46.0
+  - @notation/std@0.46.0
+  - @notation/utils@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes

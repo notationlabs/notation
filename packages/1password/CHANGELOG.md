@@ -1,5 +1,14 @@
 # @notation/1password
 
+## 0.46.0
+
+### Patch Changes
+
+- Updated dependencies [7e45222]
+  - @notation/resource@0.46.0
+  - @notation/std@0.46.0
+  - @notation/utils@0.46.0
+
 ## 0.45.0
 
 ### Patch Changes
