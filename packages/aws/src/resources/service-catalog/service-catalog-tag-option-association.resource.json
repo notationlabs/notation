@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/service-catalog/tag-option-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateTagOptionWithResource attaches one TagOption to one product or portfolio. The two IDs are the blueprint's identity, so it changes no other association, and it can refuse a duplicate with DuplicateResourceException.",
+    "readEvidence": "ListResourcesForTagOption takes the same TagOptionId as the create, and without ResourceType returns the products and portfolios by their IDs. Service Catalog assigns both IDs, so each has one form."
+  },
+  "fields": {
+    "TagOptionId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ResourceType"]
+}

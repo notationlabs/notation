@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/medialive/sdi-source",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["RequestId"],
+  "newKeyEvidence": "MediaLive assigns the ID. The blueprint says that the name of an SDI source is unique in the AWS account, and lists ConflictException with status 409 for CreateSdiSource. It records no create that returns an existing resource, and the resource never repeats a RequestId.",
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "fields": {
+    "Mode": {
+      "rejectClear": "AWS doesn't say how an update removes Mode. Set it to another value instead."
+    },
+    "Name": {
+      "rejectClear": "AWS doesn't say how an update removes Name. Set it to another value instead."
+    },
+    "Type": {
+      "rejectClear": "AWS doesn't say how an update removes Type. Set it to another value instead."
+    }
+  }
+}

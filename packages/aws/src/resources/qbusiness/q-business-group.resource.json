@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/qbusiness/group",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "status.status": ["DELETED"]
+  },
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "indexId": {
+      "external": true
+    },
+    "dataSourceId": {
+      "external": true
+    },
+    "groupMembers": {
+      "external": true,
+      "writeOnly": true
+    },
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the role. Set another value instead.",
+      "writeOnly": true
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "PutGroup names one group by applicationId, indexId, dataSourceId and groupName, which are the whole key. The request changes no other group.",
+    "readEvidence": "GetGroup takes the same applicationId, indexId, dataSourceId and groupName as PutGroup."
+  }
+}

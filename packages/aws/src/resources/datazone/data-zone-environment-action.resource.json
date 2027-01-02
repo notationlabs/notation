@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/datazone/environment-action",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "DataZone assigns the ID. CreateEnvironmentAction has no idempotency token, so no request is linked to an earlier one, and the blueprint lists ConflictException with status 409 for CreateEnvironmentAction as the only answer to a conflict.",
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

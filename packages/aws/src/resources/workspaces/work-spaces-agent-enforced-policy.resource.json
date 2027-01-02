@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/workspaces/agent-enforced-policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateAgentEnforcedPolicy answers ConflictException for a name that is taken, and returns an earlier result only for a repeated ClientToken. The resource doesn't set one.",
+  "missingReasons": {
+    "Errors[].ErrorCode": ["NOT_FOUND"]
+  },
+  "omitRequests": ["ClientToken"]
+}

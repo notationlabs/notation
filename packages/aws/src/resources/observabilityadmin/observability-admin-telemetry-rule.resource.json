@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/observabilityadmin/telemetry-rule",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "RuleArn"
+  },
+  "fields": {
+    "Rule": {
+      "external": true
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that RuleName is a unique name for the rule, and lists ConflictException with status 409 for CreateTelemetryRule as a refusal. So the create affects only the rule with that name.",
+    "readEvidence": "ListTelemetryRules returns every rule of the account and Region by its RuleName, which has one form."
+  }
+}

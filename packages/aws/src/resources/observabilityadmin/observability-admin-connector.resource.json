@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/observabilityadmin/connector",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS returns the original connector only for the same token and parameters. It lists ConflictException with status 409 for CreateConnector as a refusal.",
+  "tags": {
+    "resource": "Arn"
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "ConnectorConfiguration": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}

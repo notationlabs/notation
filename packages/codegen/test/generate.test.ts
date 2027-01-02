@@ -402,6 +402,21 @@ it("gives an optional service its own client and subpath", () => {
   expect(code).not.toContain("utils/aws-clients");
 });
 
+it("imports the values of a blueprint named index from its own module", () => {
+  // `/index` is the root of the package. Q Business has such a blueprint.
+  const index = {
+    ...loadBlueprint(
+      join(repo, `${awsInstalled}codedeploy/deployment-config.json`),
+    ),
+    id: "aws/codedeploy/index",
+  };
+  const decision = { blueprint: index.id, deletes: false };
+  const { code } = generate(index, decision, undefined, true);
+  expect(code).toContain(
+    'import("@notation/blueprints-aws-codedeploy/search-index")',
+  );
+});
+
 it("takes the kind of an AWS service from the manifest of its package", () => {
   const aws = join(repo, "packages/aws");
   expect(isOptionalService(aws, "aws", "codedeploy")).toBe(true);

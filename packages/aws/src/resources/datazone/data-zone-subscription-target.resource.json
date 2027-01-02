@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/datazone/subscription-target",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateSubscriptionTarget, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateSubscriptionTarget. The resource never repeats a token.",
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "manageAccessRole": {
+      "external": true
+    },
+    "applicableAssetTypes": {
+      "external": true
+    },
+    "provider": {
+      "rejectClear": "AWS doesn't say how an update removes Provider. Set it to another value instead."
+    },
+    "subscriptionGrantCreationMode": {
+      "rejectClear": "AWS doesn't say how an update removes SubscriptionGrantCreationMode. Set it to another value instead."
+    }
+  }
+}
