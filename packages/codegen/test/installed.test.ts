@@ -80,10 +80,14 @@ const refused: Record<string, string> = {
     "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/vpc-endpoint":
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecs/capacity-provider":
+    "UpdateCapacityProvider sends name, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateCapacityProvider leaves name unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateCapacityProvider would",
   "aws/ecs/service":
     "UpdateService sends clusterArn, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateService leaves clusterArn unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateService would",
   "aws/ecs/task-definition":
     "DeleteTaskDefinitions sends taskDefinitions[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecs/task-set":
+    "DescribeTaskSets sends clusterArn, which the request can't set",
   "aws/efs/backup-policy":
     "PutBackupPolicy sends Status, which the request can't set",
   "aws/efs/lifecycle-configuration":
@@ -126,9 +130,15 @@ const refused: Record<string, string> = {
     "UpdateLifecyclePolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateLifecyclePolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateLifecyclePolicy would",
   "aws/opensearchserverless/security-policy":
     "UpdateSecurityPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateSecurityPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateSecurityPolicy would",
+  "aws/rds/db-proxy-target":
+    "RegisterDBProxyTargets returns RdsResourceId at DBProxyTargets[].RdsResourceId, in a list, so the draft can't tell which entry is the resource's",
+  "aws/rds/db-proxy-target-group": "The blueprint has no create operation",
   "aws/rds/option-group":
     "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
+  "aws/route53/cidr-collection": "The blueprint has no read operation",
+  "aws/route53/dnssec": "The blueprint has no create operation",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
+  "aws/route53/key-signing-key": "The blueprint has no read operation",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
     "ChangeTagsForResource sends AddTags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
@@ -282,6 +292,8 @@ const typeErrors: Record<string, string[]> = {
   ],
   // These blueprints also refer to another resource of their own kind, such as
   // the source of a copy. The draft imports the type that it declares.
+  "aws/rds/db-cluster-snapshot": ["TS2440 Import declaration conflicts"],
+  "aws/rds/db-snapshot": ["TS2440 Import declaration conflicts"],
   "aws/neptune/db-cluster-parameter-group": [
     "TS2440 Import declaration conflicts",
   ],
