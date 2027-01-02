@@ -6,6 +6,9 @@ type Page<T> = {
 
   /** The keys of the resources of other kinds, which share the same names. */
   others?: unknown[][];
+
+  /** What the call couldn't read, without the resources that don't exist. */
+  failures?: unknown[];
 };
 
 /**
@@ -13,9 +16,9 @@ type Page<T> = {
  * undefined if it isn't on any page.
  *
  * Throws if the entries can't show whether the resource exists: several have the
- * key, one has it in another case, or a resource of another kind has it. Some
- * services store a name in lower case. Deploy would create a resource again if
- * it took that one for missing.
+ * key, one has it in another case, a resource of another kind has it, or the
+ * call couldn't read something. Some services store a name in lower case. Deploy
+ * would create a resource again if it took that one for missing.
  */
 export async function findEntry<T>(
   page: (token: string | undefined) => Promise<Page<T>>,
@@ -29,10 +32,11 @@ export async function findEntry<T>(
   const lowerCase = (part: unknown) => String(part).toLowerCase();
   let otherCase: T | undefined;
   let otherKind: unknown[] | undefined;
+  const failed: unknown[] = [];
   const tokens = new Set<string>();
   let token: string | undefined;
   do {
-    const { entries, next, others } = await page(token);
+    const { entries, next, others, failures = [] } = await page(token);
     const found = (entries ?? []).filter((entry) => same(entry, String));
     if (found.length > 1) {
       throw new Error(
@@ -42,12 +46,18 @@ export async function findEntry<T>(
     if (found.length === 1) return found[0];
     otherCase ??= entries?.find((entry) => same(entry, lowerCase));
     otherKind ??= others?.find((key) => sameKey(key, lowerCase));
+    failed.push(...failures);
     token = next || undefined;
     if (token && tokens.has(token)) {
       throw new Error("The list returned the same page again");
     }
     if (token) tokens.add(token);
   } while (token);
+  if (failed.length) {
+    throw new Error(
+      `Can't read ${wanted.join(", ")}: ${JSON.stringify(failed)}`,
+    );
+  }
   if (otherKind) {
     throw new Error(
       `A resource of another kind has the key ${otherKind.join(", ")}`,
