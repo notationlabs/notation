@@ -1736,7 +1736,7 @@ describe("what an AWS service does without a word", () => {
     ).toThrow("AddZone and RemoveZone can change it");
   });
 
-  it("repeats a fixed field that the update requires", () => {
+  it("repeats a fixed field that the update takes", () => {
     const b = withField({});
     const kind = {
       ...named(b, "Config"),
@@ -1761,7 +1761,55 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(b, required)).toThrow("how to update Kind");
     Object.assign(named(b, "Kind"), { type: "string", fields: undefined });
     delete named(b, "Kind").requiredBy;
+    expect(choose(b, required)).toMatch(
+      /UpdateGroupInput => [^;]+Kind: params.Kind/,
+    );
+    // Without the field, a read or a delete could look in another place.
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends.push(send);
+      const choice = { ...required, omitRequests: ["ClientToken", "Kind"] };
+      expect(() => choose(b, choice)).toThrow(
+        `UpdateGroup gets Kind, but ${name} can take it too`,
+      );
+      const proof = { keyOnlyEvidence: "The docs say so." };
+      const fields = { ...required.fields, Kind: proof };
+      expect(choose(b, { ...choice, fields })).toMatch(
+        /UpdateGroupInput => [^;]+Kind: params.Kind/,
+      );
+      called(b, name).sends.pop();
+      expect(() => choose(b, { ...required, fields })).toThrow(
+        "Kind needs no keyOnlyEvidence",
+      );
+    }
+    // A list doesn't ask for its filters, so nothing else would mention it.
+    const read = b.operations.find((op) => op.name === "read")!;
+    const list = b.operations.find((op) => op.name === "list")!;
+    const steps = structuredClone(read.steps);
+    read.steps = structuredClone(list.steps);
+    const lister = called(b, "ListScheduleGroups");
+    const { sends, returns } = structuredClone(lister);
+    lister.sends.push(send);
+    lister.returns.push({
+      path: "ScheduleGroups[].Config",
+      field: "Config",
+    });
+    expect(() => choose(b, required)).toThrow(
+      "UpdateGroup gets Kind, but ListScheduleGroups can take it too",
+    );
+    Object.assign(lister, { sends, returns });
+    read.steps = steps;
+    // The client would drop a member that the update doesn't take.
+    Object.assign(named(b, "Kind"), { type: "json" });
     expect(() => choose(b, required)).toThrow("how to update Kind");
+    // A token of the create would be too old for an update.
+    Object.assign(named(b, "Kind"), { type: "string", name: "KindToken" });
+    send.field = "KindToken";
+    expect(() => choose(b, required)).toThrow("how to update KindToken");
+    for (const name of ["KindCondition", "KindBump"]) {
+      named(b, send.field).name = name;
+      send.field = name;
+      expect(() => choose(b, required)).toThrow(`how to update ${name}`);
+    }
   });
 
   it("doesn't compare a value that the read returns in the entries of a list", () => {

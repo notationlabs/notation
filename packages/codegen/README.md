@@ -92,7 +92,9 @@ Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Er
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 
-If an update requires a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource.
+If an update takes a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource. Codegen repeats an object only if the update requires it, because the update might not take all of its members. It repeats a token, a version or a condition only if the update requires it, because such a value belongs to a single request.
+
+A repeated field can select where the service looks for the resource, such as the cluster of an ECS service. The read and the delete send only the key. Without the field, they could miss the resource, which deploy would then create again, or find another one. If one of these calls can also take the field, codegen asks for `keyOnlyEvidence` in its decisions. This is the evidence that the key is enough for every value of the field. Write the resource by hand if the key isn't enough.
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 

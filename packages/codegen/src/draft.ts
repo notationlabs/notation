@@ -854,6 +854,25 @@ export function generate(
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
+  for (const param of params) {
+    const { path } = param;
+    const takers = [read, remove].filter((op) =>
+      sentFields(index, op.call).includes(path),
+    );
+    const update = needed.find((op) => isRepeated(context, param, op.call));
+    const proven = spec.fields[path]?.keyOnlyEvidence !== undefined;
+    if (update && takers.length && !proven) {
+      const names = [...new Set(takers.map((op) => op.call.name))].join(
+        " and ",
+      );
+      unsupported(
+        `${update.call.name} gets ${path}, but ${names} can take it too and would get only the key. They could miss the resource or find another one if ${path} selects where it is, such as the cluster of an ECS service. In fields.${path}, set keyOnlyEvidence to the evidence that the key is enough for every value of ${path}`,
+      );
+    }
+    if (proven && !(update && takers.length)) {
+      unsupported(`${path} needs no keyOnlyEvidence`);
+    }
+  }
   const delayed = inOrder(operations).find((op) => delayPaths(op.call).length);
   if (delayed && spec.applyImmediately === undefined) {
     unsupported(
@@ -4163,15 +4182,39 @@ function unchangedBy(field: Field, call: Call): boolean {
 }
 
 /**
- * Whether an update repeats the value that the create sent. The call requires a
+ * Whether an update repeats the value that the create sent, because it takes a
  * field that it isn't known to change, such as the type of the resource. The
- * param is immutable, so the value is always the same.
+ * param is immutable, so the value is always the same. Without it, the call
+ * could refuse the request or reset the field.
+ *
+ * An object can have members that the update doesn't take, so it is repeated
+ * only if the call requires it. A token such as `UpdateToken` changes with each
+ * update, and a field such as `Condition` or `VersionBump` is about one request.
  */
 function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
   return (
     blueprint.provider === "AWS" &&
     !isUpdated(field) &&
-    isRequiredBy(field, call.name)
+    (isRequiredBy(field, call.name) ||
+      (!unchangedBy(field, call) &&
+        !/\b(object|json)\b/.test(field.type) &&
+        !/(token|hash|etag|version(id)?|condition|bump)$/i.test(field.name)))
+  );
+}
+
+/** Whether an update sends the param only because it repeats the value. */
+function isRepeated(
+  { blueprint, index }: Context,
+  param: Param,
+  call: Call,
+): boolean {
+  return (
+    !param.role &&
+    !param.tags &&
+    param.immutable &&
+    param.propertyType === "param" &&
+    sentFields(index, call).includes(param.path) &&
+    repeats(blueprint, param.field, call)
   );
 }
 
@@ -4535,15 +4578,7 @@ function requestBuilders(
   ];
   for (const update of updates) {
     const repeated = context.spec
-      ? params.filter(
-          (param) =>
-            !param.role &&
-            !param.tags &&
-            param.immutable &&
-            param.propertyType === "param" &&
-            sentFields(context.index, update.call).includes(param.path) &&
-            repeats(context.blueprint, param.field, update.call),
-        )
+      ? params.filter((param) => isRepeated(context, param, update.call))
       : [];
     const paramsType = [
       `${name}UpdateParams`,
