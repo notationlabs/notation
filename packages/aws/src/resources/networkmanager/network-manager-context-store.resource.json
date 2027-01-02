@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/networkmanager/context-store",
+  "level": "untested",
+  "deletes": "context records",
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    }
+  }
+}

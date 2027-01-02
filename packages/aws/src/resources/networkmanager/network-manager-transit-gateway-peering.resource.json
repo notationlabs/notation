@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/networkmanager/transit-gateway-peering",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "waitForDelete": true,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "CoreNetworkId": {
+      "external": true
+    },
+    "TransitGatewayArn": {
+      "external": true
+    }
+  }
+}
