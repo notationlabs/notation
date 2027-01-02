@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/access/custom-page",
+  "level": "untested",
+  "deletes": "page ID, which applications use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A custom page can't move to another account. Replacing it would delete its ID, which applications use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "contract_version": {
+      "required": true
+    }
+  },
+  "omitRequests": ["app_count", "created_at", "uid", "updated_at"],
+  "blood": true
+}

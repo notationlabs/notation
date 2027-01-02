@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Declare an AI Gateway's dynamic routes with `ai_gateway_dynamic_route`, and its provider keys with `ai_gateway_provider_key`, of `notation.cloudflare`. `ai_gateway_provider_key` is **Untested**, so deploy refuses to replace it. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
+
+Declare a login method of Cloudflare Access with `access_identity_provider`, and a page that Access shows with `access_custom_page`. See [Access](docs/providers/cloudflare/access.md). Declare a group of account members with `account_user_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are **Untested**, so deploy refuses to replace them.
+
 Declare more Cloudflare resources with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
 
 - `api_shield_schema` uploads an OpenAPI document that Cloudflare compares requests with. See [API Shield](docs/providers/cloudflare/api-shield.md#schema).

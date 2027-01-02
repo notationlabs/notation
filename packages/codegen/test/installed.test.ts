@@ -86,6 +86,14 @@ const refused: Record<string, string> = {
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/lambda/version": "The blueprint has no read operation",
+  "aws/opensearch/package-association":
+    "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
+  "aws/opensearchserverless/access-policy":
+    "UpdateAccessPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateAccessPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateAccessPolicy would",
+  "aws/opensearchserverless/lifecycle-policy":
+    "UpdateLifecyclePolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateLifecyclePolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateLifecyclePolicy would",
+  "aws/opensearchserverless/security-policy":
+    "UpdateSecurityPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateSecurityPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateSecurityPolicy would",
   "aws/rds/option-group":
     "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
@@ -179,6 +187,8 @@ const typeErrors: Record<string, string[]> = {
     "TS2440 Import declaration conflicts",
     "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
   ],
+  // The draft calls DescribeVpcEndpoints without the IDs, which are a list.
+  "aws/opensearch/vpc-endpoint": ["TS2769 No overload matches this call."],
   // The draft calls SetSubscriptionAttributes without the attribute.
   "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
   // The draft calls UntagResource without the keys.
