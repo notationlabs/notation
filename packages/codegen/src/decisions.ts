@@ -13,8 +13,11 @@ const field = z.strictObject({
   default: z.json().optional(),
   clear: z.json().optional(),
   clearByOmission: z.literal(true).optional(),
+  rejectClear: text.optional(),
   rejectReplace: text.optional(),
+  keyOnlyEvidence: text.optional(),
   replace: z.literal(true).optional(),
+  membersEvidence: text.optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
@@ -24,6 +27,7 @@ export const decisions = z.strictObject({
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
   blood: z.literal(true).optional(),
+  key: z.array(text).min(1).optional(),
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
   acceptCreateRace: z
@@ -57,9 +61,12 @@ export const decisions = z.strictObject({
   applyImmediately: z.boolean().optional(),
   createCall: text.optional(),
   readCall: text.optional(),
+  laterReadCalls: z.array(text).min(1).optional(),
+  laterReadEvidence: z.record(text, text).default({}),
   readList: text.optional(),
   updateCall: text.optional(),
   updateCalls: z.array(text).min(1).optional(),
+  leftOutCalls: z.record(text, text).optional(),
   deleteCall: text.optional(),
   beforeDelete: z
     .union([

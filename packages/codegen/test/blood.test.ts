@@ -152,6 +152,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     documents: {},
     secrets: {},
     sendValues: [],
+    laterReadEvidence: {},
     outputs: [],
     fields,
   };
