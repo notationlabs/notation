@@ -72,3 +72,69 @@ it("recognises a missing resource by the message that AWS gives for it", () => {
   );
   expect(kind("The name is too long")).not.toBe("not found");
 });
+
+// These are the messages that AWS gave, with other names.
+it.each([
+  [
+    "athena",
+    "GetNamedQuery",
+    "InvalidRequestException",
+    "NamedQuery: 01 does not exist",
+  ],
+  [
+    "auto-scaling",
+    "DescribePolicies",
+    "ValidationError",
+    "Group shop not found",
+  ],
+  [
+    "auto-scaling",
+    "DescribeScheduledActions",
+    "ValidationError",
+    "Group shop not found",
+  ],
+  [
+    "batch",
+    "DescribeConsumableResource",
+    "ClientException",
+    "arn:aws:batch:eu-west-2:123456789012:consumable-resource/shop does not exist",
+  ],
+  [
+    "ec2",
+    "DescribeIpams",
+    "InvalidIpamId.NotFound",
+    "The IPAM (ipam-01) does not exist.",
+  ],
+  [
+    "ec2",
+    "DescribeIpamPools",
+    "InvalidIpamPoolId.NotFound",
+    "The IPAM pool (ipam-pool-01) does not exist.",
+  ],
+  [
+    "ec2",
+    "DescribeVpcEndpointConnectionNotifications",
+    "InvalidConnectionNotification",
+    "Connection notification vpce-nfn-01 not found",
+  ],
+  [
+    "sagemaker",
+    "DescribeProcessingJob",
+    "ValidationException",
+    "Could not find requested job with name: shop",
+  ],
+  [
+    "transcribe",
+    "GetCallAnalyticsCategory",
+    "BadRequestException",
+    "The category that you’ve specified couldn’t be found.",
+  ],
+])("recognises a missing resource of %s %s", (service, call, code, message) => {
+  const details = { service, call, code, status: 400, message };
+  const error = new AwsError(details);
+  matchByCode(service, error);
+  expect(error.matched).toMatchObject({ kind: "not found" });
+  const other = new AwsError({ ...details, message: "Another problem" });
+  matchByCode(service, other);
+  expect((other.matched as any)?.kind).not.toBe("not found");
+});

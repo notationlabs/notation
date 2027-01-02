@@ -1,3 +1,4 @@
+import { UNKNOWN_AFTER_APPLY } from "@notation/resource";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   KinesisResourcePolicy,
@@ -208,4 +209,16 @@ it("never overwrites or deletes the policy of someone else", async () => {
   await fake.destroy().catch(() => {});
   expect(calls()).toEqual([]);
   expect(policies[StreamARN]).toBe(theirs);
+});
+
+it("lets plan create the consumer again with a stream that was deleted", () => {
+  const previous = { StreamARN, ConsumerName: "shop" };
+  const reject = (desired: object) =>
+    (KinesisStreamConsumer.rejectChange as any)(previous, desired, {
+      replace: true,
+    });
+  expect(reject({ ...previous, StreamARN: UNKNOWN_AFTER_APPLY })).toBe(
+    undefined,
+  );
+  expect(reject({ ...previous, ConsumerName: "other" })).toMatch("Replacing");
 });

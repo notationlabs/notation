@@ -1,6 +1,7 @@
 // Checking level: standard
 import * as v from "valibot";
 import {
+  isUnknownAfterApply,
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -178,8 +179,10 @@ export const KinesisStreamConsumer =
         throw waiting(reason, context, { deleting: true });
       }),
 
-    rejectChange: (_previous, _desired, { replace }) =>
-      replace
+    // The ARN is unknown in a plan that creates a deleted stream again. The
+    // consumer is then gone too.
+    rejectChange: (_previous, desired, { replace }) =>
+      replace && !isUnknownAfterApply(desired?.StreamARN)
         ? "Replacing this KinesisStreamConsumer would stop the program that reads with it. Declare another one with its own ID and name, move the program to it, then remove this one."
         : undefined,
   });
