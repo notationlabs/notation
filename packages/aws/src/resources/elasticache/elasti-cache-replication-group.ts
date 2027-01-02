@@ -579,7 +579,8 @@ export const ElastiCacheReplicationGroup =
         if ("ReplicasPerNodeGroup" in patch && over.length > 0) {
           await replicas("decreaseReplicaCount", over);
         }
-        if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+        if ("Tags" in patch)
+          await writeTags(group, context, live.ARN, params.Tags);
         // The token is the last step, because the next deploy would send the
         // same token again if a step after it failed.
         if (

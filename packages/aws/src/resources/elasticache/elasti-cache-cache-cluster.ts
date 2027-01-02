@@ -395,7 +395,13 @@ export const ElastiCacheCacheCluster =
             );
           }
         }
-        if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+        if ("Tags" in patch)
+          await writeTags(
+            `the cluster ${CacheClusterId}`,
+            context,
+            live.ARN,
+            params.Tags,
+          );
       }),
 
     delete: async ({ CacheClusterId }, state, context) =>

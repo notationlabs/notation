@@ -239,7 +239,10 @@ export async function readTags(ResourceName: string): Promise<Tags> {
   }
 }
 
+/** Replaces the tags of `name`, and makes deploy wait while it is busy. */
 export async function writeTags(
+  name: string,
+  context: ResourceOperationContext | undefined,
   arn: string | undefined,
   wanted: Tags = {},
 ): Promise<void> {
@@ -247,8 +250,8 @@ export async function writeTags(
   const ResourceName = tagTarget(arn, "ARN");
   const current = await readTags(ResourceName);
   if (sameValue(current, wanted)) return;
-  try {
-    await replaceTags(current, wanted, {
+  await sendChange(name, context, () =>
+    replaceTags(current, wanted, {
       untag: (TagKeys) =>
         elastiCache.removeTagsFromResource({ ResourceName, TagKeys }),
       tag: (tags) =>
@@ -256,10 +259,8 @@ export async function writeTags(
           ResourceName,
           Tags: tagList(tags, "Key", "Value") ?? [],
         }),
-    });
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
+    }),
+  );
 }
 
 /** Returns undefined instead of throwing if the resource doesn't exist. */

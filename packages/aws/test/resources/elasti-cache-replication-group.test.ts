@@ -160,6 +160,11 @@ const answers: Record<string, (input: any) => unknown> = {
     },
   ),
   ListTagsForResource: () => ({ TagList: live().tags }),
+  AddTagsToResource({ Tags }) {
+    const error = failures.AddTagsToResource?.shift();
+    if (error) throw error;
+    live().tags = Tags;
+  },
   DeleteReplicationGroup(input) {
     change("DeleteReplicationGroup", (_input, target) => {
       target.deleting = true;
@@ -318,6 +323,10 @@ it("waits for a group that isn't ready, but not forever", async () => {
   expect(group!.settings.CacheNodeType).toBe("cache.m7g.large");
   failures.ModifyReplicationGroup = Array.from({ length: 20 }, busy);
   await expect(deploy(single)).rejects.toThrow("Busy");
+  failures = { AddTagsToResource: [busy(), busy()] };
+  const Tags = { stage: "two" };
+  await deploy({ ...single, CacheNodeType: "cache.m7g.large", Tags });
+  expect(group!.tags).toContainEqual({ Key: "stage", Value: "two" });
 });
 
 it("changes the user group and the logs by their difference", async () => {

@@ -239,7 +239,8 @@ const elastiCacheUserOperations = elastiCacheUserSchema.defineOperations({
           });
         }
       }
-      if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+      if ("Tags" in patch)
+        await writeTags(user, context, live.ARN, params.Tags);
     }),
 
   delete: async ({ UserId }, _state, context) =>

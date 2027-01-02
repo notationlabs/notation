@@ -167,7 +167,8 @@ export const ElastiCacheUserGroup = elastiCacheUserGroupSchema.defineOperations(
             });
           }
         }
-        if ("Tags" in patch) await writeTags(live.ARN, params.Tags);
+        if ("Tags" in patch)
+          await writeTags(group, context, live.ARN, params.Tags);
       }),
 
     delete: async ({ UserGroupId }, _state, context) =>
