@@ -214,6 +214,13 @@ const typeErrors: Record<string, string[]> = {
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
   ],
+  // `SubnetIds` and `SecurityGroupIds` are lists, and the draft derives one ID.
+  "aws/sagemaker/domain": [
+    "TS2322 Type 'Promise<{ SubnetIds: string; VpcId: string; ",
+  ],
+  "aws/sagemaker/notebook-instance": [
+    "TS2322 Type 'Promise<{ SubnetId: string; SecurityGroupIds: string; ",
+  ],
   // The draft takes each ID of a list from one other resource.
   "aws/elasticache/cache-cluster": [
     "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",

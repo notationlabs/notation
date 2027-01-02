@@ -1,0 +1,2691 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDomainInput,
+  UpdateDomainInput,
+  DescribeDomainOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { SageMakerImageInstance } from "src/resources/sagemaker/sage-maker-image";
+import type { SageMakerStudioLifecycleConfigInstance } from "src/resources/sagemaker/sage-maker-studio-lifecycle-config";
+import type { SageMakerAppImageConfigInstance } from "src/resources/sagemaker/sage-maker-app-image-config";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { EFSFileSystemInstance } from "src/resources/efs/efs-file-system";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/domain"),
+  )
+).values;
+
+export type SageMakerDomainKey = {
+  DomainId: string;
+};
+
+export type SageMakerDomainCreateParams = {
+  DomainName: string;
+  AuthMode: (typeof values)["AuthMode"][number];
+  DefaultUserSettings: v.InferOutput<
+    (typeof sageMakerDomainItems)["DefaultUserSettings"]["value"]
+  >;
+  DomainSettings?: v.InferOutput<
+    (typeof sageMakerDomainItems)["DomainSettings"]["value"]
+  >;
+  SubnetIds?: Array<string>;
+  VpcId?: string;
+  Tags?: v.InferOutput<(typeof sageMakerDomainItems)["Tags"]["value"]>;
+  AppNetworkAccessType?: (typeof values)["AppNetworkAccessType"][number];
+  HomeEfsFileSystemKmsKeyId?: string;
+  KmsKeyId?: string;
+  AppSecurityGroupManagement?: (typeof values)["AppSecurityGroupManagement"][number];
+  HomeEfsFileSystemCreation?: (typeof values)["HomeEfsFileSystemCreation"][number];
+  TagPropagation?: (typeof values)["TagPropagation"][number];
+  DefaultSpaceSettings?: v.InferOutput<
+    (typeof sageMakerDomainItems)["DefaultSpaceSettings"]["value"]
+  >;
+};
+
+export type SageMakerDomainUpdateParams = {
+  DefaultUserSettings: v.InferOutput<
+    (typeof sageMakerDomainItems)["DefaultUserSettings"]["value"]
+  >;
+  SubnetIds?: Array<string>;
+  VpcId?: string;
+  AppNetworkAccessType?: (typeof values)["AppNetworkAccessType"][number];
+  AppSecurityGroupManagement?: (typeof values)["AppSecurityGroupManagement"][number];
+  HomeEfsFileSystemCreation?: (typeof values)["HomeEfsFileSystemCreation"][number];
+  TagPropagation?: (typeof values)["TagPropagation"][number];
+  DefaultSpaceSettings?: v.InferOutput<
+    (typeof sageMakerDomainItems)["DefaultSpaceSettings"]["value"]
+  >;
+};
+
+export type SageMakerDomainReadResult = {
+  DomainArn?: string;
+  Url?: string;
+  HomeEfsFileSystemId?: string;
+  SingleSignOnManagedApplicationInstanceId?: string;
+  SingleSignOnApplicationArn?: string;
+  Status?: (typeof values)["Status"][number];
+  CreationTime?: Date;
+  LastModifiedTime?: Date;
+  FailureReason?: string;
+  SecurityGroupIdForDomainBoundary?: string;
+};
+
+export type SageMakerDomainSchema = {
+  Key: SageMakerDomainKey;
+  CreateParams: SageMakerDomainCreateParams;
+  UpdateParams: SageMakerDomainUpdateParams;
+  ReadResult: SageMakerDomainReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerDomainDependencies = {
+  securityGroup: EC2SecurityGroupInstance;
+  image: SageMakerImageInstance;
+  studioLifecycleConfig: SageMakerStudioLifecycleConfigInstance;
+  appImageConfig: SageMakerAppImageConfigInstance;
+  role: IAMRoleInstance;
+  fileSystem: EFSFileSystemInstance;
+  subnet: EC2SubnetInstance;
+  vpc: EC2VpcInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns DomainId.
+// TODO: depend on aws/sagemaker/image-version, which has no resource in the
+//   package yet.
+// TODO: depend on aws/sagemaker/training-plan, which has no resource in the
+//   package yet.
+// TODO: depend on aws/sagemaker/project, which has no resource in the package
+//   yet.
+const sageMakerDomain = resource<SageMakerDomainSchema>({
+  type: "aws/sagemaker/SageMakerDomain",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerDomainItems = {
+  /** The ID of the created domain. */
+  DomainId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 63 characters, matching
+  //   ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  /**
+   * A name for the domain.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+   */
+  DomainName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The mode of authentication that members use to access the domain. */
+  AuthMode: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.AuthMode),
+  },
+  // TODO: DefaultUserSettings.ExecutionRole: check: 20 to 2048 characters,
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DefaultUserSettings.SecurityGroups: check: 0 to 5 entries, each entry
+  //   0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$.
+  // TODO: DefaultUserSettings.SharingSettings.S3OutputPath: check: 0 to 1024
+  //   characters, matching ^(https|s3)://([^/]+)/?(.*)$.
+  // TODO: DefaultUserSettings.SharingSettings.S3KmsKeyId: check: 0 to 2048
+  //   characters, matching ^[a-zA-Z0-9:/_-]*$.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultUserSettings.JupyterServerAppSettings.LifecycleConfigArns:
+  //   check: each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO: DefaultUserSettings.JupyterServerAppSettings.CodeRepositories: check:
+  //   0 to 10 entries.
+  // TODO:
+  //   DefaultUserSettings.JupyterServerAppSettings.CodeRepositories[].RepositoryUrl:
+  //   check: 0 to 1024 characters, matching
+  //   ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultUserSettings.KernelGatewayAppSettings.CustomImages: check: 0
+  //   to 200 entries.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultUserSettings.KernelGatewayAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO: DefaultUserSettings.KernelGatewayAppSettings.LifecycleConfigArns:
+  //   check: each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultUserSettings.RSessionAppSettings.CustomImages: check: 0 to 200
+  //   entries.
+  // TODO: DefaultUserSettings.RSessionAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultUserSettings.RSessionAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.TimeSeriesForecastingSettings.AmazonForecastRoleArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.ModelRegisterSettings.CrossAccountModelRegisterRoleArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.WorkspaceSettings.S3ArtifactPath:
+  //   check: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$.
+  // TODO: DefaultUserSettings.CanvasAppSettings.WorkspaceSettings.S3KmsKeyId:
+  //   check: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$.
+  // TODO: DefaultUserSettings.CanvasAppSettings.IdentityProviderOAuthSettings:
+  //   check: 0 to 20 entries.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.IdentityProviderOAuthSettings[].SecretArn:
+  //   check: 1 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:secretsmanager:[a-z0-9\-]*:[0-9]{12}:secret:.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.GenerativeAiSettings.AmazonBedrockRoleArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultUserSettings.CanvasAppSettings.EmrServerlessSettings.ExecutionRoleArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultUserSettings.CodeEditorAppSettings.CustomImages: check: 0 to
+  //   200 entries.
+  // TODO: DefaultUserSettings.CodeEditorAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO: DefaultUserSettings.CodeEditorAppSettings.LifecycleConfigArns: check:
+  //   each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.AppLifecycleManagement.IdleSettings.IdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.AppLifecycleManagement.IdleSettings.MinIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultUserSettings.CodeEditorAppSettings.AppLifecycleManagement.IdleSettings.MaxIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO: DefaultUserSettings.CodeEditorAppSettings.BuiltInLifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultUserSettings.JupyterLabAppSettings.CustomImages: check: 0 to
+  //   200 entries.
+  // TODO: DefaultUserSettings.JupyterLabAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO: DefaultUserSettings.JupyterLabAppSettings.LifecycleConfigArns: check:
+  //   each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO: DefaultUserSettings.JupyterLabAppSettings.CodeRepositories: check: 0
+  //   to 10 entries.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.CodeRepositories[].RepositoryUrl:
+  //   check: 0 to 1024 characters, matching
+  //   ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.IdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.MinIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.MaxIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.EmrSettings.AssumableRoleArns:
+  //   check: 0 to 5 entries, each entry 20 to 2048 characters, each entry
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultUserSettings.JupyterLabAppSettings.EmrSettings.ExecutionRoleArns:
+  //   check: 0 to 5 entries, each entry 20 to 2048 characters, each entry
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DefaultUserSettings.JupyterLabAppSettings.BuiltInLifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultUserSettings.SpaceStorageSettings.DefaultEbsStorageSettings.DefaultEbsVolumeSizeInGb:
+  //   check: 5 to 16384.
+  // TODO:
+  //   DefaultUserSettings.SpaceStorageSettings.DefaultEbsStorageSettings.MaximumEbsVolumeSizeInGb:
+  //   check: 5 to 16384.
+  // TODO: DefaultUserSettings.DefaultLandingUri: check: 0 to 1023 characters.
+  // TODO: DefaultUserSettings.CustomPosixUserConfig.Uid: check: 10000 to
+  //   4000000.
+  // TODO: DefaultUserSettings.CustomPosixUserConfig.Gid: check: 1001 to
+  //   4000000.
+  // TODO: DefaultUserSettings.CustomFileSystemConfigs: check: 0 to 10 entries.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].EFSFileSystemConfig.FileSystemId:
+  //   check: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].EFSFileSystemConfig.FileSystemPath:
+  //   check: 1 to 256 characters, matching ^\/\S*$.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].FSxLustreFileSystemConfig.FileSystemId:
+  //   check: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].FSxLustreFileSystemConfig.FileSystemPath:
+  //   check: 1 to 256 characters, matching ^\/\S*$.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].S3FileSystemConfig.MountPath:
+  //   check: 0 to 1024 characters.
+  // TODO:
+  //   DefaultUserSettings.CustomFileSystemConfigs[].S3FileSystemConfig.S3Uri:
+  //   check: at most 1024 characters, matching ^(s3)://([^/]+)/?(.*)$.
+  // TODO:
+  //   DefaultUserSettings.StudioWebPortalSettings.HiddenSageMakerImageVersionAliases:
+  //   check: 0 to 5 entries.
+  // TODO:
+  //   DefaultUserSettings.StudioWebPortalSettings.HiddenSageMakerImageVersionAliases[].VersionAliases:
+  //   check: 0 to 20 entries, each entry 1 to 128 characters, each entry matching
+  //   ^(0|[1-9]\d*)\.(0|[1-9]\d*)$.
+  // TODO: DefaultUserSettings.StudioWebPortalSettings.HiddenSpaceFeatures:
+  //   check: 0 to 3 entries.
+  /** The default settings to use to create a user profile when UserSettings isn't specified in the call to the CreateUserProfile API. */
+  DefaultUserSettings: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * The execution role for the user.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      ExecutionRole: v.optional(v.string()),
+      /**
+       * The security groups for the Amazon Virtual Private Cloud (VPC) that the domain uses for communication.
+       *
+       * Constraint: 0 to 5 entries, each entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$
+       */
+      SecurityGroups: v.optional(v.array(v.string())),
+      /** Specifies options for sharing Amazon SageMaker AI Studio notebooks. */
+      SharingSettings: v.optional(
+        v.object({
+          /** Whether to include the notebook cell output when sharing the notebook. */
+          NotebookOutputOption: v.optional(
+            v.picklist(
+              values[
+                "DefaultUserSettings.SharingSettings.NotebookOutputOption"
+              ],
+            ),
+          ),
+          /**
+           * When NotebookOutputOption is Allowed, the Amazon S3 bucket used to store the shared notebook snapshots.
+           *
+           * Constraint: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$
+           */
+          S3OutputPath: v.optional(v.string()),
+          /**
+           * When NotebookOutputOption is Allowed, the Amazon Web Services Key Management Service (KMS) encryption key ID used to encrypt the notebook cell output in the Amazon S3 bucket.
+           *
+           * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+           */
+          S3KmsKeyId: v.optional(v.string()),
+        }),
+      ),
+      /** The Jupyter server's app settings. */
+      JupyterServerAppSettings: v.optional(
+        v.object({
+          /** The default instance type and the Amazon Resource Name (ARN) of the default SageMaker AI image used by the JupyterServer app. */
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.JupyterServerAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the Lifecycle Configurations attached to the JupyterServerApp.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+          /**
+           * A list of Git repositories that SageMaker AI automatically displays to users for cloning in the JupyterServer application.
+           *
+           * Constraint: 0 to 10 entries
+           */
+          CodeRepositories: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The URL of the Git repository.
+                 *
+                 * Constraint: 0 to 1024 characters, matching ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$
+                 */
+                RepositoryUrl: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The kernel gateway app settings. */
+      KernelGatewayAppSettings: v.optional(
+        v.object({
+          /** The default instance type and the Amazon Resource Name (ARN) of the default SageMaker AI image used by the KernelGateway app. */
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.KernelGatewayAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker AI images that are configured to run as a KernelGateway app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the Lifecycle Configurations attached to the the user profile or domain.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** The TensorBoard app settings. */
+      TensorBoardAppSettings: v.optional(
+        v.object({
+          /** The default instance type and the Amazon Resource Name (ARN) of the SageMaker AI image created on the instance. */
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.TensorBoardAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /** A collection of settings that configure user interaction with the RStudioServerPro app. */
+      RStudioServerProAppSettings: v.optional(
+        v.object({
+          /** Indicates whether the current user has access to the RStudioServerPro app. */
+          AccessStatus: v.optional(
+            v.picklist(
+              values[
+                "DefaultUserSettings.RStudioServerProAppSettings.AccessStatus"
+              ],
+            ),
+          ),
+          /** The level of permissions that the user has within the RStudioServerPro app. */
+          UserGroup: v.optional(
+            v.picklist(
+              values[
+                "DefaultUserSettings.RStudioServerProAppSettings.UserGroup"
+              ],
+            ),
+          ),
+        }),
+      ),
+      /** A collection of settings that configure the RSessionGateway app. */
+      RSessionAppSettings: v.optional(
+        v.object({
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.RSessionAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker AI images that are configured to run as a RSession app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The Canvas app settings. */
+      CanvasAppSettings: v.optional(
+        v.object({
+          /** Time series forecast settings for the SageMaker Canvas application. */
+          TimeSeriesForecastingSettings: v.optional(
+            v.object({
+              /** Describes whether time series forecasting is enabled or disabled in the Canvas application. */
+              Status: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CanvasAppSettings.TimeSeriesForecastingSettings.Status"
+                  ],
+                ),
+              ),
+              /**
+               * The IAM role that Canvas passes to Amazon Forecast for time series forecasting.
+               *
+               * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AmazonForecastRoleArn: v.optional(v.string()),
+            }),
+          ),
+          /** The model registry settings for the SageMaker Canvas application. */
+          ModelRegisterSettings: v.optional(
+            v.object({
+              /** Describes whether the integration to the model registry is enabled or disabled in the Canvas application. */
+              Status: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CanvasAppSettings.ModelRegisterSettings.Status"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the SageMaker model registry account.
+               *
+               * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              CrossAccountModelRegisterRoleArn: v.optional(v.string()),
+            }),
+          ),
+          /** The workspace settings for the SageMaker Canvas application. */
+          WorkspaceSettings: v.optional(
+            v.object({
+              /**
+               * The Amazon S3 bucket used to store artifacts generated by Canvas.
+               *
+               * Constraint: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$
+               */
+              S3ArtifactPath: v.optional(v.string()),
+              /**
+               * The Amazon Web Services Key Management Service (KMS) encryption key ID that is used to encrypt artifacts generated by Canvas in the Amazon S3 bucket.
+               *
+               * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+               */
+              S3KmsKeyId: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The settings for connecting to an external data source with OAuth.
+           *
+           * Constraint: 0 to 20 entries
+           */
+          IdentityProviderOAuthSettings: v.optional(
+            v.array(
+              v.object({
+                /** The name of the data source that you're connecting to. */
+                DataSourceName: v.optional(
+                  v.picklist(
+                    values[
+                      "DefaultUserSettings.CanvasAppSettings.IdentityProviderOAuthSettings[].DataSourceName"
+                    ],
+                  ),
+                ),
+                /** Describes whether OAuth for a data source is enabled or disabled in the Canvas application. */
+                Status: v.optional(
+                  v.picklist(
+                    values[
+                      "DefaultUserSettings.CanvasAppSettings.IdentityProviderOAuthSettings[].Status"
+                    ],
+                  ),
+                ),
+                /**
+                 * The ARN of an Amazon Web Services Secrets Manager secret that stores the credentials from your identity provider, such as the client ID and secret, authorization URL, and token URL.
+                 *
+                 * Constraint: 1 to 2048 characters, matching ^arn:aws[a-z\-]*:secretsmanager:[a-z0-9\-]*:[0-9]{12}:secret:
+                 */
+                SecretArn: v.optional(v.string()),
+              }),
+            ),
+          ),
+          /** The model deployment settings for the SageMaker Canvas application. */
+          DirectDeploySettings: v.optional(
+            v.object({
+              /** Describes whether model deployment permissions are enabled or disabled in the Canvas application. */
+              Status: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CanvasAppSettings.DirectDeploySettings.Status"
+                  ],
+                ),
+              ),
+            }),
+          ),
+          /** The settings for document querying. */
+          KendraSettings: v.optional(
+            v.object({
+              /** Describes whether the document querying feature is enabled or disabled in the Canvas application. */
+              Status: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CanvasAppSettings.KendraSettings.Status"
+                  ],
+                ),
+              ),
+            }),
+          ),
+          /** The generative AI settings for the SageMaker Canvas application. */
+          GenerativeAiSettings: v.optional(
+            v.object({
+              /**
+               * The ARN of an Amazon Web Services IAM role that allows fine-tuning of large language models (LLMs) in Amazon Bedrock.
+               *
+               * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AmazonBedrockRoleArn: v.optional(v.string()),
+            }),
+          ),
+          /** The settings for running Amazon EMR Serverless data processing jobs in SageMaker Canvas. */
+          EmrServerlessSettings: v.optional(
+            v.object({
+              /**
+               * The Amazon Resource Name (ARN) of the Amazon Web Services IAM role that is assumed for running Amazon EMR Serverless jobs in SageMaker Canvas.
+               *
+               * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              ExecutionRoleArn: v.optional(v.string()),
+              /** Describes whether Amazon EMR Serverless job capabilities are enabled or disabled in the SageMaker Canvas application. */
+              Status: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CanvasAppSettings.EmrServerlessSettings.Status"
+                  ],
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** The Code Editor application settings. */
+      CodeEditorAppSettings: v.optional(
+        v.object({
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.CodeEditorAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker images that are configured to run as a Code Editor app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the Code Editor application lifecycle configuration.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+          /** Settings that are used to configure and manage the lifecycle of CodeEditor applications. */
+          AppLifecycleManagement: v.optional(
+            v.object({
+              /** Settings related to idle shutdown of Studio applications. */
+              IdleSettings: v.optional(
+                v.object({
+                  /** Indicates whether idle shutdown is activated for the application type. */
+                  LifecycleManagement: v.optional(
+                    v.picklist(
+                      values[
+                        "DefaultUserSettings.CodeEditorAppSettings.AppLifecycleManagement.IdleSettings.LifecycleManagement"
+                      ],
+                    ),
+                  ),
+                  /**
+                   * The time that SageMaker waits after the application becomes idle before shutting it down.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  IdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The minimum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MinIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The maximum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MaxIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /**
+           * The lifecycle configuration that runs before the default lifecycle configuration.
+           *
+           * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          BuiltInLifecycleConfigArn: v.optional(v.string()),
+        }),
+      ),
+      /** The settings for the JupyterLab application. */
+      JupyterLabAppSettings: v.optional(
+        v.object({
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultUserSettings.JupyterLabAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker images that are configured to run as a JupyterLab app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the lifecycle configurations attached to the user profile or domain.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+          /**
+           * A list of Git repositories that SageMaker automatically displays to users for cloning in the JupyterLab application.
+           *
+           * Constraint: 0 to 10 entries
+           */
+          CodeRepositories: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The URL of the Git repository.
+                 *
+                 * Constraint: 0 to 1024 characters, matching ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$
+                 */
+                RepositoryUrl: v.string(),
+              }),
+            ),
+          ),
+          /** Indicates whether idle shutdown is activated for JupyterLab applications. */
+          AppLifecycleManagement: v.optional(
+            v.object({
+              /** Settings related to idle shutdown of Studio applications. */
+              IdleSettings: v.optional(
+                v.object({
+                  /** Indicates whether idle shutdown is activated for the application type. */
+                  LifecycleManagement: v.optional(
+                    v.picklist(
+                      values[
+                        "DefaultUserSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.LifecycleManagement"
+                      ],
+                    ),
+                  ),
+                  /**
+                   * The time that SageMaker waits after the application becomes idle before shutting it down.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  IdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The minimum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MinIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The maximum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MaxIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** The configuration parameters that specify the IAM roles assumed by the execution role of SageMaker (assumable roles) and the cluster instances or job execution environments (execution roles or runtime roles) to manage and access resources required for running Amazon EMR clusters or Amazon EMR Serverless applications. */
+          EmrSettings: v.optional(
+            v.object({
+              /**
+               * An array of Amazon Resource Names (ARNs) of the IAM roles that the execution role of SageMaker can assume for performing operations or tasks related to Amazon EMR clusters or Amazon EMR Serverless applications.
+               *
+               * Constraint: 0 to 5 entries, each entry 20 to 2048 characters, each entry matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AssumableRoleArns: v.optional(v.array(v.string())),
+              /**
+               * An array of Amazon Resource Names (ARNs) of the IAM roles used by the Amazon EMR cluster instances or job execution environments to access other Amazon Web Services services and resources needed during the runtime of your Amazon EMR or Amazon EMR Serverless workloads, such as Amazon S3 for data access, Amazon CloudWatch for logging, or other Amazon Web Services services based on the particular workload requirements.
+               *
+               * Constraint: 0 to 5 entries, each entry 20 to 2048 characters, each entry matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              ExecutionRoleArns: v.optional(v.array(v.string())),
+            }),
+          ),
+          /**
+           * The lifecycle configuration that runs before the default lifecycle configuration.
+           *
+           * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          BuiltInLifecycleConfigArn: v.optional(v.string()),
+        }),
+      ),
+      /** The storage settings for a space. */
+      SpaceStorageSettings: v.optional(
+        v.object({
+          /** The default EBS storage settings for a space. */
+          DefaultEbsStorageSettings: v.optional(
+            v.object({
+              /**
+               * The default size of the EBS storage volume for a space.
+               *
+               * Constraint: 5 to 16384
+               */
+              DefaultEbsVolumeSizeInGb: v.pipe(v.number(), v.integer()),
+              /**
+               * The maximum size of the EBS storage volume for a space.
+               *
+               * Constraint: 5 to 16384
+               */
+              MaximumEbsVolumeSizeInGb: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * The default experience that the user is directed to when accessing the domain.
+       *
+       * Constraint: 0 to 1023 characters
+       */
+      DefaultLandingUri: v.optional(v.string()),
+      /** Whether the user can access Studio. */
+      StudioWebPortal: v.optional(
+        v.picklist(values["DefaultUserSettings.StudioWebPortal"]),
+      ),
+      /** Details about the POSIX identity that is used for file system operations. */
+      CustomPosixUserConfig: v.optional(
+        v.object({
+          /**
+           * The POSIX user ID.
+           *
+           * Constraint: 10000 to 4000000
+           */
+          Uid: v.pipe(v.number(), v.integer()),
+          /**
+           * The POSIX group ID.
+           *
+           * Constraint: 1001 to 4000000
+           */
+          Gid: v.pipe(v.number(), v.integer()),
+        }),
+      ),
+      /**
+       * The settings for assigning a custom file system to a user profile.
+       *
+       * Constraint: 0 to 10 entries
+       */
+      CustomFileSystemConfigs: v.optional(
+        v.array(
+          v.union([
+            v.strictObject({
+              /** The settings for a custom Amazon EFS file system. */
+              EFSFileSystemConfig: v.object({
+                /**
+                 * The ID of your Amazon EFS file system.
+                 *
+                 * Constraint: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$
+                 */
+                FileSystemId: v.string(),
+                /**
+                 * The path to the file system directory that is accessible in Amazon SageMaker AI Studio.
+                 *
+                 * Constraint: 1 to 256 characters, matching ^\/\S*$
+                 */
+                FileSystemPath: v.optional(v.string()),
+              }),
+            }),
+            v.strictObject({
+              /** The settings for a custom Amazon FSx for Lustre file system. */
+              FSxLustreFileSystemConfig: v.object({
+                /**
+                 * The globally unique, 17-digit, ID of the file system, assigned by Amazon FSx for Lustre.
+                 *
+                 * Constraint: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$
+                 */
+                FileSystemId: v.string(),
+                /**
+                 * The path to the file system directory that is accessible in Amazon SageMaker Studio.
+                 *
+                 * Constraint: 1 to 256 characters, matching ^\/\S*$
+                 */
+                FileSystemPath: v.optional(v.string()),
+              }),
+            }),
+            v.strictObject({
+              /** Configuration settings for a custom Amazon S3 file system. */
+              S3FileSystemConfig: v.object({
+                /**
+                 * The file system path where the Amazon S3 storage location will be mounted within the Amazon SageMaker Studio environment.
+                 *
+                 * Constraint: 0 to 1024 characters
+                 */
+                MountPath: v.optional(v.string()),
+                /**
+                 * The Amazon S3 URI of the S3 file system configuration.
+                 *
+                 * Constraint: at most 1024 characters, matching ^(s3)://([^/]+)/?(.*)$
+                 */
+                S3Uri: v.string(),
+              }),
+            }),
+          ]),
+        ),
+      ),
+      /** Studio settings. */
+      StudioWebPortalSettings: v.optional(
+        v.object({
+          /** The machine learning tools that are hidden from the Studio left navigation pane. */
+          HiddenMlTools: v.optional(
+            v.array(
+              v.picklist(
+                values[
+                  "DefaultUserSettings.StudioWebPortalSettings.HiddenMlTools"
+                ],
+              ),
+            ),
+          ),
+          /** The Applications supported in Studio that are hidden from the Studio left navigation pane. */
+          HiddenAppTypes: v.optional(
+            v.array(
+              v.picklist(
+                values[
+                  "DefaultUserSettings.StudioWebPortalSettings.HiddenAppTypes"
+                ],
+              ),
+            ),
+          ),
+          /** The instance types you are hiding from the Studio user interface. */
+          HiddenInstanceTypes: v.optional(
+            v.array(
+              v.picklist(
+                values[
+                  "DefaultUserSettings.StudioWebPortalSettings.HiddenInstanceTypes"
+                ],
+              ),
+            ),
+          ),
+          /**
+           * The version aliases you are hiding from the Studio user interface.
+           *
+           * Constraint: 0 to 5 entries
+           */
+          HiddenSageMakerImageVersionAliases: v.optional(
+            v.array(
+              v.object({
+                /** The SageMaker image name that you are hiding from the Studio user interface. */
+                SageMakerImageName: v.optional(
+                  v.picklist(
+                    values[
+                      "DefaultUserSettings.StudioWebPortalSettings.HiddenSageMakerImageVersionAliases[].SageMakerImageName"
+                    ],
+                  ),
+                ),
+                /**
+                 * The version aliases you are hiding from the Studio user interface.
+                 *
+                 * Constraint: 0 to 20 entries, each entry 1 to 128 characters, each entry matching ^(0|[1-9]\d*)\.(0|[1-9]\d*)$
+                 */
+                VersionAliases: v.optional(v.array(v.string())),
+              }),
+            ),
+          ),
+          /** The execution role session name mode. */
+          ExecutionRoleSessionNameMode: v.optional(
+            v.picklist(
+              values[
+                "DefaultUserSettings.StudioWebPortalSettings.ExecutionRoleSessionNameMode"
+              ],
+            ),
+          ),
+          /**
+           * The space features that are hidden from the Studio user interface.
+           *
+           * Constraint: 0 to 3 entries
+           */
+          HiddenSpaceFeatures: v.optional(
+            v.array(
+              v.picklist(
+                values[
+                  "DefaultUserSettings.StudioWebPortalSettings.HiddenSpaceFeatures"
+                ],
+              ),
+            ),
+          ),
+        }),
+      ),
+      /** Indicates whether auto-mounting of an EFS volume is supported for the user profile. */
+      AutoMountHomeEFS: v.optional(
+        v.picklist(values["DefaultUserSettings.AutoMountHomeEFS"]),
+      ),
+    }),
+  },
+  // TODO: Change supported domain settings through UpdateDomain’s
+  //   DomainSettingsForUpdate object. AWS defines a separate shape for fields
+  //   available on update.
+  // TODO: DomainSettings.SecurityGroupIds: check: 0 to 3 entries, each entry 0
+  //   to 32 characters, each entry matching ^[-0-9a-zA-Z]+$.
+  // TODO: DomainSettings.RStudioServerProDomainSettings.DomainExecutionRoleArn:
+  //   check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DomainSettings.DockerSettings.VpcOnlyTrustedAccounts: check: 0 to 20
+  //   entries, each entry 12 characters, each entry matching ^\d+$.
+  // TODO: DomainSettings.AmazonQSettings.QProfileArn: check: matching
+  //   ^arn:[-.a-z0-9]{1,63}:codewhisperer:([-.a-z0-9]{0,63}:){2}([a-zA-Z0-9-_:/]){1,1023}$.
+  // TODO: DomainSettings.UnifiedStudioSettings.DomainAccountId: check: 12
+  //   characters, matching ^\d+$.
+  // TODO: DomainSettings.UnifiedStudioSettings.DomainRegion: check: 1 to 24
+  //   characters.
+  // TODO: DomainSettings.UnifiedStudioSettings.DomainId: check: matching
+  //   ^dzd[-_][a-zA-Z0-9_-]{1,36}$.
+  // TODO: DomainSettings.UnifiedStudioSettings.ProjectId: check: matching
+  //   ^[a-zA-Z0-9_-]{1,36}$.
+  // TODO: DomainSettings.UnifiedStudioSettings.EnvironmentId: check: matching
+  //   ^[a-zA-Z0-9_-]{1,36}$.
+  // TODO: DomainSettings.UnifiedStudioSettings.ProjectS3Path: check: 0 to 1024
+  //   characters, matching ^(https|s3)://([^/]+)/?(.*)$.
+  // TODO: DomainSettings.UnifiedStudioSettings.SingleSignOnApplicationArn:
+  //   check: matching
+  //   ^arn:(aws|aws-us-gov|aws-cn|aws-iso|aws-iso-b):sso::[0-9]+:application\/[a-zA-Z0-9-_.]+\/apl-[a-zA-Z0-9]+$.
+  /** A collection of Domain settings. */
+  DomainSettings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The security groups for the Amazon Virtual Private Cloud that the Domain uses for communication between Domain-level apps and user apps.
+       *
+       * Constraint: 0 to 3 entries, each entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$
+       */
+      SecurityGroupIds: v.optional(v.array(v.string())),
+      /** A collection of settings that configure the RStudioServerPro Domain-level app. */
+      RStudioServerProDomainSettings: v.optional(
+        v.object({
+          /**
+           * The ARN of the execution role for the RStudioServerPro Domain-level app.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+           */
+          DomainExecutionRoleArn: v.string(),
+          /** A URL pointing to an RStudio Connect server. */
+          RStudioConnectUrl: v.optional(v.string()),
+          /** A URL pointing to an RStudio Package Manager server. */
+          RStudioPackageManagerUrl: v.optional(v.string()),
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DomainSettings.RStudioServerProDomainSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /** The configuration for attaching a SageMaker AI user profile name to the execution role as a sts:SourceIdentity key. */
+      ExecutionRoleIdentityConfig: v.optional(
+        v.picklist(values["DomainSettings.ExecutionRoleIdentityConfig"]),
+      ),
+      /** The Trusted Identity Propagation (TIP) settings for the SageMaker domain. */
+      TrustedIdentityPropagationSettings: v.optional(
+        v.object({
+          /** The status of Trusted Identity Propagation (TIP) at the SageMaker domain level. */
+          Status: v.picklist(
+            values["DomainSettings.TrustedIdentityPropagationSettings.Status"],
+          ),
+        }),
+      ),
+      /** A collection of settings that configure the domain's Docker interaction. */
+      DockerSettings: v.optional(
+        v.object({
+          /** Indicates whether the domain can access Docker. */
+          EnableDockerAccess: v.optional(
+            v.picklist(
+              values["DomainSettings.DockerSettings.EnableDockerAccess"],
+            ),
+          ),
+          /**
+           * The list of Amazon Web Services accounts that are trusted when the domain is created in VPC-only mode.
+           *
+           * Constraint: 0 to 20 entries, each entry 12 characters, each entry matching ^\d+$
+           */
+          VpcOnlyTrustedAccounts: v.optional(v.array(v.string())),
+          /** Indicates whether to use rootless Docker. */
+          RootlessDocker: v.optional(
+            v.picklist(values["DomainSettings.DockerSettings.RootlessDocker"]),
+          ),
+        }),
+      ),
+      /** A collection of settings that configure the Amazon Q experience within the domain. */
+      AmazonQSettings: v.optional(
+        v.object({
+          /** Whether Amazon Q has been enabled within the domain. */
+          Status: v.optional(
+            v.picklist(values["DomainSettings.AmazonQSettings.Status"]),
+          ),
+          /**
+           * The ARN of the Amazon Q profile used within the domain.
+           *
+           * Constraint: matching ^arn:[-.a-z0-9]{1,63}:codewhisperer:([-.a-z0-9]{0,63}:){2}([a-zA-Z0-9-_:/]){1,1023}$
+           */
+          QProfileArn: v.optional(v.string()),
+        }),
+      ),
+      /** The settings that apply to an SageMaker AI domain when you use it in Amazon SageMaker Unified Studio. */
+      UnifiedStudioSettings: v.optional(
+        v.object({
+          /** Sets whether you can access the domain in Amazon SageMaker Studio: */
+          StudioWebPortalAccess: v.optional(
+            v.picklist(
+              values[
+                "DomainSettings.UnifiedStudioSettings.StudioWebPortalAccess"
+              ],
+            ),
+          ),
+          /**
+           * The ID of the Amazon Web Services account that has the Amazon SageMaker Unified Studio domain.
+           *
+           * Constraint: 12 characters, matching ^\d+$
+           */
+          DomainAccountId: v.optional(v.string()),
+          /**
+           * The Amazon Web Services Region where the domain is located in Amazon SageMaker Unified Studio.
+           *
+           * Constraint: 1 to 24 characters
+           */
+          DomainRegion: v.optional(v.string()),
+          /**
+           * The ID of the Amazon SageMaker Unified Studio domain associated with this domain.
+           *
+           * Constraint: matching ^dzd[-_][a-zA-Z0-9_-]{1,36}$
+           */
+          DomainId: v.optional(v.string()),
+          /**
+           * The ID of the Amazon SageMaker Unified Studio project that corresponds to the domain.
+           *
+           * Constraint: matching ^[a-zA-Z0-9_-]{1,36}$
+           */
+          ProjectId: v.optional(v.string()),
+          /**
+           * The ID of the environment that Amazon SageMaker Unified Studio associates with the domain.
+           *
+           * Constraint: matching ^[a-zA-Z0-9_-]{1,36}$
+           */
+          EnvironmentId: v.optional(v.string()),
+          /**
+           * The location where Amazon S3 stores temporary execution data and other artifacts for the project that corresponds to the domain.
+           *
+           * Constraint: 0 to 1024 characters, matching ^(https|s3)://([^/]+)/?(.*)$
+           */
+          ProjectS3Path: v.optional(v.string()),
+          /**
+           * The ARN of the Amazon DataZone application managed by Amazon SageMaker Unified Studio in the Amazon Web Services IAM Identity Center.
+           *
+           * Constraint: matching ^arn:(aws|aws-us-gov|aws-cn|aws-iso|aws-iso-b):sso::[0-9]+:application\/[a-zA-Z0-9-_.]+\/apl-[a-zA-Z0-9]+$
+           */
+          SingleSignOnApplicationArn: v.optional(v.string()),
+        }),
+      ),
+      /** The IP address type for the domain. */
+      IpAddressType: v.optional(
+        v.picklist(values["DomainSettings.IpAddressType"]),
+      ),
+    }),
+  },
+  // TODO: check: 1 to 16 entries, each entry 0 to 32 characters, each entry
+  //   matching ^[-0-9a-zA-Z]+$.
+  // TODO: The VPC subnets that Studio uses for communication. If removing
+  //   subnets, ensure there are no apps in the InService, Pending, or Deleting
+  //   state.
+  /**
+   * The VPC subnets that the domain uses for communication.
+   *
+   * Constraint: 1 to 16 entries, each entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$
+   */
+  SubnetIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 32 characters, matching ^[-0-9a-zA-Z]+$.
+  // TODO: The identifier for the VPC used by the domain for network
+  //   communication. Use this field only when adding VPC configuration to a
+  //   SageMaker AI domain used in Amazon SageMaker Unified Studio that was
+  //   created without VPC settings. SageMaker AI doesn't automatically apply VPC
+  //   updates to existing applications. Stop and restart your applications to
+  //   apply the changes.
+  /**
+   * The ID of the Amazon Virtual Private Cloud (VPC) that the domain uses for communication.
+   *
+   * Constraint: 0 to 32 characters, matching ^[-0-9a-zA-Z]+$
+   */
+  VpcId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeDomain doesn't return it.
+  /**
+   * Tags to associated with the Domain.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: Specifies the VPC used for non-EFS traffic.    PublicInternetOnly -
+  //   Non-EFS traffic is through a VPC managed by Amazon SageMaker AI, which
+  //   allows direct internet access.    VpcOnly - All Studio traffic is through
+  //   the specified VPC and subnets.   This configuration can only be modified if
+  //   there are no apps in the InService, Pending, or Deleting state. The
+  //   configuration cannot be updated if
+  //   DomainSettings.RStudioServerProDomainSettings.DomainExecutionRoleArn is
+  //   already set or
+  //   DomainSettings.RStudioServerProDomainSettings.DomainExecutionRoleArn is
+  //   provided as part of the same request.
+  /** Specifies the VPC used for non-EFS traffic. */
+  AppNetworkAccessType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AppNetworkAccessType),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$.
+  /**
+   * Use KmsKeyId.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+   */
+  HomeEfsFileSystemKmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$.
+  /**
+   * SageMaker AI uses Amazon Web Services KMS to encrypt EFS and EBS volumes attached to the domain with an Amazon Web Services managed key by default.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The entity that creates and manages the required security groups for inter-app communication in VPCOnly mode. */
+  AppSecurityGroupManagement: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AppSecurityGroupManagement),
+  },
+  // TODO: Indicates whether to create a home EFS file system for the domain.
+  //   You can change from Disabled to Enabled to provision EFS on demand, but you
+  //   cannot change from Enabled to Disabled.
+  /** Indicates whether to create a home EFS file system for the domain. */
+  HomeEfsFileSystemCreation: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.HomeEfsFileSystemCreation),
+  },
+  /** Indicates whether custom tag propagation is supported for the domain. */
+  TagPropagation: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.TagPropagation),
+  },
+  // TODO: DefaultSpaceSettings.ExecutionRole: check: 20 to 2048 characters,
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DefaultSpaceSettings.SecurityGroups: check: 0 to 5 entries, each
+  //   entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultSpaceSettings.JupyterServerAppSettings.LifecycleConfigArns:
+  //   check: each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO: DefaultSpaceSettings.JupyterServerAppSettings.CodeRepositories:
+  //   check: 0 to 10 entries.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterServerAppSettings.CodeRepositories[].RepositoryUrl:
+  //   check: 0 to 1024 characters, matching
+  //   ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultSpaceSettings.KernelGatewayAppSettings.CustomImages: check: 0
+  //   to 200 entries.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultSpaceSettings.KernelGatewayAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO: DefaultSpaceSettings.KernelGatewayAppSettings.LifecycleConfigArns:
+  //   check: each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageArn:
+  //   check: 0 to 256 characters, matching
+  //   ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageVersionArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*/[0-9]+|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.SageMakerImageVersionAlias:
+  //   check: 1 to 128 characters, matching
+  //   ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.LifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.TrainingPlanArn:
+  //   check: 0 to 2048 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$.
+  // TODO: DefaultSpaceSettings.JupyterLabAppSettings.CustomImages: check: 0 to
+  //   200 entries.
+  // TODO: DefaultSpaceSettings.JupyterLabAppSettings.CustomImages[].ImageName:
+  //   check: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.CustomImages[].ImageVersionNumber:
+  //   check: at least 0.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.CustomImages[].AppImageConfigName:
+  //   check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$.
+  // TODO: DefaultSpaceSettings.JupyterLabAppSettings.LifecycleConfigArns:
+  //   check: each entry 0 to 256 characters, each entry matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO: DefaultSpaceSettings.JupyterLabAppSettings.CodeRepositories: check: 0
+  //   to 10 entries.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.CodeRepositories[].RepositoryUrl:
+  //   check: 0 to 1024 characters, matching
+  //   ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.IdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.MinIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.MaxIdleTimeoutInMinutes:
+  //   check: 60 to 525600.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.EmrSettings.AssumableRoleArns:
+  //   check: 0 to 5 entries, each entry 20 to 2048 characters, each entry
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO:
+  //   DefaultSpaceSettings.JupyterLabAppSettings.EmrSettings.ExecutionRoleArns:
+  //   check: 0 to 5 entries, each entry 20 to 2048 characters, each entry
+  //   matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  // TODO: DefaultSpaceSettings.JupyterLabAppSettings.BuiltInLifecycleConfigArn:
+  //   check: 0 to 256 characters, matching
+  //   ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$.
+  // TODO:
+  //   DefaultSpaceSettings.SpaceStorageSettings.DefaultEbsStorageSettings.DefaultEbsVolumeSizeInGb:
+  //   check: 5 to 16384.
+  // TODO:
+  //   DefaultSpaceSettings.SpaceStorageSettings.DefaultEbsStorageSettings.MaximumEbsVolumeSizeInGb:
+  //   check: 5 to 16384.
+  // TODO: DefaultSpaceSettings.CustomPosixUserConfig.Uid: check: 10000 to
+  //   4000000.
+  // TODO: DefaultSpaceSettings.CustomPosixUserConfig.Gid: check: 1001 to
+  //   4000000.
+  // TODO: DefaultSpaceSettings.CustomFileSystemConfigs: check: 0 to 10 entries.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].EFSFileSystemConfig.FileSystemId:
+  //   check: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].EFSFileSystemConfig.FileSystemPath:
+  //   check: 1 to 256 characters, matching ^\/\S*$.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].FSxLustreFileSystemConfig.FileSystemId:
+  //   check: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].FSxLustreFileSystemConfig.FileSystemPath:
+  //   check: 1 to 256 characters, matching ^\/\S*$.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].S3FileSystemConfig.MountPath:
+  //   check: 0 to 1024 characters.
+  // TODO:
+  //   DefaultSpaceSettings.CustomFileSystemConfigs[].S3FileSystemConfig.S3Uri:
+  //   check: at most 1024 characters, matching ^(s3)://([^/]+)/?(.*)$.
+  /** The default settings for shared spaces that users create in the domain. */
+  DefaultSpaceSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of the execution role for the space.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+       */
+      ExecutionRole: v.optional(v.string()),
+      /**
+       * The security group IDs for the Amazon VPC that the space uses for communication.
+       *
+       * Constraint: 0 to 5 entries, each entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$
+       */
+      SecurityGroups: v.optional(v.array(v.string())),
+      JupyterServerAppSettings: v.optional(
+        v.object({
+          /** The default instance type and the Amazon Resource Name (ARN) of the default SageMaker AI image used by the JupyterServer app. */
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultSpaceSettings.JupyterServerAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the Lifecycle Configurations attached to the JupyterServerApp.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+          /**
+           * A list of Git repositories that SageMaker AI automatically displays to users for cloning in the JupyterServer application.
+           *
+           * Constraint: 0 to 10 entries
+           */
+          CodeRepositories: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The URL of the Git repository.
+                 *
+                 * Constraint: 0 to 1024 characters, matching ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$
+                 */
+                RepositoryUrl: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      KernelGatewayAppSettings: v.optional(
+        v.object({
+          /** The default instance type and the Amazon Resource Name (ARN) of the default SageMaker AI image used by the KernelGateway app. */
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultSpaceSettings.KernelGatewayAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker AI images that are configured to run as a KernelGateway app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the Lifecycle Configurations attached to the the user profile or domain.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+        }),
+      ),
+      JupyterLabAppSettings: v.optional(
+        v.object({
+          DefaultResourceSpec: v.optional(
+            v.object({
+              /**
+               * The ARN of the SageMaker AI image that the image version belongs to.
+               *
+               * Constraint: 0 to 256 characters, matching ^arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image/[a-zA-Z0-9]([-.]?[a-zA-Z0-9])*$
+               */
+              SageMakerImageArn: v.optional(v.string()),
+              /**
+               * The ARN of the image version created on the instance.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws(-[\w]+)*:sagemaker:.+:[0-9]{12}:image-version/[a-z0-9]([-.]?[a-z0-9])*\/[0-9]+|None)$
+               */
+              SageMakerImageVersionArn: v.optional(v.string()),
+              /**
+               * The SageMakerImageVersionAlias of the image to launch with.
+               *
+               * Constraint: 1 to 128 characters, matching ^(^\d+$)|(^\d+.\d+$)|(^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$)$
+               */
+              SageMakerImageVersionAlias: v.optional(v.string()),
+              /** The instance type that the image version runs on. */
+              InstanceType: v.optional(
+                v.picklist(
+                  values[
+                    "DefaultSpaceSettings.JupyterLabAppSettings.DefaultResourceSpec.InstanceType"
+                  ],
+                ),
+              ),
+              /**
+               * The Amazon Resource Name (ARN) of the Lifecycle Configuration attached to the Resource.
+               *
+               * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+               */
+              LifecycleConfigArn: v.optional(v.string()),
+              /**
+               * The ARN of the SageMaker AI Training Plan to use for this app.
+               *
+               * Constraint: 0 to 2048 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:training-plan/.*|None)$
+               */
+              TrainingPlanArn: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * A list of custom SageMaker images that are configured to run as a JupyterLab app.
+           *
+           * Constraint: 0 to 200 entries
+           */
+          CustomImages: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The name of the CustomImage.
+                 *
+                 * Constraint: 1 to 63 characters, matching ^[a-zA-Z0-9]([-.]?[a-zA-Z0-9]){0,62}$
+                 */
+                ImageName: v.string(),
+                /**
+                 * The version number of the CustomImage.
+                 *
+                 * Constraint: at least 0
+                 */
+                ImageVersionNumber: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * The name of the AppImageConfig.
+                 *
+                 * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9]){0,62}$
+                 */
+                AppImageConfigName: v.string(),
+              }),
+            ),
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the lifecycle configurations attached to the user profile or domain.
+           *
+           * Constraint: each entry 0 to 256 characters, each entry matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          LifecycleConfigArns: v.optional(v.array(v.string())),
+          /**
+           * A list of Git repositories that SageMaker automatically displays to users for cloning in the JupyterLab application.
+           *
+           * Constraint: 0 to 10 entries
+           */
+          CodeRepositories: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The URL of the Git repository.
+                 *
+                 * Constraint: 0 to 1024 characters, matching ^https://([.\-_a-zA-Z0-9]+/?){3,1016}$
+                 */
+                RepositoryUrl: v.string(),
+              }),
+            ),
+          ),
+          /** Indicates whether idle shutdown is activated for JupyterLab applications. */
+          AppLifecycleManagement: v.optional(
+            v.object({
+              /** Settings related to idle shutdown of Studio applications. */
+              IdleSettings: v.optional(
+                v.object({
+                  /** Indicates whether idle shutdown is activated for the application type. */
+                  LifecycleManagement: v.optional(
+                    v.picklist(
+                      values[
+                        "DefaultSpaceSettings.JupyterLabAppSettings.AppLifecycleManagement.IdleSettings.LifecycleManagement"
+                      ],
+                    ),
+                  ),
+                  /**
+                   * The time that SageMaker waits after the application becomes idle before shutting it down.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  IdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The minimum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MinIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                  /**
+                   * The maximum value in minutes that custom idle shutdown can be set to by the user.
+                   *
+                   * Constraint: 60 to 525600
+                   */
+                  MaxIdleTimeoutInMinutes: v.optional(
+                    v.pipe(v.number(), v.integer()),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** The configuration parameters that specify the IAM roles assumed by the execution role of SageMaker (assumable roles) and the cluster instances or job execution environments (execution roles or runtime roles) to manage and access resources required for running Amazon EMR clusters or Amazon EMR Serverless applications. */
+          EmrSettings: v.optional(
+            v.object({
+              /**
+               * An array of Amazon Resource Names (ARNs) of the IAM roles that the execution role of SageMaker can assume for performing operations or tasks related to Amazon EMR clusters or Amazon EMR Serverless applications.
+               *
+               * Constraint: 0 to 5 entries, each entry 20 to 2048 characters, each entry matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              AssumableRoleArns: v.optional(v.array(v.string())),
+              /**
+               * An array of Amazon Resource Names (ARNs) of the IAM roles used by the Amazon EMR cluster instances or job execution environments to access other Amazon Web Services services and resources needed during the runtime of your Amazon EMR or Amazon EMR Serverless workloads, such as Amazon S3 for data access, Amazon CloudWatch for logging, or other Amazon Web Services services based on the particular workload requirements.
+               *
+               * Constraint: 0 to 5 entries, each entry 20 to 2048 characters, each entry matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+               */
+              ExecutionRoleArns: v.optional(v.array(v.string())),
+            }),
+          ),
+          /**
+           * The lifecycle configuration that runs before the default lifecycle configuration.
+           *
+           * Constraint: 0 to 256 characters, matching ^(arn:aws[a-z\-]*:sagemaker:[a-z0-9\-]*:[0-9]{12}:studio-lifecycle-config/.*|None)$
+           */
+          BuiltInLifecycleConfigArn: v.optional(v.string()),
+        }),
+      ),
+      SpaceStorageSettings: v.optional(
+        v.object({
+          /** The default EBS storage settings for a space. */
+          DefaultEbsStorageSettings: v.optional(
+            v.object({
+              /**
+               * The default size of the EBS storage volume for a space.
+               *
+               * Constraint: 5 to 16384
+               */
+              DefaultEbsVolumeSizeInGb: v.pipe(v.number(), v.integer()),
+              /**
+               * The maximum size of the EBS storage volume for a space.
+               *
+               * Constraint: 5 to 16384
+               */
+              MaximumEbsVolumeSizeInGb: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+        }),
+      ),
+      CustomPosixUserConfig: v.optional(
+        v.object({
+          /**
+           * The POSIX user ID.
+           *
+           * Constraint: 10000 to 4000000
+           */
+          Uid: v.pipe(v.number(), v.integer()),
+          /**
+           * The POSIX group ID.
+           *
+           * Constraint: 1001 to 4000000
+           */
+          Gid: v.pipe(v.number(), v.integer()),
+        }),
+      ),
+      /**
+       * The settings for assigning a custom file system to a domain.
+       *
+       * Constraint: 0 to 10 entries
+       */
+      CustomFileSystemConfigs: v.optional(
+        v.array(
+          v.union([
+            v.strictObject({
+              /** The settings for a custom Amazon EFS file system. */
+              EFSFileSystemConfig: v.object({
+                /**
+                 * The ID of your Amazon EFS file system.
+                 *
+                 * Constraint: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$
+                 */
+                FileSystemId: v.string(),
+                /**
+                 * The path to the file system directory that is accessible in Amazon SageMaker AI Studio.
+                 *
+                 * Constraint: 1 to 256 characters, matching ^\/\S*$
+                 */
+                FileSystemPath: v.optional(v.string()),
+              }),
+            }),
+            v.strictObject({
+              /** The settings for a custom Amazon FSx for Lustre file system. */
+              FSxLustreFileSystemConfig: v.object({
+                /**
+                 * The globally unique, 17-digit, ID of the file system, assigned by Amazon FSx for Lustre.
+                 *
+                 * Constraint: 11 to 21 characters, matching ^(fs-[0-9a-f]{8,})$
+                 */
+                FileSystemId: v.string(),
+                /**
+                 * The path to the file system directory that is accessible in Amazon SageMaker Studio.
+                 *
+                 * Constraint: 1 to 256 characters, matching ^\/\S*$
+                 */
+                FileSystemPath: v.optional(v.string()),
+              }),
+            }),
+            v.strictObject({
+              /** Configuration settings for a custom Amazon S3 file system. */
+              S3FileSystemConfig: v.object({
+                /**
+                 * The file system path where the Amazon S3 storage location will be mounted within the Amazon SageMaker Studio environment.
+                 *
+                 * Constraint: 0 to 1024 characters
+                 */
+                MountPath: v.optional(v.string()),
+                /**
+                 * The Amazon S3 URI of the S3 file system configuration.
+                 *
+                 * Constraint: at most 1024 characters, matching ^(s3)://([^/]+)/?(.*)$
+                 */
+                S3Uri: v.string(),
+              }),
+            }),
+          ]),
+        ),
+      ),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the created domain. */
+  DomainArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The URL to the created domain. */
+  Url: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Amazon Elastic File System managed by this Domain. */
+  HomeEfsFileSystemId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The IAM Identity Center managed application instance ID. */
+  SingleSignOnManagedApplicationInstanceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the application managed by SageMaker AI in IAM Identity Center. */
+  SingleSignOnApplicationArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The creation time. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The last modified time. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The failure reason. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the security group that authorizes traffic between the RSessionGateway apps and the RStudioServerPro app. */
+  SecurityGroupIdForDomainBoundary: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerDomainCreateParams,
+): CreateDomainInput => ({
+  DomainName: params.DomainName,
+  AuthMode: params.AuthMode,
+  DefaultUserSettings: params.DefaultUserSettings,
+  DomainSettings: params.DomainSettings,
+  SubnetIds: params.SubnetIds,
+  VpcId: params.VpcId,
+  Tags: params.Tags,
+  AppNetworkAccessType: params.AppNetworkAccessType,
+  HomeEfsFileSystemKmsKeyId: params.HomeEfsFileSystemKmsKeyId,
+  KmsKeyId: params.KmsKeyId,
+  AppSecurityGroupManagement: params.AppSecurityGroupManagement,
+  HomeEfsFileSystemCreation: params.HomeEfsFileSystemCreation,
+  TagPropagation: params.TagPropagation,
+  DefaultSpaceSettings: params.DefaultSpaceSettings,
+});
+
+const updateRequest = (
+  key: SageMakerDomainKey,
+  params: SageMakerDomainUpdateParams,
+): UpdateDomainInput => ({
+  DomainId: key.DomainId,
+  DefaultUserSettings: params.DefaultUserSettings,
+  AppSecurityGroupManagement: params.AppSecurityGroupManagement,
+  DefaultSpaceSettings: params.DefaultSpaceSettings,
+  SubnetIds: params.SubnetIds,
+  AppNetworkAccessType: params.AppNetworkAccessType,
+  TagPropagation: params.TagPropagation,
+  HomeEfsFileSystemCreation: params.HomeEfsFileSystemCreation,
+  VpcId: params.VpcId,
+});
+
+const keyRequest = (key: SageMakerDomainKey) => ({ DomainId: key.DomainId });
+
+const readParams = (output: DescribeDomainOutput) => ({
+  DomainName: output.DomainName,
+  AuthMode: output.AuthMode,
+  DefaultUserSettings: output.DefaultUserSettings,
+  DomainSettings: output.DomainSettings,
+  SubnetIds: output.SubnetIds,
+  VpcId: output.VpcId,
+  AppNetworkAccessType: output.AppNetworkAccessType,
+  HomeEfsFileSystemKmsKeyId: output.HomeEfsFileSystemKmsKeyId,
+  KmsKeyId: output.KmsKeyId,
+  AppSecurityGroupManagement: output.AppSecurityGroupManagement,
+  HomeEfsFileSystemCreation: output.HomeEfsFileSystemCreation,
+  TagPropagation: output.TagPropagation,
+  DefaultSpaceSettings: output.DefaultSpaceSettings,
+  DomainArn: output.DomainArn,
+  Url: output.Url,
+  HomeEfsFileSystemId: output.HomeEfsFileSystemId,
+  SingleSignOnManagedApplicationInstanceId:
+    output.SingleSignOnManagedApplicationInstanceId,
+  SingleSignOnApplicationArn: output.SingleSignOnApplicationArn,
+  Status: output.Status,
+  CreationTime: output.CreationTime,
+  LastModifiedTime: output.LastModifiedTime,
+  FailureReason: output.FailureReason,
+  SecurityGroupIdForDomainBoundary: output.SecurityGroupIdForDomainBoundary,
+});
+
+/**
+ * Creates a Domain.
+ *
+ * Follows the blueprint `aws/sagemaker/domain` at version 1.0.0.
+ */
+export const SageMakerDomain = sageMakerDomain
+  .defineSchema(sageMakerDomainItems)
+  .defineOperations({
+    // TODO: SageMaker creates an EFS volume for the domain and uses a
+    //   service-managed KMS key by default. VpcOnly routes all app traffic
+    //   through the specified VPC, where internet access requires suitable VPC
+    //   networking.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        const output = await sageMaker.createDomain(createRequest(params));
+        return { DomainId: output.DomainId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeDomainOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.describeDomain);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SageMakerDomain was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateDomain leaves out DomainSettingsForUpdate,
+    //   which no field maps. A collection of DomainSettings configuration values
+    //   to update.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate, which no
+    //   field maps. A collection of RStudioServerPro Domain-level app settings to
+    //   update.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DomainExecutionRoleArn,
+    //   which no field maps, though UpdateDomain requires it. The execution role
+    //   for the RStudioServerPro Domain-level app.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec,
+    //   which no field maps.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.SageMakerImageArn,
+    //   which no field maps. The ARN of the SageMaker AI image that the image
+    //   version belongs to.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.SageMakerImageVersionArn,
+    //   which no field maps. The ARN of the image version created on the
+    //   instance.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.SageMakerImageVersionAlias,
+    //   which no field maps. The SageMakerImageVersionAlias of the image to
+    //   launch with.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.InstanceType,
+    //   which no field maps. The instance type that the image version runs on.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.LifecycleConfigArn,
+    //   which no field maps. The Amazon Resource Name (ARN) of the Lifecycle
+    //   Configuration attached to the Resource.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.DefaultResourceSpec.TrainingPlanArn,
+    //   which no field maps. The ARN of the SageMaker AI Training Plan to use for
+    //   this app.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.RStudioConnectUrl,
+    //   which no field maps. A URL pointing to an RStudio Connect server.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.RStudioServerProDomainSettingsForUpdate.RStudioPackageManagerUrl,
+    //   which no field maps. A URL pointing to an RStudio Package Manager server.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.ExecutionRoleIdentityConfig, which no field maps.
+    //   The configuration for attaching a SageMaker AI user profile name to the
+    //   execution role as a sts:SourceIdentity key.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.SecurityGroupIds, which no field maps. The
+    //   security groups for the Amazon Virtual Private Cloud that the Domain uses
+    //   for communication between Domain-level apps and user apps.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.TrustedIdentityPropagationSettings, which no
+    //   field maps. The Trusted Identity Propagation (TIP) settings for the
+    //   SageMaker domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.TrustedIdentityPropagationSettings.Status, which
+    //   no field maps, though UpdateDomain requires it. The status of Trusted
+    //   Identity Propagation (TIP) at the SageMaker domain level.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.DockerSettings, which no field maps. A collection
+    //   of settings that configure the domain's Docker interaction.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.DockerSettings.EnableDockerAccess, which no field
+    //   maps. Indicates whether the domain can access Docker.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.DockerSettings.VpcOnlyTrustedAccounts, which no
+    //   field maps. The list of Amazon Web Services accounts that are trusted
+    //   when the domain is created in VPC-only mode.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.DockerSettings.RootlessDocker, which no field
+    //   maps. Indicates whether to use rootless Docker.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.AmazonQSettings, which no field maps. A
+    //   collection of settings that configure the Amazon Q experience within the
+    //   domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.AmazonQSettings.Status, which no field maps.
+    //   Whether Amazon Q has been enabled within the domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.AmazonQSettings.QProfileArn, which no field maps.
+    //   The ARN of the Amazon Q profile used within the domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings, which no field maps. The
+    //   settings that apply to an SageMaker AI domain when you use it in Amazon
+    //   SageMaker Unified Studio.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.StudioWebPortalAccess,
+    //   which no field maps. Sets whether you can access the domain in Amazon
+    //   SageMaker Studio:.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.DomainAccountId, which no
+    //   field maps. The ID of the Amazon Web Services account that has the Amazon
+    //   SageMaker Unified Studio domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.DomainRegion, which no
+    //   field maps. The Amazon Web Services Region where the domain is located in
+    //   Amazon SageMaker Unified Studio.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.DomainId, which no field
+    //   maps. The ID of the Amazon SageMaker Unified Studio domain associated
+    //   with this domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.ProjectId, which no field
+    //   maps. The ID of the Amazon SageMaker Unified Studio project that
+    //   corresponds to the domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.EnvironmentId, which no
+    //   field maps. The ID of the environment that Amazon SageMaker Unified
+    //   Studio associates with the domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.ProjectS3Path, which no
+    //   field maps. The location where Amazon S3 stores temporary execution data
+    //   and other artifacts for the project that corresponds to the domain.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.UnifiedStudioSettings.SingleSignOnApplicationArn,
+    //   which no field maps. The ARN of the Amazon DataZone application managed
+    //   by Amazon SageMaker Unified Studio in the Amazon Web Services IAM
+    //   Identity Center.
+    // TODO: the request of UpdateDomain leaves out
+    //   DomainSettingsForUpdate.IpAddressType, which no field maps. The IP
+    //   address type for the domain.
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateDomain(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete user profiles and shared spaces before deleting the domain.
+    //   Delete their non-failed apps before deleting the profiles and spaces.
+    // TODO: Domain deletion defaults to detaching and retaining the home EFS
+    //   file system. Set RetentionPolicy.HomeEfsFileSystem to Delete to delete
+    //   the file system along with the domain.
+    // TODO: the request of DeleteDomain leaves out RetentionPolicy, which no
+    //   field maps. The retention policy for this domain, which specifies whether
+    //   resources will be retained after the Domain is deleted.
+    // TODO: the request of DeleteDomain leaves out
+    //   RetentionPolicy.HomeEfsFileSystem, which no field maps. The default is
+    //   Retain, which specifies to keep the data stored on the Amazon EFS volume.
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.deleteDomain);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<SageMakerDomainDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SubnetIds: deps.subnet.output.SubnetId,
+    VpcId: deps.vpc.output.VpcId,
+    KmsKeyId: deps.key.output.KeyId,
+  }));
+
+export type SageMakerDomainInstance = InstanceType<typeof SageMakerDomain>;
