@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/appstream/stack-fleet-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The association consists only of FleetName and StackName, which are its whole key, so a repeated create has nothing to change. The request names no other resource.",
+    "readEvidence": "ListAssociatedFleets takes the same StackName and returns the names of its fleets in the form that the create takes."
+  },
+  "fields": {
+    "FleetName": {
+      "external": true
+    },
+    "StackName": {
+      "external": true
+    }
+  }
+}

@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import * as v from "valibot";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import {
+  ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type ResourceOperationContext,
@@ -12,7 +14,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { replaceTags, tagList, type Tags } from "src/resources/utils/tags";
-import { waiting } from "src/resources/utils/wait";
+import { keepContext, waiting } from "src/resources/utils/wait";
 
 export const tagsValue = v.pipe(
   v.record(
@@ -92,7 +94,7 @@ export async function setTags(
  * Whether EC2 might find the ID of the call later. It can report a new resource
  * as not found for a while. An ID that is wrong fails after about a minute.
  */
-const canAppear = (
+export const canAppear = (
   error: unknown,
   context: ResourceOperationContext | undefined,
 ) =>
@@ -115,6 +117,41 @@ export function createError(
   }
   return mapToStandardCreateError(error, { known });
 }
+
+/**
+ * Makes a create that takes a client token. EC2 returns the same resource for a
+ * repeated token. So when no clear answer arrives, the next attempt sends the
+ * same token, and can't make a second resource.
+ */
+export function createOnce<T>(
+  context: ResourceOperationContext | undefined,
+  create: (ClientToken: string) => Promise<T>,
+): Promise<T> {
+  // Set only after an attempt that might have made the resource.
+  const earlier =
+    typeof context?.token === "string" ? context.token : undefined;
+  const token = earlier ?? randomUUID();
+  return keepContext(context, async () => {
+    try {
+      return await create(token);
+    } catch (error) {
+      // EC2 has no capacity, so it made nothing, although the status is 500.
+      if (hasNoCapacity(error)) throw mapToStandardError(error);
+      if (awsCallMayHaveTakenEffect(error) && Number(context?.waits ?? 0) < 5) {
+        throw waiting("EC2 to answer the create", context, { token });
+      }
+      const thrown = createError(error, context);
+      if (!earlier || ResourceOperationPendingError.is(thrown)) throw thrown;
+      throw new ResourceCreationUnknownError((error as Error).message, {
+        cause: error,
+      });
+    }
+  });
+}
+
+const hasNoCapacity = (error: unknown) =>
+  (errorMetadata(error) as { code?: string } | undefined)?.code ===
+  "InsufficientInstanceCapacity";
 
 /**
  * Configures a resource that the create has just made. EC2 assigned its ID, so

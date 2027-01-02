@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/connect/hours-of-operation-override",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateHoursOfOperationOverride, so a create with a name that is taken fails.",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "HoursOfOperationId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    },
+    "RecurrenceConfig": {
+      "rejectClear": "Connect might keep the old recurrence. Set another one instead."
+    },
+    "OverrideType": {
+      "rejectClear": "Connect might keep the old type. Set another one instead."
+    }
+  }
+}

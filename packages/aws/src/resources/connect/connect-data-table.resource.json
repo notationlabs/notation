@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/connect/data-table",
+  "level": "untested",
+  "deletes": "attributes, values, versions and audit history",
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateDataTable, so a create with a name that is taken fails.",
+  "outputs": ["DataTableArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

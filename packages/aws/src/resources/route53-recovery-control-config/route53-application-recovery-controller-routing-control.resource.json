@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/route53-recovery-control-config/routing-control",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is ClientToken, which the blueprint describes as \"Optional case-sensitive client token of 1 to 64 ASCII characters for idempotent requests.\" The resource never sends it. A name is unique in its control panel, and the blueprint lists ConflictException with status 409 for the create.",
+  "fields": {
+    "ClusterArn": {
+      "external": true
+    },
+    "ControlPanelArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/xray/group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "FilterExpression": {
+      "rejectClear": "AWS doesn't say how to remove the filter of a group. Set another filter, or declare a new group."
+    },
+    "InsightsConfiguration": {
+      "rejectClear": "AWS doesn't say what an update without InsightsConfiguration does. To turn insights off, set InsightsEnabled and NotificationsEnabled to false."
+    }
+  },
+  "omitRequests": ["GroupARN"],
+  "key": ["GroupName"],
+  "readCall": "GetGroups",
+  "tags": { "resource": "GroupARN" },
+  "acceptCreateRace": {
+    "createEvidence": "CreateGroup names the group by GroupName. Group names are case-sensitive and unique, so it can't change a group with another name.",
+    "readEvidence": "GetGroups takes only a page token. It returns every group of the account and Region with the case-sensitive GroupName of the create."
+  }
+}

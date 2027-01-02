@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/route53-recovery-control-config/cluster",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is ClientToken, which the blueprint describes as \"Optional case-sensitive client token of 1 to 64 ASCII characters for idempotent requests.\" The resource never sends it. The blueprint lists ConflictException with status 409 for the create, and records no value that must be unique.",
+  "outputs": ["ClusterEndpoints"]
+}

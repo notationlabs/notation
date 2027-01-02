@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/connect/view",
+  "level": "untested",
+  "deletes": "saved versions and aliases",
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateView, so a create with a name that is taken fails.",
+  "updateCalls": ["UpdateViewContent", "UpdateViewMetadata"],
+  "outputs": ["ViewArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

@@ -1,0 +1,364 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PublishLayerVersionInput,
+  GetLayerVersionOutput,
+} from "@notation/blueprints-aws-lambda";
+import { values } from "@notation/blueprints-aws-lambda/layer-version";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaLayerVersionKey = {
+  LayerName: string;
+  Version: number;
+};
+
+export type LambdaLayerVersionCreateParams = {
+  LayerName: string;
+  Content: v.InferOutput<(typeof lambdaLayerVersionItems)["Content"]["value"]>;
+  Description?: string;
+  CompatibleRuntimes?: Array<(typeof values)["CompatibleRuntimes"][number]>;
+  CompatibleArchitectures?: Array<
+    (typeof values)["CompatibleArchitectures"][number]
+  >;
+  LicenseInfo?: string;
+};
+
+export type LambdaLayerVersionUpdateParams = {};
+
+export type LambdaLayerVersionReadResult = {
+  LayerArn?: string;
+  LayerVersionArn?: string;
+  CreatedDate?: string;
+};
+
+export type LambdaLayerVersionSchema = {
+  Key: LambdaLayerVersionKey;
+  CreateParams: LambdaLayerVersionCreateParams;
+  UpdateParams: LambdaLayerVersionUpdateParams;
+  ReadResult: LambdaLayerVersionReadResult;
+};
+
+// TODO: A layer version is immutable: no call changes it, apart from the
+//   statements of its policy (`aws/lambda/layer-version-permission`).
+// TODO: To use a layer version, a caller of CreateFunction or
+//   UpdateFunctionConfiguration needs `lambda:GetLayerVersion` on it, checked
+//   only when the request sends `Layers`. A version of another account also needs
+//   a statement in its policy.
+// TODO: Another account that may use a version can read it by ARN or by name
+//   and number, but can't read the layer, list its versions, read its policy or
+//   its tags.
+// TODO: ListLayers, in `aws/lambda/layer`, also returns the newest version of
+//   each layer, in LatestMatchingVersion.
+// TODO: Layer versions can't be tagged, and take the tags of their layer for
+//   tag-based access control.
+// TODO: A function with code signing accepts only layer versions signed by an
+//   allowed signing profile.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Version.
+const lambdaLayerVersion = resource<LambdaLayerVersionSchema>({
+  type: "aws/lambda/LambdaLayerVersion",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lambdaLayerVersionItems = {
+  // TODO: check: 1 to 140 letters, numbers, hyphens and underscores, or the
+  //   layer's ARN.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: a name of 141 characters, or with a dot.
+  // TODO: The layer's ARN works in place of its name, and the version is the
+  //   same.
+  // TODO: derive LayerName, or leave it a param that the user sets.
+  /**
+   * The name or ARN of the layer.
+   *
+   * Constraint: 1 to 140 letters, numbers, hyphens and underscores, or the layer's ARN.
+   */
+  LayerName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A number is never reused: deleting the latest version, or every
+  //   version, doesn't free it.
+  /** The version number. */
+  Version: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: The request gives the archive as `ZipFile` or as `S3Bucket` and
+  //   `S3Key`, never both.
+  // TODO: A read of a `REFERENCE` version returns `S3Bucket`, `S3Key` and the
+  //   object's version ID in `ResolvedS3Object`, also when the request didn't
+  //   send `S3ObjectVersion`. A `COPY` version returns none of them.
+  // TODO: Content.ZipFile: AWS refuses in PublishLayerVersion with
+  //   InvalidParameterValueException invalid input: bytes that aren't a zip
+  //   archive, including no bytes.
+  // TODO: Content.ZipFile: AWS refuses in PublishLayerVersion with
+  //   InvalidParameterValueException invalid input: a zip archive with no files.
+  // TODO: Content.ZipFile: AWS refuses in PublishLayerVersion with
+  //   InvalidParameterValueException invalid input: an archive whose unzipped
+  //   size is 262,144,000 bytes or more.
+  // TODO: Content.S3Bucket: check: 3 to 63 characters.
+  // TODO: Content.S3Key: check: 1 to 1024 characters.
+  // TODO: Content.S3Key: AWS refuses in PublishLayerVersion with
+  //   InvalidParameterValueException invalid input: a key that doesn't exist in
+  //   the bucket.
+  // TODO: Content.S3ObjectVersion: check: 1 to 1024 characters.
+  // TODO: Content.S3ObjectStorageMode: AWS refuses in PublishLayerVersion with
+  //   InvalidParameterValueException invalid input: `REFERENCE` with `ZipFile`.
+  // TODO: Content.S3ObjectStorageMode: `COPY` needs no bucket policy.
+  //   `REFERENCE` is refused at publication unless the bucket policy lets
+  //   `lambda.amazonaws.com` read the object.
+  // TODO: Content.S3ObjectStorageMode: A `REFERENCE` version whose object
+  //   Lambda can't read still reads as before, and a function that already uses
+  //   it can change, even in an update that sends `Layers` again. Creating a
+  //   function with it is refused.
+  // TODO: Content.S3ObjectStorageMode: A later object at the same key doesn't
+  //   change a `REFERENCE` version, which names the object version it resolved.
+  // TODO: Content.CodeSha256: an output inside an input value, left out.
+  // TODO: Content.CodeSha256: It is the hash of the uploaded zip.
+  // TODO: Content.CodeSize: an output inside an input value, left out.
+  // TODO: Content.Location: an output inside an input value, left out.
+  // TODO: Content.Location: The link is a presigned URL that carries temporary
+  //   credentials, so keep it out of logs.
+  // TODO: Content.ResolvedS3Object: an output inside an input value, left out.
+  // TODO: Content.SigningProfileVersionArn: an output inside an input value,
+  //   left out.
+  // TODO: Content.SigningJobArn: an output inside an input value, left out.
+  // TODO: GetLayerVersion doesn't return it.
+  /** The .zip archive of the layer, as bytes or as an S3 object, and what Lambda answers about it. */
+  Content: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.object({
+      /** The archive's bytes. */
+      ZipFile: v.optional(v.string()),
+      /**
+       * The bucket of the archive.
+       *
+       * Constraint: 3 to 63 characters.
+       */
+      S3Bucket: v.optional(v.string()),
+      /**
+       * The object key of the archive.
+       *
+       * Constraint: 1 to 1024 characters.
+       */
+      S3Key: v.optional(v.string()),
+      /**
+       * The version of the object, for a versioned bucket.
+       *
+       * Constraint: 1 to 1024 characters.
+       */
+      S3ObjectVersion: v.optional(v.string()),
+      /** Whether Lambda keeps a copy of the archive (`COPY`, the default) or reads it from the bucket (`REFERENCE`). */
+      S3ObjectStorageMode: v.optional(
+        v.picklist(values["Content.S3ObjectStorageMode"]),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 256 characters.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: more than 256 characters.
+  /**
+   * The description of the version.
+   *
+   * Constraint: 0 to 256 characters.
+   *
+   * Default: `""`.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 15 runtime identifiers. Duplicates are kept.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: an unknown runtime.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: more than 15 runtimes.
+  // TODO: They are only labels: a function can add a version whose runtimes and
+  //   architectures don't include its own.
+  // TODO: A deprecated runtime, `nodejs` and `custom` are accepted.
+  /**
+   * The runtimes that the version says it is compatible with, used for filtering lists.
+   *
+   * Constraint: 0 to 15 runtime identifiers. Duplicates are kept.
+   *
+   * Default: the read leaves it out.
+   */
+  CompatibleRuntimes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.CompatibleRuntimes)),
+  },
+  // TODO: check: 0 to 2 entries. Duplicates are kept.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: more than 2 entries.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: another architecture.
+  /**
+   * The instruction set architectures that the version says it is compatible with, used for filtering lists.
+   *
+   * Constraint: 0 to 2 entries. Duplicates are kept.
+   *
+   * Default: the read leaves it out.
+   */
+  CompatibleArchitectures: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.CompatibleArchitectures)),
+  },
+  // TODO: check: 0 to 512 characters.
+  // TODO: AWS refuses in PublishLayerVersion with ValidationException invalid
+  //   input: more than 512 characters.
+  /**
+   * The layer's software license: an SPDX identifier, a URL or the text.
+   *
+   * Constraint: 0 to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  LicenseInfo: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ARN of the layer. */
+  LayerArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the version. */
+  LayerVersionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the version was created, in ISO-8601 format. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+// TODO: a binary field is a string param, which a request sends as its UTF-8
+//   bytes and a read decodes as UTF-8. Change the encoding when the param holds
+//   other data, such as base64.
+function utf8Bytes(text: string): Uint8Array;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined;
+function utf8Bytes(text: string | undefined): Uint8Array | undefined {
+  return text === undefined ? undefined : new TextEncoder().encode(text);
+}
+
+const createRequest = (
+  params: LambdaLayerVersionCreateParams,
+): PublishLayerVersionInput => ({
+  LayerName: params.LayerName,
+  Description: params.Description,
+  Content: params.Content && {
+    ZipFile: utf8Bytes(params.Content.ZipFile),
+    S3Bucket: params.Content.S3Bucket,
+    S3Key: params.Content.S3Key,
+    S3ObjectVersion: params.Content.S3ObjectVersion,
+    S3ObjectStorageMode: params.Content.S3ObjectStorageMode,
+  },
+  CompatibleArchitectures: params.CompatibleArchitectures,
+  CompatibleRuntimes: params.CompatibleRuntimes,
+  LicenseInfo: params.LicenseInfo,
+});
+
+const keyRequest = (key: LambdaLayerVersionKey) => ({
+  LayerName: key.LayerName,
+  VersionNumber: key.Version,
+});
+
+const readParams = (output: GetLayerVersionOutput) => ({
+  Description: output.Description,
+  CompatibleRuntimes: output.CompatibleRuntimes,
+  CompatibleArchitectures: output.CompatibleArchitectures,
+  LicenseInfo: output.LicenseInfo,
+  LayerArn: output.LayerArn,
+  LayerVersionArn: output.LayerVersionArn,
+  CreatedDate: output.CreatedDate,
+});
+
+/**
+ * An immutable .zip archive of libraries or other files that functions add
+ * under `/opt`, identified by the layer name and the version number.
+ *
+ * Follows the blueprint `aws/lambda/layer-version` at version 1.0.0.
+ */
+export const LambdaLayerVersion = lambdaLayerVersion
+  .defineSchema(lambdaLayerVersionItems)
+  .defineOperations({
+    // TODO: Publication isn't idempotent: every call, also with the same
+    //   content, makes a new version, so a retried request can leave an extra
+    //   version.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        const output = await lambda.publishLayerVersion(createRequest(params));
+        return { Version: output.Version };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GetLayerVersionByArn can make the step instead of GetLayerVersion.
+    read: async (key) => {
+      let output: GetLayerVersionOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getLayerVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getLayerVersion);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LambdaLayerVersion was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A version that functions use can be deleted. Those functions keep
+    //   running and can change their code, their other settings and publish
+    //   function versions, but a request that sends `Layers` with the deleted
+    //   version, or creates a function with it, is refused.
+    // TODO: `DeleteLayer`, in `aws/lambda/layer`, deletes every version and its
+    //   policy.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteLayerVersion(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.deleteLayerVersion);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaLayerVersionInstance = InstanceType<
+  typeof LambdaLayerVersion
+>;
