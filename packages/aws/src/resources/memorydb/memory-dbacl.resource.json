@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/memorydb/acl",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "UserNames": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the users of an ACL. Use a new ACL name for other users."
+    },
+    "ACLName": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,39}$"
+    }
+  }
+}
