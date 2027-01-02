@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/global-accelerator/listener",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "AcceleratorArn": {
+      "external": true
+    },
+    "ClientAffinity": {
+      "clear": "NONE"
+    }
+  }
+}

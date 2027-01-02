@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/elastic-beanstalk/application-version",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["AutoCreateApplication", "DeleteSourceBundle"],
+  "fields": {
+    "ApplicationName": {
+      "external": true
+    },
+    "SourceBundle": {
+      "external": true
+    },
+    "BuildConfiguration": {
+      "external": true
+    },
+    "ImageConfiguration": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/transcribe/vocabulary-filter",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "Words": {
+      "clearByOmission": true,
+      "writeOnly": true
+    },
+    "VocabularyFilterFileUri": {
+      "clearByOmission": true,
+      "writeOnly": true,
+      "external": true
+    },
+    "DataAccessRoleArn": {
+      "clearByOmission": true,
+      "external": true
+    },
+    "EncryptionConfiguration": {
+      "external": true
+    }
+  }
+}

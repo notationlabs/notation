@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/networkmonitor/probe",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["state", "tags", "clientToken"],
+  "tags": false,
+  "deletedStates": {
+    "state": ["DELETED"]
+  },
+  "fields": {
+    "monitorName": {
+      "external": true
+    },
+    "sourceArn": {
+      "external": true
+    },
+    "destinationPort": {
+      "clearByOmission": true
+    },
+    "packetSize": {
+      "required": true
+    }
+  }
+}

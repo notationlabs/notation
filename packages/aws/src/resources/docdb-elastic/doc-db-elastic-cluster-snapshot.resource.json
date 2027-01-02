@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/docdb-elastic/cluster-snapshot",
+  "level": "untested",
+  "deletes": "backup",
+  "createCall": "CreateClusterSnapshot",
+  "tags": {
+    "resource": "snapshotArn"
+  },
+  "fields": {
+    "clusterArn": {
+      "external": true
+    }
+  }
+}

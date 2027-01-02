@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/lakeformation/registered-location",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "WithFederation": {
+      "required": true
+    },
+    "HybridAccessEnabled": {
+      "required": true
+    },
+    "ExpectedResourceOwnerAccount": {
+      "required": true
+    }
+  }
+}

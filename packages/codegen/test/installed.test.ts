@@ -23,6 +23,8 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/cognito-identity-provider/user-pool-domain":
+    "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
@@ -90,8 +92,6 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
-  // The provider package exports the client as `dynamoDbClient`.
-  "aws/dynamodb/table": ["TS2724 "],
   // The draft calls DescribeStateMachine without the ARN.
   "aws/sfn/state-machine": ["TS2769 "],
   // `ECRRepository` is always in the registry of the account that deploys.

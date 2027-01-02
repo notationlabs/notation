@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/oam/link",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["IncludeTags"],
+  "tags": false,
+  "fields": {
+    "SinkArn": {
+      "external": true
+    },
+    "LinkConfiguration": {
+      "required": true
+    }
+  }
+}

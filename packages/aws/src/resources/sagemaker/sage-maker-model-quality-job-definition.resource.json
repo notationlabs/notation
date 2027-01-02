@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/sagemaker/model-quality-job-definition",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "JobDefinitionArn"
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "ModelQualityJobInput": {
+      "external": true
+    },
+    "ModelQualityJobOutputConfig": {
+      "external": true
+    },
+    "NetworkConfig": {
+      "external": true
+    }
+  }
+}

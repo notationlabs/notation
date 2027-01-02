@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/lightsail/bucket",
+  "level": "untested",
+  "deletes": "objects",
+  "updateCalls": ["UpdateBucketBundle"],
+  "tags": false,
+  "omitRequests": ["forceDelete", "includeConnectedResources", "includeCors"],
+  "waitStates": {}
+}

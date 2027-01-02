@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/elastic-load-balancing/policy",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreateLoadBalancerPolicy",
+  "fields": {
+    "LoadBalancerName": {
+      "external": true
+    }
+  }
+}
