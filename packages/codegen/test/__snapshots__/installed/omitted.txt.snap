@@ -4,6 +4,14 @@ aws/apigatewayv2/api create: CreateApi leaves out Target, which no field maps. Q
 aws/apigatewayv2/api update: UpdateApi leaves out CredentialsArn, which no field maps. Quick create: changes the credentials of the integration that quick create made.
 aws/apigatewayv2/api update: UpdateApi leaves out RouteKey, which no field maps. Quick create: a route key other than that of the route that quick create made is refused.
 aws/apigatewayv2/api update: UpdateApi leaves out Target, which no field maps. Quick create: changes the URI of the integration that quick create made. On an HTTP API without one, makes a `$default` route and its integration.
+aws/batch/job-definition read: DescribeJobDefinitions leaves out jobDefinitions, which no field maps. Read up to 100 explicit revisions by ARN or name:revision. This selector cannot be combined with other request parameters.
+aws/batch/job-definition read: DescribeJobDefinitions leaves out maxResults, which no field maps. The maximum number of results returned by DescribeJobDefinitions in paginated output.
+aws/batch/job-definition read: DescribeJobDefinitions leaves out jobDefinitionName, which no field maps. The name of the job definition to describe.
+aws/batch/job-definition read: DescribeJobDefinitions leaves out status, which no field maps. The status used to filter job definitions.
+aws/batch/job-definition read: DescribeJobDefinitions leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeJobDefinitions request where maxResults was used and the results exceeded the value of that parameter.
+aws/batch/job-queue read: DescribeJobQueues leaves out jobQueues, which no field maps. Filter by job queue name or ARN.
+aws/batch/job-queue read: DescribeJobQueues leaves out maxResults, which no field maps. The maximum number of results returned by DescribeJobQueues in paginated output.
+aws/batch/job-queue read: DescribeJobQueues leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeJobQueues request where maxResults was used and the results exceeded the value of that parameter.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePrefix, which no field maps. Returns the log groups whose names begin with the prefix.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePattern, which no field maps. A case-sensitive substring of the name.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out includeLinkedAccounts, which no field maps
@@ -12,6 +20,9 @@ aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out limit, which no
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out nextToken, which no field maps
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupClass, since the request is built from the key
 aws/cloudwatch-logs/log-group update: AssociateKmsKey leaves out resourceIdentifier, which no field maps. Used instead of logGroupName to set the key for query results.
+aws/codepipeline/pipeline create: CreatePipeline leaves out pipeline.version, since version is an output, which the params don't have
+aws/codepipeline/pipeline read: GetPipeline leaves out version, which no field maps. The version number of the pipeline.
+aws/codepipeline/pipeline update: UpdatePipeline leaves out pipeline.version, since version is an output, which the params don't have
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Create, which no field maps
 aws/dynamodb/table update: UpdateTable leaves out GlobalSecondaryIndexUpdates[].Update, which no field maps

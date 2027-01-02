@@ -1,0 +1,1262 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePipelineInput,
+  UpdatePipelineInput,
+  GetPipelineOutput,
+} from "@notation/blueprints-aws-codepipeline";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { codePipelineClient } from "src/resources/codepipeline/client";
+import type { CodePipelineCustomActionTypeInstance } from "src/resources/codepipeline/code-pipeline-custom-action-type";
+
+const values = (
+  await optionalPackage(
+    "codepipeline",
+    () => import("@notation/blueprints-aws-codepipeline/pipeline"),
+  )
+).values;
+
+export type CodePipelinePipelineKey = {
+  PipelineName: string;
+};
+
+export type CodePipelinePipelineCreateParams = {
+  PipelineName: string;
+  RoleArn: string;
+  ArtifactStore?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["ArtifactStore"]["value"]
+  >;
+  ArtifactStores?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["ArtifactStores"]["value"]
+  >;
+  Stages: v.InferOutput<(typeof codePipelinePipelineItems)["Stages"]["value"]>;
+  ExecutionMode?: (typeof values)["executionMode"][number];
+  PipelineType?: (typeof values)["pipelineType"][number];
+  Variables?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["Variables"]["value"]
+  >;
+  Triggers?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["Triggers"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof codePipelinePipelineItems)["Tags"]["value"]>;
+};
+
+export type CodePipelinePipelineUpdateParams = {
+  RoleArn: string;
+  ArtifactStore?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["ArtifactStore"]["value"]
+  >;
+  ArtifactStores?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["ArtifactStores"]["value"]
+  >;
+  Stages: v.InferOutput<(typeof codePipelinePipelineItems)["Stages"]["value"]>;
+  ExecutionMode?: (typeof values)["executionMode"][number];
+  PipelineType?: (typeof values)["pipelineType"][number];
+  Variables?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["Variables"]["value"]
+  >;
+  Triggers?: v.InferOutput<
+    (typeof codePipelinePipelineItems)["Triggers"]["value"]
+  >;
+};
+
+export type CodePipelinePipelineReadResult = {
+  Version?: number;
+  Created?: Date;
+  Updated?: Date;
+  PipelineArn?: string;
+  PollingDisabledAt?: Date;
+};
+
+export type CodePipelinePipelineSchema = {
+  Key: CodePipelinePipelineKey;
+  CreateParams: CodePipelinePipelineCreateParams;
+  UpdateParams: CodePipelinePipelineUpdateParams;
+  ReadResult: CodePipelinePipelineReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CodePipelinePipelineDependencies = {
+  customActionType: CodePipelineCustomActionTypeInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const codePipelinePipeline = resource<CodePipelinePipelineSchema>({
+  type: "aws/codepipeline/CodePipelinePipeline",
+  provider: "@notation/aws/resources/codepipeline",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const codePipelinePipelineItems = {
+  // TODO: check: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$.
+  /**
+   * The name of the pipeline.
+   *
+   * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+   */
+  PipelineName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 1024 characters, matching
+  //   ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/.
+  /**
+   * The Amazon Resource Name (ARN) for CodePipeline to use to either perform actions with no actionRoleArn, or to use to assume roles for actions with an actionRoleArn.
+   *
+   * Constraint: 0 to 1024 characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: artifactStore.location: check: 3 to 63 characters, matching
+  //   ^[a-zA-Z0-9\-\.]+$.
+  // TODO: artifactStore.encryptionKey: If no key is specified, CodePipeline
+  //   uses the default key for Amazon S3.
+  // TODO: artifactStore.encryptionKey.id: check: 1 to 400 characters.
+  // TODO: artifactStore.encryptionKey.id: Use a KMS key ID, key ARN, or an
+  //   alias ARN in the key's account. For cross-account actions use the key ARN
+  //   or ID. A key ID resolves in the action role's account.
+  // TODO: artifactStore.encryptionKey.type: Use KMS when creating or updating
+  //   the pipeline.
+  /** Represents information about the S3 bucket where artifacts are stored for the pipeline. */
+  ArtifactStore: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The type of the artifact store, such as S3. */
+      type: v.picklist(values["artifactStore.type"]),
+      /**
+       * The S3 bucket used for storing the artifacts for a pipeline.
+       *
+       * Constraint: 3 to 63 characters, matching ^[a-zA-Z0-9\-\.]+$
+       */
+      location: v.string(),
+      /** The encryption key used to encrypt the data in the artifact store, such as an Amazon Web Services Key Management Service key. */
+      encryptionKey: v.optional(
+        v.object({
+          /**
+           * The ID used to identify the key.
+           *
+           * Constraint: 1 to 400 characters
+           */
+          id: v.string(),
+          /** The type of encryption key, such as an Amazon Web Services KMS key. */
+          type: v.picklist(values["artifactStore.encryptionKey.type"]),
+        }),
+      ),
+    }),
+  },
+  // TODO: Provide an artifact store in the pipeline Region and in every Region
+  //   that has a cross-Region action.
+  // TODO: artifactStores[].location: check: 3 to 63 characters, matching
+  //   ^[a-zA-Z0-9\-\.]+$.
+  // TODO: artifactStores[].encryptionKey: If no key is specified, CodePipeline
+  //   uses the default key for Amazon S3.
+  // TODO: artifactStores[].encryptionKey.id: check: 1 to 400 characters.
+  // TODO: artifactStores[].encryptionKey.id: Use a KMS key ID, key ARN, or an
+  //   alias ARN in the key's account. For cross-account actions use the key ARN
+  //   or ID. A key ID resolves in the action role's account.
+  // TODO: artifactStores[].encryptionKey.type: Use KMS when creating or
+  //   updating the pipeline.
+  /** A mapping of artifactStore objects and their corresponding Amazon Web Services Regions. */
+  ArtifactStores: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /** The type of the artifact store, such as S3. */
+        type: v.picklist(values["artifactStores[].type"]),
+        /**
+         * The S3 bucket used for storing the artifacts for a pipeline.
+         *
+         * Constraint: 3 to 63 characters, matching ^[a-zA-Z0-9\-\.]+$
+         */
+        location: v.string(),
+        /** The encryption key used to encrypt the data in the artifact store, such as an Amazon Web Services Key Management Service key. */
+        encryptionKey: v.optional(
+          v.object({
+            /**
+             * The ID used to identify the key.
+             *
+             * Constraint: 1 to 400 characters
+             */
+            id: v.string(),
+            /** The type of encryption key, such as an Amazon Web Services KMS key. */
+            type: v.picklist(values["artifactStores[].encryptionKey.type"]),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: A pipeline needs at least two stages, and a stage needs at least one
+  //   action.
+  // TODO: A pipeline can manage disabled inbound stage transitions by calling
+  //   DisableStageTransition for each stage after it exists.
+  // TODO: stages[].name: check: 1 to 100 characters, matching
+  //   ^[A-Za-z0-9.@\-_]+$.
+  // TODO: stages[].blockers[].name: check: 1 to 100 characters.
+  // TODO: stages[].actions[].name: check: 1 to 100 characters, matching
+  //   ^[A-Za-z0-9.@\-_]+$.
+  // TODO: stages[].actions[].actionTypeId: Custom actions use owner Custom and
+  //   the category, provider and version of the registered custom action type.
+  //   Third-party actions use owner ThirdParty.
+  // TODO: stages[].actions[].actionTypeId.provider: check: 1 to 35 characters,
+  //   matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].actions[].actionTypeId.version: check: 1 to 9 characters,
+  //   matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].actions[].runOrder: check: 1 to 999.
+  // TODO: stages[].actions[].configuration: Valid keys depend on the action
+  //   provider. AWS advises against manually editing the JSON of partner actions
+  //   because those actions fail after the pipeline update.
+  // TODO: stages[].actions[].commands: check: 1 to 50 entries, each entry 1 to
+  //   1000 characters.
+  // TODO: stages[].actions[].outputArtifacts[].name: check: 1 to 100
+  //   characters, matching ^[a-zA-Z0-9_\-]+$.
+  // TODO: stages[].actions[].outputArtifacts[].files: check: 1 to 10 entries,
+  //   each entry 1 to 128 characters.
+  // TODO: stages[].actions[].inputArtifacts[].name: check: 1 to 100 characters,
+  //   matching ^[a-zA-Z0-9_\-]+$.
+  // TODO: stages[].actions[].outputVariables: check: 1 to 15 entries, each
+  //   entry 1 to 128 characters.
+  // TODO: stages[].actions[].roleArn: check: 0 to 1024 characters, matching
+  //   ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/.
+  // TODO: stages[].actions[].region: check: 4 to 30 characters.
+  // TODO: stages[].actions[].namespace: check: 1 to 100 characters, matching
+  //   ^[A-Za-z0-9@\-_]+$.
+  // TODO: stages[].actions[].timeoutInMinutes: check: 5 to 86400.
+  // TODO: stages[].actions[].environmentVariables: check: 1 to 10 entries.
+  // TODO: stages[].actions[].environmentVariables[].name: check: 1 to 128
+  //   characters, matching ^[A-Za-z0-9_]+$.
+  // TODO: stages[].actions[].environmentVariables[].value: check: 1 to 2000
+  //   characters, matching .*.
+  // TODO: stages[].onFailure.conditions: check: 1 entries.
+  // TODO: stages[].onFailure.conditions[].rules: check: 1 to 5 entries.
+  // TODO: stages[].onFailure.conditions[].rules[].name: check: 1 to 100
+  //   characters, matching ^[A-Za-z0-9.@\-_]+$.
+  // TODO: stages[].onFailure.conditions[].rules[].ruleTypeId.provider: check: 1
+  //   to 35 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].onFailure.conditions[].rules[].ruleTypeId.version: check: 1
+  //   to 9 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].onFailure.conditions[].rules[].configuration: check: 0 to
+  //   200 entries.
+  // TODO: stages[].onFailure.conditions[].rules[].commands: check: 1 to 50
+  //   entries, each entry 1 to 1000 characters.
+  // TODO: stages[].onFailure.conditions[].rules[].inputArtifacts[].name: check:
+  //   1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$.
+  // TODO: stages[].onFailure.conditions[].rules[].roleArn: check: 0 to 1024
+  //   characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/.
+  // TODO: stages[].onFailure.conditions[].rules[].region: check: 4 to 30
+  //   characters.
+  // TODO: stages[].onFailure.conditions[].rules[].timeoutInMinutes: check: 5 to
+  //   86400.
+  // TODO: stages[].onSuccess.conditions: check: 1 entries.
+  // TODO: stages[].onSuccess.conditions[].rules: check: 1 to 5 entries.
+  // TODO: stages[].onSuccess.conditions[].rules[].name: check: 1 to 100
+  //   characters, matching ^[A-Za-z0-9.@\-_]+$.
+  // TODO: stages[].onSuccess.conditions[].rules[].ruleTypeId.provider: check: 1
+  //   to 35 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].onSuccess.conditions[].rules[].ruleTypeId.version: check: 1
+  //   to 9 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].onSuccess.conditions[].rules[].configuration: check: 0 to
+  //   200 entries.
+  // TODO: stages[].onSuccess.conditions[].rules[].commands: check: 1 to 50
+  //   entries, each entry 1 to 1000 characters.
+  // TODO: stages[].onSuccess.conditions[].rules[].inputArtifacts[].name: check:
+  //   1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$.
+  // TODO: stages[].onSuccess.conditions[].rules[].roleArn: check: 0 to 1024
+  //   characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/.
+  // TODO: stages[].onSuccess.conditions[].rules[].region: check: 4 to 30
+  //   characters.
+  // TODO: stages[].onSuccess.conditions[].rules[].timeoutInMinutes: check: 5 to
+  //   86400.
+  // TODO: stages[].beforeEntry.conditions: check: 1 entries.
+  // TODO: stages[].beforeEntry.conditions[].rules: check: 1 to 5 entries.
+  // TODO: stages[].beforeEntry.conditions[].rules[].name: check: 1 to 100
+  //   characters, matching ^[A-Za-z0-9.@\-_]+$.
+  // TODO: stages[].beforeEntry.conditions[].rules[].ruleTypeId.provider: check:
+  //   1 to 35 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].beforeEntry.conditions[].rules[].ruleTypeId.version: check:
+  //   1 to 9 characters, matching ^[0-9A-Za-z_-]+$.
+  // TODO: stages[].beforeEntry.conditions[].rules[].configuration: check: 0 to
+  //   200 entries.
+  // TODO: stages[].beforeEntry.conditions[].rules[].commands: check: 1 to 50
+  //   entries, each entry 1 to 1000 characters.
+  // TODO: stages[].beforeEntry.conditions[].rules[].inputArtifacts[].name:
+  //   check: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$.
+  // TODO: stages[].beforeEntry.conditions[].rules[].roleArn: check: 0 to 1024
+  //   characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/.
+  // TODO: stages[].beforeEntry.conditions[].rules[].region: check: 4 to 30
+  //   characters.
+  // TODO: stages[].beforeEntry.conditions[].rules[].timeoutInMinutes: check: 5
+  //   to 86400.
+  /** The stage in which to perform the action. */
+  Stages: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The name of the stage.
+         *
+         * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+         */
+        name: v.string(),
+        /** Reserved for future use. */
+        blockers: v.optional(
+          v.array(
+            v.object({
+              /**
+               * Reserved for future use.
+               *
+               * Constraint: 1 to 100 characters
+               */
+              name: v.string(),
+              /** Reserved for future use. */
+              type: v.picklist(values["stages[].blockers[].type"]),
+            }),
+          ),
+        ),
+        /** The actions included in a stage. */
+        actions: v.array(
+          v.object({
+            /**
+             * The action declaration's name.
+             *
+             * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+             */
+            name: v.string(),
+            /** Specifies the action type and the provider of the action. */
+            actionTypeId: v.object({
+              /** A category defines what kind of action can be taken in the stage, and constrains the provider type for the action. */
+              category: v.picklist(
+                values["stages[].actions[].actionTypeId.category"],
+              ),
+              /** The creator of the action being called. */
+              owner: v.picklist(
+                values["stages[].actions[].actionTypeId.owner"],
+              ),
+              /**
+               * The provider of the service being called by the action.
+               *
+               * Constraint: 1 to 35 characters, matching ^[0-9A-Za-z_-]+$
+               */
+              provider: v.string(),
+              /**
+               * A string that describes the action version.
+               *
+               * Constraint: 1 to 9 characters, matching ^[0-9A-Za-z_-]+$
+               */
+              version: v.string(),
+            }),
+            /**
+             * The order in which actions are run.
+             *
+             * Constraint: 1 to 999
+             */
+            runOrder: v.optional(v.pipe(v.number(), v.integer())),
+            /** The action's configuration. */
+            configuration: v.optional(v.record(v.string(), v.string())),
+            /**
+             * The shell commands to run with your compute action in CodePipeline.
+             *
+             * Constraint: 1 to 50 entries, each entry 1 to 1000 characters
+             */
+            commands: v.optional(v.array(v.string())),
+            /** The name or ID of the result of the action declaration, such as a test or build artifact. */
+            outputArtifacts: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The name of the output of an artifact, such as "My App".
+                   *
+                   * Constraint: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$
+                   */
+                  name: v.string(),
+                  /**
+                   * The files that you want to associate with the output artifact that will be exported from the compute action.
+                   *
+                   * Constraint: 1 to 10 entries, each entry 1 to 128 characters
+                   */
+                  files: v.optional(v.array(v.string())),
+                }),
+              ),
+            ),
+            /** The name or ID of the artifact consumed by the action, such as a test or build artifact. */
+            inputArtifacts: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The name of the artifact to be worked on (for example, "My App").
+                   *
+                   * Constraint: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$
+                   */
+                  name: v.string(),
+                }),
+              ),
+            ),
+            /**
+             * The list of variables that are to be exported from the compute action.
+             *
+             * Constraint: 1 to 15 entries, each entry 1 to 128 characters
+             */
+            outputVariables: v.optional(v.array(v.string())),
+            /**
+             * The ARN of the IAM service role that performs the declared action.
+             *
+             * Constraint: 0 to 1024 characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/
+             */
+            roleArn: v.optional(v.string()),
+            /**
+             * The action declaration's Amazon Web Services Region, such as us-east-1.
+             *
+             * Constraint: 4 to 30 characters
+             */
+            region: v.optional(v.string()),
+            /**
+             * The variable namespace associated with the action.
+             *
+             * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9@\-_]+$
+             */
+            namespace: v.optional(v.string()),
+            /**
+             * A timeout duration in minutes that can be applied against the ActionType’s default timeout value specified in Quotas for CodePipeline .
+             *
+             * Constraint: 5 to 86400
+             */
+            timeoutInMinutes: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * The environment variables for the action.
+             *
+             * Constraint: 1 to 10 entries
+             */
+            environmentVariables: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The environment variable name in the key-value pair.
+                   *
+                   * Constraint: 1 to 128 characters, matching ^[A-Za-z0-9_]+$
+                   */
+                  name: v.string(),
+                  /**
+                   * The environment variable value in the key-value pair.
+                   *
+                   * Constraint: 1 to 2000 characters, matching .*
+                   */
+                  value: v.string(),
+                  /** Specifies the type of use for the environment variable value. */
+                  type: v.optional(
+                    v.picklist(
+                      values["stages[].actions[].environmentVariables[].type"],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+        /** The method to use when a stage has not completed successfully. */
+        onFailure: v.optional(
+          v.object({
+            /** The specified result for when the failure conditions are met, such as rolling back the stage. */
+            result: v.optional(v.picklist(values["stages[].onFailure.result"])),
+            /** The retry configuration specifies automatic retry for a failed stage, along with the configured retry mode. */
+            retryConfiguration: v.optional(
+              v.object({
+                /** The method that you want to configure for automatic stage retry on stage failure. */
+                retryMode: v.optional(
+                  v.picklist(
+                    values["stages[].onFailure.retryConfiguration.retryMode"],
+                  ),
+                ),
+              }),
+            ),
+            /**
+             * The conditions that are configured as failure conditions.
+             *
+             * Constraint: 1 entries
+             */
+            conditions: v.optional(
+              v.array(
+                v.object({
+                  /** The action to be done when the condition is met. */
+                  result: v.optional(
+                    v.picklist(
+                      values["stages[].onFailure.conditions[].result"],
+                    ),
+                  ),
+                  /**
+                   * The rules that make up the condition.
+                   *
+                   * Constraint: 1 to 5 entries
+                   */
+                  rules: v.optional(
+                    v.array(
+                      v.object({
+                        /**
+                         * The name of the rule that is created for the condition, such as VariableCheck.
+                         *
+                         * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+                         */
+                        name: v.string(),
+                        /** The ID for the rule type, which is made up of the combined values for category, owner, provider, and version. */
+                        ruleTypeId: v.object({
+                          /** A category defines what kind of rule can be run in the stage, and constrains the provider type for the rule. */
+                          category: v.picklist(
+                            values[
+                              "stages[].onFailure.conditions[].rules[].ruleTypeId.category"
+                            ],
+                          ),
+                          /** The creator of the rule being called. */
+                          owner: v.optional(
+                            v.picklist(
+                              values[
+                                "stages[].onFailure.conditions[].rules[].ruleTypeId.owner"
+                              ],
+                            ),
+                          ),
+                          /**
+                           * The rule provider, such as the DeploymentWindow rule.
+                           *
+                           * Constraint: 1 to 35 characters, matching ^[0-9A-Za-z_-]+$
+                           */
+                          provider: v.string(),
+                          /**
+                           * A string that describes the rule version.
+                           *
+                           * Constraint: 1 to 9 characters, matching ^[0-9A-Za-z_-]+$
+                           */
+                          version: v.optional(v.string()),
+                        }),
+                        /**
+                         * The action configuration fields for the rule.
+                         *
+                         * Constraint: 0 to 200 entries
+                         */
+                        configuration: v.optional(
+                          v.record(v.string(), v.string()),
+                        ),
+                        /**
+                         * The shell commands to run with your commands rule in CodePipeline.
+                         *
+                         * Constraint: 1 to 50 entries, each entry 1 to 1000 characters
+                         */
+                        commands: v.optional(v.array(v.string())),
+                        /** The input artifacts fields for the rule, such as specifying an input file for the rule. */
+                        inputArtifacts: v.optional(
+                          v.array(
+                            v.object({
+                              /**
+                               * The name of the artifact to be worked on (for example, "My App").
+                               *
+                               * Constraint: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$
+                               */
+                              name: v.string(),
+                            }),
+                          ),
+                        ),
+                        /**
+                         * The pipeline role ARN associated with the rule.
+                         *
+                         * Constraint: 0 to 1024 characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/
+                         */
+                        roleArn: v.optional(v.string()),
+                        /**
+                         * The Region for the condition associated with the rule.
+                         *
+                         * Constraint: 4 to 30 characters
+                         */
+                        region: v.optional(v.string()),
+                        /**
+                         * The action timeout for the rule.
+                         *
+                         * Constraint: 5 to 86400
+                         */
+                        timeoutInMinutes: v.optional(
+                          v.pipe(v.number(), v.integer()),
+                        ),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+        /** The method to use when a stage has succeeded. */
+        onSuccess: v.optional(
+          v.object({
+            /**
+             * The conditions that are success conditions.
+             *
+             * Constraint: 1 entries
+             */
+            conditions: v.array(
+              v.object({
+                /** The action to be done when the condition is met. */
+                result: v.optional(
+                  v.picklist(values["stages[].onSuccess.conditions[].result"]),
+                ),
+                /**
+                 * The rules that make up the condition.
+                 *
+                 * Constraint: 1 to 5 entries
+                 */
+                rules: v.optional(
+                  v.array(
+                    v.object({
+                      /**
+                       * The name of the rule that is created for the condition, such as VariableCheck.
+                       *
+                       * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+                       */
+                      name: v.string(),
+                      /** The ID for the rule type, which is made up of the combined values for category, owner, provider, and version. */
+                      ruleTypeId: v.object({
+                        /** A category defines what kind of rule can be run in the stage, and constrains the provider type for the rule. */
+                        category: v.picklist(
+                          values[
+                            "stages[].onSuccess.conditions[].rules[].ruleTypeId.category"
+                          ],
+                        ),
+                        /** The creator of the rule being called. */
+                        owner: v.optional(
+                          v.picklist(
+                            values[
+                              "stages[].onSuccess.conditions[].rules[].ruleTypeId.owner"
+                            ],
+                          ),
+                        ),
+                        /**
+                         * The rule provider, such as the DeploymentWindow rule.
+                         *
+                         * Constraint: 1 to 35 characters, matching ^[0-9A-Za-z_-]+$
+                         */
+                        provider: v.string(),
+                        /**
+                         * A string that describes the rule version.
+                         *
+                         * Constraint: 1 to 9 characters, matching ^[0-9A-Za-z_-]+$
+                         */
+                        version: v.optional(v.string()),
+                      }),
+                      /**
+                       * The action configuration fields for the rule.
+                       *
+                       * Constraint: 0 to 200 entries
+                       */
+                      configuration: v.optional(
+                        v.record(v.string(), v.string()),
+                      ),
+                      /**
+                       * The shell commands to run with your commands rule in CodePipeline.
+                       *
+                       * Constraint: 1 to 50 entries, each entry 1 to 1000 characters
+                       */
+                      commands: v.optional(v.array(v.string())),
+                      /** The input artifacts fields for the rule, such as specifying an input file for the rule. */
+                      inputArtifacts: v.optional(
+                        v.array(
+                          v.object({
+                            /**
+                             * The name of the artifact to be worked on (for example, "My App").
+                             *
+                             * Constraint: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$
+                             */
+                            name: v.string(),
+                          }),
+                        ),
+                      ),
+                      /**
+                       * The pipeline role ARN associated with the rule.
+                       *
+                       * Constraint: 0 to 1024 characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/
+                       */
+                      roleArn: v.optional(v.string()),
+                      /**
+                       * The Region for the condition associated with the rule.
+                       *
+                       * Constraint: 4 to 30 characters
+                       */
+                      region: v.optional(v.string()),
+                      /**
+                       * The action timeout for the rule.
+                       *
+                       * Constraint: 5 to 86400
+                       */
+                      timeoutInMinutes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+        /** The method to use when a stage allows entry. */
+        beforeEntry: v.optional(
+          v.object({
+            /**
+             * The conditions that are configured as entry conditions.
+             *
+             * Constraint: 1 entries
+             */
+            conditions: v.array(
+              v.object({
+                /** The action to be done when the condition is met. */
+                result: v.optional(
+                  v.picklist(
+                    values["stages[].beforeEntry.conditions[].result"],
+                  ),
+                ),
+                /**
+                 * The rules that make up the condition.
+                 *
+                 * Constraint: 1 to 5 entries
+                 */
+                rules: v.optional(
+                  v.array(
+                    v.object({
+                      /**
+                       * The name of the rule that is created for the condition, such as VariableCheck.
+                       *
+                       * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+                       */
+                      name: v.string(),
+                      /** The ID for the rule type, which is made up of the combined values for category, owner, provider, and version. */
+                      ruleTypeId: v.object({
+                        /** A category defines what kind of rule can be run in the stage, and constrains the provider type for the rule. */
+                        category: v.picklist(
+                          values[
+                            "stages[].beforeEntry.conditions[].rules[].ruleTypeId.category"
+                          ],
+                        ),
+                        /** The creator of the rule being called. */
+                        owner: v.optional(
+                          v.picklist(
+                            values[
+                              "stages[].beforeEntry.conditions[].rules[].ruleTypeId.owner"
+                            ],
+                          ),
+                        ),
+                        /**
+                         * The rule provider, such as the DeploymentWindow rule.
+                         *
+                         * Constraint: 1 to 35 characters, matching ^[0-9A-Za-z_-]+$
+                         */
+                        provider: v.string(),
+                        /**
+                         * A string that describes the rule version.
+                         *
+                         * Constraint: 1 to 9 characters, matching ^[0-9A-Za-z_-]+$
+                         */
+                        version: v.optional(v.string()),
+                      }),
+                      /**
+                       * The action configuration fields for the rule.
+                       *
+                       * Constraint: 0 to 200 entries
+                       */
+                      configuration: v.optional(
+                        v.record(v.string(), v.string()),
+                      ),
+                      /**
+                       * The shell commands to run with your commands rule in CodePipeline.
+                       *
+                       * Constraint: 1 to 50 entries, each entry 1 to 1000 characters
+                       */
+                      commands: v.optional(v.array(v.string())),
+                      /** The input artifacts fields for the rule, such as specifying an input file for the rule. */
+                      inputArtifacts: v.optional(
+                        v.array(
+                          v.object({
+                            /**
+                             * The name of the artifact to be worked on (for example, "My App").
+                             *
+                             * Constraint: 1 to 100 characters, matching ^[a-zA-Z0-9_\-]+$
+                             */
+                            name: v.string(),
+                          }),
+                        ),
+                      ),
+                      /**
+                       * The pipeline role ARN associated with the rule.
+                       *
+                       * Constraint: 0 to 1024 characters, matching ^arn:aws(-[\w]+)*:iam::[0-9]{12}:role/
+                       */
+                      roleArn: v.optional(v.string()),
+                      /**
+                       * The Region for the condition associated with the rule.
+                       *
+                       * Constraint: 4 to 30 characters
+                       */
+                      region: v.optional(v.string()),
+                      /**
+                       * The action timeout for the rule.
+                       *
+                       * Constraint: 5 to 86400
+                       */
+                      timeoutInMinutes: v.optional(
+                        v.pipe(v.number(), v.integer()),
+                      ),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: at least 1.
+  /**
+   * The version number of the pipeline.
+   *
+   * Constraint: at least 1
+   */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: The default execution mode is SUPERSEDED. QUEUED and PARALLEL require
+  //   pipeline type V2.
+  /** The method that the pipeline will use to handle multiple executions. */
+  ExecutionMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.executionMode),
+  },
+  // TODO: Including V2-only settings such as Git tag triggers in a create or
+  //   update makes the pipeline V2, with V2 pricing.
+  /** CodePipeline provides the following pipeline types, which differ in characteristics and price, so that you can tailor your pipeline features and cost to the needs of your applications. */
+  PipelineType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.pipelineType),
+  },
+  // TODO: check: 0 to 50 entries.
+  // TODO: variables[].name: check: 1 to 128 characters, matching
+  //   ^[A-Za-z0-9@\-_]+$.
+  // TODO: variables[].defaultValue: check: 1 to 1000 characters, matching .*.
+  // TODO: variables[].description: check: 0 to 200 characters, matching .*.
+  /**
+   * A list that defines the pipeline variables for a pipeline resource.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Variables: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The name of a pipeline-level variable.
+         *
+         * Constraint: 1 to 128 characters, matching ^[A-Za-z0-9@\-_]+$
+         */
+        name: v.string(),
+        /**
+         * The value of a pipeline-level variable.
+         *
+         * Constraint: 1 to 1000 characters, matching .*
+         */
+        defaultValue: v.optional(v.string()),
+        /**
+         * The description of a pipeline-level variable.
+         *
+         * Constraint: 0 to 200 characters, matching .*
+         */
+        description: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 50 entries.
+  // TODO: Trigger configuration disables default commit-based change detection
+  //   for the source repository and branch.
+  // TODO: Each source action supports at most one trigger configuration.
+  // TODO: triggers[].gitConfiguration.sourceActionName: check: 1 to 100
+  //   characters, matching ^[A-Za-z0-9.@\-_]+$.
+  // TODO: triggers[].gitConfiguration.sourceActionName: The configured trigger
+  //   names a CodeStarSourceConnection source action in the same pipeline.
+  // TODO: triggers[].gitConfiguration.push: check: 1 to 3 entries.
+  // TODO: triggers[].gitConfiguration.push[].tags.includes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters.
+  // TODO: triggers[].gitConfiguration.push[].tags.excludes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters.
+  // TODO: triggers[].gitConfiguration.push[].branches.includes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.push[].branches.excludes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.push[].filePaths.includes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.push[].filePaths.excludes: check: 1 to 8
+  //   entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.pullRequest: check: 1 to 3 entries.
+  // TODO: triggers[].gitConfiguration.pullRequest[].events: check: 1 to 3
+  //   entries.
+  // TODO: triggers[].gitConfiguration.pullRequest[].branches.includes: check: 1
+  //   to 8 entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.pullRequest[].branches.excludes: check: 1
+  //   to 8 entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.pullRequest[].filePaths.includes: check:
+  //   1 to 8 entries, each entry 1 to 255 characters, each entry matching .*.
+  // TODO: triggers[].gitConfiguration.pullRequest[].filePaths.excludes: check:
+  //   1 to 8 entries, each entry 1 to 255 characters, each entry matching .*.
+  /**
+   * The trigger configuration specifying a type of event, such as Git tags, that starts the pipeline.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Triggers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The source provider for the event, such as connections configured for a repository with Git tags, for the specified trigger configuration. */
+        providerType: v.picklist(values["triggers[].providerType"]),
+        /** Provides the filter criteria and the source stage for the repository event that starts the pipeline, such as Git tags. */
+        gitConfiguration: v.object({
+          /**
+           * The name of the pipeline source action where the trigger configuration, such as Git tags, is specified.
+           *
+           * Constraint: 1 to 100 characters, matching ^[A-Za-z0-9.@\-_]+$
+           */
+          sourceActionName: v.string(),
+          /**
+           * The field where the repository event that will start the pipeline, such as pushing Git tags, is specified with details.
+           *
+           * Constraint: 1 to 3 entries
+           */
+          push: v.optional(
+            v.array(
+              v.object({
+                /** The field that contains the details for the Git tags trigger configuration. */
+                tags: v.optional(
+                  v.object({
+                    /**
+                     * The list of patterns of Git tags that, when pushed, are to be included as criteria that starts the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters
+                     */
+                    includes: v.optional(v.array(v.string())),
+                    /**
+                     * The list of patterns of Git tags that, when pushed, are to be excluded from starting the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters
+                     */
+                    excludes: v.optional(v.array(v.string())),
+                  }),
+                ),
+                /** The field that specifies to filter on branches for the push trigger configuration. */
+                branches: v.optional(
+                  v.object({
+                    /**
+                     * The list of patterns of Git branches that, when a commit is pushed, are to be included as criteria that starts the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    includes: v.optional(v.array(v.string())),
+                    /**
+                     * The list of patterns of Git branches that, when a commit is pushed, are to be excluded from starting the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    excludes: v.optional(v.array(v.string())),
+                  }),
+                ),
+                /** The field that specifies to filter on file paths for the push trigger configuration. */
+                filePaths: v.optional(
+                  v.object({
+                    /**
+                     * The list of patterns of Git repository file paths that, when a commit is pushed, are to be included as criteria that starts the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    includes: v.optional(v.array(v.string())),
+                    /**
+                     * The list of patterns of Git repository file paths that, when a commit is pushed, are to be excluded from starting the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    excludes: v.optional(v.array(v.string())),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /**
+           * The field where the repository event that will start the pipeline is specified as pull requests.
+           *
+           * Constraint: 1 to 3 entries
+           */
+          pullRequest: v.optional(
+            v.array(
+              v.object({
+                /**
+                 * The field that specifies which pull request events to filter on (OPEN, UPDATED, CLOSED) for the trigger configuration.
+                 *
+                 * Constraint: 1 to 3 entries
+                 */
+                events: v.optional(
+                  v.array(
+                    v.picklist(
+                      values[
+                        "triggers[].gitConfiguration.pullRequest[].events"
+                      ],
+                    ),
+                  ),
+                ),
+                /** The field that specifies to filter on branches for the pull request trigger configuration. */
+                branches: v.optional(
+                  v.object({
+                    /**
+                     * The list of patterns of Git branches that, when a commit is pushed, are to be included as criteria that starts the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    includes: v.optional(v.array(v.string())),
+                    /**
+                     * The list of patterns of Git branches that, when a commit is pushed, are to be excluded from starting the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    excludes: v.optional(v.array(v.string())),
+                  }),
+                ),
+                /** The field that specifies to filter on file paths for the pull request trigger configuration. */
+                filePaths: v.optional(
+                  v.object({
+                    /**
+                     * The list of patterns of Git repository file paths that, when a commit is pushed, are to be included as criteria that starts the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    includes: v.optional(v.array(v.string())),
+                    /**
+                     * The list of patterns of Git repository file paths that, when a commit is pushed, are to be excluded from starting the pipeline.
+                     *
+                     * Constraint: 1 to 8 entries, each entry 1 to 255 characters, each entry matching .*
+                     */
+                    excludes: v.optional(v.array(v.string())),
+                  }),
+                ),
+              }),
+            ),
+          ),
+        }),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/codepipeline/tags, UntagResource of aws/codepipeline/tags, which the
+  //   update doesn't make.
+  // TODO: tags[].key: check: 1 to 128 characters.
+  // TODO: tags[].value: check: 0 to 256 characters.
+  // TODO: GetPipeline doesn't return it.
+  /** The tags for the pipeline. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag's key.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        key: v.string(),
+        /**
+         * The tag's value.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: created is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  /** The date and time the pipeline was created, in timestamp format. */
+  Created: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time of the last update to the pipeline, in timestamp format. */
+  Updated: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) of the pipeline. */
+  PipelineArn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time that polling for source changes (periodic checks) was stopped for the pipeline, in timestamp format. */
+  PollingDisabledAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: CodePipelinePipelineCreateParams,
+): CreatePipelineInput => ({
+  pipeline: {
+    name: params.PipelineName,
+    roleArn: params.RoleArn,
+    artifactStore: params.ArtifactStore,
+    artifactStores: params.ArtifactStores,
+    stages: params.Stages,
+    executionMode: params.ExecutionMode,
+    pipelineType: params.PipelineType,
+    variables: params.Variables,
+    triggers: params.Triggers,
+  },
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: CodePipelinePipelineKey,
+  params: CodePipelinePipelineUpdateParams,
+): UpdatePipelineInput => ({
+  pipeline: {
+    name: key.PipelineName,
+    roleArn: params.RoleArn,
+    artifactStore: params.ArtifactStore,
+    artifactStores: params.ArtifactStores,
+    stages: params.Stages,
+    executionMode: params.ExecutionMode,
+    pipelineType: params.PipelineType,
+    variables: params.Variables,
+    triggers: params.Triggers,
+  },
+});
+
+const keyRequest = (key: CodePipelinePipelineKey) => ({
+  name: key.PipelineName,
+});
+
+const readParams = (output: GetPipelineOutput) => ({
+  RoleArn: output.pipeline?.roleArn,
+  ArtifactStore: output.pipeline?.artifactStore,
+  ArtifactStores: output.pipeline?.artifactStores,
+  Stages: output.pipeline?.stages,
+  Version: output.pipeline?.version,
+  ExecutionMode: output.pipeline?.executionMode,
+  PipelineType: output.pipeline?.pipelineType,
+  Variables: output.pipeline?.variables,
+  Triggers: output.pipeline?.triggers,
+  Created: output.metadata?.created,
+  Updated: output.metadata?.updated,
+  PipelineArn: output.metadata?.pipelineArn,
+  PollingDisabledAt: output.metadata?.pollingDisabledAt,
+});
+
+/**
+ * Defines stages, actions, artifact stores, and release settings for an
+ * automated delivery workflow.
+ *
+ * Follows the blueprint `aws/codepipeline/pipeline` at version 1.0.0.
+ */
+export const CodePipelinePipeline = codePipelinePipeline
+  .defineSchema(codePipelinePipelineItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   PipelineNameInUseException already exists.
+    // TODO: CreatePipeline returns the new declaration. With the CLI or API,
+    //   provision any required event-based change detection resources separately,
+    //   such as an EventBridge rule for CodeCommit or S3.
+    // TODO: The IAM service role must already exist when creating a pipeline
+    //   through the CLI or API.
+    // TODO: A newly created pipeline starts running automatically after
+    //   creation through the console or CloudFormation.
+    // TODO: the request of CreatePipeline leaves out pipeline.version, since
+    //   version is an output, which the params don't have.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const codePipeline = codePipelineClient();
+      try {
+        await codePipeline.createPipeline(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetPipeline leaves out version, which no field maps.
+    //   The version number of the pipeline.
+    read: async (key) => {
+      let output: GetPipelineOutput | undefined;
+      const codePipeline = codePipelineClient();
+      try {
+        output = await codePipeline.getPipeline(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, codePipeline.getPipeline);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("CodePipelinePipeline was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Existing SUPERSEDED or QUEUED executions are canceled after running
+    //   actions finish, and pending executions are canceled. Executions started
+    //   in PARALLEL mode continue independently of pipeline definition updates.
+    // TODO: the request of UpdatePipeline leaves out pipeline.version, since
+    //   version is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      const codePipeline = codePipelineClient();
+      try {
+        await codePipeline.updatePipeline(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a pipeline leaves the resources it used, including the
+    //   artifact bucket and deployment applications.
+    delete: async (key) => {
+      const codePipeline = codePipelineClient();
+      try {
+        await codePipeline.deletePipeline(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<CodePipelinePipelineDependencies>()
+  .deriveParams(async () => ({}));
+
+export type CodePipelinePipelineInstance = InstanceType<
+  typeof CodePipelinePipeline
+>;

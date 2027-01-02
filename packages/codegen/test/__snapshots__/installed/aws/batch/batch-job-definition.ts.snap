@@ -1,0 +1,2314 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  RegisterJobDefinitionInput,
+  DescribeJobDefinitionsOutput,
+} from "@notation/blueprints-aws-batch";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { batchClient } from "src/resources/batch/client";
+import type { EFSFileSystemInstance } from "src/resources/efs/efs-file-system";
+import type { EFSAccessPointInstance } from "src/resources/efs/efs-access-point";
+
+const values = (
+  await optionalPackage(
+    "batch",
+    () => import("@notation/blueprints-aws-batch/job-definition"),
+  )
+).values;
+
+export type BatchJobDefinitionKey = {
+  JobDefinitionArn: string;
+};
+
+export type BatchJobDefinitionCreateParams = {
+  JobDefinitionName: string;
+  Type: (typeof values)["type"][number];
+  Parameters?: Record<string, string>;
+  SchedulingPriority?: number;
+  ContainerProperties?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["ContainerProperties"]["value"]
+  >;
+  NodeProperties?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["NodeProperties"]["value"]
+  >;
+  RetryStrategy?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["RetryStrategy"]["value"]
+  >;
+  PropagateTags?: boolean;
+  Timeout?: v.InferOutput<(typeof batchJobDefinitionItems)["Timeout"]["value"]>;
+  Tags?: Record<string, string>;
+  PlatformCapabilities?: Array<(typeof values)["platformCapabilities"][number]>;
+  EksProperties?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["EksProperties"]["value"]
+  >;
+  EcsProperties?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["EcsProperties"]["value"]
+  >;
+  ConsumableResourceProperties?: v.InferOutput<
+    (typeof batchJobDefinitionItems)["ConsumableResourceProperties"]["value"]
+  >;
+};
+
+export type BatchJobDefinitionUpdateParams = {};
+
+export type BatchJobDefinitionReadResult = {
+  Revision?: number;
+  Status?: string;
+  ContainerOrchestrationType?: (typeof values)["containerOrchestrationType"][number];
+};
+
+export type BatchJobDefinitionSchema = {
+  Key: BatchJobDefinitionKey;
+  CreateParams: BatchJobDefinitionCreateParams;
+  UpdateParams: BatchJobDefinitionUpdateParams;
+  ReadResult: BatchJobDefinitionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BatchJobDefinitionDependencies = {
+  eFSFileSystem: EFSFileSystemInstance;
+  eFSAccessPoint: EFSAccessPointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns JobDefinitionArn.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/s3files/file-system, which has no resource in the package
+//   yet.
+// TODO: depend on aws/s3files/access-point, which has no resource in the
+//   package yet.
+// TODO: depend on aws/batch/consumable-resource, which has no resource in the
+//   package yet.
+const batchJobDefinition = resource<BatchJobDefinitionSchema>({
+  type: "aws/batch/BatchJobDefinition",
+  provider: "@notation/aws/resources/batch",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const batchJobDefinitionItems = {
+  /** The Amazon Resource Name (ARN) of the job definition. */
+  JobDefinitionArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the job definition to register. */
+  JobDefinitionName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The type of job definition. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+  /** Default parameter substitution placeholders to set in the job definition. */
+  Parameters: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The scheduling priority for jobs that are submitted with this job definition. */
+  SchedulingPriority: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: containerProperties.logConfiguration.secretOptions[].valueFrom: This
+  //   value can identify a Secrets Manager secret or a Systems Manager Parameter
+  //   Store parameter. A parameter in the job's Region can be specified by name
+  //   or ARN. For a parameter in another Region, specify its ARN.
+  // TODO: containerProperties.secrets[].valueFrom: This value can identify a
+  //   Secrets Manager secret or a Systems Manager Parameter Store parameter. A
+  //   parameter in the job's Region can be specified by name or ARN. For a
+  //   parameter in another Region, specify its ARN.
+  /** An object with properties specific to Amazon ECS-based single-node container-based jobs. */
+  ContainerProperties: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Required. */
+      image: v.optional(v.string()),
+      /** This parameter is deprecated, use resourceRequirements to specify the vCPU requirements for the job definition. */
+      vcpus: v.optional(v.pipe(v.number(), v.integer())),
+      /** This parameter is deprecated, use resourceRequirements to specify the memory requirements for the job definition. */
+      memory: v.optional(v.pipe(v.number(), v.integer())),
+      /** The command that's passed to the container. */
+      command: v.optional(v.array(v.string())),
+      /** The Amazon Resource Name (ARN) of the IAM role that the container can assume for Amazon Web Services permissions. */
+      jobRoleArn: v.optional(v.string()),
+      /** The Amazon Resource Name (ARN) of the execution role that Batch can assume. */
+      executionRoleArn: v.optional(v.string()),
+      /** A list of data volumes used in a job. */
+      volumes: v.optional(
+        v.array(
+          v.object({
+            /** The contents of the host parameter determine whether your data volume persists on the host container instance and where it's stored. */
+            host: v.optional(
+              v.object({
+                /** The path on the host container instance that's presented to the container. */
+                sourcePath: v.optional(v.string()),
+              }),
+            ),
+            /** The name of the volume. */
+            name: v.optional(v.string()),
+            /** This parameter is specified when you're using an Amazon Elastic File System file system for job storage. */
+            efsVolumeConfiguration: v.optional(
+              v.object({
+                /** The Amazon EFS file system ID to use. */
+                fileSystemId: v.string(),
+                /** The directory within the Amazon EFS file system to mount as the root directory inside the host. */
+                rootDirectory: v.optional(v.string()),
+                /** Determines whether to enable encryption for Amazon EFS data in transit between the Amazon ECS host and the Amazon EFS server. */
+                transitEncryption: v.optional(
+                  v.picklist(
+                    values[
+                      "containerProperties.volumes[].efsVolumeConfiguration.transitEncryption"
+                    ],
+                  ),
+                ),
+                /** The port to use when sending encrypted data between the Amazon ECS host and the Amazon EFS server. */
+                transitEncryptionPort: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+                /** The authorization configuration details for the Amazon EFS file system. */
+                authorizationConfig: v.optional(
+                  v.object({
+                    /** The Amazon EFS access point ID to use. */
+                    accessPointId: v.optional(v.string()),
+                    /** Whether or not to use the Batch job IAM role defined in a job definition when mounting the Amazon EFS file system. */
+                    iam: v.optional(
+                      v.picklist(
+                        values[
+                          "containerProperties.volumes[].efsVolumeConfiguration.authorizationConfig.iam"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** This parameter is specified when you're using an S3Files file system for job storage. */
+            s3filesVolumeConfiguration: v.optional(
+              v.object({
+                /** The Amazon Resource Name (ARN) of the S3Files file system to use. */
+                fileSystemArn: v.string(),
+                /** The directory within the S3Files file system to mount as the root directory. */
+                rootDirectory: v.optional(v.string()),
+                /** The port to use when sending encrypted data between the Amazon ECS host and the S3Files file system server. */
+                transitEncryptionPort: v.optional(
+                  v.pipe(v.number(), v.integer()),
+                ),
+                /** The Amazon Resource Name (ARN) of the S3Files access point to use. */
+                accessPointArn: v.optional(v.string()),
+              }),
+            ),
+          }),
+        ),
+      ),
+      /** The environment variables to pass to a container. */
+      environment: v.optional(
+        v.array(
+          v.object({
+            /** The name of the key-value pair. */
+            name: v.optional(v.string()),
+            /** The value of the key-value pair. */
+            value: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The mount points for data volumes in your container. */
+      mountPoints: v.optional(
+        v.array(
+          v.object({
+            /** The path on the container where the host volume is mounted. */
+            containerPath: v.optional(v.string()),
+            /** If this value is true, the container has read-only access to the volume. */
+            readOnly: v.optional(v.boolean()),
+            /** The name of the volume to mount. */
+            sourceVolume: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** When this parameter is true, the container is given read-only access to its root file system. */
+      readonlyRootFilesystem: v.optional(v.boolean()),
+      /** When this parameter is true, the container is given elevated permissions on the host container instance (similar to the root user). */
+      privileged: v.optional(v.boolean()),
+      /** A list of ulimits to set in the container. */
+      ulimits: v.optional(
+        v.array(
+          v.object({
+            /** The hard limit for the ulimit type. */
+            hardLimit: v.pipe(v.number(), v.integer()),
+            /** The type of the ulimit. */
+            name: v.string(),
+            /** The soft limit for the ulimit type. */
+            softLimit: v.pipe(v.number(), v.integer()),
+          }),
+        ),
+      ),
+      /** The user name to use inside the container. */
+      user: v.optional(v.string()),
+      /** The instance type to use for a multi-node parallel job. */
+      instanceType: v.optional(v.string()),
+      /** The type and amount of resources to assign to a container. */
+      resourceRequirements: v.optional(
+        v.array(
+          v.object({
+            /** The quantity of the specified resource to reserve for the container. */
+            value: v.string(),
+            /** The type of resource to assign to a container. */
+            type: v.picklist(
+              values["containerProperties.resourceRequirements[].type"],
+            ),
+          }),
+        ),
+      ),
+      /** Linux-specific modifications that are applied to the container, such as details for device mappings. */
+      linuxParameters: v.optional(
+        v.object({
+          /** Any of the host devices to expose to the container. */
+          devices: v.optional(
+            v.array(
+              v.object({
+                /** The path for the device on the host container instance. */
+                hostPath: v.string(),
+                /** The path inside the container that's used to expose the host device. */
+                containerPath: v.optional(v.string()),
+                /** The explicit permissions to provide to the container for the device. */
+                permissions: v.optional(
+                  v.array(
+                    v.picklist(
+                      values[
+                        "containerProperties.linuxParameters.devices[].permissions"
+                      ],
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          ),
+          /** If true, run an init process inside the container that forwards signals and reaps processes. */
+          initProcessEnabled: v.optional(v.boolean()),
+          /** The value for the size (in MiB) of the /dev/shm volume. */
+          sharedMemorySize: v.optional(v.pipe(v.number(), v.integer())),
+          /** The container path, mount options, and size (in MiB) of the tmpfs mount. */
+          tmpfs: v.optional(
+            v.array(
+              v.object({
+                /** The absolute file path in the container where the tmpfs volume is mounted. */
+                containerPath: v.string(),
+                /** The size (in MiB) of the tmpfs volume. */
+                size: v.pipe(v.number(), v.integer()),
+                /** The list of tmpfs volume mount options. */
+                mountOptions: v.optional(v.array(v.string())),
+              }),
+            ),
+          ),
+          /** The total amount of swap memory (in MiB) a container can use. */
+          maxSwap: v.optional(v.pipe(v.number(), v.integer())),
+          /** You can use this parameter to tune a container's memory swappiness behavior. */
+          swappiness: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** The log configuration specification for the container. */
+      logConfiguration: v.optional(
+        v.object({
+          /** The log driver to use for the container. */
+          logDriver: v.picklist(
+            values["containerProperties.logConfiguration.logDriver"],
+          ),
+          /** The configuration options to send to the log driver. */
+          options: v.optional(v.record(v.string(), v.string())),
+          /** The secrets to pass to the log configuration. */
+          secretOptions: v.optional(
+            v.array(
+              v.object({
+                /** The name of the secret. */
+                name: v.string(),
+                /** The secret to expose to the container. */
+                valueFrom: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The secrets for the container. */
+      secrets: v.optional(
+        v.array(
+          v.object({
+            /** The name of the secret. */
+            name: v.string(),
+            /** The secret to expose to the container. */
+            valueFrom: v.string(),
+          }),
+        ),
+      ),
+      /** The network configuration for jobs that are running on Fargate resources. */
+      networkConfiguration: v.optional(
+        v.object({
+          /** Indicates whether the job has a public IP address. */
+          assignPublicIp: v.optional(
+            v.picklist(
+              values["containerProperties.networkConfiguration.assignPublicIp"],
+            ),
+          ),
+        }),
+      ),
+      /** The platform configuration for jobs that are running on Fargate resources. */
+      fargatePlatformConfiguration: v.optional(
+        v.object({
+          /** The Fargate platform version where the jobs are running. */
+          platformVersion: v.optional(v.string()),
+        }),
+      ),
+      /** Determines whether execute command functionality is turned on for this task. */
+      enableExecuteCommand: v.optional(v.boolean()),
+      /** The amount of ephemeral storage to allocate for the task. */
+      ephemeralStorage: v.optional(
+        v.object({
+          /** The total amount, in GiB, of ephemeral storage to set for the task. */
+          sizeInGiB: v.pipe(v.number(), v.integer()),
+        }),
+      ),
+      /** An object that represents the compute environment architecture for Batch jobs on Fargate. */
+      runtimePlatform: v.optional(
+        v.object({
+          /** The operating system for the compute environment. */
+          operatingSystemFamily: v.optional(v.string()),
+          /** The vCPU architecture. */
+          cpuArchitecture: v.optional(v.string()),
+        }),
+      ),
+      /** The private repository authentication credentials to use. */
+      repositoryCredentials: v.optional(
+        v.object({
+          /** The Amazon Resource Name (ARN) of the secret containing the private repository credentials. */
+          credentialsParameter: v.string(),
+        }),
+      ),
+    }),
+  },
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].container.logConfiguration.secretOptions[].valueFrom:
+  //   This value can identify a Secrets Manager secret or a Systems Manager
+  //   Parameter Store parameter. A parameter in the job's Region can be specified
+  //   by name or ARN. For a parameter in another Region, specify its ARN.
+  // TODO: nodeProperties.nodeRangeProperties[].container.secrets[].valueFrom:
+  //   This value can identify a Secrets Manager secret or a Systems Manager
+  //   Parameter Store parameter. A parameter in the job's Region can be specified
+  //   by name or ARN. For a parameter in another Region, specify its ARN.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].logConfiguration.secretOptions[].valueFrom:
+  //   This value can identify a Secrets Manager secret or a Systems Manager
+  //   Parameter Store parameter. A parameter in the job's Region can be specified
+  //   by name or ARN. For a parameter in another Region, specify its ARN.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].secrets[].valueFrom:
+  //   This value can identify a Secrets Manager secret or a Systems Manager
+  //   Parameter Store parameter. A parameter in the job's Region can be specified
+  //   by name or ARN. For a parameter in another Region, specify its ARN.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.containers[].securityContext.capabilities.add:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.containers[].securityContext.capabilities.drop:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.containers[].securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.initContainers[].securityContext.capabilities.add:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.initContainers[].securityContext.capabilities.drop:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.initContainers[].securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.volumes[].emptyDir.sizeLimit:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   nodeProperties.nodeRangeProperties[].eksProperties.podProperties.securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  /** An object with properties specific to multi-node parallel jobs. */
+  NodeProperties: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The number of nodes that are associated with a multi-node parallel job. */
+      numNodes: v.pipe(v.number(), v.integer()),
+      /** Specifies the node index for the main node of a multi-node parallel job. */
+      mainNode: v.pipe(v.number(), v.integer()),
+      /** A list of node ranges and their properties that are associated with a multi-node parallel job. */
+      nodeRangeProperties: v.array(
+        v.object({
+          /** The range of nodes, using node index values. */
+          targetNodes: v.string(),
+          /** The container details for the node range. */
+          container: v.optional(
+            v.object({
+              /** Required. */
+              image: v.optional(v.string()),
+              /** This parameter is deprecated, use resourceRequirements to specify the vCPU requirements for the job definition. */
+              vcpus: v.optional(v.pipe(v.number(), v.integer())),
+              /** This parameter is deprecated, use resourceRequirements to specify the memory requirements for the job definition. */
+              memory: v.optional(v.pipe(v.number(), v.integer())),
+              /** The command that's passed to the container. */
+              command: v.optional(v.array(v.string())),
+              /** The Amazon Resource Name (ARN) of the IAM role that the container can assume for Amazon Web Services permissions. */
+              jobRoleArn: v.optional(v.string()),
+              /** The Amazon Resource Name (ARN) of the execution role that Batch can assume. */
+              executionRoleArn: v.optional(v.string()),
+              /** A list of data volumes used in a job. */
+              volumes: v.optional(
+                v.array(
+                  v.object({
+                    /** The contents of the host parameter determine whether your data volume persists on the host container instance and where it's stored. */
+                    host: v.optional(
+                      v.object({
+                        /** The path on the host container instance that's presented to the container. */
+                        sourcePath: v.optional(v.string()),
+                      }),
+                    ),
+                    /** The name of the volume. */
+                    name: v.optional(v.string()),
+                    /** This parameter is specified when you're using an Amazon Elastic File System file system for job storage. */
+                    efsVolumeConfiguration: v.optional(
+                      v.object({
+                        /** The Amazon EFS file system ID to use. */
+                        fileSystemId: v.string(),
+                        /** The directory within the Amazon EFS file system to mount as the root directory inside the host. */
+                        rootDirectory: v.optional(v.string()),
+                        /** Determines whether to enable encryption for Amazon EFS data in transit between the Amazon ECS host and the Amazon EFS server. */
+                        transitEncryption: v.optional(
+                          v.picklist(
+                            values[
+                              "nodeProperties.nodeRangeProperties[].container.volumes[].efsVolumeConfiguration.transitEncryption"
+                            ],
+                          ),
+                        ),
+                        /** The port to use when sending encrypted data between the Amazon ECS host and the Amazon EFS server. */
+                        transitEncryptionPort: v.optional(
+                          v.pipe(v.number(), v.integer()),
+                        ),
+                        /** The authorization configuration details for the Amazon EFS file system. */
+                        authorizationConfig: v.optional(
+                          v.object({
+                            /** The Amazon EFS access point ID to use. */
+                            accessPointId: v.optional(v.string()),
+                            /** Whether or not to use the Batch job IAM role defined in a job definition when mounting the Amazon EFS file system. */
+                            iam: v.optional(
+                              v.picklist(
+                                values[
+                                  "nodeProperties.nodeRangeProperties[].container.volumes[].efsVolumeConfiguration.authorizationConfig.iam"
+                                ],
+                              ),
+                            ),
+                          }),
+                        ),
+                      }),
+                    ),
+                    /** This parameter is specified when you're using an S3Files file system for job storage. */
+                    s3filesVolumeConfiguration: v.optional(
+                      v.object({
+                        /** The Amazon Resource Name (ARN) of the S3Files file system to use. */
+                        fileSystemArn: v.string(),
+                        /** The directory within the S3Files file system to mount as the root directory. */
+                        rootDirectory: v.optional(v.string()),
+                        /** The port to use when sending encrypted data between the Amazon ECS host and the S3Files file system server. */
+                        transitEncryptionPort: v.optional(
+                          v.pipe(v.number(), v.integer()),
+                        ),
+                        /** The Amazon Resource Name (ARN) of the S3Files access point to use. */
+                        accessPointArn: v.optional(v.string()),
+                      }),
+                    ),
+                  }),
+                ),
+              ),
+              /** The environment variables to pass to a container. */
+              environment: v.optional(
+                v.array(
+                  v.object({
+                    /** The name of the key-value pair. */
+                    name: v.optional(v.string()),
+                    /** The value of the key-value pair. */
+                    value: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** The mount points for data volumes in your container. */
+              mountPoints: v.optional(
+                v.array(
+                  v.object({
+                    /** The path on the container where the host volume is mounted. */
+                    containerPath: v.optional(v.string()),
+                    /** If this value is true, the container has read-only access to the volume. */
+                    readOnly: v.optional(v.boolean()),
+                    /** The name of the volume to mount. */
+                    sourceVolume: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** When this parameter is true, the container is given read-only access to its root file system. */
+              readonlyRootFilesystem: v.optional(v.boolean()),
+              /** When this parameter is true, the container is given elevated permissions on the host container instance (similar to the root user). */
+              privileged: v.optional(v.boolean()),
+              /** A list of ulimits to set in the container. */
+              ulimits: v.optional(
+                v.array(
+                  v.object({
+                    /** The hard limit for the ulimit type. */
+                    hardLimit: v.pipe(v.number(), v.integer()),
+                    /** The type of the ulimit. */
+                    name: v.string(),
+                    /** The soft limit for the ulimit type. */
+                    softLimit: v.pipe(v.number(), v.integer()),
+                  }),
+                ),
+              ),
+              /** The user name to use inside the container. */
+              user: v.optional(v.string()),
+              /** The instance type to use for a multi-node parallel job. */
+              instanceType: v.optional(v.string()),
+              /** The type and amount of resources to assign to a container. */
+              resourceRequirements: v.optional(
+                v.array(
+                  v.object({
+                    /** The quantity of the specified resource to reserve for the container. */
+                    value: v.string(),
+                    /** The type of resource to assign to a container. */
+                    type: v.picklist(
+                      values[
+                        "nodeProperties.nodeRangeProperties[].container.resourceRequirements[].type"
+                      ],
+                    ),
+                  }),
+                ),
+              ),
+              /** Linux-specific modifications that are applied to the container, such as details for device mappings. */
+              linuxParameters: v.optional(
+                v.object({
+                  /** Any of the host devices to expose to the container. */
+                  devices: v.optional(
+                    v.array(
+                      v.object({
+                        /** The path for the device on the host container instance. */
+                        hostPath: v.string(),
+                        /** The path inside the container that's used to expose the host device. */
+                        containerPath: v.optional(v.string()),
+                        /** The explicit permissions to provide to the container for the device. */
+                        permissions: v.optional(
+                          v.array(
+                            v.picklist(
+                              values[
+                                "nodeProperties.nodeRangeProperties[].container.linuxParameters.devices[].permissions"
+                              ],
+                            ),
+                          ),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** If true, run an init process inside the container that forwards signals and reaps processes. */
+                  initProcessEnabled: v.optional(v.boolean()),
+                  /** The value for the size (in MiB) of the /dev/shm volume. */
+                  sharedMemorySize: v.optional(v.pipe(v.number(), v.integer())),
+                  /** The container path, mount options, and size (in MiB) of the tmpfs mount. */
+                  tmpfs: v.optional(
+                    v.array(
+                      v.object({
+                        /** The absolute file path in the container where the tmpfs volume is mounted. */
+                        containerPath: v.string(),
+                        /** The size (in MiB) of the tmpfs volume. */
+                        size: v.pipe(v.number(), v.integer()),
+                        /** The list of tmpfs volume mount options. */
+                        mountOptions: v.optional(v.array(v.string())),
+                      }),
+                    ),
+                  ),
+                  /** The total amount of swap memory (in MiB) a container can use. */
+                  maxSwap: v.optional(v.pipe(v.number(), v.integer())),
+                  /** You can use this parameter to tune a container's memory swappiness behavior. */
+                  swappiness: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+              /** The log configuration specification for the container. */
+              logConfiguration: v.optional(
+                v.object({
+                  /** The log driver to use for the container. */
+                  logDriver: v.picklist(
+                    values[
+                      "nodeProperties.nodeRangeProperties[].container.logConfiguration.logDriver"
+                    ],
+                  ),
+                  /** The configuration options to send to the log driver. */
+                  options: v.optional(v.record(v.string(), v.string())),
+                  /** The secrets to pass to the log configuration. */
+                  secretOptions: v.optional(
+                    v.array(
+                      v.object({
+                        /** The name of the secret. */
+                        name: v.string(),
+                        /** The secret to expose to the container. */
+                        valueFrom: v.string(),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+              /** The secrets for the container. */
+              secrets: v.optional(
+                v.array(
+                  v.object({
+                    /** The name of the secret. */
+                    name: v.string(),
+                    /** The secret to expose to the container. */
+                    valueFrom: v.string(),
+                  }),
+                ),
+              ),
+              /** The network configuration for jobs that are running on Fargate resources. */
+              networkConfiguration: v.optional(
+                v.object({
+                  /** Indicates whether the job has a public IP address. */
+                  assignPublicIp: v.optional(
+                    v.picklist(
+                      values[
+                        "nodeProperties.nodeRangeProperties[].container.networkConfiguration.assignPublicIp"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+              /** The platform configuration for jobs that are running on Fargate resources. */
+              fargatePlatformConfiguration: v.optional(
+                v.object({
+                  /** The Fargate platform version where the jobs are running. */
+                  platformVersion: v.optional(v.string()),
+                }),
+              ),
+              /** Determines whether execute command functionality is turned on for this task. */
+              enableExecuteCommand: v.optional(v.boolean()),
+              /** The amount of ephemeral storage to allocate for the task. */
+              ephemeralStorage: v.optional(
+                v.object({
+                  /** The total amount, in GiB, of ephemeral storage to set for the task. */
+                  sizeInGiB: v.pipe(v.number(), v.integer()),
+                }),
+              ),
+              /** An object that represents the compute environment architecture for Batch jobs on Fargate. */
+              runtimePlatform: v.optional(
+                v.object({
+                  /** The operating system for the compute environment. */
+                  operatingSystemFamily: v.optional(v.string()),
+                  /** The vCPU architecture. */
+                  cpuArchitecture: v.optional(v.string()),
+                }),
+              ),
+              /** The private repository authentication credentials to use. */
+              repositoryCredentials: v.optional(
+                v.object({
+                  /** The Amazon Resource Name (ARN) of the secret containing the private repository credentials. */
+                  credentialsParameter: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** The instance types of the underlying host infrastructure of a multi-node parallel job. */
+          instanceTypes: v.optional(v.array(v.string())),
+          /** This is an object that represents the properties of the node range for a multi-node parallel job. */
+          ecsProperties: v.optional(
+            v.object({
+              /** An object that contains the properties for the Amazon ECS task definition of a job. */
+              taskProperties: v.array(
+                v.object({
+                  /** This object is a list of containers. */
+                  containers: v.array(
+                    v.object({
+                      /** The command that's passed to the container. */
+                      command: v.optional(v.array(v.string())),
+                      /** A list of containers that this container depends on. */
+                      dependsOn: v.optional(
+                        v.array(
+                          v.object({
+                            /** A unique identifier for the container. */
+                            containerName: v.optional(v.string()),
+                            /** The dependency condition of the container. */
+                            condition: v.optional(v.string()),
+                          }),
+                        ),
+                      ),
+                      /** The environment variables to pass to a container. */
+                      environment: v.optional(
+                        v.array(
+                          v.object({
+                            /** The name of the key-value pair. */
+                            name: v.optional(v.string()),
+                            /** The value of the key-value pair. */
+                            value: v.optional(v.string()),
+                          }),
+                        ),
+                      ),
+                      /** If the essential parameter of a container is marked as true, and that container fails or stops for any reason, all other containers that are part of the task are stopped. */
+                      essential: v.optional(v.boolean()),
+                      /** The FireLens configuration for the container. */
+                      firelensConfiguration: v.optional(
+                        v.object({
+                          /** The log router to use. */
+                          type: v.picklist(
+                            values[
+                              "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].firelensConfiguration.type"
+                            ],
+                          ),
+                          /** The options to use when configuring the log router. */
+                          options: v.optional(v.record(v.string(), v.string())),
+                        }),
+                      ),
+                      /** The image used to start a container. */
+                      image: v.string(),
+                      /** Linux-specific modifications that are applied to the container, such as Linux kernel capabilities. */
+                      linuxParameters: v.optional(
+                        v.object({
+                          /** Any of the host devices to expose to the container. */
+                          devices: v.optional(
+                            v.array(
+                              v.object({
+                                /** The path for the device on the host container instance. */
+                                hostPath: v.string(),
+                                /** The path inside the container that's used to expose the host device. */
+                                containerPath: v.optional(v.string()),
+                                /** The explicit permissions to provide to the container for the device. */
+                                permissions: v.optional(
+                                  v.array(
+                                    v.picklist(
+                                      values[
+                                        "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].linuxParameters.devices[].permissions"
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              }),
+                            ),
+                          ),
+                          /** If true, run an init process inside the container that forwards signals and reaps processes. */
+                          initProcessEnabled: v.optional(v.boolean()),
+                          /** The value for the size (in MiB) of the /dev/shm volume. */
+                          sharedMemorySize: v.optional(
+                            v.pipe(v.number(), v.integer()),
+                          ),
+                          /** The container path, mount options, and size (in MiB) of the tmpfs mount. */
+                          tmpfs: v.optional(
+                            v.array(
+                              v.object({
+                                /** The absolute file path in the container where the tmpfs volume is mounted. */
+                                containerPath: v.string(),
+                                /** The size (in MiB) of the tmpfs volume. */
+                                size: v.pipe(v.number(), v.integer()),
+                                /** The list of tmpfs volume mount options. */
+                                mountOptions: v.optional(v.array(v.string())),
+                              }),
+                            ),
+                          ),
+                          /** The total amount of swap memory (in MiB) a container can use. */
+                          maxSwap: v.optional(v.pipe(v.number(), v.integer())),
+                          /** You can use this parameter to tune a container's memory swappiness behavior. */
+                          swappiness: v.optional(
+                            v.pipe(v.number(), v.integer()),
+                          ),
+                        }),
+                      ),
+                      /** The log configuration specification for the container. */
+                      logConfiguration: v.optional(
+                        v.object({
+                          /** The log driver to use for the container. */
+                          logDriver: v.picklist(
+                            values[
+                              "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].logConfiguration.logDriver"
+                            ],
+                          ),
+                          /** The configuration options to send to the log driver. */
+                          options: v.optional(v.record(v.string(), v.string())),
+                          /** The secrets to pass to the log configuration. */
+                          secretOptions: v.optional(
+                            v.array(
+                              v.object({
+                                /** The name of the secret. */
+                                name: v.string(),
+                                /** The secret to expose to the container. */
+                                valueFrom: v.string(),
+                              }),
+                            ),
+                          ),
+                        }),
+                      ),
+                      /** The mount points for data volumes in your container. */
+                      mountPoints: v.optional(
+                        v.array(
+                          v.object({
+                            /** The path on the container where the host volume is mounted. */
+                            containerPath: v.optional(v.string()),
+                            /** If this value is true, the container has read-only access to the volume. */
+                            readOnly: v.optional(v.boolean()),
+                            /** The name of the volume to mount. */
+                            sourceVolume: v.optional(v.string()),
+                          }),
+                        ),
+                      ),
+                      /** The name of a container. */
+                      name: v.optional(v.string()),
+                      /** When this parameter is true, the container is given elevated privileges on the host container instance (similar to the root user). */
+                      privileged: v.optional(v.boolean()),
+                      /** When this parameter is true, the container is given read-only access to its root file system. */
+                      readonlyRootFilesystem: v.optional(v.boolean()),
+                      /** The private repository authentication credentials to use. */
+                      repositoryCredentials: v.optional(
+                        v.object({
+                          /** The Amazon Resource Name (ARN) of the secret containing the private repository credentials. */
+                          credentialsParameter: v.string(),
+                        }),
+                      ),
+                      /** The type and amount of a resource to assign to a container. */
+                      resourceRequirements: v.optional(
+                        v.array(
+                          v.object({
+                            /** The quantity of the specified resource to reserve for the container. */
+                            value: v.string(),
+                            /** The type of resource to assign to a container. */
+                            type: v.picklist(
+                              values[
+                                "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].containers[].resourceRequirements[].type"
+                              ],
+                            ),
+                          }),
+                        ),
+                      ),
+                      /** The secrets to pass to the container. */
+                      secrets: v.optional(
+                        v.array(
+                          v.object({
+                            /** The name of the secret. */
+                            name: v.string(),
+                            /** The secret to expose to the container. */
+                            valueFrom: v.string(),
+                          }),
+                        ),
+                      ),
+                      /** A list of ulimits to set in the container. */
+                      ulimits: v.optional(
+                        v.array(
+                          v.object({
+                            /** The hard limit for the ulimit type. */
+                            hardLimit: v.pipe(v.number(), v.integer()),
+                            /** The type of the ulimit. */
+                            name: v.string(),
+                            /** The soft limit for the ulimit type. */
+                            softLimit: v.pipe(v.number(), v.integer()),
+                          }),
+                        ),
+                      ),
+                      /** The user to use inside the container. */
+                      user: v.optional(v.string()),
+                      /** Time duration (in seconds) to wait before giving up on resolving dependencies for a container. */
+                      startTimeout: v.optional(v.pipe(v.number(), v.integer())),
+                      /** Time duration (in seconds) to wait before the container is forcefully killed if it doesn't exit normally on its own. */
+                      stopTimeout: v.optional(v.pipe(v.number(), v.integer())),
+                    }),
+                  ),
+                  /** The amount of ephemeral storage to allocate for the task. */
+                  ephemeralStorage: v.optional(
+                    v.object({
+                      /** The total amount, in GiB, of ephemeral storage to set for the task. */
+                      sizeInGiB: v.pipe(v.number(), v.integer()),
+                    }),
+                  ),
+                  /** The Amazon Resource Name (ARN) of the execution role that Batch can assume. */
+                  executionRoleArn: v.optional(v.string()),
+                  /** The Fargate platform version where the jobs are running. */
+                  platformVersion: v.optional(v.string()),
+                  /** The IPC resource namespace to use for the containers in the task. */
+                  ipcMode: v.optional(v.string()),
+                  /** The Amazon Resource Name (ARN) that's associated with the Amazon ECS task. */
+                  taskRoleArn: v.optional(v.string()),
+                  /** The process namespace to use for the containers in the task. */
+                  pidMode: v.optional(v.string()),
+                  /** The network configuration for jobs that are running on Fargate resources. */
+                  networkConfiguration: v.optional(
+                    v.object({
+                      /** Indicates whether the job has a public IP address. */
+                      assignPublicIp: v.optional(
+                        v.picklist(
+                          values[
+                            "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].networkConfiguration.assignPublicIp"
+                          ],
+                        ),
+                      ),
+                    }),
+                  ),
+                  /** An object that represents the compute environment architecture for Batch jobs on Fargate or Amazon ECS Managed Instances. */
+                  runtimePlatform: v.optional(
+                    v.object({
+                      /** The operating system for the compute environment. */
+                      operatingSystemFamily: v.optional(v.string()),
+                      /** The vCPU architecture. */
+                      cpuArchitecture: v.optional(v.string()),
+                    }),
+                  ),
+                  /** A list of volumes that are associated with the job. */
+                  volumes: v.optional(
+                    v.array(
+                      v.object({
+                        /** The contents of the host parameter determine whether your data volume persists on the host container instance and where it's stored. */
+                        host: v.optional(
+                          v.object({
+                            /** The path on the host container instance that's presented to the container. */
+                            sourcePath: v.optional(v.string()),
+                          }),
+                        ),
+                        /** The name of the volume. */
+                        name: v.optional(v.string()),
+                        /** This parameter is specified when you're using an Amazon Elastic File System file system for job storage. */
+                        efsVolumeConfiguration: v.optional(
+                          v.object({
+                            /** The Amazon EFS file system ID to use. */
+                            fileSystemId: v.string(),
+                            /** The directory within the Amazon EFS file system to mount as the root directory inside the host. */
+                            rootDirectory: v.optional(v.string()),
+                            /** Determines whether to enable encryption for Amazon EFS data in transit between the Amazon ECS host and the Amazon EFS server. */
+                            transitEncryption: v.optional(
+                              v.picklist(
+                                values[
+                                  "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].volumes[].efsVolumeConfiguration.transitEncryption"
+                                ],
+                              ),
+                            ),
+                            /** The port to use when sending encrypted data between the Amazon ECS host and the Amazon EFS server. */
+                            transitEncryptionPort: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** The authorization configuration details for the Amazon EFS file system. */
+                            authorizationConfig: v.optional(
+                              v.object({
+                                /** The Amazon EFS access point ID to use. */
+                                accessPointId: v.optional(v.string()),
+                                /** Whether or not to use the Batch job IAM role defined in a job definition when mounting the Amazon EFS file system. */
+                                iam: v.optional(
+                                  v.picklist(
+                                    values[
+                                      "nodeProperties.nodeRangeProperties[].ecsProperties.taskProperties[].volumes[].efsVolumeConfiguration.authorizationConfig.iam"
+                                    ],
+                                  ),
+                                ),
+                              }),
+                            ),
+                          }),
+                        ),
+                        /** This parameter is specified when you're using an S3Files file system for job storage. */
+                        s3filesVolumeConfiguration: v.optional(
+                          v.object({
+                            /** The Amazon Resource Name (ARN) of the S3Files file system to use. */
+                            fileSystemArn: v.string(),
+                            /** The directory within the S3Files file system to mount as the root directory. */
+                            rootDirectory: v.optional(v.string()),
+                            /** The port to use when sending encrypted data between the Amazon ECS host and the S3Files file system server. */
+                            transitEncryptionPort: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** The Amazon Resource Name (ARN) of the S3Files access point to use. */
+                            accessPointArn: v.optional(v.string()),
+                          }),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** Determines whether execute command functionality is turned on for this task. */
+                  enableExecuteCommand: v.optional(v.boolean()),
+                  /** The network mode to use for the task. */
+                  networkMode: v.optional(v.string()),
+                }),
+              ),
+            }),
+          ),
+          /** This is an object that represents the properties of the node range for a multi-node parallel job. */
+          eksProperties: v.optional(
+            v.object({
+              /** The properties for the Kubernetes pod resources of a job. */
+              podProperties: v.optional(
+                v.object({
+                  /** The name of the service account that's used to run the pod. */
+                  serviceAccountName: v.optional(v.string()),
+                  /** Indicates if the pod uses the hosts' network IP address. */
+                  hostNetwork: v.optional(v.boolean()),
+                  /** The DNS policy for the pod. */
+                  dnsPolicy: v.optional(
+                    v.picklist(
+                      values[
+                        "nodeProperties.nodeRangeProperties[].eksProperties.podProperties.dnsPolicy"
+                      ],
+                    ),
+                  ),
+                  /** References a Kubernetes secret resource. */
+                  imagePullSecrets: v.optional(
+                    v.array(
+                      v.object({
+                        /** Provides a unique identifier for the ImagePullSecret. */
+                        name: v.string(),
+                      }),
+                    ),
+                  ),
+                  /** The properties of the container that's used on the Amazon EKS pod. */
+                  containers: v.optional(
+                    v.array(
+                      v.object({
+                        /** The name of the container. */
+                        name: v.optional(v.string()),
+                        /** The Docker image used to start the container. */
+                        image: v.string(),
+                        /** The image pull policy for the container. */
+                        imagePullPolicy: v.optional(v.string()),
+                        /** The entrypoint for the container. */
+                        command: v.optional(v.array(v.string())),
+                        /** An array of arguments to the entrypoint. */
+                        args: v.optional(v.array(v.string())),
+                        /** The environment variables to pass to a container. */
+                        env: v.optional(
+                          v.array(
+                            v.object({
+                              /** The name of the environment variable. */
+                              name: v.string(),
+                              /** The value of the environment variable. */
+                              value: v.optional(v.string()),
+                            }),
+                          ),
+                        ),
+                        /** The type and amount of resources to assign to a container. */
+                        resources: v.optional(
+                          v.object({
+                            /** The type and quantity of the resources to reserve for the container. */
+                            limits: v.optional(
+                              v.record(v.string(), v.string()),
+                            ),
+                            /** The type and quantity of the resources to request for the container. */
+                            requests: v.optional(
+                              v.record(v.string(), v.string()),
+                            ),
+                          }),
+                        ),
+                        /** The volume mounts for the container. */
+                        volumeMounts: v.optional(
+                          v.array(
+                            v.object({
+                              /** The name the volume mount. */
+                              name: v.optional(v.string()),
+                              /** The path on the container where the volume is mounted. */
+                              mountPath: v.optional(v.string()),
+                              /** A sub-path inside the referenced volume instead of its root. */
+                              subPath: v.optional(v.string()),
+                              /** If this value is true, the container has read-only access to the volume. */
+                              readOnly: v.optional(v.boolean()),
+                            }),
+                          ),
+                        ),
+                        /** The security context for a job. */
+                        securityContext: v.optional(
+                          v.object({
+                            /** When this parameter is specified, the container is run as the specified user ID (uid). */
+                            runAsUser: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** When this parameter is specified, the container is run as the specified group ID (gid). */
+                            runAsGroup: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** When this parameter is true, the container is given elevated permissions on the host container instance. */
+                            privileged: v.optional(v.boolean()),
+                            /** Whether or not a container or a Kubernetes pod is allowed to gain more privileges than its parent process. */
+                            allowPrivilegeEscalation: v.optional(v.boolean()),
+                            /** When this parameter is true, the container is given read-only access to its root file system. */
+                            readOnlyRootFilesystem: v.optional(v.boolean()),
+                            /** When this parameter is specified, the container is run as a user with a uid other than 0. */
+                            runAsNonRoot: v.optional(v.boolean()),
+                            /** Adds or removes Linux capabilities from the container's default capability set. */
+                            capabilities: v.optional(
+                              v.object({
+                                /**
+                                 * The Linux capabilities to add to the default capability set for the container.
+                                 *
+                                 * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                                 */
+                                add: v.optional(v.array(v.string())),
+                                /**
+                                 * The Linux capabilities to remove from the default capability set for the container.
+                                 *
+                                 * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                                 */
+                                drop: v.optional(v.array(v.string())),
+                              }),
+                            ),
+                            /** The seccomp profile for the container. */
+                            seccompProfile: v.optional(
+                              v.object({
+                                /** The seccomp profile type can be one of the following values: */
+                                type: v.picklist(
+                                  values[
+                                    "nodeProperties.nodeRangeProperties[].eksProperties.podProperties.containers[].securityContext.seccompProfile.type"
+                                  ],
+                                ),
+                                /**
+                                 * The path of the profile on the node, relative to the configured seccomp profile location.
+                                 *
+                                 * Constraint: 1 to 4095 characters
+                                 */
+                                localhostProfile: v.optional(v.string()),
+                              }),
+                            ),
+                          }),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** These containers run before application containers, always runs to completion, and must complete successfully before the next container starts. */
+                  initContainers: v.optional(
+                    v.array(
+                      v.object({
+                        /** The name of the container. */
+                        name: v.optional(v.string()),
+                        /** The Docker image used to start the container. */
+                        image: v.string(),
+                        /** The image pull policy for the container. */
+                        imagePullPolicy: v.optional(v.string()),
+                        /** The entrypoint for the container. */
+                        command: v.optional(v.array(v.string())),
+                        /** An array of arguments to the entrypoint. */
+                        args: v.optional(v.array(v.string())),
+                        /** The environment variables to pass to a container. */
+                        env: v.optional(
+                          v.array(
+                            v.object({
+                              /** The name of the environment variable. */
+                              name: v.string(),
+                              /** The value of the environment variable. */
+                              value: v.optional(v.string()),
+                            }),
+                          ),
+                        ),
+                        /** The type and amount of resources to assign to a container. */
+                        resources: v.optional(
+                          v.object({
+                            /** The type and quantity of the resources to reserve for the container. */
+                            limits: v.optional(
+                              v.record(v.string(), v.string()),
+                            ),
+                            /** The type and quantity of the resources to request for the container. */
+                            requests: v.optional(
+                              v.record(v.string(), v.string()),
+                            ),
+                          }),
+                        ),
+                        /** The volume mounts for the container. */
+                        volumeMounts: v.optional(
+                          v.array(
+                            v.object({
+                              /** The name the volume mount. */
+                              name: v.optional(v.string()),
+                              /** The path on the container where the volume is mounted. */
+                              mountPath: v.optional(v.string()),
+                              /** A sub-path inside the referenced volume instead of its root. */
+                              subPath: v.optional(v.string()),
+                              /** If this value is true, the container has read-only access to the volume. */
+                              readOnly: v.optional(v.boolean()),
+                            }),
+                          ),
+                        ),
+                        /** The security context for a job. */
+                        securityContext: v.optional(
+                          v.object({
+                            /** When this parameter is specified, the container is run as the specified user ID (uid). */
+                            runAsUser: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** When this parameter is specified, the container is run as the specified group ID (gid). */
+                            runAsGroup: v.optional(
+                              v.pipe(v.number(), v.integer()),
+                            ),
+                            /** When this parameter is true, the container is given elevated permissions on the host container instance. */
+                            privileged: v.optional(v.boolean()),
+                            /** Whether or not a container or a Kubernetes pod is allowed to gain more privileges than its parent process. */
+                            allowPrivilegeEscalation: v.optional(v.boolean()),
+                            /** When this parameter is true, the container is given read-only access to its root file system. */
+                            readOnlyRootFilesystem: v.optional(v.boolean()),
+                            /** When this parameter is specified, the container is run as a user with a uid other than 0. */
+                            runAsNonRoot: v.optional(v.boolean()),
+                            /** Adds or removes Linux capabilities from the container's default capability set. */
+                            capabilities: v.optional(
+                              v.object({
+                                /**
+                                 * The Linux capabilities to add to the default capability set for the container.
+                                 *
+                                 * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                                 */
+                                add: v.optional(v.array(v.string())),
+                                /**
+                                 * The Linux capabilities to remove from the default capability set for the container.
+                                 *
+                                 * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                                 */
+                                drop: v.optional(v.array(v.string())),
+                              }),
+                            ),
+                            /** The seccomp profile for the container. */
+                            seccompProfile: v.optional(
+                              v.object({
+                                /** The seccomp profile type can be one of the following values: */
+                                type: v.picklist(
+                                  values[
+                                    "nodeProperties.nodeRangeProperties[].eksProperties.podProperties.initContainers[].securityContext.seccompProfile.type"
+                                  ],
+                                ),
+                                /**
+                                 * The path of the profile on the node, relative to the configured seccomp profile location.
+                                 *
+                                 * Constraint: 1 to 4095 characters
+                                 */
+                                localhostProfile: v.optional(v.string()),
+                              }),
+                            ),
+                          }),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** Specifies the volumes for a job definition that uses Amazon EKS resources. */
+                  volumes: v.optional(
+                    v.array(
+                      v.object({
+                        /** The name of the volume. */
+                        name: v.string(),
+                        /** Specifies the configuration of a Kubernetes hostPath volume. */
+                        hostPath: v.optional(
+                          v.object({
+                            /** The path of the file or directory on the host to mount into containers on the pod. */
+                            path: v.optional(v.string()),
+                          }),
+                        ),
+                        /** Specifies the configuration of a Kubernetes emptyDir volume. */
+                        emptyDir: v.optional(
+                          v.object({
+                            /** The medium to store the volume. */
+                            medium: v.optional(v.string()),
+                            /**
+                             * The maximum size of the volume.
+                             *
+                             * Constraint: 1 to 256 characters
+                             */
+                            sizeLimit: v.optional(v.string()),
+                          }),
+                        ),
+                        /** Specifies the configuration of a Kubernetes secret volume. */
+                        secret: v.optional(
+                          v.object({
+                            /** The name of the secret. */
+                            secretName: v.string(),
+                            /** Specifies whether the secret or the secret's keys must be defined. */
+                            optional: v.optional(v.boolean()),
+                          }),
+                        ),
+                        /** Specifies the configuration of a Kubernetes persistentVolumeClaim bounded to a persistentVolume. */
+                        persistentVolumeClaim: v.optional(
+                          v.object({
+                            /** The name of the persistentVolumeClaim bounded to a persistentVolume. */
+                            claimName: v.string(),
+                            /** An optional boolean value indicating if the mount is read only. */
+                            readOnly: v.optional(v.boolean()),
+                          }),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** Metadata about the Kubernetes pod. */
+                  metadata: v.optional(
+                    v.object({
+                      /** Key-value pairs used to identify, sort, and organize cube resources. */
+                      labels: v.optional(v.record(v.string(), v.string())),
+                      /** Key-value pairs used to attach arbitrary, non-identifying metadata to Kubernetes objects. */
+                      annotations: v.optional(v.record(v.string(), v.string())),
+                      /** The namespace of the Amazon EKS cluster. */
+                      namespace: v.optional(v.string()),
+                    }),
+                  ),
+                  /** Indicates if the processes in a container are shared, or visible, to other containers in the same pod. */
+                  shareProcessNamespace: v.optional(v.boolean()),
+                  /** The security context to apply to the pod. */
+                  securityContext: v.optional(
+                    v.object({
+                      /** The user ID that runs containers in the pod when a container does not specify its own user ID. */
+                      runAsUser: v.optional(v.pipe(v.number(), v.integer())),
+                      /** The primary group ID that runs containers in the pod when a container does not specify its own group ID. */
+                      runAsGroup: v.optional(v.pipe(v.number(), v.integer())),
+                      /** Specifies whether Kubernetes validates that containers in the pod don't run as the root user unless a container specifies an overriding value. */
+                      runAsNonRoot: v.optional(v.boolean()),
+                      /** The default seccomp profile for containers in the pod. */
+                      seccompProfile: v.optional(
+                        v.object({
+                          /** The seccomp profile type can be one of the following values: */
+                          type: v.picklist(
+                            values[
+                              "nodeProperties.nodeRangeProperties[].eksProperties.podProperties.securityContext.seccompProfile.type"
+                            ],
+                          ),
+                          /**
+                           * The path of the profile on the node, relative to the configured seccomp profile location.
+                           *
+                           * Constraint: 1 to 4095 characters
+                           */
+                          localhostProfile: v.optional(v.string()),
+                        }),
+                      ),
+                      /** A special supplemental group that is applied to all containers in the pod. */
+                      fsGroup: v.optional(v.pipe(v.number(), v.integer())),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** Contains a list of consumable resources required by a job. */
+          consumableResourceProperties: v.optional(
+            v.object({
+              /** The list of consumable resources required by a job. */
+              consumableResourceList: v.optional(
+                v.array(
+                  v.object({
+                    /** The name or ARN of the consumable resource. */
+                    consumableResource: v.optional(v.string()),
+                    /** The quantity of the consumable resource that is needed. */
+                    quantity: v.optional(v.pipe(v.number(), v.integer())),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** The retry strategy to use for failed jobs that are submitted with this job definition. */
+  RetryStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The number of times to move a job to the RUNNABLE status. */
+      attempts: v.optional(v.pipe(v.number(), v.integer())),
+      /** Array of up to 5 objects that specify the conditions where jobs are retried or failed. */
+      evaluateOnExit: v.optional(
+        v.array(
+          v.object({
+            /** Contains a glob pattern to match against the StatusReason returned for a job. */
+            onStatusReason: v.optional(v.string()),
+            /** Contains a glob pattern to match against the Reason returned for a job. */
+            onReason: v.optional(v.string()),
+            /** Contains a glob pattern to match against the decimal representation of the ExitCode returned for a job. */
+            onExitCode: v.optional(v.string()),
+            /** Specifies the action to take if all of the specified conditions (onStatusReason, onReason, and onExitCode) are met. */
+            action: v.picklist(values["retryStrategy.evaluateOnExit[].action"]),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: When propagation is enabled, a job's tag takes precedence over a job
+  //   definition tag with the same key. The job fails if the combined tags exceed
+  //   50.
+  /** Specifies whether to propagate the tags from the job or job definition to the corresponding Amazon ECS task. */
+  PropagateTags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** The timeout configuration for jobs that are submitted with this job definition, after which Batch terminates your jobs if they have not finished. */
+  Timeout: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The job timeout time (in seconds) that's measured from the job attempt's startedAt timestamp. */
+      attemptDurationSeconds: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/batch/tags,
+  //   UntagResource of aws/batch/tags, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * The tags that you apply to the job definition to help you categorize and organize your resources.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The platform capabilities required by the job definition. */
+  PlatformCapabilities: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.platformCapabilities)),
+  },
+  // TODO:
+  //   eksProperties.podProperties.containers[].securityContext.capabilities.add:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   eksProperties.podProperties.containers[].securityContext.capabilities.drop:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   eksProperties.podProperties.containers[].securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  // TODO:
+  //   eksProperties.podProperties.initContainers[].securityContext.capabilities.add:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   eksProperties.podProperties.initContainers[].securityContext.capabilities.drop:
+  //   check: 0 to 64 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   eksProperties.podProperties.initContainers[].securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  // TODO: eksProperties.podProperties.volumes[].emptyDir.sizeLimit: check: 1 to
+  //   256 characters.
+  // TODO:
+  //   eksProperties.podProperties.securityContext.seccompProfile.localhostProfile:
+  //   check: 1 to 4095 characters.
+  /** An object with properties that are specific to Amazon EKS-based jobs. */
+  EksProperties: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The properties for the Kubernetes pod resources of a job. */
+      podProperties: v.optional(
+        v.object({
+          /** The name of the service account that's used to run the pod. */
+          serviceAccountName: v.optional(v.string()),
+          /** Indicates if the pod uses the hosts' network IP address. */
+          hostNetwork: v.optional(v.boolean()),
+          /** The DNS policy for the pod. */
+          dnsPolicy: v.optional(
+            v.picklist(values["eksProperties.podProperties.dnsPolicy"]),
+          ),
+          /** References a Kubernetes secret resource. */
+          imagePullSecrets: v.optional(
+            v.array(
+              v.object({
+                /** Provides a unique identifier for the ImagePullSecret. */
+                name: v.string(),
+              }),
+            ),
+          ),
+          /** The properties of the container that's used on the Amazon EKS pod. */
+          containers: v.optional(
+            v.array(
+              v.object({
+                /** The name of the container. */
+                name: v.optional(v.string()),
+                /** The Docker image used to start the container. */
+                image: v.string(),
+                /** The image pull policy for the container. */
+                imagePullPolicy: v.optional(v.string()),
+                /** The entrypoint for the container. */
+                command: v.optional(v.array(v.string())),
+                /** An array of arguments to the entrypoint. */
+                args: v.optional(v.array(v.string())),
+                /** The environment variables to pass to a container. */
+                env: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the environment variable. */
+                      name: v.string(),
+                      /** The value of the environment variable. */
+                      value: v.optional(v.string()),
+                    }),
+                  ),
+                ),
+                /** The type and amount of resources to assign to a container. */
+                resources: v.optional(
+                  v.object({
+                    /** The type and quantity of the resources to reserve for the container. */
+                    limits: v.optional(v.record(v.string(), v.string())),
+                    /** The type and quantity of the resources to request for the container. */
+                    requests: v.optional(v.record(v.string(), v.string())),
+                  }),
+                ),
+                /** The volume mounts for the container. */
+                volumeMounts: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name the volume mount. */
+                      name: v.optional(v.string()),
+                      /** The path on the container where the volume is mounted. */
+                      mountPath: v.optional(v.string()),
+                      /** A sub-path inside the referenced volume instead of its root. */
+                      subPath: v.optional(v.string()),
+                      /** If this value is true, the container has read-only access to the volume. */
+                      readOnly: v.optional(v.boolean()),
+                    }),
+                  ),
+                ),
+                /** The security context for a job. */
+                securityContext: v.optional(
+                  v.object({
+                    /** When this parameter is specified, the container is run as the specified user ID (uid). */
+                    runAsUser: v.optional(v.pipe(v.number(), v.integer())),
+                    /** When this parameter is specified, the container is run as the specified group ID (gid). */
+                    runAsGroup: v.optional(v.pipe(v.number(), v.integer())),
+                    /** When this parameter is true, the container is given elevated permissions on the host container instance. */
+                    privileged: v.optional(v.boolean()),
+                    /** Whether or not a container or a Kubernetes pod is allowed to gain more privileges than its parent process. */
+                    allowPrivilegeEscalation: v.optional(v.boolean()),
+                    /** When this parameter is true, the container is given read-only access to its root file system. */
+                    readOnlyRootFilesystem: v.optional(v.boolean()),
+                    /** When this parameter is specified, the container is run as a user with a uid other than 0. */
+                    runAsNonRoot: v.optional(v.boolean()),
+                    /** Adds or removes Linux capabilities from the container's default capability set. */
+                    capabilities: v.optional(
+                      v.object({
+                        /**
+                         * The Linux capabilities to add to the default capability set for the container.
+                         *
+                         * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                         */
+                        add: v.optional(v.array(v.string())),
+                        /**
+                         * The Linux capabilities to remove from the default capability set for the container.
+                         *
+                         * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                         */
+                        drop: v.optional(v.array(v.string())),
+                      }),
+                    ),
+                    /** The seccomp profile for the container. */
+                    seccompProfile: v.optional(
+                      v.object({
+                        /** The seccomp profile type can be one of the following values: */
+                        type: v.picklist(
+                          values[
+                            "eksProperties.podProperties.containers[].securityContext.seccompProfile.type"
+                          ],
+                        ),
+                        /**
+                         * The path of the profile on the node, relative to the configured seccomp profile location.
+                         *
+                         * Constraint: 1 to 4095 characters
+                         */
+                        localhostProfile: v.optional(v.string()),
+                      }),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /** These containers run before application containers, always runs to completion, and must complete successfully before the next container starts. */
+          initContainers: v.optional(
+            v.array(
+              v.object({
+                /** The name of the container. */
+                name: v.optional(v.string()),
+                /** The Docker image used to start the container. */
+                image: v.string(),
+                /** The image pull policy for the container. */
+                imagePullPolicy: v.optional(v.string()),
+                /** The entrypoint for the container. */
+                command: v.optional(v.array(v.string())),
+                /** An array of arguments to the entrypoint. */
+                args: v.optional(v.array(v.string())),
+                /** The environment variables to pass to a container. */
+                env: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name of the environment variable. */
+                      name: v.string(),
+                      /** The value of the environment variable. */
+                      value: v.optional(v.string()),
+                    }),
+                  ),
+                ),
+                /** The type and amount of resources to assign to a container. */
+                resources: v.optional(
+                  v.object({
+                    /** The type and quantity of the resources to reserve for the container. */
+                    limits: v.optional(v.record(v.string(), v.string())),
+                    /** The type and quantity of the resources to request for the container. */
+                    requests: v.optional(v.record(v.string(), v.string())),
+                  }),
+                ),
+                /** The volume mounts for the container. */
+                volumeMounts: v.optional(
+                  v.array(
+                    v.object({
+                      /** The name the volume mount. */
+                      name: v.optional(v.string()),
+                      /** The path on the container where the volume is mounted. */
+                      mountPath: v.optional(v.string()),
+                      /** A sub-path inside the referenced volume instead of its root. */
+                      subPath: v.optional(v.string()),
+                      /** If this value is true, the container has read-only access to the volume. */
+                      readOnly: v.optional(v.boolean()),
+                    }),
+                  ),
+                ),
+                /** The security context for a job. */
+                securityContext: v.optional(
+                  v.object({
+                    /** When this parameter is specified, the container is run as the specified user ID (uid). */
+                    runAsUser: v.optional(v.pipe(v.number(), v.integer())),
+                    /** When this parameter is specified, the container is run as the specified group ID (gid). */
+                    runAsGroup: v.optional(v.pipe(v.number(), v.integer())),
+                    /** When this parameter is true, the container is given elevated permissions on the host container instance. */
+                    privileged: v.optional(v.boolean()),
+                    /** Whether or not a container or a Kubernetes pod is allowed to gain more privileges than its parent process. */
+                    allowPrivilegeEscalation: v.optional(v.boolean()),
+                    /** When this parameter is true, the container is given read-only access to its root file system. */
+                    readOnlyRootFilesystem: v.optional(v.boolean()),
+                    /** When this parameter is specified, the container is run as a user with a uid other than 0. */
+                    runAsNonRoot: v.optional(v.boolean()),
+                    /** Adds or removes Linux capabilities from the container's default capability set. */
+                    capabilities: v.optional(
+                      v.object({
+                        /**
+                         * The Linux capabilities to add to the default capability set for the container.
+                         *
+                         * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                         */
+                        add: v.optional(v.array(v.string())),
+                        /**
+                         * The Linux capabilities to remove from the default capability set for the container.
+                         *
+                         * Constraint: 0 to 64 entries, each entry 1 to 128 characters
+                         */
+                        drop: v.optional(v.array(v.string())),
+                      }),
+                    ),
+                    /** The seccomp profile for the container. */
+                    seccompProfile: v.optional(
+                      v.object({
+                        /** The seccomp profile type can be one of the following values: */
+                        type: v.picklist(
+                          values[
+                            "eksProperties.podProperties.initContainers[].securityContext.seccompProfile.type"
+                          ],
+                        ),
+                        /**
+                         * The path of the profile on the node, relative to the configured seccomp profile location.
+                         *
+                         * Constraint: 1 to 4095 characters
+                         */
+                        localhostProfile: v.optional(v.string()),
+                      }),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /** Specifies the volumes for a job definition that uses Amazon EKS resources. */
+          volumes: v.optional(
+            v.array(
+              v.object({
+                /** The name of the volume. */
+                name: v.string(),
+                /** Specifies the configuration of a Kubernetes hostPath volume. */
+                hostPath: v.optional(
+                  v.object({
+                    /** The path of the file or directory on the host to mount into containers on the pod. */
+                    path: v.optional(v.string()),
+                  }),
+                ),
+                /** Specifies the configuration of a Kubernetes emptyDir volume. */
+                emptyDir: v.optional(
+                  v.object({
+                    /** The medium to store the volume. */
+                    medium: v.optional(v.string()),
+                    /**
+                     * The maximum size of the volume.
+                     *
+                     * Constraint: 1 to 256 characters
+                     */
+                    sizeLimit: v.optional(v.string()),
+                  }),
+                ),
+                /** Specifies the configuration of a Kubernetes secret volume. */
+                secret: v.optional(
+                  v.object({
+                    /** The name of the secret. */
+                    secretName: v.string(),
+                    /** Specifies whether the secret or the secret's keys must be defined. */
+                    optional: v.optional(v.boolean()),
+                  }),
+                ),
+                /** Specifies the configuration of a Kubernetes persistentVolumeClaim bounded to a persistentVolume. */
+                persistentVolumeClaim: v.optional(
+                  v.object({
+                    /** The name of the persistentVolumeClaim bounded to a persistentVolume. */
+                    claimName: v.string(),
+                    /** An optional boolean value indicating if the mount is read only. */
+                    readOnly: v.optional(v.boolean()),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /** Metadata about the Kubernetes pod. */
+          metadata: v.optional(
+            v.object({
+              /** Key-value pairs used to identify, sort, and organize cube resources. */
+              labels: v.optional(v.record(v.string(), v.string())),
+              /** Key-value pairs used to attach arbitrary, non-identifying metadata to Kubernetes objects. */
+              annotations: v.optional(v.record(v.string(), v.string())),
+              /** The namespace of the Amazon EKS cluster. */
+              namespace: v.optional(v.string()),
+            }),
+          ),
+          /** Indicates if the processes in a container are shared, or visible, to other containers in the same pod. */
+          shareProcessNamespace: v.optional(v.boolean()),
+          /** The security context to apply to the pod. */
+          securityContext: v.optional(
+            v.object({
+              /** The user ID that runs containers in the pod when a container does not specify its own user ID. */
+              runAsUser: v.optional(v.pipe(v.number(), v.integer())),
+              /** The primary group ID that runs containers in the pod when a container does not specify its own group ID. */
+              runAsGroup: v.optional(v.pipe(v.number(), v.integer())),
+              /** Specifies whether Kubernetes validates that containers in the pod don't run as the root user unless a container specifies an overriding value. */
+              runAsNonRoot: v.optional(v.boolean()),
+              /** The default seccomp profile for containers in the pod. */
+              seccompProfile: v.optional(
+                v.object({
+                  /** The seccomp profile type can be one of the following values: */
+                  type: v.picklist(
+                    values[
+                      "eksProperties.podProperties.securityContext.seccompProfile.type"
+                    ],
+                  ),
+                  /**
+                   * The path of the profile on the node, relative to the configured seccomp profile location.
+                   *
+                   * Constraint: 1 to 4095 characters
+                   */
+                  localhostProfile: v.optional(v.string()),
+                }),
+              ),
+              /** A special supplemental group that is applied to all containers in the pod. */
+              fsGroup: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO:
+  //   ecsProperties.taskProperties[].containers[].logConfiguration.secretOptions[].valueFrom:
+  //   This value can identify a Secrets Manager secret or a Systems Manager
+  //   Parameter Store parameter. A parameter in the job's Region can be specified
+  //   by name or ARN. For a parameter in another Region, specify its ARN.
+  // TODO: ecsProperties.taskProperties[].containers[].secrets[].valueFrom: This
+  //   value can identify a Secrets Manager secret or a Systems Manager Parameter
+  //   Store parameter. A parameter in the job's Region can be specified by name
+  //   or ARN. For a parameter in another Region, specify its ARN.
+  /** An object with properties that are specific to Amazon ECS-based jobs. */
+  EcsProperties: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** An object that contains the properties for the Amazon ECS task definition of a job. */
+      taskProperties: v.array(
+        v.object({
+          /** This object is a list of containers. */
+          containers: v.array(
+            v.object({
+              /** The command that's passed to the container. */
+              command: v.optional(v.array(v.string())),
+              /** A list of containers that this container depends on. */
+              dependsOn: v.optional(
+                v.array(
+                  v.object({
+                    /** A unique identifier for the container. */
+                    containerName: v.optional(v.string()),
+                    /** The dependency condition of the container. */
+                    condition: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** The environment variables to pass to a container. */
+              environment: v.optional(
+                v.array(
+                  v.object({
+                    /** The name of the key-value pair. */
+                    name: v.optional(v.string()),
+                    /** The value of the key-value pair. */
+                    value: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** If the essential parameter of a container is marked as true, and that container fails or stops for any reason, all other containers that are part of the task are stopped. */
+              essential: v.optional(v.boolean()),
+              /** The FireLens configuration for the container. */
+              firelensConfiguration: v.optional(
+                v.object({
+                  /** The log router to use. */
+                  type: v.picklist(
+                    values[
+                      "ecsProperties.taskProperties[].containers[].firelensConfiguration.type"
+                    ],
+                  ),
+                  /** The options to use when configuring the log router. */
+                  options: v.optional(v.record(v.string(), v.string())),
+                }),
+              ),
+              /** The image used to start a container. */
+              image: v.string(),
+              /** Linux-specific modifications that are applied to the container, such as Linux kernel capabilities. */
+              linuxParameters: v.optional(
+                v.object({
+                  /** Any of the host devices to expose to the container. */
+                  devices: v.optional(
+                    v.array(
+                      v.object({
+                        /** The path for the device on the host container instance. */
+                        hostPath: v.string(),
+                        /** The path inside the container that's used to expose the host device. */
+                        containerPath: v.optional(v.string()),
+                        /** The explicit permissions to provide to the container for the device. */
+                        permissions: v.optional(
+                          v.array(
+                            v.picklist(
+                              values[
+                                "ecsProperties.taskProperties[].containers[].linuxParameters.devices[].permissions"
+                              ],
+                            ),
+                          ),
+                        ),
+                      }),
+                    ),
+                  ),
+                  /** If true, run an init process inside the container that forwards signals and reaps processes. */
+                  initProcessEnabled: v.optional(v.boolean()),
+                  /** The value for the size (in MiB) of the /dev/shm volume. */
+                  sharedMemorySize: v.optional(v.pipe(v.number(), v.integer())),
+                  /** The container path, mount options, and size (in MiB) of the tmpfs mount. */
+                  tmpfs: v.optional(
+                    v.array(
+                      v.object({
+                        /** The absolute file path in the container where the tmpfs volume is mounted. */
+                        containerPath: v.string(),
+                        /** The size (in MiB) of the tmpfs volume. */
+                        size: v.pipe(v.number(), v.integer()),
+                        /** The list of tmpfs volume mount options. */
+                        mountOptions: v.optional(v.array(v.string())),
+                      }),
+                    ),
+                  ),
+                  /** The total amount of swap memory (in MiB) a container can use. */
+                  maxSwap: v.optional(v.pipe(v.number(), v.integer())),
+                  /** You can use this parameter to tune a container's memory swappiness behavior. */
+                  swappiness: v.optional(v.pipe(v.number(), v.integer())),
+                }),
+              ),
+              /** The log configuration specification for the container. */
+              logConfiguration: v.optional(
+                v.object({
+                  /** The log driver to use for the container. */
+                  logDriver: v.picklist(
+                    values[
+                      "ecsProperties.taskProperties[].containers[].logConfiguration.logDriver"
+                    ],
+                  ),
+                  /** The configuration options to send to the log driver. */
+                  options: v.optional(v.record(v.string(), v.string())),
+                  /** The secrets to pass to the log configuration. */
+                  secretOptions: v.optional(
+                    v.array(
+                      v.object({
+                        /** The name of the secret. */
+                        name: v.string(),
+                        /** The secret to expose to the container. */
+                        valueFrom: v.string(),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+              /** The mount points for data volumes in your container. */
+              mountPoints: v.optional(
+                v.array(
+                  v.object({
+                    /** The path on the container where the host volume is mounted. */
+                    containerPath: v.optional(v.string()),
+                    /** If this value is true, the container has read-only access to the volume. */
+                    readOnly: v.optional(v.boolean()),
+                    /** The name of the volume to mount. */
+                    sourceVolume: v.optional(v.string()),
+                  }),
+                ),
+              ),
+              /** The name of a container. */
+              name: v.optional(v.string()),
+              /** When this parameter is true, the container is given elevated privileges on the host container instance (similar to the root user). */
+              privileged: v.optional(v.boolean()),
+              /** When this parameter is true, the container is given read-only access to its root file system. */
+              readonlyRootFilesystem: v.optional(v.boolean()),
+              /** The private repository authentication credentials to use. */
+              repositoryCredentials: v.optional(
+                v.object({
+                  /** The Amazon Resource Name (ARN) of the secret containing the private repository credentials. */
+                  credentialsParameter: v.string(),
+                }),
+              ),
+              /** The type and amount of a resource to assign to a container. */
+              resourceRequirements: v.optional(
+                v.array(
+                  v.object({
+                    /** The quantity of the specified resource to reserve for the container. */
+                    value: v.string(),
+                    /** The type of resource to assign to a container. */
+                    type: v.picklist(
+                      values[
+                        "ecsProperties.taskProperties[].containers[].resourceRequirements[].type"
+                      ],
+                    ),
+                  }),
+                ),
+              ),
+              /** The secrets to pass to the container. */
+              secrets: v.optional(
+                v.array(
+                  v.object({
+                    /** The name of the secret. */
+                    name: v.string(),
+                    /** The secret to expose to the container. */
+                    valueFrom: v.string(),
+                  }),
+                ),
+              ),
+              /** A list of ulimits to set in the container. */
+              ulimits: v.optional(
+                v.array(
+                  v.object({
+                    /** The hard limit for the ulimit type. */
+                    hardLimit: v.pipe(v.number(), v.integer()),
+                    /** The type of the ulimit. */
+                    name: v.string(),
+                    /** The soft limit for the ulimit type. */
+                    softLimit: v.pipe(v.number(), v.integer()),
+                  }),
+                ),
+              ),
+              /** The user to use inside the container. */
+              user: v.optional(v.string()),
+              /** Time duration (in seconds) to wait before giving up on resolving dependencies for a container. */
+              startTimeout: v.optional(v.pipe(v.number(), v.integer())),
+              /** Time duration (in seconds) to wait before the container is forcefully killed if it doesn't exit normally on its own. */
+              stopTimeout: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** The amount of ephemeral storage to allocate for the task. */
+          ephemeralStorage: v.optional(
+            v.object({
+              /** The total amount, in GiB, of ephemeral storage to set for the task. */
+              sizeInGiB: v.pipe(v.number(), v.integer()),
+            }),
+          ),
+          /** The Amazon Resource Name (ARN) of the execution role that Batch can assume. */
+          executionRoleArn: v.optional(v.string()),
+          /** The Fargate platform version where the jobs are running. */
+          platformVersion: v.optional(v.string()),
+          /** The IPC resource namespace to use for the containers in the task. */
+          ipcMode: v.optional(v.string()),
+          /** The Amazon Resource Name (ARN) that's associated with the Amazon ECS task. */
+          taskRoleArn: v.optional(v.string()),
+          /** The process namespace to use for the containers in the task. */
+          pidMode: v.optional(v.string()),
+          /** The network configuration for jobs that are running on Fargate resources. */
+          networkConfiguration: v.optional(
+            v.object({
+              /** Indicates whether the job has a public IP address. */
+              assignPublicIp: v.optional(
+                v.picklist(
+                  values[
+                    "ecsProperties.taskProperties[].networkConfiguration.assignPublicIp"
+                  ],
+                ),
+              ),
+            }),
+          ),
+          /** An object that represents the compute environment architecture for Batch jobs on Fargate or Amazon ECS Managed Instances. */
+          runtimePlatform: v.optional(
+            v.object({
+              /** The operating system for the compute environment. */
+              operatingSystemFamily: v.optional(v.string()),
+              /** The vCPU architecture. */
+              cpuArchitecture: v.optional(v.string()),
+            }),
+          ),
+          /** A list of volumes that are associated with the job. */
+          volumes: v.optional(
+            v.array(
+              v.object({
+                /** The contents of the host parameter determine whether your data volume persists on the host container instance and where it's stored. */
+                host: v.optional(
+                  v.object({
+                    /** The path on the host container instance that's presented to the container. */
+                    sourcePath: v.optional(v.string()),
+                  }),
+                ),
+                /** The name of the volume. */
+                name: v.optional(v.string()),
+                /** This parameter is specified when you're using an Amazon Elastic File System file system for job storage. */
+                efsVolumeConfiguration: v.optional(
+                  v.object({
+                    /** The Amazon EFS file system ID to use. */
+                    fileSystemId: v.string(),
+                    /** The directory within the Amazon EFS file system to mount as the root directory inside the host. */
+                    rootDirectory: v.optional(v.string()),
+                    /** Determines whether to enable encryption for Amazon EFS data in transit between the Amazon ECS host and the Amazon EFS server. */
+                    transitEncryption: v.optional(
+                      v.picklist(
+                        values[
+                          "ecsProperties.taskProperties[].volumes[].efsVolumeConfiguration.transitEncryption"
+                        ],
+                      ),
+                    ),
+                    /** The port to use when sending encrypted data between the Amazon ECS host and the Amazon EFS server. */
+                    transitEncryptionPort: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /** The authorization configuration details for the Amazon EFS file system. */
+                    authorizationConfig: v.optional(
+                      v.object({
+                        /** The Amazon EFS access point ID to use. */
+                        accessPointId: v.optional(v.string()),
+                        /** Whether or not to use the Batch job IAM role defined in a job definition when mounting the Amazon EFS file system. */
+                        iam: v.optional(
+                          v.picklist(
+                            values[
+                              "ecsProperties.taskProperties[].volumes[].efsVolumeConfiguration.authorizationConfig.iam"
+                            ],
+                          ),
+                        ),
+                      }),
+                    ),
+                  }),
+                ),
+                /** This parameter is specified when you're using an S3Files file system for job storage. */
+                s3filesVolumeConfiguration: v.optional(
+                  v.object({
+                    /** The Amazon Resource Name (ARN) of the S3Files file system to use. */
+                    fileSystemArn: v.string(),
+                    /** The directory within the S3Files file system to mount as the root directory. */
+                    rootDirectory: v.optional(v.string()),
+                    /** The port to use when sending encrypted data between the Amazon ECS host and the S3Files file system server. */
+                    transitEncryptionPort: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /** The Amazon Resource Name (ARN) of the S3Files access point to use. */
+                    accessPointArn: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+          ),
+          /** Determines whether execute command functionality is turned on for this task. */
+          enableExecuteCommand: v.optional(v.boolean()),
+          /** The network mode to use for the task. */
+          networkMode: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** Contains a list of consumable resources required by the job. */
+  ConsumableResourceProperties: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The list of consumable resources required by a job. */
+      consumableResourceList: v.optional(
+        v.array(
+          v.object({
+            /** The name or ARN of the consumable resource. */
+            consumableResource: v.optional(v.string()),
+            /** The quantity of the consumable resource that is needed. */
+            quantity: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The revision of the job definition. */
+  Revision: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The status of the job definition. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The orchestration type of the compute environment. */
+  ContainerOrchestrationType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.containerOrchestrationType),
+  },
+} as const;
+
+const createRequest = (
+  params: BatchJobDefinitionCreateParams,
+): RegisterJobDefinitionInput => ({
+  jobDefinitionName: params.JobDefinitionName,
+  type: params.Type,
+  parameters: params.Parameters,
+  schedulingPriority: params.SchedulingPriority,
+  containerProperties: params.ContainerProperties,
+  nodeProperties: params.NodeProperties,
+  retryStrategy: params.RetryStrategy,
+  propagateTags: params.PropagateTags,
+  timeout: params.Timeout,
+  tags: params.Tags,
+  platformCapabilities: params.PlatformCapabilities,
+  eksProperties: params.EksProperties,
+  ecsProperties: params.EcsProperties,
+  consumableResourceProperties: params.ConsumableResourceProperties,
+});
+
+const readRequest = (key: BatchJobDefinitionKey) => ({});
+
+const deleteRequest = (key: BatchJobDefinitionKey) => ({
+  jobDefinition: key.JobDefinitionArn,
+});
+
+const readParams = (
+  output: NonNullable<DescribeJobDefinitionsOutput["jobDefinitions"]>[number],
+) => ({
+  JobDefinitionName: output.jobDefinitionName,
+  Type: output.type,
+  Parameters: output.parameters,
+  SchedulingPriority: output.schedulingPriority,
+  ContainerProperties: output.containerProperties,
+  NodeProperties: output.nodeProperties,
+  RetryStrategy: output.retryStrategy,
+  PropagateTags: output.propagateTags,
+  Timeout: output.timeout,
+  Tags: output.tags,
+  PlatformCapabilities: output.platformCapabilities,
+  EksProperties: output.eksProperties,
+  EcsProperties: output.ecsProperties,
+  ConsumableResourceProperties: output.consumableResourceProperties,
+  Revision: output.revision,
+  Status: output.status,
+  ContainerOrchestrationType: output.containerOrchestrationType,
+});
+
+/**
+ * A versioned specification of the runtime settings and resources for a Batch
+ * job.
+ *
+ * Follows the blueprint `aws/batch/job-definition` at version 1.0.0.
+ */
+export const BatchJobDefinition = batchJobDefinition
+  .defineSchema(batchJobDefinitionItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "duplicate" and one with other input with "duplicate".
+    // TODO: The first registration of a name gets revision 1.
+    // TODO: For EKS jobs use eksProperties and omit the ECS configuration,
+    //   nodeProperties, platformCapabilities, and propagateTags. For Fargate use
+    //   ecsProperties or single-container containerProperties, and omit
+    //   nodeProperties. ECS Managed Instances require ecsProperties and do not
+    //   support multi-node parallel jobs.
+    create: async (params) => {
+      const batch = batchClient();
+      try {
+        const output = await batch.registerJobDefinition(createRequest(params));
+        return { JobDefinitionArn: output.jobDefinitionArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeJobDefinitions leaves out jobDefinitions,
+    //   which no field maps. Read up to 100 explicit revisions by ARN or
+    //   name:revision. This selector cannot be combined with other request
+    //   parameters.
+    // TODO: the request of DescribeJobDefinitions leaves out maxResults, which
+    //   no field maps. The maximum number of results returned by
+    //   DescribeJobDefinitions in paginated output.
+    // TODO: the request of DescribeJobDefinitions leaves out jobDefinitionName,
+    //   which no field maps. The name of the job definition to describe.
+    // TODO: the request of DescribeJobDefinitions leaves out status, which no
+    //   field maps. The status used to filter job definitions.
+    // TODO: the request of DescribeJobDefinitions leaves out nextToken, which
+    //   no field maps. The nextToken value returned from a previous paginated
+    //   DescribeJobDefinitions request where maxResults was used and the results
+    //   exceeded the value of that parameter.
+    // TODO: DescribeJobDefinitions sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeJobDefinitions returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeJobDefinitionsOutput | undefined;
+      const batch = batchClient();
+      try {
+        output = await batch.describeJobDefinitions(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.jobDefinitions?.find(
+        (entry) => entry.jobDefinitionArn === key.JobDefinitionArn,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("BatchJobDefinition was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Deregistration makes the revision inactive. AWS Batch permanently
+    //   deletes it after 180 days.
+    delete: async (key) => {
+      const batch = batchClient();
+      try {
+        await batch.deregisterJobDefinition(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<BatchJobDefinitionDependencies>()
+  .deriveParams(async () => ({}));
+
+export type BatchJobDefinitionInstance = InstanceType<
+  typeof BatchJobDefinition
+>;

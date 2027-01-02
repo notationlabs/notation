@@ -1,6 +1,7 @@
 export * from "./ec2-capacity-reservation-fleet";
 export * from "./ec2-carrier-gateway";
 export * from "./ec2-dhcp-options";
+export * from "./ec2-flow-log";
 export * from "./ec2-image-usage-report";
 export * from "./ec2-instance-connect-endpoint";
 export * from "./ec2-internet-gateway";
@@ -49,6 +50,7 @@ export * from "./ec2-virtual-edge-network-gateway-route-table-association";
 export * from "./ec2-virtual-edge-network-route-server-peer";
 export * from "./ec2-vpc";
 export * from "./ec2-vpc-block-public-access-exclusion";
+export * from "./ec2-vpc-endpoint";
 export * from "./ec2-vpc-endpoint-connection-notification";
 export * from "./ec2-vpc-peering-connection";
 export * from "./ec2-vpn-concentrator";
