@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/b2bi/profile",
+  "level": "untested",
+  "deletes": "logs",
+  "newKeyEvidence": "The service assigns profileId, and the blueprint lists no lookup by name. It records that clientToken is reserved for future use, so the service doesn't link a create to an earlier one.",
+  "fields": {
+    "email": {
+      "rejectClear": "AWS keeps an email address that an update leaves out, and it isn't known how to remove it. Set another value instead."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}
