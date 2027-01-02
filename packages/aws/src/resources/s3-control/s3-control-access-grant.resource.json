@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/s3-control/access-grant",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "AccessGrantsLocationId": {
+      "external": true
+    },
+    "ApplicationArn": {
+      "external": true
+    }
+  }
+}

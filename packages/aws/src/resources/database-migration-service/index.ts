@@ -1,3 +1,4 @@
+export * from "./database-migration-service-connection";
 export * from "./database-migration-service-data-migration";
 export * from "./database-migration-service-event-subscription";
 export * from "./database-migration-service-instance-profile";

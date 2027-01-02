@@ -4,6 +4,7 @@ export * from "./lightsail-contact-method";
 export * from "./lightsail-disk-snapshot";
 export * from "./lightsail-domain";
 export * from "./lightsail-instance-snapshot";
+export * from "./lightsail-load-balancer";
 export * from "./lightsail-load-balancer-tls-certificate";
 export * from "./lightsail-relational-database";
 export * from "./lightsail-relational-database-snapshot";

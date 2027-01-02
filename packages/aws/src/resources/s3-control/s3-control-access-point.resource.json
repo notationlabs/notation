@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/s3-control/access-point",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "outputs": ["AccessPointArn", "Alias"],
+  "fields": {
+    "Bucket": {
+      "external": true
+    },
+    "VpcConfiguration": {
+      "external": true
+    },
+    "Scope": {
+      "rejectReplace": "Notation can't change the scope of an access point after it exists. Set Scope back to its previous value, or declare a new access point with another name."
+    }
+  }
+}

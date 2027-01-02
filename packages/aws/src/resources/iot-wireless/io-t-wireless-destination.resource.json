@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/iot-wireless/destination",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Expression": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "Description": {
+      "clear": ""
+    }
+  },
+  "omitRequests": ["ClientRequestToken"]
+}

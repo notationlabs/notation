@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/iot/provisioning-template",
+  "level": "untested",
+  "outputs": ["templateArn"],
+  "deletes": false,
+  "tags": {
+    "resource": "templateArn"
+  },
+  "omitRequests": ["defaultVersionId", "removePreProvisioningHook"],
+  "fields": {
+    "provisioningRoleArn": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    },
+    "enabled": {
+      "required": true
+    },
+    "preProvisioningHook": {
+      "rejectClear": "AWS does not document how to remove the hook. Set it to the value that you want instead."
+    },
+    "templateBody": {
+      "rejectReplace": "AWS only changes the body of a template with a new version. Declare an IoTProvisioningTemplateVersion and make it the default"
+    }
+  }
+}
