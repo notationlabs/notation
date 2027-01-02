@@ -462,6 +462,55 @@ it("finds tag calls in another blueprint of the service, and their target", () =
   );
 });
 
+it("sets the tags again after an update that might remove them", () => {
+  const b = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-cloudwatch/alarm-mute-rule.json",
+    ),
+  );
+  const tags = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-cloudwatch/tags.json",
+    ),
+  );
+  const related = new Map([[tags.id, tags]]);
+  const evidence = "The name is the whole key.";
+  const fields = Object.fromEntries(
+    b.fields
+      .filter((field) => field.updatedBy?.includes("PutAlarmMuteRule"))
+      .map((field) => [field.name, { required: true }]),
+  );
+  const spec = {
+    blueprint: b.id,
+    deletes: false,
+    acceptCreateRace: { createEvidence: evidence, readEvidence: evidence },
+    fields: { ...fields, MuteTargets: { required: true, external: true } },
+  };
+  const returnsEarly = 'if (!("Tags" in patch)) return;';
+  const { code } = generate(b, spec, related);
+  const update = code.split("    update: async")[1]!;
+  expect(update.indexOf("putAlarmMuteRule(")).toBeLessThan(
+    update.indexOf("await readTags(target)"),
+  );
+  expect(code).not.toContain(returnsEarly);
+  // Without tags in the config, the update would remove the tags of others.
+  const tagsParam = (text: string) => /\bTags: \{[^]+?\n    \}/.exec(text)![0];
+  expect(tagsParam(code)).toContain('presence: "required"');
+  expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+    "Each update removes the tags that aren't in the config",
+  );
+  // Deploy can't restore tags that it doesn't manage.
+  expect(() => generate(b, { ...spec, tags: false }, related)).toThrow(
+    "Cannot tell whether an update without Tags clears it",
+  );
+
+  const put = b.calls.find((call) => call.name === "PutAlarmMuteRule")!;
+  put.onOmittedFields = "kept";
+  expect(generate(b, spec, related).code).toContain(returnsEarly);
+});
+
 it("doesn't take a resource for missing if its tags can't be found", () => {
   const { code } = generate(scheduleGroup, groupSpec);
   const readTags = /const readTags = [^]+?\n};/.exec(code)![0];
@@ -550,6 +599,56 @@ it("finds an AWS resource by its key in the pages of a list", () => {
   expect(() => generate(b, spec)).toThrow("every page of ListScheduleGroups");
   list.returns = returns.filter((entry) => !entry.path.endsWith("].Name"));
   expect(() => generate(b, spec)).toThrow("entries of the read lack Name");
+});
+
+it("finds an AWS resource in one of the lists that a read returns", () => {
+  const alarm = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-cloudwatch/alarm.json",
+    ),
+  );
+  const evidence = "The name is the whole key.";
+  const spec = {
+    blueprint: alarm.id,
+    name: "CloudWatchMetricAlarm",
+    deletes: false,
+    createCall: "PutMetricAlarm",
+    updateCalls: ["PutMetricAlarm"],
+    acceptCreateRace: { createEvidence: evidence, readEvidence: evidence },
+    tags: false,
+    omitRequests: [
+      "AlarmNamePrefix",
+      "ChildrenOfAlarmName",
+      "ParentsOfAlarmName",
+      "StateValue",
+      "ActionPrefix",
+    ],
+  };
+  expect(() => generate(alarm, spec)).toThrow(/MetricAlarms, .+ Set readList/);
+  expect(() => generate(alarm, { ...spec, readList: "Alarms" })).toThrow(
+    "Set readList",
+  );
+  expect(() =>
+    generate(scheduleGroup, { ...groupSpec, readList: "ScheduleGroups" }),
+  ).toThrow("no separate lists");
+
+  const { code } = generate(alarm, { ...spec, readList: "MetricAlarms" });
+  expect(code).toContain("{ entries: page.MetricAlarms,");
+  // Put would overwrite another kind of alarm, so the read asks for all kinds.
+  expect(code).toMatch(/AlarmTypes: \[("\w+" as const(, )?){3}\]/);
+  for (const kind of ["CompositeAlarms", "LogAlarms"]) {
+    expect(code).toContain(
+      `...(page.${kind} ?? []).map((entry) => [entry.AlarmName])`,
+    );
+  }
+  for (const call of ["putMetricAlarm(update", "deleteAlarms("]) {
+    expect(code.split(call)[0]!.slice(-140)).toContain(
+      "await readOutput(key);",
+    );
+  }
+  // The client's type needs one of several fields.
+  expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
 });
 
 it("takes an AWS resource in a deleted state for missing", () => {
