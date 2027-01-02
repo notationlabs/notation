@@ -726,6 +726,28 @@ it("asks an AWS read for the parts that it leaves out by default", () => {
     /readRequest = [^;]+include: \["SETTINGS" as const, "TAGS" as const\], IncludeTags: true/,
   );
   expect(code).not.toMatch(/deleteRequest = [^;]+include/);
+  expect(() =>
+    generate(b, { ...groupSpec, omitRequests: [...omitRequests, "include"] }),
+  ).toThrow("Remove include from omitRequests");
+});
+
+it("doesn't ask an AWS read for a value that deploy doesn't compare", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, ...rest } = structuredClone(name);
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  call("CreateScheduleGroup").sends.push({ path: "Value", field: "Value" });
+  call("GetScheduleGroup").returns.push({ path: "Value", field: "Value" });
+  const option = { path: "IncludeValue", type: "boolean" };
+  call("GetScheduleGroup").sends.push(option as never);
+  for (const field of [{ sensitive: true as const }, { createOnly: true }]) {
+    b.fields = b.fields.filter((field) => field.name !== "Value");
+    b.fields.push({ ...rest, name: "Value", ...field } as typeof name);
+    expect(() => generate(b, groupSpec)).toThrow("request field IncludeValue");
+    const omitRequests = ["ClientToken", "IncludeValue"];
+    const { code } = generate(b, { ...groupSpec, omitRequests });
+    expect(code).not.toContain("IncludeValue");
+  }
 });
 
 it("takes an AWS resource in a deleted state for missing", () => {

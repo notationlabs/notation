@@ -3225,8 +3225,18 @@ function resourceModule(
   });
   if (spec) {
     for (const path of spec.omitRequests) {
-      if (!requests.omitted.some((item) => item.path === path)) {
-        throw new Error(`Unknown request omission ${path}`);
+      const items = requests.omitted.filter((item) => item.path === path);
+      if (!items.length) throw new Error(`Unknown request omission ${path}`);
+      const isSent = [
+        ...(shape.options ?? []).map((option) => option.path),
+        ...includedParts(context, input.operations.read, params).map(
+          ([, path]) => path,
+        ),
+      ].includes(path);
+      if (isSent && items.every((item) => item.operation === "read")) {
+        throw new Error(
+          `Remove ${path} from omitRequests, because the read needs it`,
+        );
       }
     }
   }
@@ -3794,7 +3804,8 @@ function newTokens(context: CallContext, operation: DraftOperation): string[] {
 /**
  * Returns the options with which a read asks for parts of the resource that AWS
  * leaves out by default, such as `include: ["TAGS"]` of an ECS service. Without
- * them, deploy would take the tags for missing and never remove one.
+ * them, deploy would take the tags for missing and never remove one. A read
+ * doesn't ask for what deploy doesn't compare, such as the value of an API key.
  */
 function includedParts(
   context: CallContext,
@@ -3816,7 +3827,11 @@ function includedParts(
     return type === "boolean" &&
       params.some(
         (param) =>
-          param.propertyType === "param" && param.path.toLowerCase() === part,
+          param.propertyType === "param" &&
+          !param.immutable &&
+          !param.field.sensitive &&
+          !spec.fields[param.path]?.writeOnly &&
+          param.path.toLowerCase() === part,
       )
       ? [["true", path]]
       : [];
