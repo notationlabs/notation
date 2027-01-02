@@ -1032,6 +1032,31 @@ importers:
         specifier: ^4.14.2
         version: 4.14.2
 
+  packages/boat:
+    dependencies:
+      '@notation/blueprints-boat':
+        specifier: ^0.2.0
+        version: 0.2.0
+      '@notation/blueprints-core':
+        specifier: ^0.3.0
+        version: 0.3.0
+      '@notation/core':
+        specifier: workspace:*
+        version: link:../core
+      '@notation/resource':
+        specifier: workspace:*
+        version: link:../resource
+      valibot:
+        specifier: ^1.5.0
+        version: 1.5.0(typescript@7.1.2)
+    devDependencies:
+      '@notation/reconciler':
+        specifier: workspace:*
+        version: link:../reconciler
+      '@types/node':
+        specifier: ^22.20.5
+        version: 22.20.5
+
   packages/build:
     dependencies:
       '@notation/core':
@@ -4309,6 +4334,9 @@ packages:
 
   '@notation/blueprints-blood@0.1.0':
     resolution: {integrity: sha512-mL2DZQyFg3/JnnmgMnuAqdCeZK/7Pa0c+zrGmjsHyf54U2GpvzJEe2Zh0pRbRQbGtps5+OjY+7Ij66FCBm2pxQ==}
+
+  '@notation/blueprints-boat@0.2.0':
+    resolution: {integrity: sha512-FyEOC6LQf0fSflxqOq+ZgnZe9FHrnwv3tMNoTa34aRRvSgxq77yHEuxfc26P/lVk1iahEGU5JNgl+VDZvns9eg==}
 
   '@notation/blueprints-cloudflare@0.25.0':
     resolution: {integrity: sha512-n7TBl8ooNdX/o7AQGf+fZK9QAEKojqZMKjxxAyXT0yLwZwJ/BFdGD3ZmvBoBlyUS7wjHIrk1qYwf6YxuOPUeaQ==}
@@ -12996,6 +13024,10 @@ snapshots:
     dependencies:
       '@notation/blueprints-schema': 3.2.0
 
+  '@notation/blueprints-boat@0.2.0':
+    dependencies:
+      '@notation/blueprints-core': 0.3.0
+
   '@notation/blueprints-cloudflare@0.25.0':
     dependencies:
       '@notation/blueprints-core': 0.2.2
@@ -15892,6 +15924,10 @@ snapshots:
   valibot@1.5.0(typescript@7.0.2):
     optionalDependencies:
       typescript: 7.0.2
+
+  valibot@1.5.0(typescript@7.1.2):
+    optionalDependencies:
+      typescript: 7.1.2
 
   verkit@0.5.0: {}
 

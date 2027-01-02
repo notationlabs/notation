@@ -1,0 +1,16 @@
+{
+  "blueprint": "boat/snapshots/snapshot-share",
+  "level": "untested",
+  "name": "SnapshotShare",
+  "deletes": false,
+  "completeList": "Boat documents that the call lists the share codes of the snapshot, active and revoked, and it takes no parameter and returns no cursor.",
+  "deletedStates": {
+    "status": ["revoked"]
+  },
+  "fields": {
+    "name": {
+      "external": true
+    }
+  },
+  "waitStates": {}
+}

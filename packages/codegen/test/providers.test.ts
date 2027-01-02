@@ -590,18 +590,205 @@ describe("a provider without a layout of its own", () => {
     update.sends.push(map("policy") as never);
     update.onOmittedFields = "removed";
     expect(() => generate(source, decisions)).toThrow("might reset policy");
+    const omitEvidence = { policy: "It applies to a single request." };
+    expect(generate(source, { ...decisions, omitEvidence }).code).not.toMatch(
+      /policy/i,
+    );
   });
 
-  it("hides a map of secrets", () => {
+  it.each(["string", "json"])("hides a map of secret %s values", (value) => {
     const source = structuredClone(milestone);
     source.fields.push(
-      field("env", "input", "map<string, string>", {
+      field("env", "input", `map<string, ${value}>`, {
         sensitive: true,
       }) as never,
     );
     source.calls[0]!.sends.push(map("env") as never);
+    source.calls
+      .find(({ name }) => name === calls.read)!
+      .returns.push(map("env") as never);
     const { code } = generate(source, { blueprint: source.id, deletes: false });
     expect(code).toMatch(/Env: \{[^}]*sensitive: true/);
+    // State would otherwise hold what the provider returns as text.
+    expect(code.split("readParams = ")[1]!.split("});")[0]).not.toMatch(/env/i);
+  });
+
+  it("trusts the evidence over a 404 that the blueprint can't explain", () => {
+    const vague = structuredClone(milestone);
+    Object.assign(vague.errors[0]!, { kind: "unknown" });
+    const decisions = { blueprint: vague.id, deletes: false as const };
+    const first = (code: string) =>
+      code.includes("const known = errorMetadata(error)?.status === 404 ?");
+    const proven = { ...decisions, notFoundEvidence: "A 404 means only that." };
+    expect(first(generate(vague, proven).code)).toBe(true);
+    const distrusted = { ...decisions, notFoundEvidence: false as const };
+    expect(first(generate(vague, distrusted).code)).toBe(false);
+  });
+
+  it("hides the secrets inside an object that no read returns", () => {
+    const source = structuredClone(milestone);
+    const inside = [
+      field("image", "input", "string"),
+      field("env", "input", "map<string, string>", { sensitive: true }),
+      field("files", "input", "list<object>", {
+        fields: [
+          field("path", "input", "string"),
+          field("content", "input", "string", { sensitive: true }),
+        ],
+      } as never),
+    ];
+    source.fields.push(
+      field("config", "input", "object", {
+        updatedBy: [calls.update],
+        fields: inside,
+      } as never) as never,
+    );
+    for (const at of [0, 2])
+      source.calls[at]!.sends.push(map("config") as never);
+    source.calls[1]!.returns.push(map("config") as never);
+    const choice = { required: true, membersEvidence: "A PUT replaces it." };
+    const decisions = { blueprint: source.id, deletes: false as const };
+    expect(() =>
+      generate(source, {
+        ...decisions,
+        fields: { config: { required: true } },
+      }),
+    ).toThrow("Set writeOnly to true in fields.config");
+    const { code } = generate(source, {
+      ...decisions,
+      fields: { config: { ...choice, writeOnly: true } },
+    });
+    const plain = code.replace(/[\s"]/g, "");
+    expect(plain).toContain("path:[env,*]");
+    expect(plain).toContain("path:[files,*,content]");
+    expect(code).not.toContain("Config: output");
+  });
+
+  it("accepts an update with POST for a single value, but not for a list", () => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    const decisions = { blueprint: post.id, deletes: false as const };
+    expect(generate(post, decisions).code).toContain("update: async");
+
+    post.fields.find(({ name }) => name === "title")!.type = "list<string>";
+    expect(() => generate(post, decisions)).toThrow("might add to title");
+
+    Object.assign(
+      post.fields.find(({ name }) => name === "title")!,
+      {
+        onOmittedEntries: { entries: "removed" },
+      },
+    );
+    expect(generate(post, decisions).code).toContain("update: async");
+  });
+
+  it("asks whether an update with POST might add to a list in an object", () => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    const title = post.fields.find(({ name }) => name === "title")!;
+    const decisions = { blueprint: post.id, deletes: false as const };
+    const inside = { role: "input", notes: [] };
+    Object.assign(title, {
+      type: "object",
+      fields: [{ ...inside, name: "tags", type: "list<string>" }],
+    });
+    expect(() => generate(post, decisions)).toThrow("might add to title.tags");
+    const fields = { title: { membersEvidence: "It replaces the title." } };
+    expect(generate(post, { ...decisions, fields }).code).toContain(
+      "update: async",
+    );
+
+    Object.assign(title, { type: "json", fields: undefined });
+    expect(() => generate(post, decisions)).toThrow("might add to title");
+  });
+
+  const member = (name: string, type: string, rest = {}) => ({
+    role: "input",
+    notes: [],
+    name,
+    type,
+    ...rest,
+  });
+  it.each([
+    ["a map", member("tags", "map<string, string>"), "title.tags"],
+    [
+      "a list in a nested object",
+      member("meta", "object", { fields: [member("tags", "list<string>")] }),
+      "title.meta.tags",
+    ],
+    [
+      "a list in the entries of a list",
+      member("rows", "list<object>", {
+        onOmittedEntries: { entries: "removed" },
+        fields: [member("tags", "list<string>")],
+      }),
+      "title.rows[].tags",
+    ],
+    [
+      "nothing for a list that loses omitted entries",
+      member("tags", "list<string>", {
+        onOmittedEntries: { entries: "removed" },
+      }),
+      undefined,
+    ],
+  ])("asks about an update with POST: %s", (_, inside, path) => {
+    const post = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `POST ${base}/{number}`,
+      ),
+    ) as Blueprint;
+    Object.assign(
+      post.fields.find(({ name }) => name === "title")!,
+      {
+        type: "object",
+        fields: [inside],
+      },
+    );
+    const run = () =>
+      generate(post, { blueprint: post.id, deletes: false as const });
+    if (path) expect(run).toThrow(`might add to ${path} and keep`);
+    else expect(run().code).toContain("update: async");
+  });
+
+  it("refuses an update with DELETE", () => {
+    const unset = JSON.parse(
+      JSON.stringify(milestone).replaceAll(
+        calls.update,
+        `DELETE ${base}/{number}/title`,
+      ),
+    ) as Blueprint;
+    const decisions = { blueprint: unset.id, deletes: false as const };
+    expect(() => generate(unset, decisions)).toThrow("might add to title");
+  });
+
+  it("takes every shared helper from the resource package", () => {
+    const source = structuredClone(milestone);
+    source.fields.push(
+      field("note", "input", "string", {
+        updatedBy: [calls.update],
+        clearedBy: [calls.update],
+        clearRequest: { value: "null" },
+        returnedBy: [calls.read],
+      }) as never,
+    );
+    for (const call of source.calls) {
+      if (call.name === calls.create || call.name === calls.update)
+        call.sends.push(map("note") as never);
+      if (call.name === calls.read) call.returns.push(map("note") as never);
+      if (call.name === calls.update) delete call.onOmittedFields;
+    }
+    const { code } = generate(source, { blueprint: source.id, deletes: false });
+    expect(code).toContain("unsetSettings(");
+    expect(code).not.toContain("src/resources/utils");
   });
 
   it("still refuses an existing resource if the create returns only a secret", () => {

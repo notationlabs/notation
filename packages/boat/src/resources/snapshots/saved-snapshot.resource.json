@@ -1,0 +1,19 @@
+{
+  "blueprint": "boat/snapshots/saved-snapshot",
+  "level": "untested",
+  "name": "SavedSnapshot",
+  "deletes": "saved disk",
+  "acceptCreateRace": {
+    "createEvidence": "Boat documents that a save with an existing name replaces only the snapshot with that name.",
+    "readEvidence": "GET /saved-snapshots/{name} takes the same name as the create."
+  },
+  "omitRequests": ["include"],
+  "fields": {
+    "sandboxId": {
+      "external": true
+    }
+  },
+  "deletedStates": {
+    "status": ["deleted"]
+  }
+}
