@@ -19,5 +19,8 @@
   "keyFields": [
     "projectId"
   ],
-  "newKeyEvidence": "Railway's API schema describes environmentCreate as \"Creates a new environment.\""
+  "newKeyEvidence": "Railway's API schema describes environmentCreate as \"Creates a new environment.\"",
+  "omitRequests": [
+    "isEphemeral"
+  ]
 }

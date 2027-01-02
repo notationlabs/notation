@@ -1044,8 +1044,13 @@ export function generate(
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
+  const isReturned = (path: string) =>
+    create.call.returns.some(
+      (entry) => isMapped(entry) && entry.field === path,
+    );
   if (
-    assigned.length > 1 ||
+    (assigned.length > 1 &&
+      !(isSharedProvider(blueprint) && assigned.every(isReturned))) ||
     keys.some(
       (path) => inputs.includes(path) && index.get(path).role === "output",
     )
@@ -1715,9 +1720,15 @@ function generatedParams(
     steps.some((step) => namesCall(step.oneOfCalls, call.name)),
   );
   const params = keyParams(context, inputs);
+  // The provider can generate a value that only an update could set, such as
+  // the domain of a service. It is an output if the resource has no such update.
+  const isGenerated = (path: string) =>
+    isSharedProvider(blueprint) &&
+    !inputs.includes(path) &&
+    !updates.some((op) => sentFields(index, op.call).includes(path));
   for (const path of spec.outputs) {
     if (
-      index.get(path).role !== "output" ||
+      (index.get(path).role !== "output" && !isGenerated(path)) ||
       keys.includes(path) ||
       path.includes(".")
     ) {
@@ -1779,6 +1790,7 @@ function generatedParams(
       continue;
     }
     if (!inputs.includes(path)) {
+      if (spec.outputs.includes(path)) continue;
       for (const { call } of senders(path)) {
         const sends = call.sends
           .filter(isMapped)
@@ -4125,16 +4137,17 @@ function draftUpdate(
   return { value: draftOperation(context, operation, step), todos: [] };
 }
 
-// A key that the provider assigns is computed, and the create returns it.
-// Only the primary key can be, as the create returns only that part of the
-// key.
+// A key that the provider assigns is computed, and the create returns it. The
+// create of some providers also returns a parent that it doesn't take, such as
+// the project of a service. Each such part is then a primary key, as the
+// create returns only primary keys.
 function keyParams(context: Context, inputs?: string[]): Param[] {
   const { blueprint, index, keys } = context;
   return keys.map((path, i) => {
     const field = index.get(path);
     const primary = i === keys.length - 1;
     const assigned = inputs ? !inputs.includes(path) : field.role === "output";
-    if (assigned && !primary) {
+    if (assigned && !primary && !(inputs && isSharedProvider(blueprint))) {
       throw new Error(
         `${blueprint.provider} assigns ${path} and ${keys.at(-1)}, but it can assign only one field of the key`,
       );
@@ -4144,7 +4157,7 @@ function keyParams(context: Context, inputs?: string[]): Param[] {
       path,
       field,
       propertyType: assigned ? "computed" : "param",
-      role: primary ? "primaryKey" : "secondaryKey",
+      role: primary || assigned ? "primaryKey" : "secondaryKey",
       required: true,
       immutable: true,
       todos: [],

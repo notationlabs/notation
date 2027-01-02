@@ -20,15 +20,24 @@
     "syncStatus": []
   },
   "fields": {
-    "projectId": {
-      "external": true
-    },
     "environmentId": {
       "external": true
     },
     "serviceId": {
       "external": true
+    },
+    "targetPort": {
+      "rejectReplace": "Railway changes the port of a domain only together with its name. Add another domain with the new port instead"
+    },
+    "projectId": {
+      "external": true
     }
   },
-  "completeList": "Railway's API schema describes the answer as \"All domains for a service instance\". The call takes no paging parameter."
+  "completeList": "Railway's API schema describes the answer as \"All domains for a service instance\". The call takes no paging parameter.",
+  "newKeyEvidence": "Railway's API schema describes serviceDomainCreate as \"Creates a new service domain.\"",
+  "updateCalls": [],
+  "outputs": [
+    "domain"
+  ],
+  "waitForDelete": true
 }

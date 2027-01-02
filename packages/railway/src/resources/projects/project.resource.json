@@ -9,6 +9,18 @@
   "fields": {
     "workspaceId": {
       "external": true
+    },
+    "name": {
+      "required": true
+    },
+    "description": {
+      "rejectClear": "Railway doesn't document what an update does without description. Set a value instead of removing it"
+    },
+    "isPublic": {
+      "rejectClear": "Railway doesn't document what an update does without isPublic. Set a value instead of removing it"
+    },
+    "prDeploys": {
+      "rejectClear": "Railway doesn't document what an update does without prDeploys. Set a value instead of removing it"
     }
   },
   "readCall": "Query.projects",
@@ -20,7 +32,10 @@
   "omitRequests": [
     "input.botPrEnvironments",
     "input.focusedPrEnvironments",
-    "input.baseEnvironmentId"
+    "input.baseEnvironmentId",
+    "includeDeleted",
+    "orderBy",
+    "userId"
   ],
   "newKeyEvidence": "Railway's API schema describes projectCreate as \"Creates a new project.\"",
   "omitFields": [
