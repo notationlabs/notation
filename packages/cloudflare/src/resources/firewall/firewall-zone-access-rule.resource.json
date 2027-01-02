@@ -1,0 +1,24 @@
+{
+  "blueprint": "cloudflare/firewall/zone-access-rule",
+  "level": "standard",
+  "deletes": false,
+  "omitRequests": [
+    "mode",
+    "configuration",
+    "configuration.target",
+    "configuration.value",
+    "notes",
+    "match",
+    "order",
+    "direction",
+    "cascade"
+  ],
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "notes": {
+      "required": true
+    }
+  }
+}

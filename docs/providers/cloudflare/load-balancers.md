@@ -8,10 +8,11 @@ A Cloudflare load balancer answers for a hostname, such as `shop.example.com`, a
 | :--- | :--- | :--- |
 | [`LoadBalancer`](#load-balancer) | The load balancer of a hostname in a zone | **Untested** |
 | [`AccountLoadBalancer`](#account-load-balancer) | A load balancer that belongs to the account | **Untested** |
+| [`LoadBalancerPool`](#pool) | A group of servers that the load balancers of an account can use | **Untested** |
+| [`UserLoadBalancerPool`](#user-pool) | A group of servers that belongs to your Cloudflare user | **Untested** |
 | [`LoadBalancerMonitor`](#monitor) | A health check that the pools of an account can use | **Untested** |
 | [`UserLoadBalancerMonitor`](#user-monitor) | A health check that belongs to your Cloudflare user | **Untested** |
-
-Notation doesn't manage pools. Create them in the Cloudflare dashboard, choose their monitor there and copy their IDs into your code.
+| [`LoadBalancerMonitorGroup`](#monitor-group) | Several monitors that decide together | **Untested** |
 
 Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions:
 
@@ -19,7 +20,7 @@ Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 | :--- | :--- |
 | **Load Balancers Write** on the zone | `LoadBalancer` |
 | **Load Balancers Account Write** | `AccountLoadBalancer` |
-| **Load Balancing: Monitors and Pools Write** | Both kinds of monitor |
+| **Load Balancing: Monitors and Pools Write** | Pools, monitors and monitor groups |
 
 ## Load balancer
 
@@ -28,7 +29,7 @@ Declare a load balancer with `loadBalancers.LoadBalancer` from `@notation/cloudf
 ```ts [infra/shop.ts]
 import { loadBalancers } from "@notation/cloudflare/resources";
 
-const europe = "<pool ID>";
+const europe = "<pool ID>"; // ← or the output PoolId of a LoadBalancerPool
 const us = "<pool ID>";
 
 export const shop = new loadBalancers.LoadBalancer("lb:shop", {
@@ -72,6 +73,36 @@ export const internalShop = new loadBalancers.AccountLoadBalancer(
 );
 ```
 
+## Pool
+
+A pool is a group of servers, which Cloudflare calls origins. This pool has two servers in Europe, and uses the [monitor](#monitor) `health`, which the file must declare first:
+
+```ts [infra/shop.ts]
+export const europePool = new loadBalancers.LoadBalancerPool("pool:europe", {
+  config: {
+    PoolName: "shop-europe",
+    Origins: [
+      { name: "paris", address: "192.0.2.10", enabled: true, weight: 1 },
+      { name: "berlin", address: "192.0.2.11", enabled: true, weight: 1 },
+    ],
+    MinimumOrigins: 1, // ← with fewer healthy servers, the pool is down
+    Monitor: health.outputRef("MonitorId"),
+  },
+});
+```
+
+Pass `europePool.outputRef("PoolId")` to `DefaultPools` of a load balancer. Each `name` and each `address` can appear only once in a pool. An internal address needs `virtual_network_id`. Set either `Monitor` or `MonitorGroup`, and not both.
+
+Deploy changes everything in place, and **an update changes which servers get the traffic**. Cloudflare removes each setting that your code leaves out, also one that someone set in the dashboard. Deploy doesn't notice such a setting before that. Cloudflare can also fill in the members that you leave out of an object, such as `port` of an origin or `default_policy` of `LoadShedding`. If every deploy updates the pool, set these members in your code.
+
+**Deleting a pool deletes its ID**, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve it. Cloudflare refuses the delete while a load balancer uses the pool, also for only some countries. Remove the pool from every load balancer first.
+
+## User pool
+
+`loadBalancers.UserLoadBalancerPool` takes the same parameters as `LoadBalancerPool`. Its pool belongs to the Cloudflare user who owns the API token, and uses a [user monitor](#user-monitor).
+
+**Always deploy it with a token of the same user.** With a token of another user, Cloudflare can't find the pool, and deploy might create another one.
+
 ## Monitor
 
 A monitor sends a request to each server of its pools, and checks the answer:
@@ -88,7 +119,7 @@ export const health = new loadBalancers.LoadBalancerMonitor("monitor:shop", {
 });
 ```
 
-After the deploy, choose the monitor for your pools in the dashboard. Deploy changes the monitor in place, and clears a parameter that you remove from your code. It doesn't notice a value that someone sets outside Notation for a parameter that isn't in your code.
+Pass `health.outputRef("MonitorId")` to `Monitor` of a pool. Deploy changes the monitor in place, and clears a parameter that you remove from your code. It doesn't notice a value that someone sets outside Notation for a parameter that isn't in your code.
 
 `MonitorType` is `"http"`, `"https"`, `"tcp"`, `"udp_icmp"`, `"icmp_ping"` or `"smtp"`. The last three need an Enterprise plan. Set `Port` for `"tcp"`, `"udp_icmp"` and `"smtp"`. Notation doesn't check this, and Cloudflare refuses a wrong combination during the deploy.
 
@@ -99,6 +130,28 @@ After the deploy, choose the monitor for your pools in the dashboard. Deploy cha
 `loadBalancers.UserLoadBalancerMonitor` takes the same parameters as `LoadBalancerMonitor`. Its monitor belongs to the Cloudflare user who owns the API token instead of the account. Use it only for pools that belong to the user too.
 
 **Always deploy it with a token of the same user.** With a token of another user, Cloudflare can't find the monitor, and deploy might create another one.
+
+## Monitor group
+
+With a monitor group, several monitors check the servers of a pool. A server is down if more than half of them say so. The group needs an Enterprise plan:
+
+```ts [infra/shop.ts]
+export const checks = new loadBalancers.LoadBalancerMonitorGroup("checks:shop", {
+  config: {
+    Description: "Checks of the shop",
+    Members: [
+      {
+        monitor_id: health.outputRef("MonitorId"),
+        enabled: true,
+        must_be_healthy: true, // ← the server is down if this check fails
+        monitoring_only: false, // ← true means that the check has no vote
+      },
+    ],
+  },
+});
+```
+
+Pass `checks.outputRef("MonitorGroupId")` to `MonitorGroup` of a pool. Deploy changes the group in place. Deploy and destroy ask you to approve a delete, because pools use the ID of the group. Choose another monitor for the pools first.
 
 ## Resources that already exist
 
@@ -149,3 +202,30 @@ Deploy never searches for an existing resource to take over. If a deploy stops w
 | `Retries` | Retries after a timeout |
 | `ConsecutiveDown`, `ConsecutiveUp` | Number of checks in a row that change the health of a server |
 | `Description` | Description |
+
+`loadBalancers.LoadBalancerPool` outputs `PoolId`, and `loadBalancers.UserLoadBalancerPool` outputs `UserPoolId`. Only the first two parameters are required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `PoolName`, `UserPoolName` | Required name of letters, digits, `-` and `_`. The name of a `LoadBalancerPool` must be unique in the account |
+| `Origins` | Required list of `{ name, address, enabled, weight, port, header, virtual_network_id, flatten_cname }`. `header` can only have `Host` |
+| `Enabled` | Whether the pool gets traffic. Cloudflare uses `true` by default |
+| `MinimumOrigins` | Healthy servers that the pool needs. Cloudflare uses 1 by default |
+| `Monitor` | ID of a monitor |
+| `MonitorGroup` | ID of a monitor group |
+| `CheckRegions` | Regions that the health checks come from, such as `["WEU"]` |
+| `HealthSources` | `["regional", "global"]`, which needs `CheckRegions` |
+| `OriginSteering` | `{ policy }`. `"random"`, `"hash"`, `"least_outstanding_requests"` or `"least_connections"` |
+| `LoadShedding` | Share of the traffic to move away from the pool |
+| `Latitude`, `Longitude` | Location of the servers in degrees |
+| `Networks` | List of networks |
+| `NotificationFilter` | Which changes of health to send alerts for |
+| `NotificationEmail` | Deprecated. It can only be `""` |
+| `Description` | Description |
+
+`loadBalancers.LoadBalancerMonitorGroup` outputs `MonitorGroupId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Description` | Required description |
+| `Members` | Required list of `{ monitor_id, enabled, must_be_healthy, monitoring_only }`. Each member needs all four |
