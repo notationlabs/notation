@@ -8,6 +8,9 @@
     "userParameters[].value": true
   },
   "omitFields": ["userParameters"],
+  "omitEvidence": {
+    "userParameters": "Not known. AWS doesn't say whether UpdateEnvironment keeps the parameters that a request leaves out, and nobody has tested it. The docs warn that an update might remove them."
+  },
   "deletedStates": {
     "status": ["DELETED"]
   },

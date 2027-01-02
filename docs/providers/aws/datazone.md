@@ -182,7 +182,7 @@ export const europe = new DataZoneEnvironmentProfile("catalog:europe", {
 });
 ```
 
-The name, the description, the account and the region can change. The resource has no `UserParameters`, because their values can be secrets. Set them outside Notation if the blueprint needs them.
+The name, the description, the account and the region can change. The resource has no `UserParameters`, because their values can be secrets. Set them outside Notation if the blueprint needs them. Check them after deploy updates the profile, because the update might remove them.
 
 ## Environment
 
@@ -205,7 +205,7 @@ export const EnvironmentId = production.outputRef("EnvironmentId");
 
 Deploy waits until the environment is active, and fails if DataZone can't create it. Only `EnvironmentName`, `Description`, `GlossaryTerms` and `EnvironmentConfigurationName` can change.
 
-The resource has no `UserParameters`, because their values can be secrets. An environment whose blueprint requires parameters needs them from its profile, or has to be created outside Notation. Notation doesn't move an environment to a newer version of its blueprint either.
+The resource has no `UserParameters`, because their values can be secrets. An environment whose blueprint requires parameters needs them from its profile, or has to be created outside Notation. If you set parameters on the environment outside Notation, check them after deploy updates it, because the update might remove them. Notation doesn't move an environment to a newer version of its blueprint either.
 
 **Destroy deletes the AWS resources of the environment, with their data.** Delete its data sources and subscription targets first.
 

@@ -7,6 +7,9 @@
     "userParameters[].value": true
   },
   "omitFields": ["userParameters"],
+  "omitEvidence": {
+    "userParameters": "Not known. AWS doesn't say whether UpdateEnvironmentProfile keeps the parameters that a request leaves out, and nobody has tested it. The docs warn that an update might remove them."
+  },
   "fields": {
     "domainId": {
       "external": true
