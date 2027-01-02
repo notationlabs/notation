@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/datazone/subscription-grant",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "updateCalls": [],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "subscriptionTargetId": {
+      "external": true
+    },
+    "grantedEntity": {
+      "external": true
+    },
+    "assetTargetNames": {
+      "external": true
+    },
+    "subscribedPrincipal": {
+      "external": true
+    },
+    "subscribedLocation": {
+      "external": true
+    }
+  }
+}

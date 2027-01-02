@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/macie2/member",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreateMember",
+  "deleteCall": "DeleteMember",
+  "updateCalls": [],
+  "beforeDelete": false,
+  "fields": {
+    "accountId": {
+      "external": true
+    }
+  },
+  "deletionRefused": "Macie doesn't delete an active member. Disassociate the account in Macie first."
+}
