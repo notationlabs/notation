@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { deviceFarmClient } from "src/resources/device-farm/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -252,6 +256,23 @@ const readParams = (output: NonNullable<GetNetworkProfileOutput>) => ({
   DownlinkLossPercent: output.networkProfile?.downlinkLossPercent,
 });
 
+const readOutput = async (key: DeviceFarmNetworkProfileKey) => {
+  let output: GetNetworkProfileOutput | undefined;
+  const deviceFarm = deviceFarmClient();
+  try {
+    output = await deviceFarm.getNetworkProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, deviceFarm.getNetworkProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DeviceFarmNetworkProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures simulated throughput, latency,
  * jitter, and packet loss for mobile device tests.
@@ -285,21 +306,7 @@ export const DeviceFarmNetworkProfile = deviceFarmNetworkProfile
     },
 
     read: async (key) => {
-      let output: GetNetworkProfileOutput | undefined;
-      const deviceFarm = deviceFarmClient();
-      try {
-        output = await deviceFarm.getNetworkProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, deviceFarm.getNetworkProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DeviceFarmNetworkProfile was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -356,11 +363,26 @@ export const DeviceFarmNetworkProfile = deviceFarmNetworkProfile
         throw new Error(
           "AWS doesn't document how to remove this loss. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Type",
+        "UplinkBandwidthBits",
+        "DownlinkBandwidthBits",
+        "UplinkDelayMs",
+        "DownlinkDelayMs",
+        "UplinkJitterMs",
+        "DownlinkJitterMs",
+        "UplinkLossPercent",
+        "DownlinkLossPercent",
+      ]);
       const deviceFarm = deviceFarmClient();
       try {
-        await deviceFarm.updateNetworkProfile(updateRequest(key, params));
+        await deviceFarm.updateNetworkProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

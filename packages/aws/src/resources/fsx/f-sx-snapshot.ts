@@ -26,6 +26,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type FSxSnapshotKey = {
   SnapshotId: string;
@@ -252,10 +256,16 @@ export const FSxSnapshot = fSxSnapshot
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "OntapConfiguration",
+            ]);
             try {
-              await fSx.updateSnapshot(updateRequest(key, params));
+              await fSx.updateSnapshot(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update FSxSnapshot", context, {
               updated: true,

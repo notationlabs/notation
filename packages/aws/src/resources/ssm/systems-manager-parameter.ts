@@ -15,6 +15,11 @@ import {
 import { findEntry } from "src/resources/utils/find-entry";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { tagList, type Tags } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
+import { waiting } from "src/resources/utils/wait";
 import { systemsManagerClient } from "./client";
 import { knownError } from "./errors";
 import { readTags, writeTags } from "./tags";
@@ -105,7 +110,8 @@ const systemsManagerParameterSchema = systemsManagerParameter.defineSchema({
   },
   /**
    * The KMS key of a `SecureString`. Without it, AWS uses the account's
-   * default key. Deploy can't see a change that was made outside it.
+   * default key. Deploy can't see a change that was made outside it, but an
+   * update keeps the other key if the config doesn't set one.
    */
   KeyId: {
     propertyType: "param",
@@ -182,8 +188,8 @@ export const SystemsManagerParameter =
     },
 
     // Type is left out, because a difference in it would replace the
-    // parameter. The form in which AWS returns KeyId isn't known, so it is
-    // left out too.
+    // parameter. AWS can return KeyId in another form than the config has, so
+    // it is left out too.
     read: async ({ Name }) => {
       const parameter = await getParameter(Name);
       const [metadata, tags] = await Promise.all([
@@ -204,18 +210,28 @@ export const SystemsManagerParameter =
       };
     },
 
-    update: async ({ Name }, patch, params) => {
+    update: async ({ Name }, patch, params, _state, context) => {
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         // A credential that didn't change is undefined, but AWS needs a value.
         const value =
           params.Value ?? (await getParameter(Name, { decrypt: true })).Value;
+        // Without a key, AWS encrypts the value with the default one.
+        const live =
+          params.Type === "SecureString" ? await describeParameter(Name) : {};
+        if (!live && !params.KeyId && !("KeyId" in patch)) {
+          throw waiting("Systems Manager to list the parameter", context);
+        }
+        const unset = unsetSettings(patch, params, live ?? {}, ["KeyId"]);
         try {
           await systemsManagerClient().putParameter({
-            ...putRequest(params, value),
+            ...putRequest({ ...params, ...unset }, value),
             Overwrite: true,
           });
         } catch (error) {
-          throw mapToStandardError(error, { known: knownError(error) });
+          throw explainUnsetSettings(
+            mapToStandardError(error, { known: knownError(error) }),
+            unset,
+          );
         }
       }
       if ("Tags" in patch)

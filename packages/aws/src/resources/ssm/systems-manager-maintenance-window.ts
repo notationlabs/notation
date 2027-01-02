@@ -8,6 +8,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { tagList, type Tags } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { systemsManagerClient } from "./client";
 import { knownError } from "./errors";
 import { readTags, writeTags } from "./tags";
@@ -160,13 +164,8 @@ export const SystemsManagerMaintenanceWindow =
       return {
         WindowId,
         Name: window.Name,
-        // An unset field might be returned empty.
-        Description: window.Description || undefined,
         Schedule: window.Schedule,
-        ScheduleTimezone: window.ScheduleTimezone || undefined,
-        ScheduleOffset: window.ScheduleOffset || undefined,
-        StartDate: window.StartDate || undefined,
-        EndDate: window.EndDate || undefined,
+        ...optionalSettings(window),
         Duration: window.Duration,
         Cutoff: window.Cutoff,
         AllowUnassociatedTargets: window.AllowUnassociatedTargets,
@@ -178,16 +177,27 @@ export const SystemsManagerMaintenanceWindow =
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         // Replace clears the fields that the request leaves out. Create can't
         // set Enabled, so deploy doesn't manage it, and keeps its value.
-        const { Enabled } = await getWindow(WindowId);
+        const live = await getWindow(WindowId);
+        const takesOffset = WEEKDAY_OF_MONTH.test(params.Schedule);
+        const unset = unsetSettings(patch, params, optionalSettings(live), [
+          "Description",
+          "ScheduleTimezone",
+          ...(takesOffset ? (["ScheduleOffset"] as const) : []),
+          "StartDate",
+          "EndDate",
+        ]);
         try {
           await systemsManagerClient().updateMaintenanceWindow({
             WindowId,
-            ...windowRequest(params),
-            Enabled,
+            ...windowRequest({ ...params, ...unset }),
+            Enabled: live.Enabled,
             Replace: true,
           });
         } catch (error) {
-          throw mapToStandardError(error, { known: knownError(error) });
+          throw explainUnsetSettings(
+            mapToStandardError(error, { known: knownError(error) }),
+            unset,
+          );
         }
       }
       if ("Tags" in patch) {
@@ -209,6 +219,21 @@ export const SystemsManagerMaintenanceWindow =
 export type SystemsManagerMaintenanceWindowInstance = InstanceType<
   typeof SystemsManagerMaintenanceWindow
 >;
+
+/**
+ * Matches a cron expression for a weekday in a certain week of the month, such
+ * as `TUE#3` or the last Thursday, `THUL`. AWS refuses an offset with others.
+ */
+const WEEKDAY_OF_MONTH = /#|\b([1-7]|SUN|MON|TUE|WED|THU|FRI|SAT)L\b/i;
+
+/** An unset field might be returned empty. */
+const optionalSettings = (window: GetMaintenanceWindowOutput) => ({
+  Description: window.Description || undefined,
+  ScheduleTimezone: window.ScheduleTimezone || undefined,
+  ScheduleOffset: window.ScheduleOffset || undefined,
+  StartDate: window.StartDate || undefined,
+  EndDate: window.EndDate || undefined,
+});
 
 const windowRequest = (params: SystemsManagerMaintenanceWindowParams) => ({
   Name: params.Name,

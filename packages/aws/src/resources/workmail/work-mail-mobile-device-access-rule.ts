@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { workMailClient } from "src/resources/workmail/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -378,11 +382,25 @@ export const WorkMailMobileDeviceAccessRule = workMailMobileDeviceAccessRule
         throw new Error(
           "AWS doesn't document how to remove this condition. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "DeviceTypes",
+        "NotDeviceTypes",
+        "DeviceModels",
+        "NotDeviceModels",
+        "DeviceOperatingSystems",
+        "NotDeviceOperatingSystems",
+        "DeviceUserAgents",
+        "NotDeviceUserAgents",
+      ]);
       const workMail = workMailClient();
       try {
-        await workMail.updateMobileDeviceAccessRule(updateRequest(key, params));
+        await workMail.updateMobileDeviceAccessRule(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

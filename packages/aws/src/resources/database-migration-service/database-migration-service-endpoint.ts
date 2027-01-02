@@ -21,6 +21,10 @@ import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1384,7 +1388,14 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The connection and engine settings for a
- * DMS source or target.
+ * DMS source or target. An update might remove a value that someone sets
+ * outside deploy for Username, Password, ServerName, Port, DatabaseName,
+ * ExtraConnectionAttributes, ServiceAccessRoleArn, ExternalTableDefinition,
+ * DynamoDbSettings, S3Settings, MongoDbSettings, KinesisSettings,
+ * KafkaSettings, ElasticsearchSettings, NeptuneSettings, RedshiftSettings,
+ * PostgreSQLSettings, MySQLSettings, OracleSettings, SybaseSettings,
+ * MicrosoftSQLServerSettings, IBMDb2Settings, DocDbSettings, RedisSettings,
+ * GcpMySQLSettings, if the config leaves it out.
  *
  * Follows the blueprint `aws/database-migration-service/endpoint` at version 1.0.0.
  */
@@ -1566,12 +1577,19 @@ export const DatabaseMigrationServiceEndpoint = databaseMigrationServiceEndpoint
         );
       const databaseMigrationService = databaseMigrationServiceClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "CertificateArn",
+          "SslMode",
+          "DmsTransferSettings",
+          "TimestreamSettings",
+        ]);
         try {
           await databaseMigrationService.modifyEndpoint(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

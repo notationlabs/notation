@@ -19,6 +19,10 @@ import {
 import { costAndUsageReportServiceClient } from "src/resources/cost-and-usage-report-service/client";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -373,12 +377,19 @@ export const CostAndUsageReportDefinition = costAndUsageReportDefinition
         );
       const costAndUsageReportService = costAndUsageReportServiceClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "AdditionalArtifacts",
+          "RefreshClosedReports",
+          "ReportVersioning",
+          "BillingViewArn",
+        ]);
         try {
           await costAndUsageReportService.modifyReportDefinition(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

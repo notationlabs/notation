@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { securityAgentClient } from "src/resources/securityagent/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SecurityAgentApplicationKey = {
   ApplicationId: string;
@@ -113,6 +117,27 @@ const readParams = (output: NonNullable<GetApplicationOutput>) => ({
   Domain: output.domain,
 });
 
+const readOutput = async (key: SecurityAgentApplicationKey) => {
+  let output: GetApplicationOutput | undefined;
+  const securityAgent = securityAgentClient();
+  try {
+    output = await securityAgent.getApplication(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, securityAgent.getApplication) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("SecurityAgentApplication was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Account-level web application
  * configuration for IAM and IAM Identity Center access.
@@ -146,25 +171,7 @@ export const SecurityAgentApplication = securityAgentApplication
     },
 
     read: async (key) => {
-      let output: GetApplicationOutput | undefined;
-      const securityAgent = securityAgentClient();
-      try {
-        output = await securityAgent.getApplication(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, securityAgent.getApplication) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "SecurityAgentApplication was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -177,11 +184,18 @@ export const SecurityAgentApplication = securityAgentApplication
         throw new Error(
           "AWS doesn't document how an update removes defaultKmsKeyId. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "RoleArn",
+        "DefaultKmsKeyId",
+      ]);
       const securityAgent = securityAgentClient();
       try {
-        await securityAgent.updateApplication(updateRequest(key, params));
+        await securityAgent.updateApplication(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

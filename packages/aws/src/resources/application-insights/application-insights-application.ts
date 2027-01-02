@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { applicationInsightsClient } from "src/resources/application-insights/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -181,6 +185,25 @@ const readParams = (output: NonNullable<DescribeApplicationOutput>) => ({
   AttachMissingPermission: output.ApplicationInfo?.AttachMissingPermission,
 });
 
+const readOutput = async (key: ApplicationInsightsApplicationKey) => {
+  let output: DescribeApplicationOutput | undefined;
+  const applicationInsights = applicationInsightsClient();
+  try {
+    output = await applicationInsights.describeApplication(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, applicationInsights.describeApplication);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "ApplicationInsightsApplication was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Enrolls a resource group or an AWS account
  * in CloudWatch Application Insights monitoring.
@@ -191,21 +214,16 @@ export const ApplicationInsightsApplication = applicationInsightsApplication
   .defineSchema(applicationInsightsApplicationItems)
   .defineOperations({
     create: async (params) => {
-      const applicationInsights = applicationInsightsClient();
-      try {
-        await applicationInsights.describeApplication(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing ApplicationInsightsApplication.",
         );
-      } catch (error) {
-        const known = matchError(
-          error,
-          applicationInsights.describeApplication,
-        );
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const applicationInsights = applicationInsightsClient();
       try {
         await applicationInsights.createApplication(createRequest(params));
       } catch (error) {
@@ -216,24 +234,7 @@ export const ApplicationInsightsApplication = applicationInsightsApplication
     },
 
     read: async (key) => {
-      let output: DescribeApplicationOutput | undefined;
-      const applicationInsights = applicationInsightsClient();
-      try {
-        output = await applicationInsights.describeApplication(keyRequest(key));
-      } catch (error) {
-        const known = matchError(
-          error,
-          applicationInsights.describeApplication,
-        );
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ApplicationInsightsApplication was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -277,11 +278,22 @@ export const ApplicationInsightsApplication = applicationInsightsApplication
         throw new Error(
           "AWS doesn't document how to remove the setting. Set it to false instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "OpsCenterEnabled",
+        "CWEMonitorEnabled",
+        "OpsItemSNSTopicArn",
+        "SNSNotificationArn",
+        "AutoConfigEnabled",
+        "AttachMissingPermission",
+      ]);
       const applicationInsights = applicationInsightsClient();
       try {
-        await applicationInsights.updateApplication(updateRequest(key, params));
+        await applicationInsights.updateApplication(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

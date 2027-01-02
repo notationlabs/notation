@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { bedrockAgentClient } from "src/resources/bedrock-agent/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -299,6 +303,25 @@ const readParams = (output: NonNullable<GetAgentActionGroupOutput>) => ({
   FunctionSchema: output.agentActionGroup?.functionSchema,
 });
 
+const readOutput = async (key: BedrockAgentAgentActionGroupKey) => {
+  let output: GetAgentActionGroupOutput | undefined;
+  const bedrockAgent = bedrockAgentClient();
+  try {
+    output = await bedrockAgent.getAgentActionGroup(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, bedrockAgent.getAgentActionGroup);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "BedrockAgentAgentActionGroup was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates an action group for an agent.
  *
@@ -331,30 +354,28 @@ export const BedrockAgentAgentActionGroup = bedrockAgentAgentActionGroup
     },
 
     read: async (key) => {
-      let output: GetAgentActionGroupOutput | undefined;
-      const bedrockAgent = bedrockAgentClient();
-      try {
-        output = await bedrockAgent.getAgentActionGroup(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, bedrockAgent.getAgentActionGroup);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "BedrockAgentAgentActionGroup was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "ParentActionGroupSignature",
+        "ParentActionGroupSignatureParams",
+        "ActionGroupExecutor",
+        "ApiSchema",
+        "ActionGroupState",
+        "FunctionSchema",
+      ]);
       const bedrockAgent = bedrockAgentClient();
       try {
-        await bedrockAgent.updateAgentActionGroup(updateRequest(key, params));
+        await bedrockAgent.updateAgentActionGroup(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

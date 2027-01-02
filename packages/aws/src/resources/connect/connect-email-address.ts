@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectEmailAddressKey = {
   InstanceId: string;
@@ -226,10 +230,17 @@ export const ConnectEmailAddress = connectEmailAddress
         );
       const connect = connectClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "DisplayName",
+        ]);
         try {
-          await connect.updateEmailAddressMetadata(updateRequest(key, params));
+          await connect.updateEmailAddressMetadata(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

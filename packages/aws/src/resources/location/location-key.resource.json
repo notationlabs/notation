@@ -15,5 +15,6 @@
     }
   },
   "omitRequests": ["ForceDelete", "ForceUpdate"],
-  "outputs": ["KeyArn"]
+  "outputs": ["KeyArn"],
+  "exclusive": [["NoExpiry", "ExpireTime"]]
 }

@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appConfigClient } from "src/resources/appconfig/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AppConfigEnvironmentKey = {
   ApplicationId: string;
@@ -158,6 +162,23 @@ const readParams = (output: NonNullable<GetEnvironmentOutput>) => ({
   Monitors: output.Monitors,
 });
 
+const readOutput = async (key: AppConfigEnvironmentKey) => {
+  let output: GetEnvironmentOutput | undefined;
+  const appConfig = appConfigClient();
+  try {
+    output = await appConfig.getEnvironment(readRequest(key));
+  } catch (error) {
+    const known = matchError(error, appConfig.getEnvironment);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AppConfigEnvironment was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Define a deployment target and the
  * CloudWatch alarms AppConfig monitors during rollout.
@@ -185,19 +206,7 @@ export const AppConfigEnvironment = appConfigEnvironment
     },
 
     read: async (key) => {
-      let output: GetEnvironmentOutput | undefined;
-      const appConfig = appConfigClient();
-      try {
-        output = await appConfig.getEnvironment(readRequest(key));
-      } catch (error) {
-        const known = matchError(error, appConfig.getEnvironment);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AppConfigEnvironment was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -210,11 +219,18 @@ export const AppConfigEnvironment = appConfigEnvironment
         throw new Error(
           "AWS doesn't document how to remove the alarms. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Monitors",
+      ]);
       const appConfig = appConfigClient();
       try {
-        await appConfig.updateEnvironment(updateRequest(key, params));
+        await appConfig.updateEnvironment(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

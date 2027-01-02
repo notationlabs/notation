@@ -21,6 +21,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -470,7 +474,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Amazon Bedrock Agents (now Amazon Bedrock
- * Agents Classic) is no longer open to new customers.
+ * Agents Classic) is no longer open to new customers. An update might remove a
+ * value that someone sets outside deploy for PromptOverrideConfiguration, if
+ * the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/agent` at version 1.0.0.
  */
@@ -544,10 +550,24 @@ export const BedrockAgentAgent = bedrockAgentAgent
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Instruction",
+              "Description",
+              "OrchestrationType",
+              "CustomOrchestration",
+              "IdleSessionTTLInSeconds",
+              "CustomerEncryptionKeyArn",
+              "GuardrailConfiguration",
+              "MemoryConfiguration",
+              "AgentCollaboration",
+            ]);
             try {
-              await bedrockAgent.updateAgent(updateRequest(key, params));
+              await bedrockAgent.updateAgent(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update BedrockAgentAgent", context, {
               updated: true,

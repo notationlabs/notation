@@ -25,6 +25,10 @@ import {
   tagSpecifications,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -235,7 +239,8 @@ const readOutput = async (key: EC2IpamPrefixListResolverKey) => {
 
 /**
  * Untested. Replacement is disabled. Manages IPAM prefix list resolver in
- * Amazon EC2.
+ * Amazon EC2. An update might remove a value that someone sets outside deploy
+ * for Rules, if the config leaves it out.
  *
  * Follows the blueprint `aws/ec2/ipam-prefix-list-resolver` at version 1.1.0.
  */
@@ -320,12 +325,16 @@ export const EC2IpamPrefixListResolver = ec2IpamPrefixListResolver
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+            ]);
             try {
               await ec2.modifyIpamPrefixListResolver(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update EC2IpamPrefixListResolver",

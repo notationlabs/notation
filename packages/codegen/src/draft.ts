@@ -285,6 +285,12 @@ export type DraftOperation = {
 
   /** What an update sends back to the service as it was read. */
   sendsBack?: SentBack[];
+
+  /** The params that an update sends back if the config leaves them out. */
+  keeps?: Param[];
+
+  /** The params whose value an update might remove if the config leaves them out. */
+  loses?: Param[];
 };
 
 /** A field that the resource leaves out, which an update would remove. */
@@ -1387,6 +1393,46 @@ export function generate(
     unsupported(
       `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
+  }
+  for (const path of Object.keys(spec.emptyWhenUnset)) {
+    const param = params.find((param) => param.path === path);
+    if (
+      blueprint.provider !== "AWS" ||
+      param?.field.type !== "object" ||
+      !param.update
+    ) {
+      unsupported(
+        `Remove ${path} from emptyWhenUnset, which needs an AWS object that an update changes`,
+      );
+    }
+  }
+  for (const op of needed) {
+    Object.assign(
+      op,
+      unsetParams(withOmitted, spec, params, operations, op, values.at),
+    );
+  }
+  const isIn = (group: Param[] | undefined, path: string) =>
+    group?.some((param) => param.path === path) ?? false;
+  const needless = Object.keys(spec.fields).find(
+    (path) =>
+      spec.fields[path]!.notSentBack &&
+      !needed.some(({ loses }) => isIn(loses, path)),
+  );
+  if (needless) {
+    unsupported(
+      `Remove notSentBack from fields.${needless}, because no update would send the value back`,
+    );
+  }
+  for (const pair of spec.exclusive) {
+    const isSent = pair.some((path) =>
+      needed.some(({ keeps }) => isIn(keeps, path)),
+    );
+    if (!isSent || pair[0] === pair[1] || !pair.every((p) => isIn(params, p))) {
+      unsupported(
+        `Remove ${pair.join(" and ")} from exclusive, which needs two settings of the resource, one of which an update sends back`,
+      );
+    }
   }
   for (const path of Object.keys(spec.unordered)) {
     const returned = [
@@ -2690,21 +2736,10 @@ function addSentBack(
     }
     // The update would take a value that the read wasn't asked for as missing,
     // and remove it.
-    const condition = JSON.stringify(field.omittedFromResponseWhen ?? "");
-    const option = index
-      .call(read.name)
-      .sends.find(
-        (entry) =>
-          !isMapped(entry) &&
-          new RegExp(`\\b${entry.path}\\b`).test(condition) &&
-          !new RegExp(`^(include|show)${path}$`, "i").test(entry.path) &&
-          !sendValues.some(
-            (sent) => sent.call === read.name && sent.path === entry.path,
-          ),
-      );
+    const option = unaskedOption(index, read, path, sendValues);
     if (option) {
       unsupported(
-        `${read.name} might return ${path} only with ${option.path}. Set it in sendValues, so that the update doesn't send back less than there is`,
+        `${read.name} might return ${path} only with ${option}. Set it in sendValues, so that the update doesn't send back less than there is`,
       );
     }
     const prefix = list ? `${list}[].` : "";
@@ -2756,6 +2791,122 @@ function addSentBack(
       });
     }
   }
+}
+
+/**
+ * Returns the params that a config can leave out without an effect in the plan,
+ * and whose value the update removes, or might remove, when its request leaves
+ * them out. The update sends back those in `keeps`. It can't do that for those
+ * in `loses`, because a part of the value is a secret, or isn't read or kept.
+ */
+function unsetParams(
+  index: FieldIndex,
+  spec: Decisions,
+  params: Param[],
+  { read, laterReads = [] }: Operations,
+  update: DraftOperation,
+  readValues: Map<string, string>,
+): { keeps: Param[]; loses: Param[] } {
+  const { call } = update;
+  if (index.blueprint.provider !== "AWS" || call.onOmittedFields === "kept") {
+    return { keeps: [], loses: [] };
+  }
+  const sent = sentFields(index, index.call(call.name));
+  const atRisk = params.filter(
+    (param) =>
+      param.propertyType === "param" &&
+      param.update === update &&
+      !param.role &&
+      !param.required &&
+      !param.tags &&
+      // Another call removes the value.
+      !param.clear &&
+      // Deploy compares an unset param with its default, and resets it.
+      spec.fields[param.path]?.default === undefined &&
+      sent.includes(param.path) &&
+      !unchangedBy(param.field, call),
+  );
+  const isKept = ({ path, name }: Param) => {
+    const reader = readValues.has(name)
+      ? read
+      : laterReads.find((later) => later.values.has(name));
+    if (!reader || spec.fields[path]?.notSentBack) return false;
+    const members = [path, ...membersInside(index, path)];
+    return (
+      // The read strips these, so the update would send back a value that
+      // lacks them.
+      !members.some(
+        (member) =>
+          spec.omitFields.includes(member) &&
+          index.get(member).role !== "output" &&
+          takesMember(index, call, member),
+      ) &&
+      members.every((member) => {
+        const { role, sensitive, neverReturned, returnedBy } =
+          index.get(member);
+        if (sensitive) return false;
+        if (role === "output") return true;
+        return !neverReturned && namesCall(returnedBy, reader.call.name);
+      }) &&
+      !unaskedOption(index, reader.call, path, spec.sendValues)
+    );
+  };
+  return {
+    keeps: atRisk.filter(isKept),
+    loses: atRisk.filter((param) => !isKept(param)),
+  };
+}
+
+/**
+ * Returns whether a call takes a member of a field. It does if it sends the
+ * member, a part of it, or an object around it.
+ */
+function takesMember(index: FieldIndex, call: Call, member: string): boolean {
+  const related = [
+    member,
+    ...membersInside(index, member),
+    ...index.ancestors(member),
+  ];
+  return index
+    .call(call.name)
+    .sends.filter(isMapped)
+    .some(({ field }) => related.includes(field));
+}
+
+/**
+ * Returns the option of a read without which its answer might lack the field,
+ * if the read doesn't send that option.
+ */
+function unaskedOption(
+  index: FieldIndex,
+  read: Call,
+  path: string,
+  sendValues: Decisions["sendValues"],
+): string | undefined {
+  const condition = JSON.stringify(
+    index.get(path).omittedFromResponseWhen ?? "",
+  );
+  return index
+    .call(read.name)
+    .sends.find(
+      (entry) =>
+        !isMapped(entry) &&
+        new RegExp(`\\b${entry.path}\\b`).test(condition) &&
+        !new RegExp(`^(include|show)${path}$`, "i").test(entry.path) &&
+        !sendValues.some(
+          (sent) => sent.call === read.name && sent.path === entry.path,
+        ),
+    )?.path;
+}
+
+/** Says which settings someone must not make outside deploy. */
+function lostSettings(operations: Operations): string {
+  const names = updatesOf(operations).flatMap(({ loses = [] }) =>
+    loses.map(({ name }) => name),
+  );
+  return names.length
+    ? ` An update might remove a value that someone sets outside deploy for ${names.join(", ")}, if the config leaves it out.`
+    : "";
 }
 
 /** Returns the paths of all fields inside a field. */
@@ -5643,7 +5794,8 @@ function resourceModule(
         ? " A change can wait for the maintenance window."
         : "") +
       (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
-      (spec?.key ? renameRisk(blueprint) : ""),
+      (spec?.key ? renameRisk(blueprint) : "") +
+      lostSettings(operations),
     77,
   )
     .map((line) => ` * ${line}`)
@@ -5730,6 +5882,10 @@ ${kept
       ),
       arnHelpers: arnHelpers(body.code.join("\n")),
       sendsBack: body.code.join("\n").includes("hideSentBack("),
+      dropsEmpty: [read, ...laterReads].some(({ code }) =>
+        code.includes("withoutEmpty("),
+      ),
+      keepsUnset: body.code.join("\n").includes("unsetSettings("),
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
@@ -5842,7 +5998,8 @@ type ImportedNames = {
 
   /** Whether a call can list failures in its answer. */
   checksFailures: boolean;
-
+  keepsUnset: boolean;
+  dropsEmpty: boolean;
   /** The functions that find the resource in a list, if the read does. */
   findsEntry: string[];
 
@@ -5976,6 +6133,17 @@ function resourceImports(
       : []),
     ...(names.sendsBack
       ? [{ from: "src/resources/utils/sent-back", names: ["hideSentBack"] }]
+      : []),
+    ...(names.dropsEmpty
+      ? [{ from: "src/resources/utils/without-empty", names: ["withoutEmpty"] }]
+      : []),
+    ...(names.keepsUnset
+      ? [
+          {
+            from: "src/resources/utils/unset-settings",
+            names: ["explainUnsetSettings", "unsetSettings"],
+          },
+        ]
       : []),
     ...input.dependencies.map((dependency) => ({
       from: dependency.module,
@@ -7225,9 +7393,12 @@ function readParams(
             path.slice(param.path.length).replace(/^\./, ""),
           )
         : [];
-      const input = outputs.length
+      const own = outputs.length
         ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
         : value;
+      const input = context.spec?.emptyWhenUnset[param.path]
+        ? `withoutEmpty(${own})`
+        : own;
       const secrets = context.spec
         ? secretsInside(context.index, param.path)
         : [];
@@ -7496,7 +7667,8 @@ function operationBodies(
     tags ||
     operations.beforeDelete ||
     (spec &&
-      (encoded.length > 0 ||
+      (updatesOf(operations).some(({ keeps }) => keeps?.length) ||
+        encoded.length > 0 ||
         unordered.length > 0 ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||
@@ -7538,23 +7710,73 @@ function operationBodies(
   // An update that sends something back reads it before the `try`, so that the
   // catch can hide it.
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
-    if (!op.sendsBack) {
-      return tryCall(
-        make(op, `${request}(key, params${outputFor(op)})`),
-        ["throw mapToStandardError(error);"],
-        "mapToStandardError",
-        setup,
+    const { sendsBack = [], keeps = [] } = op;
+    if (!sendsBack.length && !keeps.length) {
+      const checked = operations.laterUpdates?.length ? "" : sameKind;
+      return (
+        checked +
+        tryCall(
+          make(op, `${request}(key, params${outputFor(op)})`),
+          ["throw mapToStandardError(error);"],
+          "mapToStandardError",
+          setup,
+        )
       );
     }
-    const values = op.sendsBack
-      .map(({ value }) => value.replace(/^output\b/, "current"))
-      .join(", ");
-    return `      const current = await readOutput(key);\n${tryCall(
-      make(op, `${request}(key, params, current)`),
-      [`throw hideSentBack(mapToStandardError(error), [${values}]);`],
-      "mapToStandardError",
-      setup,
-    )}`;
+    const reads = (operations.laterReads ?? []).filter((later) =>
+      keeps.some(({ name }) => later.values.has(name)),
+    );
+    const own = `readParams(current${takesConfig ? ", params" : ""})`;
+    const values = inForm(
+      reads.length
+        ? `{ ...${own}, ${reads.map((later) => `...(await ${camel(later.call.name)}Read(key))`).join(", ")} }`
+        : own,
+    );
+    const names = JSON.stringify(keeps.map(({ name }) => name));
+    const pairs = (spec?.exclusive ?? [])
+      .filter((pair) => keeps.some(({ path }) => pair.includes(path)))
+      .map((pair) =>
+        pair.map((path) => params.find((param) => param.path === path)!.name),
+      );
+    // AWS accepts such a setting only with some values of another one.
+    const accepted = keeps.flatMap(({ name, field }) => {
+      const when = field.acceptedWhen;
+      const other = params.find((param) => param.path === when?.field);
+      return when && "is" in when && other
+        ? [[name, [other.name, when.is]] as const]
+        : [];
+    });
+    const rules = [
+      ...(pairs.length || accepted.length ? [pairs] : []),
+      ...(accepted.length ? [Object.fromEntries(accepted)] : []),
+    ]
+      .map((rule) => `, ${JSON.stringify(rule)}`)
+      .join("");
+    let error = "mapToStandardError(error)";
+    if (sendsBack.length) {
+      const sent = sendsBack.map(({ value }) =>
+        value.replace(/^output\b/, "current"),
+      );
+      error = `hideSentBack(${error}, [${sent.join(", ")}])`;
+    }
+    if (keeps.length) error = `explainUnsetSettings(${error}, unset)`;
+    return [
+      "      const current = await readOutput(key);",
+      ...(keeps.length
+        ? [
+            `      const unset = unsetSettings(patch, params, ${values}, ${names}${rules});`,
+          ]
+        : []),
+      tryCall(
+        make(
+          op,
+          `${request}(key, ${keeps.length ? "{ ...params, ...unset }" : "params"}${takesOutput.has(op.call.name) ? ", current" : ""})`,
+        ),
+        [`throw ${error};`],
+        "mapToStandardError",
+        setup,
+      ),
+    ].join("\n");
   };
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key${outputFor(remove)})`;
   const inList = Boolean(spec) && shape.list !== undefined;
@@ -7776,8 +7998,7 @@ ${
       return updateOperations();
     }
     const wait = update && waits?.updates[0];
-    const sent =
-      update && sameKind + sendUpdate(update, "updateRequest", !tags);
+    const sent = update && sendUpdate(update, "updateRequest", !tags);
     const main = wait
       ? `      if (context?.updated) {
         const output = await readOutput(key);
@@ -7789,7 +8010,7 @@ ${sent}
     const last = wait ? ", _state, context" : "";
     const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused || update!.keeps?.length ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,

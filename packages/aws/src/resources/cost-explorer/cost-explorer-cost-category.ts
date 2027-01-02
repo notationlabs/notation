@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { costExplorerClient } from "src/resources/cost-explorer/client";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -514,12 +518,17 @@ export const CostExplorerCostCategory = costExplorerCostCategory
         );
       const costExplorer = costExplorerClient();
       if (Object.keys(patch).some((name) => name !== "ResourceTags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "DefaultValue",
+          "SplitChargeRules",
+        ]);
         try {
           await costExplorer.updateCostCategoryDefinition(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("ResourceTags" in patch)) return;

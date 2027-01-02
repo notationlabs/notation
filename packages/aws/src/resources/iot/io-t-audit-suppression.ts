@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ioTClient } from "src/resources/iot/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IoTAuditSuppressionKey = {
   CheckName: string;
@@ -204,6 +208,23 @@ const readParams = (output: NonNullable<DescribeAuditSuppressionOutput>) => ({
   Description: output.description,
 });
 
+const readOutput = async (key: IoTAuditSuppressionKey) => {
+  let output: DescribeAuditSuppressionOutput | undefined;
+  const ioT = ioTClient();
+  try {
+    output = await ioT.describeAuditSuppression(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, ioT.describeAuditSuppression);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("IoTAuditSuppression was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates a Device Defender audit
  * suppression.
@@ -214,18 +235,16 @@ export const IoTAuditSuppression = ioTAuditSuppression
   .defineSchema(ioTAuditSuppressionItems)
   .defineOperations({
     create: async (params) => {
-      const ioT = ioTClient();
-      try {
-        await ioT.describeAuditSuppression(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing IoTAuditSuppression.",
         );
-      } catch (error) {
-        const known = matchError(error, ioT.describeAuditSuppression);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const ioT = ioTClient();
       try {
         await ioT.createAuditSuppression(createRequest(params));
       } catch (error) {
@@ -236,28 +255,22 @@ export const IoTAuditSuppression = ioTAuditSuppression
     },
 
     read: async (key) => {
-      let output: DescribeAuditSuppressionOutput | undefined;
-      const ioT = ioTClient();
-      try {
-        output = await ioT.describeAuditSuppression(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, ioT.describeAuditSuppression);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("IoTAuditSuppression was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "ExpirationDate",
+      ]);
       const ioT = ioTClient();
       try {
-        await ioT.updateAuditSuppression(updateRequest(key, params));
+        await ioT.updateAuditSuppression(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

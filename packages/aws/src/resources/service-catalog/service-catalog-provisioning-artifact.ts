@@ -19,6 +19,10 @@ import {
 } from "src/resources/utils/errors";
 import { serviceCatalogClient } from "src/resources/service-catalog/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -261,13 +265,18 @@ export const ServiceCatalogProvisioningArtifact =
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Name",
+              "Description",
+            ]);
             const serviceCatalog = serviceCatalogClient();
             try {
               await serviceCatalog.updateProvisioningArtifact(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update ServiceCatalogProvisioningArtifact",

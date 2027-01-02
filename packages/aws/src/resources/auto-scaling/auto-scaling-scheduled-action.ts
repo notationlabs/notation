@@ -16,6 +16,10 @@ import {
 } from "src/resources/utils/errors";
 import { autoScalingClient } from "src/resources/auto-scaling/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AutoScalingScheduledActionKey = {
   AutoScalingGroupName: string;
@@ -247,7 +251,9 @@ const readOutput = async (key: AutoScalingScheduledActionKey) => {
  * Untested. Replacement is disabled. A one-time or recurring change to an Auto
  * Scaling group’s capacity. Deploy reads the resource before it creates it, and
  * refuses one that exists. If someone else creates it between the read and the
- * create, deploy overwrites it or takes it over.
+ * create, deploy overwrites it or takes it over. An update might remove a value
+ * that someone sets outside deploy for Time, StartTime, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/auto-scaling/scheduled-action` at version 1.0.0.
  */
@@ -312,13 +318,22 @@ export const AutoScalingScheduledAction = autoScalingScheduledAction
         throw new Error(
           "AWS doesn't say how to remove TimeZone. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "EndTime",
+        "Recurrence",
+        "MinSize",
+        "MaxSize",
+        "DesiredCapacity",
+        "TimeZone",
+      ]);
       const autoScaling = autoScalingClient();
       try {
         await autoScaling.putScheduledUpdateGroupAction(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

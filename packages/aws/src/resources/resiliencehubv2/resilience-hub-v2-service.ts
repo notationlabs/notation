@@ -19,6 +19,10 @@ import {
 import { nextGenerationResilienceHubClient } from "src/resources/resiliencehubv2/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -353,7 +357,9 @@ const readOutput = async (key: ResilienceHubV2ServiceKey) => {
 
 /**
  * Untested. Replacement is disabled. Defines the workload, relationships, and
- * discovery settings for resilience assessments.
+ * discovery settings for resilience assessments. An update might remove a value
+ * that someone sets outside deploy for DependencyDiscovery, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/resiliencehubv2/service` at version 1.0.0.
  */
@@ -424,12 +430,20 @@ export const ResilienceHubV2Service = resilienceHubV2Service
         );
       const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "AssociatedSystems",
+          "PolicyArn",
+          "ReportConfiguration",
+          "DevOpsAgentConfiguration",
+        ]);
         try {
           await nextGenerationResilienceHub.updateService(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

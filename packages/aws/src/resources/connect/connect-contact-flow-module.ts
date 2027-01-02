@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectContactFlowModuleKey = {
   InstanceId: string;
@@ -255,21 +259,32 @@ export const ConnectContactFlowModule = connectContactFlowModule
         );
       const connect = connectClient();
       if ("Content" in patch || "Settings" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Settings",
+        ]);
         try {
           await connect.updateContactFlowModuleContent(
-            updateContactFlowModuleContentRequest(key, params),
+            updateContactFlowModuleContentRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("Name" in patch || "Description" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await connect.updateContactFlowModuleMetadata(
-            updateContactFlowModuleMetadataRequest(key, params),
+            updateContactFlowModuleMetadataRequest(key, {
+              ...params,
+              ...unset,
+            }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

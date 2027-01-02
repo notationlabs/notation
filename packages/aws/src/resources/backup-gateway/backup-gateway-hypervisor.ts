@@ -191,7 +191,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The configuration that AWS Backup uses to
- * connect to a VMware vCenter server through a gateway.
+ * connect to a VMware vCenter server through a gateway. An update might remove
+ * a value that someone sets outside deploy for Username, Password, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/backup-gateway/hypervisor` at version 1.0.0.
  */

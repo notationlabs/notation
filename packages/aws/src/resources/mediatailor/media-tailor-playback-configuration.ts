@@ -19,6 +19,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -674,7 +678,8 @@ const readOutput = async (key: MediaTailorPlaybackConfigurationKey) => {
  * that joins a content source to an ad decision server. Deploy reads the
  * resource before it creates it, and refuses one that exists. If someone else
  * creates it between the read and the create, deploy overwrites it or takes it
- * over.
+ * over. An update might remove a value that someone sets outside deploy for
+ * AdDecisionServerConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/mediatailor/playback-configuration` at version 1.0.0.
  */
@@ -709,12 +714,32 @@ export const MediaTailorPlaybackConfiguration = mediaTailorPlaybackConfiguration
     update: async (key, patch, params) => {
       const mediaTailor = mediaTailorClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "AdDecisionServerUrl",
+          "AvailSuppression",
+          "Bumper",
+          "CdnConfiguration",
+          "ConfigurationAliases",
+          "DashConfiguration",
+          "LivePreRollConfiguration",
+          "ManifestProcessingRules",
+          "PersonalizationThresholdSeconds",
+          "SlateAdUrl",
+          "TranscodeProfileName",
+          "VideoContentSourceUrl",
+          "AdConditioningConfiguration",
+          "YieldOptimizationConfiguration",
+          "FunctionMapping",
+          "AdsPersonalizationTimeouts",
+          "AdsPersonalizationConcurrency",
+        ]);
         try {
           await mediaTailor.putPlaybackConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       // The update might have removed the tags.

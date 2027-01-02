@@ -44,7 +44,8 @@
       "rejectClear": "AWS doesn't say how to remove PredictiveScalingConfiguration. Set it to another value instead."
     },
     "MinAdjustmentStep": {
-      "rejectClear": "AWS doesn't say how to remove MinAdjustmentStep. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove MinAdjustmentStep. Set it to another value instead.",
+      "notSentBack": "AWS has deprecated it. MinAdjustmentMagnitude has the same meaning and is sent back."
     }
   },
   "omitRequests": ["PolicyTypes"],

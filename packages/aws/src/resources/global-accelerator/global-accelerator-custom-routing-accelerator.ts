@@ -206,7 +206,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Routes traffic to specific EC2
- * destinations in VPC subnets through static public IPv4 addresses.
+ * destinations in VPC subnets through static public IPv4 addresses. An update
+ * might remove a value that someone sets outside deploy for IpAddresses, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/global-accelerator/custom-routing-accelerator` at version 1.0.0.
  */

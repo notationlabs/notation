@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -196,6 +200,23 @@ const readParams = (output: NonNullable<GetGlossaryTermOutput>) => ({
   TermRelations: output.termRelations,
 });
 
+const readOutput = async (key: DataZoneGlossaryTermKey) => {
+  let output: GetGlossaryTermOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getGlossaryTerm(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getGlossaryTerm);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneGlossaryTerm was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A named business term with descriptions
  * and relationships to other terms in the glossary.
@@ -223,19 +244,7 @@ export const DataZoneGlossaryTerm = dataZoneGlossaryTerm
     },
 
     read: async (key) => {
-      let output: GetGlossaryTermOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getGlossaryTerm(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getGlossaryTerm);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneGlossaryTerm was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -256,11 +265,20 @@ export const DataZoneGlossaryTerm = dataZoneGlossaryTerm
         throw new Error(
           "AWS doesn't say how an update removes TermRelations. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Status",
+        "ShortDescription",
+        "LongDescription",
+        "TermRelations",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateGlossaryTerm(updateRequest(key, params));
+        await dataZone.updateGlossaryTerm(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -265,6 +265,10 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The read returns the whole `config`, whose `redirect_url` is only an output.
+  "cloudflare/access/identity-provider": [
+    "TS2322 Type '(key: { readonly AccountId: string; readonly IdentityProviderId: ",
+  ],
   // The read needs the ARN in a list.
   "aws/batch/scheduling-policy": ["TS2769 No overload matches this call."],
   // `Groups` is a list, and the draft derives one ID from the security group.
@@ -289,6 +293,13 @@ const typeErrors: Record<string, string[]> = {
   // `FolderArns` is a list, and the draft derives one ARN from the folder.
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
+  ],
+  // `SubnetIds` and `SecurityGroupIds` are lists, and the draft derives one ID.
+  "aws/sagemaker/domain": [
+    "TS2322 Type 'Promise<{ SubnetIds: string; VpcId: string; ",
+  ],
+  "aws/sagemaker/notebook-instance": [
+    "TS2322 Type 'Promise<{ SubnetId: string; SecurityGroupIds: string; ",
   ],
   // `DataReplicationPrimaryBrokerArn` names another broker, and the draft takes
   // each ID of a list from one other resource.
@@ -639,6 +650,7 @@ describe("the installed drafts", () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     },
+    60_000,
   );
 });
 

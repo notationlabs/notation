@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BucketAnalyticsConfigurationKey = {
   Bucket: string;
@@ -198,6 +202,25 @@ const readParams = (
   StorageClassAnalysis: output.AnalyticsConfiguration?.StorageClassAnalysis,
 });
 
+const readOutput = async (key: BucketAnalyticsConfigurationKey) => {
+  let output: GetBucketAnalyticsConfigurationOutput | undefined;
+  const s3 = s3Client();
+  try {
+    output = await s3.getBucketAnalyticsConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, s3.getBucketAnalyticsConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "BucketAnalyticsConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A storage class analysis of the objects of
  * a general purpose bucket, or of a filtered set of them, with an optional
@@ -211,18 +234,16 @@ export const BucketAnalyticsConfiguration = bucketAnalyticsConfiguration
   .defineSchema(bucketAnalyticsConfigurationItems)
   .defineOperations({
     create: async (params) => {
-      const s3 = s3Client();
-      try {
-        await s3.getBucketAnalyticsConfiguration(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing BucketAnalyticsConfiguration.",
         );
-      } catch (error) {
-        const known = matchError(error, s3.getBucketAnalyticsConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const s3 = s3Client();
       try {
         await s3.putBucketAnalyticsConfiguration(createRequest(params));
       } catch (error) {
@@ -233,30 +254,22 @@ export const BucketAnalyticsConfiguration = bucketAnalyticsConfiguration
     },
 
     read: async (key) => {
-      let output: GetBucketAnalyticsConfigurationOutput | undefined;
-      const s3 = s3Client();
-      try {
-        output = await s3.getBucketAnalyticsConfiguration(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, s3.getBucketAnalyticsConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "BucketAnalyticsConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Filter",
+      ]);
       const s3 = s3Client();
       try {
-        await s3.putBucketAnalyticsConfiguration(updateRequest(key, params));
+        await s3.putBucketAnalyticsConfiguration(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

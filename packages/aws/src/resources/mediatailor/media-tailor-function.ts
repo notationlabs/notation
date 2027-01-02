@@ -19,6 +19,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -516,7 +520,9 @@ const readOutput = async (key: MediaTailorFunctionKey) => {
  * hook of ad insertion, attached to playback configurations. Deploy reads the
  * resource before it creates it, and refuses one that exists. If someone else
  * creates it between the read and the create, deploy overwrites it or takes it
- * over.
+ * over. An update might remove a value that someone sets outside deploy for
+ * HttpRequestConfiguration, AwsServiceRequestConfiguration,
+ * VastRequestConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/mediatailor/function` at version 1.0.0.
  */
@@ -551,10 +557,21 @@ export const MediaTailorFunction = mediaTailorFunction
     update: async (key, patch, params) => {
       const mediaTailor = mediaTailorClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "CustomOutputConfiguration",
+          "ConcurrentExecutorConfiguration",
+          "SequentialExecutorConfiguration",
+          "HlsTagProcessorConfiguration",
+          "DashNodeProcessorConfiguration",
+        ]);
         try {
-          await mediaTailor.putFunction(updateRequest(key, params));
+          await mediaTailor.putFunction(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       // The update might have removed the tags.

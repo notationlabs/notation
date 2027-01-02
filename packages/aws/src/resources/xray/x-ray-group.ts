@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type XRayGroupKey = {
   GroupName: string;
@@ -237,10 +241,15 @@ export const XRayGroup = xRayGroup
         );
       const xRay = xRayClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "FilterExpression",
+          "InsightsConfiguration",
+        ]);
         try {
-          await xRay.updateGroup(updateRequest(key, params));
+          await xRay.updateGroup(updateRequest(key, { ...params, ...unset }));
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

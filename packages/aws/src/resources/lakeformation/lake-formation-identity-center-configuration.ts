@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { lakeFormationClient } from "src/resources/lakeformation/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -186,6 +190,32 @@ const readParams = (
   ApplicationArn: output.ApplicationArn,
 });
 
+const readOutput = async (key: LakeFormationIdentityCenterConfigurationKey) => {
+  let output:
+    DescribeLakeFormationIdentityCenterConfigurationOutput | undefined;
+  const lakeFormation = lakeFormationClient();
+  try {
+    output =
+      await lakeFormation.describeLakeFormationIdentityCenterConfiguration(
+        keyRequest(key),
+      );
+  } catch (error) {
+    const known = matchError(
+      error,
+      lakeFormation.describeLakeFormationIdentityCenterConfiguration,
+    );
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "LakeFormationIdentityCenterConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Connects Lake Formation to IAM Identity
  * Center for trusted identity propagation.
@@ -197,23 +227,16 @@ export const LakeFormationIdentityCenterConfiguration =
     .defineSchema(lakeFormationIdentityCenterConfigurationItems)
     .defineOperations({
       create: async (params) => {
-        const lakeFormation = lakeFormationClient();
-        try {
-          await lakeFormation.describeLakeFormationIdentityCenterConfiguration(
-            keyRequest(params),
-          );
+        const existing = await readOutput(params).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (existing) {
           throw new Error(
             "Refusing to take over an existing LakeFormationIdentityCenterConfiguration.",
           );
-        } catch (error) {
-          const known = matchError(
-            error,
-            lakeFormation.describeLakeFormationIdentityCenterConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
         }
+        const lakeFormation = lakeFormationClient();
         try {
           await lakeFormation.createLakeFormationIdentityCenterConfiguration(
             createRequest(params),
@@ -226,39 +249,22 @@ export const LakeFormationIdentityCenterConfiguration =
       },
 
       read: async (key) => {
-        let output:
-          DescribeLakeFormationIdentityCenterConfigurationOutput | undefined;
-        const lakeFormation = lakeFormationClient();
-        try {
-          output =
-            await lakeFormation.describeLakeFormationIdentityCenterConfiguration(
-              keyRequest(key),
-            );
-        } catch (error) {
-          const known = matchError(
-            error,
-            lakeFormation.describeLakeFormationIdentityCenterConfiguration,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "LakeFormationIdentityCenterConfiguration was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "ShareRecipients",
+        ]);
         const lakeFormation = lakeFormationClient();
         try {
           await lakeFormation.updateLakeFormationIdentityCenterConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

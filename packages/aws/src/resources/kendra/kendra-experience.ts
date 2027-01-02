@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { kendraClient } from "src/resources/kendra/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type KendraExperienceKey = {
   IndexId: string;
@@ -248,11 +252,19 @@ export const KendraExperience = kendraExperience
         throw new Error(
           "AWS doesn't document how an update removes Description. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "RoleArn",
+        "Configuration",
+        "Description",
+      ]);
       const kendra = kendraClient();
       try {
-        await kendra.updateExperience(updateRequest(key, params));
+        await kendra.updateExperience(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

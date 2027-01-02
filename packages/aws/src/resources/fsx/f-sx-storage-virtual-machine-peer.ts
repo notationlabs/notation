@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -272,10 +276,16 @@ export const FSxStorageVirtualMachinePeer = fSxStorageVirtualMachinePeer
         );
       const fSx = fSxClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "PeerSvmAlias",
+        ]);
         try {
-          await fSx.updateStorageVirtualMachinePeer(updateRequest(key, params));
+          await fSx.updateStorageVirtualMachinePeer(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

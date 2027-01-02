@@ -22,6 +22,10 @@ import {
   tagList,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataSyncAgentKey = {
   AgentArn: string;
@@ -243,10 +247,16 @@ export const DataSyncAgent = dataSyncAgent
         );
       const dataSync = dataSyncClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Name",
+        ]);
         try {
-          await dataSync.updateAgent(updateRequest(key, params));
+          await dataSync.updateAgent(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

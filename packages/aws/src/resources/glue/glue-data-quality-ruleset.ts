@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GlueDataQualityRulesetKey = {
   Name: string;
@@ -147,6 +151,23 @@ const readParams = (output: NonNullable<GetDataQualityRulesetOutput>) => ({
   Ruleset: output.Ruleset,
 });
 
+const readOutput = async (key: GlueDataQualityRulesetKey) => {
+  let output: GetDataQualityRulesetOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getDataQualityRuleset(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getDataQualityRuleset);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueDataQualityRuleset was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A named Data Quality Definition Language
  * ruleset.
@@ -157,18 +178,16 @@ export const GlueDataQualityRuleset = glueDataQualityRuleset
   .defineSchema(glueDataQualityRulesetItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getDataQualityRuleset(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing GlueDataQualityRuleset.",
         );
-      } catch (error) {
-        const known = matchError(error, glue.getDataQualityRuleset);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createDataQualityRuleset(createRequest(params));
       } catch (error) {
@@ -179,28 +198,22 @@ export const GlueDataQualityRuleset = glueDataQualityRuleset
     },
 
     read: async (key) => {
-      let output: GetDataQualityRulesetOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getDataQualityRuleset(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getDataQualityRuleset);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GlueDataQualityRuleset was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateDataQualityRuleset(updateRequest(key, params));
+        await glue.updateDataQualityRuleset(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

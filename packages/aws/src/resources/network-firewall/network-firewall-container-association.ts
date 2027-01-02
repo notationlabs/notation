@@ -19,6 +19,10 @@ import {
 import { networkFirewallClient } from "src/resources/network-firewall/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -357,13 +361,18 @@ export const NetworkFirewallContainerAssociation =
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+              "Tags",
+            ]);
             const networkFirewall = networkFirewallClient();
             try {
               await networkFirewall.updateContainerAssociation(
-                updateRequest(key, params, await readOutput(key)),
+                updateRequest(key, { ...params, ...unset }, current),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update NetworkFirewallContainerAssociation",

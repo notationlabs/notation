@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -396,7 +400,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The IoT Device Defender detect feature
- * will no longer be available to new customers starting August 31, 2026.
+ * will no longer be available to new customers starting August 31, 2026. An
+ * update might remove a value that someone sets outside deploy for
+ * AdditionalMetricsToRetain, if the config leaves it out.
  *
  * Follows the blueprint `aws/iot/security-profile` at version 1.0.0.
  */
@@ -473,10 +479,20 @@ export const IoTSecurityProfile = ioTSecurityProfile
         );
       const ioT = ioTClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "SecurityProfileDescription",
+          "Behaviors",
+          "AlertTargets",
+          "AdditionalMetricsToRetainV2",
+          "MetricsExportConfig",
+        ]);
         try {
-          await ioT.updateSecurityProfile(updateRequest(key, params));
+          await ioT.updateSecurityProfile(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

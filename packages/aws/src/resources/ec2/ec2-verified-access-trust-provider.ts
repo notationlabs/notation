@@ -24,6 +24,10 @@ import {
   tagSpecifications,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -275,12 +279,17 @@ export const EC2VerifiedAccessTrustProvider = ec2VerifiedAccessTrustProvider
         );
       const ec2 = ec2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "SseSpecification",
+        ]);
         try {
           await ec2.modifyVerifiedAccessTrustProvider(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

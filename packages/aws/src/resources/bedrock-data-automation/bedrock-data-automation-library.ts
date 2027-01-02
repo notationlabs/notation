@@ -173,7 +173,8 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Stores reusable entity data for Data
- * Automation projects.
+ * Automation projects. An update might remove a value that someone sets outside
+ * deploy for LibraryDescription, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-data-automation/library` at version 1.0.0.
  */

@@ -19,6 +19,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { workMailClient } from "src/resources/workmail/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -316,10 +320,20 @@ export const WorkMailUser = workMailUser
         "HiddenFromGlobalAddressList" in patch ||
         "IdentityProviderUserId" in patch
       ) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Role",
+          "FirstName",
+          "LastName",
+          "HiddenFromGlobalAddressList",
+          "IdentityProviderUserId",
+        ]);
         try {
-          await workMail.updateUser(updateUserRequest(key, params));
+          await workMail.updateUser(
+            updateUserRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("Password" in patch) {

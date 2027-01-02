@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { awsEndUserMessagingSMSClient } from "src/resources/pinpoint-sms-voice-v2/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -212,14 +216,18 @@ export const EndUserMessagingProtectConfigurationNumberOverride =
         return { ...key, ...readParams(output) };
       },
 
-      update: async (key, _patch, params) => {
+      update: async (key, patch, params) => {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "ExpirationTimestamp",
+        ]);
         const awsEndUserMessagingSMS = awsEndUserMessagingSMSClient();
         try {
           await awsEndUserMessagingSMS.putProtectConfigurationRuleSetNumberOverride(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

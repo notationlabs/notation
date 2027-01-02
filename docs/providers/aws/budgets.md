@@ -2,11 +2,13 @@
 
 AWS Budgets compares what you spend with a limit that you set.
 
+> **This resource doesn't work yet.** Deploy can't create a budget. Before it creates one, it checks that the name is free. AWS answers that check with an error that Notation doesn't recognise, so the deploy fails and no budget is made. Until this is fixed, create your budgets in the AWS console.
+
 > **This resource is Untested.** It only follows AWS's documentation. Try it on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
 
-| Class                      | Manages                    | Status       |
-| :------------------------- | :------------------------- | :----------- |
-| [`BudgetsBudget`](#budget) | A limit for costs or usage | **Untested** |
+| Class                      | Manages                    | Status                        |
+| :------------------------- | :------------------------- | :---------------------------- |
+| [`BudgetsBudget`](#budget) | A limit for costs or usage | **Not working**, **Untested** |
 
 AWS Budgets is an [optional service](./overview.md#optional-services), so install its package first:
 

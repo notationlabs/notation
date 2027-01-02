@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { securityHubClient } from "src/resources/securityhub/client";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SecurityHubAggregatorV2Key = {
   AggregatorV2Arn: string;
@@ -205,10 +209,16 @@ export const SecurityHubAggregatorV2 = securityHubAggregatorV2
         );
       const securityHub = securityHubClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "LinkedRegions",
+        ]);
         try {
-          await securityHub.updateAggregatorV2(updateRequest(key, params));
+          await securityHub.updateAggregatorV2(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

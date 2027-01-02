@@ -197,7 +197,8 @@ const readOutput = async (key: EC2IpamPrefixListResolverTargetKey) => {
 
 /**
  * Untested. Replacement is disabled. Manages IPAM prefix list resolver target
- * in Amazon EC2.
+ * in Amazon EC2. An update might remove a value that someone sets outside
+ * deploy for DesiredVersion, if the config leaves it out.
  *
  * Follows the blueprint `aws/ec2/ipam-prefix-list-resolver-target` at version 1.1.0.
  */

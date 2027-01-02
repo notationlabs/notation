@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BucketWebsiteKey = {
   Bucket: string;
@@ -197,6 +201,23 @@ const readParams = (output: NonNullable<GetBucketWebsiteOutput>) => ({
   RoutingRules: output.RoutingRules,
 });
 
+const readOutput = async (key: BucketWebsiteKey) => {
+  let output: GetBucketWebsiteOutput | undefined;
+  const s3 = s3Client();
+  try {
+    output = await s3.getBucketWebsite(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, s3.getBucketWebsite);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("BucketWebsite was not found");
+  }
+  return output;
+};
+
 /**
  * The static website hosting setting of a bucket: its index and error documents
  * and its redirects. Deploy reads the resource before it creates it, and
@@ -209,16 +230,14 @@ export const BucketWebsite = bucketWebsite
   .defineSchema(bucketWebsiteItems)
   .defineOperations({
     create: async (params) => {
-      const s3 = s3Client();
-      try {
-        await s3.getBucketWebsite(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing BucketWebsite.");
-      } catch (error) {
-        const known = matchError(error, s3.getBucketWebsite);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const s3 = s3Client();
       try {
         await s3.putBucketWebsite(createRequest(params));
       } catch (error) {
@@ -229,28 +248,33 @@ export const BucketWebsite = bucketWebsite
     },
 
     read: async (key) => {
-      let output: GetBucketWebsiteOutput | undefined;
-      const s3 = s3Client();
-      try {
-        output = await s3.getBucketWebsite(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, s3.getBucketWebsite);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("BucketWebsite was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "IndexDocument",
+          "ErrorDocument",
+          "RedirectAllRequestsTo",
+          "RoutingRules",
+        ],
+        [
+          ["RedirectAllRequestsTo", "IndexDocument"],
+          ["RedirectAllRequestsTo", "ErrorDocument"],
+          ["RedirectAllRequestsTo", "RoutingRules"],
+        ],
+      );
       const s3 = s3Client();
       try {
-        await s3.putBucketWebsite(updateRequest(key, params));
+        await s3.putBucketWebsite(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

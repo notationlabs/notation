@@ -18,6 +18,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaPackageV2ChannelGroupKey = {
   ChannelGroupName: string;
@@ -165,12 +169,16 @@ export const MediaPackageV2ChannelGroup = mediaPackageV2ChannelGroup
     update: async (key, patch, params) => {
       const elementalMediaPackageV2 = elementalMediaPackageV2Client();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await elementalMediaPackageV2.updateChannelGroup(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

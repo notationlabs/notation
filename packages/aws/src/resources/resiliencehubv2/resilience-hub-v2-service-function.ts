@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { nextGenerationResilienceHubClient } from "src/resources/resiliencehubv2/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -222,13 +226,17 @@ export const ResilienceHubV2ServiceFunction = resilienceHubV2ServiceFunction
         throw new Error(
           "It isn't known what AWS does when an update leaves out the description. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
       try {
         await nextGenerationResilienceHub.updateServiceFunction(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

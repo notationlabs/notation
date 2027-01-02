@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { verifiedPermissionsClient } from "src/resources/verifiedpermissions/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type VerifiedPermissionsPolicyTemplateKey = {
   PolicyStoreId: string;
@@ -198,13 +202,18 @@ export const VerifiedPermissionsPolicyTemplate =
           throw new Error(
             "AWS doesn't say how to remove the description. Set it to another value instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "PolicyTemplateName",
+        ]);
         const verifiedPermissions = verifiedPermissionsClient();
         try {
           await verifiedPermissions.updatePolicyTemplate(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

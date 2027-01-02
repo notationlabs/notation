@@ -1,12 +1,13 @@
 # Gateway
 
-Cloudflare Gateway filters the DNS queries and web traffic of your organization's devices. Notation manages the parts that policies and devices share. It has no resource for the Gateway policies themselves, or for DNS locations.
+Cloudflare Gateway filters the DNS queries and web traffic of your organization's devices. Notation manages the policies, and the parts that policies and devices share. It has no resource for DNS locations.
 
 Create DNS locations in the Cloudflare dashboard. Cloudflare reports a deleted location as an invalid request instead of a missing resource, and returns some settings in another form than it received them. Deploy can't yet handle either.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`GatewayList`](#declare-a-list) | A set of values, such as hostnames or email addresses | |
+| [`GatewayRule`](#policy) | A policy, such as one that blocks a domain | **Untested** |
 | [`GatewayTrafficProfile`](#traffic-profile) | An expression that several policies use | **Untested** |
 | [`GatewayProxyEndpoint`](#proxy-endpoint) | An address that browsers use as their proxy | **Untested** |
 | [`GatewayPacFile`](#pac-file) | A file that tells browsers which proxy to use | **Untested** |
@@ -55,7 +56,7 @@ export const supportAccess = new access.AccessPolicy("policy:support", {
 });
 ```
 
-To use a list in a Gateway policy, select it by its name in the Cloudflare dashboard.
+A [Gateway policy](#policy) refers to a list inside its `Traffic` or `Identity` expression. Cloudflare's documentation has the [syntax](https://developers.cloudflare.com/cloudflare-one/reusable-components/lists/).
 
 ## Write the values
 
@@ -93,6 +94,45 @@ If someone deletes a list outside Notation, the next deploy creates a new one wi
 Deploy doesn't look for an existing list with the same name, and never takes one over.
 
 When a deploy stops while it creates a list, the next deploy creates the list again and prints a warning. The account can then have a list that Notation doesn't manage. Delete the one whose ID isn't the `ListId` of your deployment.
+
+## Policy
+
+**Untested.** A policy decides what Gateway does with the traffic that matches it. Cloudflare's API calls a policy a rule. This one blocks the DNS queries for a domain:
+
+```ts [infra/policies.ts]
+import { deployment } from "@notation/core";
+import { gateway } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
+
+export const blockGames = new gateway.GatewayRule("policy:games", {
+  config: {
+    RuleName: `${app}--${stage}--games`,
+    Filters: ["dns"],
+    Action: "block",
+    Traffic: 'any(dns.domains[*] == "games.example.com")',
+    Enabled: false, // ← true applies it to your whole organization
+    RuleSettings: { block_page_enabled: true },
+  },
+});
+```
+
+> **A policy without `Traffic`, `Identity` and `DevicePosture` matches all traffic of its filter.** With the action `"block"`, it can cut off everyone in your organization. Deploy a new policy with `Enabled: false`, check it in the dashboard, and then turn it on.
+
+Cloudflare saves `Traffic`, `Identity` and `DevicePosture` in its own form. If each deploy plans to update the same policy, copy the expressions from the plan or from the dashboard into your code. The same can happen with a member of `RuleSettings` that Cloudflare adds.
+
+Without `Precedence`, Cloudflare chooses the place of the policy, and deploy keeps it. Gateway evaluates a lower number first.
+
+An update replaces the whole policy. Deploy removes the settings that you removed from your code, with two exceptions:
+
+- **The headers in `add_headers` and `set_headers`** aren't managed, because the value of a header can be a secret, and plan refuses them in `RuleSettings`. Set them in the dashboard. Each update reads them from Cloudflare and sends them back, without saving them. Don't change them in the dashboard during a deploy, which could undo the change.
+- **A setting that Notation doesn't know** is sent back in the same way.
+
+Remove the headers in the dashboard before you change the policy to an action that can't have them.
+
+`Expiration` turns a DNS policy off at a given time. If someone resets the policy in the dashboard, it gets a new time, and the next deploy changes it back to the one in your code. Remove `Expiration` from your code when you no longer need it.
+
+**When you delete a policy, Gateway stops applying it**, and its headers are lost. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
 
 ## Traffic profile
 
@@ -170,7 +210,24 @@ The output `ListId` is the ID of the list.
 
 Cloudflare allows 100 lists for an account by default. A list can have 1,000 items on a Standard account and 5,000 on an Enterprise account.
 
-`gateway.GatewayTrafficProfile`, `gateway.GatewayProxyEndpoint` and `gateway.GatewayPacFile` also derive `AccountId`, and can't move to another account. Deploy never looks for an existing one. If it stops while it creates one, the next deploy creates it again and prints a warning. Delete the extra one in the dashboard. See [Unfinished creates](../../core/recovery.md#unfinished-creates).
+`gateway.GatewayRule`, `gateway.GatewayTrafficProfile`, `gateway.GatewayProxyEndpoint` and `gateway.GatewayPacFile` also derive `AccountId`, and can't move to another account. Deploy never looks for an existing one. If it stops while it creates one, the next deploy creates it again and prints a warning. Delete the extra one in the dashboard. See [Unfinished creates](../../core/recovery.md#unfinished-creates).
+
+`gateway.GatewayRule` (`cloudflare/gateway/GatewayRule`) outputs `RuleId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `RuleName` | Required name |
+| `Action` | Required action, such as `"allow"`, `"block"`, `"override"`, `"resolve"`, `"redirect"` or `"egress"` |
+| `Enabled` | Required. Whether the policy applies |
+| `Filters` | Required list of exactly one filter: `"dns"`, `"http"`, `"l4"`, `"egress"` or `"dns_resolver"` |
+| `Traffic`, `Identity`, `DevicePosture` | Expressions for the traffic, the users and the devices that match |
+| `Description` | What the policy is for |
+| `Precedence` | The place of the policy |
+| `RuleSettings` | The settings of the action, with the names of [Cloudflare's API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/gateway/subresources/rules/) |
+| `Schedule` | When a DNS policy applies, such as `{ mon: "08:00-12:30", time_zone: "Europe/London" }` |
+| `Expiration` | When a DNS policy stops. `expires_at` is a time in UTC, such as `"2031-01-31T18:00:00Z"`. `duration` is the number of minutes after a reset, at least 5 |
+
+Cloudflare allows 500 policies for each kind of filter by default.
 
 `gateway.GatewayTrafficProfile` outputs `TrafficProfileId`:
 

@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { amazonLexV2Client } from "src/resources/lex-models-v2/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -12482,6 +12486,23 @@ const readParams = (output: NonNullable<DescribeIntentOutput>) => ({
   QInConnectIntentConfiguration: output.qInConnectIntentConfiguration,
 });
 
+const readOutput = async (key: AmazonLexV2IntentKey) => {
+  let output: DescribeIntentOutput | undefined;
+  const amazonLexV2 = amazonLexV2Client();
+  try {
+    output = await amazonLexV2.describeIntent(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, amazonLexV2.describeIntent);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AmazonLexV2Intent was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A goal recognized and handled by a bot
  * locale.
@@ -12513,19 +12534,7 @@ export const AmazonLexV2Intent = amazonLexV2Intent
     },
 
     read: async (key) => {
-      let output: DescribeIntentOutput | undefined;
-      const amazonLexV2 = amazonLexV2Client();
-      try {
-        output = await amazonLexV2.describeIntent(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, amazonLexV2.describeIntent);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AmazonLexV2Intent was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -12613,11 +12622,36 @@ export const AmazonLexV2Intent = amazonLexV2Intent
         throw new Error(
           "AWS doesn't document how to remove the Amazon Q in Connect settings. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "IntentDisplayName",
+          "Description",
+          "ParentIntentSignature",
+          "SampleUtterances",
+          "DialogCodeHook",
+          "FulfillmentCodeHook",
+          "IntentConfirmationSetting",
+          "IntentClosingSetting",
+          "InputContexts",
+          "OutputContexts",
+          "KendraConfiguration",
+          "InitialResponseSetting",
+          "QnAIntentConfiguration",
+          "QInConnectIntentConfiguration",
+        ],
+        [["QnAIntentConfiguration", "KendraConfiguration"]],
+      );
       const amazonLexV2 = amazonLexV2Client();
       try {
-        await amazonLexV2.updateIntent(updateRequest(key, params));
+        await amazonLexV2.updateIntent(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

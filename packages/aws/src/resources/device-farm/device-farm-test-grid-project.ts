@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { deviceFarmClient } from "src/resources/device-farm/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DeviceFarmTestGridProjectKey = {
   Arn: string;
@@ -136,6 +140,23 @@ const readParams = (output: NonNullable<GetTestGridProjectOutput>) => ({
   VpcConfig: output.testGridProject?.vpcConfig,
 });
 
+const readOutput = async (key: DeviceFarmTestGridProjectKey) => {
+  let output: GetTestGridProjectOutput | undefined;
+  const deviceFarm = deviceFarmClient();
+  try {
+    output = await deviceFarm.getTestGridProject(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, deviceFarm.getTestGridProject);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DeviceFarmTestGridProject was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Groups desktop browser testing sessions
  * and configures their VPC access.
@@ -169,21 +190,7 @@ export const DeviceFarmTestGridProject = deviceFarmTestGridProject
     },
 
     read: async (key) => {
-      let output: GetTestGridProjectOutput | undefined;
-      const deviceFarm = deviceFarmClient();
-      try {
-        output = await deviceFarm.getTestGridProject(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, deviceFarm.getTestGridProject);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DeviceFarmTestGridProject was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -196,11 +203,18 @@ export const DeviceFarmTestGridProject = deviceFarmTestGridProject
         throw new Error(
           "This resource can't remove the VPC configuration. Choose No VPC in the settings of the project, then remove it from your code.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "VpcConfig",
+      ]);
       const deviceFarm = deviceFarmClient();
       try {
-        await deviceFarm.updateTestGridProject(updateRequest(key, params));
+        await deviceFarm.updateTestGridProject(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

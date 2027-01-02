@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneAssetFilterKey = {
   DomainId: string;
@@ -287,6 +291,23 @@ const readParams = (output: NonNullable<GetAssetFilterOutput>) => ({
   ]),
 });
 
+const readOutput = async (key: DataZoneAssetFilterKey) => {
+  let output: GetAssetFilterOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getAssetFilter(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getAssetFilter);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneAssetFilter was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A row or column filter that controls which
  * data subscribers can access for an asset.
@@ -314,28 +335,22 @@ export const DataZoneAssetFilter = dataZoneAssetFilter
     },
 
     read: async (key) => {
-      let output: GetAssetFilterOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getAssetFilter(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getAssetFilter);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DataZoneAssetFilter was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateAssetFilter(updateRequest(key, params));
+        await dataZone.updateAssetFilter(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

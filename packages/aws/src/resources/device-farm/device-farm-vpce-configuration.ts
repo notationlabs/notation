@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { deviceFarmClient } from "src/resources/device-farm/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DeviceFarmVPCEConfigurationKey = {
   Arn: string;
@@ -133,6 +137,25 @@ const readParams = (output: NonNullable<GetVPCEConfigurationOutput>) => ({
     output.vpceConfiguration?.vpceConfigurationDescription,
 });
 
+const readOutput = async (key: DeviceFarmVPCEConfigurationKey) => {
+  let output: GetVPCEConfigurationOutput | undefined;
+  const deviceFarm = deviceFarmClient();
+  try {
+    output = await deviceFarm.getVPCEConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, deviceFarm.getVPCEConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "DeviceFarmVPCEConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Connects private mobile device tests to an
  * Amazon VPC endpoint service.
@@ -166,21 +189,7 @@ export const DeviceFarmVPCEConfiguration = deviceFarmVPCEConfiguration
     },
 
     read: async (key) => {
-      let output: GetVPCEConfigurationOutput | undefined;
-      const deviceFarm = deviceFarmClient();
-      try {
-        output = await deviceFarm.getVPCEConfiguration(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, deviceFarm.getVPCEConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DeviceFarmVPCEConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -192,11 +201,17 @@ export const DeviceFarmVPCEConfiguration = deviceFarmVPCEConfiguration
         throw new Error(
           "AWS doesn't document how to remove the description. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "VpceConfigurationDescription",
+      ]);
       const deviceFarm = deviceFarmClient();
       try {
-        await deviceFarm.updateVPCEConfiguration(updateRequest(key, params));
+        await deviceFarm.updateVPCEConfiguration(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

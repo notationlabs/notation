@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type PCSQueueKey = {
   ClusterId: string;
@@ -274,10 +278,14 @@ export const PCSQueue = pcsQueue.defineSchema(pcsQueueItems).defineOperations({
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "SlurmConfiguration",
+          ]);
           try {
-            await pcs.updateQueue(updateRequest(key, params));
+            await pcs.updateQueue(updateRequest(key, { ...params, ...unset }));
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update PCSQueue", context, {
             updated: true,

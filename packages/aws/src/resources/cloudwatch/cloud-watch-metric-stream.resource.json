@@ -2,9 +2,7 @@
   "blueprint": "aws/cloudwatch/metric-stream",
   "level": "untested",
   "deletes": false,
-  "updateCalls": [
-    "PutMetricStream"
-  ],
+  "updateCalls": ["PutMetricStream"],
   "acceptCreateRace": {
     "createEvidence": "The blueprint says that a stream name is unique in the account and Region, and that PutMetricStream selects the stream to update by its name. The request changes no other stream.",
     "readEvidence": "GetMetricStream takes the same Name as PutMetricStream, and answers ResourceNotFoundException if no stream has it."
@@ -29,8 +27,6 @@
       "rejectClear": "AWS doesn't document how to remove IncludeLinkedAccountsMetrics. Set the value that you want instead."
     }
   },
-  "outputs": [
-    "Arn",
-    "State"
-  ]
+  "outputs": ["Arn", "State"],
+  "exclusive": [["IncludeFilters", "ExcludeFilters"]]
 }

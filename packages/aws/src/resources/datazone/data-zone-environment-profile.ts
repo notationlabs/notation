@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneEnvironmentProfileKey = {
   DomainId: string;
@@ -175,6 +179,23 @@ const readParams = (output: NonNullable<GetEnvironmentProfileOutput>) => ({
   AwsAccountRegion: output.awsAccountRegion,
 });
 
+const readOutput = async (key: DataZoneEnvironmentProfileKey) => {
+  let output: GetEnvironmentProfileOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getEnvironmentProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getEnvironmentProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DataZoneEnvironmentProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A project-scoped template for creating
  * environments from a blueprint with selected account, Region and parameters.
@@ -204,21 +225,7 @@ export const DataZoneEnvironmentProfile = dataZoneEnvironmentProfile
     },
 
     read: async (key) => {
-      let output: GetEnvironmentProfileOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getEnvironmentProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getEnvironmentProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DataZoneEnvironmentProfile was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -231,11 +238,19 @@ export const DataZoneEnvironmentProfile = dataZoneEnvironmentProfile
         throw new Error(
           "AWS doesn't say how an update removes AwsAccountRegion. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "AwsAccountId",
+        "AwsAccountRegion",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateEnvironmentProfile(updateRequest(key, params));
+        await dataZone.updateEnvironmentProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

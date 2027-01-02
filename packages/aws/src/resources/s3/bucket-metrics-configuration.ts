@@ -11,6 +11,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3Client } from "src/resources/utils/aws-clients";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BucketMetricsConfigurationKey = {
   Bucket: string;
@@ -149,6 +153,23 @@ const readParams = (
   Filter: output.MetricsConfiguration?.Filter,
 });
 
+const readOutput = async (key: BucketMetricsConfigurationKey) => {
+  let output: GetBucketMetricsConfigurationOutput | undefined;
+  const s3 = s3Client();
+  try {
+    output = await s3.getBucketMetricsConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, s3.getBucketMetricsConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("BucketMetricsConfiguration was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Turns on one-minute CloudWatch request
  * metrics for a bucket, or for the objects and access point requests that its
@@ -162,18 +183,16 @@ export const BucketMetricsConfiguration = bucketMetricsConfiguration
   .defineSchema(bucketMetricsConfigurationItems)
   .defineOperations({
     create: async (params) => {
-      const s3 = s3Client();
-      try {
-        await s3.getBucketMetricsConfiguration(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing BucketMetricsConfiguration.",
         );
-      } catch (error) {
-        const known = matchError(error, s3.getBucketMetricsConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const s3 = s3Client();
       try {
         await s3.putBucketMetricsConfiguration(createRequest(params));
       } catch (error) {
@@ -184,30 +203,22 @@ export const BucketMetricsConfiguration = bucketMetricsConfiguration
     },
 
     read: async (key) => {
-      let output: GetBucketMetricsConfigurationOutput | undefined;
-      const s3 = s3Client();
-      try {
-        output = await s3.getBucketMetricsConfiguration(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, s3.getBucketMetricsConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "BucketMetricsConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Filter",
+      ]);
       const s3 = s3Client();
       try {
-        await s3.putBucketMetricsConfiguration(updateRequest(key, params));
+        await s3.putBucketMetricsConfiguration(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -42,13 +42,15 @@
       "rejectClear": "AWS doesn't say how to remove MasterUserPassword. Set it to another value instead."
     },
     "AvailabilityZone": {
-      "rejectClear": "AWS doesn't say how to remove AvailabilityZone. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove AvailabilityZone. Set it to another value instead.",
+      "notSentBack": "It asks Redshift to relocate the cluster."
     },
     "PreferredMaintenanceWindow": {
       "rejectClear": "AWS doesn't say how to remove PreferredMaintenanceWindow. Set it to another value instead."
     },
     "AutomatedSnapshotRetentionPeriod": {
-      "rejectClear": "AWS doesn't say how to remove AutomatedSnapshotRetentionPeriod. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove AutomatedSnapshotRetentionPeriod. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "ManualSnapshotRetentionPeriod": {
       "rejectClear": "AWS doesn't say how to remove ManualSnapshotRetentionPeriod. Set it to another value instead."
@@ -58,29 +60,35 @@
       "writeOnly": true
     },
     "ClusterVersion": {
-      "rejectClear": "AWS doesn't say how to remove ClusterVersion. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove ClusterVersion. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "AllowVersionUpgrade": {
       "rejectClear": "AWS doesn't say how to remove AllowVersionUpgrade. Set it to another value instead."
     },
     "NumberOfNodes": {
-      "rejectClear": "AWS doesn't say how to remove NumberOfNodes. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove NumberOfNodes. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "PubliclyAccessible": {
-      "rejectClear": "AWS doesn't say how to remove PubliclyAccessible. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove PubliclyAccessible. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "Encrypted": {
-      "rejectClear": "AWS doesn't say how to remove Encrypted. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove Encrypted. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "ElasticIp": {
       "rejectClear": "AWS doesn't say how to remove ElasticIp. Set it to another value instead.",
       "writeOnly": true
     },
     "EnhancedVpcRouting": {
-      "rejectClear": "AWS doesn't say how to remove EnhancedVpcRouting. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove EnhancedVpcRouting. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "MaintenanceTrackName": {
-      "rejectClear": "AWS doesn't say how to remove MaintenanceTrackName. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove MaintenanceTrackName. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "AvailabilityZoneRelocation": {
       "rejectClear": "AWS doesn't say how to remove AvailabilityZoneRelocation. Set it to another value instead.",
@@ -126,11 +134,13 @@
     },
     "KmsKeyId": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove KmsKeyId. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove KmsKeyId. Set it to another value instead.",
+      "notSentBack": "A change can wait for the maintenance window, and a read returns the old value until then. Sending it back could undo the change."
     },
     "MasterPasswordSecretKmsKeyId": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove MasterPasswordSecretKmsKeyId. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove MasterPasswordSecretKmsKeyId. Set it to another value instead.",
+      "notSentBack": "AWS accepts it only together with ManageMasterPassword."
     },
     "ClusterSecurityGroups": {
       "external": true,
@@ -176,8 +186,5 @@
       "deleting"
     ]
   },
-  "outputs": [
-    "Endpoint",
-    "ClusterNamespaceArn"
-  ]
+  "outputs": ["Endpoint", "ClusterNamespaceArn"]
 }
