@@ -634,6 +634,9 @@ aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutab
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
 aws/eventbridge/target read: ListTargetsByRule leaves out Limit, which no field maps. 1 to 100.
 aws/eventbridge/target delete: RemoveTargets leaves out Force, which no field maps. Lets the call remove a target of a rule that an AWS service manages, which is refused with ManagedRuleException without it.
+aws/firehose/delivery-stream read: DescribeDeliveryStream leaves out Limit, which no field maps. The limit on the number of destinations to return.
+aws/firehose/delivery-stream read: DescribeDeliveryStream leaves out ExclusiveStartDestinationId, which no field maps. The ID of the destination to start returning the destination information.
+aws/firehose/delivery-stream delete: DeleteDeliveryStream leaves out AllowForceDelete, which no field maps. Set this to true if you want to delete the Firehose stream even if Firehose is unable to retire the grant for the CMK.
 aws/fsx/file-system create: CreateFileSystem leaves out ClientRequestToken, which no field maps. A string of up to 63 ASCII characters that Amazon FSx uses to ensure idempotent creation.
 aws/fsx/file-system read: DescribeFileSystems leaves out FileSystemIds, which no field maps. IDs of the file systems whose descriptions you want to retrieve (String).
 aws/fsx/file-system read: DescribeFileSystems leaves out MaxResults, which no field maps. Maximum number of file systems to return in the response (integer).

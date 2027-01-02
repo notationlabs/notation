@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import {
@@ -29,7 +29,6 @@ const bucketRequestPayment = resource<BucketRequestPaymentSchema>({
   type: "aws/s3/BucketRequestPayment",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
   // A put replaces the setting, whoever made it.
   requireCreateResult: true,
   // S3 deletes the setting with the bucket.
@@ -43,10 +42,10 @@ const put = (Payer: Payer) => (target: { Bucket: string }) =>
   });
 
 /**
- * Untested. Replacement is disabled. Who pays for the requests and downloads of
- * a bucket. Create fails if the requester already pays, and deploy doesn't take
- * the setting over. If someone else changes it between the read and the create,
- * deploy overwrites it. Delete lets the owner of the bucket pay again.
+ * Who pays for the requests and downloads of a bucket. Create fails if the
+ * requester already pays, and deploy doesn't take the setting over. If someone
+ * else changes it between the read and the create, deploy overwrites it. Delete
+ * lets the owner of the bucket pay again.
  *
  * Follows the blueprint `aws/s3/request-payment` at version 1.3.0.
  */
@@ -99,6 +98,11 @@ export const BucketRequestPayment = bucketRequestPayment
 
     // S3 can't remove the setting. This is the one of a new bucket.
     delete: ({ Bucket }) => resetSetting(Bucket, put("BucketOwner")),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BucketRequestPayment would change who pays for the requests to the bucket. For another bucket, declare another one with its own ID."
+        : undefined,
   });
 
 export type BucketRequestPaymentInstance = InstanceType<

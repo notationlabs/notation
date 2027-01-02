@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import type { GetOpenIDConnectProviderOutput } from "@notation/blueprints-aws-iam";
@@ -32,7 +32,7 @@ const iamOpenIdConnectProvider = resource<IAMOpenIdConnectProviderSchema>({
   type: "aws/iam/IAMOpenIdConnectProvider",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
+  readLagsCreate: true,
 });
 
 const iamOpenIdConnectProviderSchema = iamOpenIdConnectProvider.defineSchema({
@@ -93,9 +93,9 @@ const iamOpenIdConnectProviderSchema = iamOpenIdConnectProvider.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. An OpenID Connect provider whose users or
- * workloads can assume IAM roles. Create fails when the account has a provider
- * with the URL, and deploy doesn't take it over.
+ * An OpenID Connect provider whose users or workloads can assume IAM roles.
+ * Create fails when the account has a provider with the URL, and deploy doesn't
+ * take it over.
  *
  * Follows the blueprint `aws/iam/open-id-connect-provider` at version 1.0.0.
  */
@@ -191,6 +191,11 @@ export const IAMOpenIdConnectProvider =
         }),
         "Check the provider in IAM, then try again.",
       ),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this IAMOpenIdConnectProvider would delete the provider, and nobody could assume a role through it. Declare another provider with a new ID, name it in the trust policies of the roles, and then remove this one."
+        : undefined,
   });
 
 export type IAMOpenIdConnectProviderInstance = InstanceType<

@@ -312,6 +312,8 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 
 `IAMInstanceProfile` (`packages/aws/src/resources/iam/iam-instance-profile.ts`) needs a second call to add its role. Its create passes `{ attempt }` in the callback context once the profile exists. If IAM refuses the role, the create deletes the profile that it just made, because `requireCreateResult` stops the next deploy from taking it over. An update removes the old role before it adds the new one. Its callback context holds `{ attempt, removedRole }`, because a repeated attempt reads a profile with no role. If the new role can't be added within 10 attempts, or IAM refuses it, the update adds `removedRole` again and throws. If the process stops between the two calls, the old role isn't restored, and the next deploy adds the role in the config.
 
+`IAMServiceLinkedRole` (`packages/aws/src/resources/iam/iam-service-linked-role.ts`) deletes its role with a task of IAM. The callback context holds `{ taskId }`, so a repeated attempt polls the task and doesn't start another one. IAM can answer that it doesn't know a task that it just started. The delete then waits as long as the role still exists.
+
 ## SNS internals
 
 `Topic` (`packages/aws/src/resources/sns/topic.ts`) is keyed by its generated `Name`. The calls take an ARN, which `topicArn` builds from the name, `region()` and `getAwsAccountId()`.

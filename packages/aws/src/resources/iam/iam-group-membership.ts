@@ -39,7 +39,6 @@ const iamGroupMembership = resource<IAMGroupMembershipSchema>({
   provider: "@notation/aws/resources",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
   readLagsCreate: true,
   blocksDeleteOf: [
     // IAM refuses to delete a group that has users. The delete note of the
@@ -128,11 +127,10 @@ const readOutput = async (key: IAMGroupMembershipKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. An association between an IAM user and
- * group. Deploy reads the resource before it creates it, and refuses one that
- * exists. If someone else creates it between the read and the create, deploy
- * overwrites it or takes it over. A read can also miss a resource that was
- * created a short time before.
+ * An association between an IAM user and group. Deploy reads the resource
+ * before it creates it, and refuses one that exists. If someone else creates it
+ * between the read and the create, deploy overwrites it or takes it over. A
+ * read can also miss a resource that was created a short time before.
  *
  * Follows the blueprint `aws/iam/group-membership` at version 1.0.0.
  */
@@ -174,6 +172,11 @@ export const IAMGroupMembership = iamGroupMembership
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this IAMGroupMembership would take the permissions of the group away from the user. Declare another membership with a new ID, deploy, and then remove this one."
+        : undefined,
   });
 
 export type IAMGroupMembershipInstance = InstanceType<

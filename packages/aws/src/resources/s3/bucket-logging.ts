@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError, sameValue } from "@notation/resource";
 import type { GetBucketLoggingOutput } from "@notation/blueprints-aws-s3";
@@ -76,7 +76,6 @@ const bucketLogging = resource<BucketLoggingSchema>({
   type: "aws/s3/BucketLogging",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
   // A put replaces the setting, whoever made it.
   requireCreateResult: true,
   // S3 deletes the setting with the bucket.
@@ -91,10 +90,10 @@ const put =
     });
 
 /**
- * Untested. Replacement is disabled. Where S3 writes the access logs of a
- * bucket. Create fails if the bucket already has logging, and deploy doesn't
- * take it over. If someone else turns logging on between the read and the
- * create, deploy overwrites it. Delete turns logging off, and keeps the logs.
+ * Where S3 writes the access logs of a bucket. Create fails if the bucket
+ * already has logging, and deploy doesn't take it over. If someone else turns
+ * logging on between the read and the create, deploy overwrites it. Delete
+ * turns logging off, and keeps the logs.
  *
  * Follows the blueprint `aws/s3/logging` at version 1.3.0.
  */
@@ -155,6 +154,11 @@ export const BucketLogging = bucketLogging
       updateSetting({ Bucket, context, write: put(LoggingEnabled) }),
 
     delete: ({ Bucket }) => resetSetting(Bucket, put()),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BucketLogging would stop the access logs of the bucket, and S3 doesn't write the missed lines later. For another bucket, declare another one with its own ID."
+        : undefined,
   });
 
 export type BucketLoggingInstance = InstanceType<typeof BucketLogging>;

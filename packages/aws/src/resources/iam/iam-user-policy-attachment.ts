@@ -39,7 +39,6 @@ const iamUserPolicyAttachment = resource<IAMUserPolicyAttachmentSchema>({
   provider: "@notation/aws/resources",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
   readLagsCreate: true,
   blocksDeleteOf: [
     // IAM refuses to delete a user that has managed policies attached. The
@@ -135,11 +134,10 @@ const readOutput = async (key: IAMUserPolicyAttachmentKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A managed policy attached to an IAM user.
- * Deploy reads the resource before it creates it, and refuses one that exists.
- * If someone else creates it between the read and the create, deploy overwrites
- * it or takes it over. A read can also miss a resource that was created a short
- * time before.
+ * A managed policy attached to an IAM user. Deploy reads the resource before it
+ * creates it, and refuses one that exists. If someone else creates it between
+ * the read and the create, deploy overwrites it or takes it over. A read can
+ * also miss a resource that was created a short time before.
  *
  * Follows the blueprint `aws/iam/user-policy-attachment` at version 1.0.0.
  */
@@ -181,6 +179,11 @@ export const IAMUserPolicyAttachment = iamUserPolicyAttachment
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this IAMUserPolicyAttachment would take the permissions of the policy away from the user. Declare another attachment with a new ID, deploy, and then remove this one."
+        : undefined,
   });
 
 export type IAMUserPolicyAttachmentInstance = InstanceType<
