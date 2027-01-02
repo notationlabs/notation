@@ -154,6 +154,18 @@ aws/cognito-identity-provider/user create: AdminCreateUser leaves out MessageAct
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out DesiredDeliveryMediums, which no field maps. Specify EMAIL if email will be used to send the welcome message.
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
 aws/cognito-identity-provider/user update: AdminUpdateUserAttributes leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters, which no field maps. Filters applied to the replication configs.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Name, which no field maps, though DescribeReplicationConfigs requires it. The name of the filter as specified for a Describe* or similar operation.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Values, which no field maps, though DescribeReplicationConfigs requires it. The filter value, which can specify one or more values used to narrow the returned results.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Marker, which no field maps. An optional pagination token provided by a previous request.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters, which no field maps. Filters applied to replication instances.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters[].Name, which no field maps, though DescribeReplicationInstances requires it. The name of the filter as specified for a Describe* or similar operation.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters[].Values, which no field maps, though DescribeReplicationInstances requires it. The filter value, which can specify one or more values used to narrow the returned results.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Marker, which no field maps. An optional pagination token provided by a previous request.
+aws/database-migration-service/replication-instance update: ModifyReplicationInstance leaves out ApplyImmediately, which no field maps. Indicates whether the changes should be applied immediately or during the next maintenance window.
+aws/database-migration-service/replication-instance update: ModifyReplicationInstance leaves out AllowMajorVersionUpgrade, which no field maps. Indicates that major version upgrades are allowed.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. This parameter is not currently supported.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it. The name of the filter.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it. One or more filter values.
@@ -366,6 +378,11 @@ aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints,
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].key, which no field maps
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].value, which no field maps
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].effect, which no field maps
+aws/elastic-beanstalk/configuration-template read: DescribeConfigurationSettings leaves out EnvironmentName, which no field maps. The name of the environment to describe.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove, which no field maps. A list of configuration options to remove from the configuration set.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].ResourceName, which no field maps. A unique resource name for a time-based scaling configuration option.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].Namespace, which no field maps. A unique namespace identifying the option's associated Amazon Web Services resource.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].OptionName, which no field maps. The name of the configuration option.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out Marker, which no field maps. An optional marker returned from a prior request.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out ShowCacheNodeInfo, which no field maps. An optional flag that can be included in the DescribeCacheCluster request to retrieve information about the individual cache nodes.
@@ -432,6 +449,8 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
+aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.

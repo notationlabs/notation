@@ -1,0 +1,204 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AllocateStaticIpInput,
+  GetStaticIpOutput,
+} from "@notation/blueprints-aws-lightsail";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lightsailClient } from "src/resources/lightsail/client";
+import type { LightsailInstanceInstance } from "src/resources/lightsail/lightsail-instance";
+
+const values = (
+  await optionalPackage(
+    "lightsail",
+    () => import("@notation/blueprints-aws-lightsail/static-ip"),
+  )
+).values;
+
+export type LightsailStaticIpKey = {
+  StaticIpName: string;
+};
+
+export type LightsailStaticIpCreateParams = {
+  StaticIpName: string;
+};
+
+export type LightsailStaticIpUpdateParams = {};
+
+export type LightsailStaticIpReadResult = {
+  Arn?: string;
+  SupportCode?: string;
+  CreatedAt?: Date;
+  Location?: v.InferOutput<
+    (typeof lightsailStaticIpItems)["Location"]["value"]
+  >;
+  ResourceType?: (typeof values)["resourceType"][number];
+  IpAddress?: string;
+  IsAttached?: boolean;
+};
+
+export type LightsailStaticIpSchema = {
+  Key: LightsailStaticIpKey;
+  CreateParams: LightsailStaticIpCreateParams;
+  UpdateParams: LightsailStaticIpUpdateParams;
+  ReadResult: LightsailStaticIpReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type LightsailStaticIpDependencies = {
+  lightsailInstance: LightsailInstanceInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   AttachStaticIp, DetachStaticIp.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: attachedTo is not a param, since AllocateStaticIp doesn't send it. It
+//   is set by AttachStaticIp.
+const lightsailStaticIp = resource<LightsailStaticIpSchema>({
+  type: "aws/lightsail/LightsailStaticIp",
+  provider: "@notation/aws/resources/lightsail",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lightsailStaticIpItems = {
+  // TODO: check: matching ^\w[\w\-]*\w$.
+  /**
+   * The name of the static IP address.
+   *
+   * Constraint: matching ^\w[\w\-]*\w$
+   */
+  StaticIpName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the static IP (arn:aws:lightsail:us-east-2:123456789101:StaticIp/9cbb4a9e-f8e3-4dfe-b57e-12345EXAMPLE). */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The support code. */
+  SupportCode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The timestamp when the static IP was created (1479735304.222). */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The region and Availability Zone where the static IP was created. */
+  Location: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Availability Zone. */
+      availabilityZone: v.optional(v.string()),
+      /** The Amazon Web Services Region name. */
+      regionName: v.optional(v.picklist(values["location.regionName"])),
+    }),
+  },
+  /** The resource type (usually StaticIp). */
+  ResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.resourceType),
+  },
+  /** The static IP address. */
+  IpAddress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A Boolean value indicating whether the static IP is attached. */
+  IsAttached: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: LightsailStaticIpCreateParams,
+): AllocateStaticIpInput => ({ staticIpName: params.StaticIpName });
+
+const keyRequest = (key: LightsailStaticIpKey) => ({
+  staticIpName: key.StaticIpName,
+});
+
+const readParams = (output: GetStaticIpOutput) => ({
+  Arn: output.staticIp?.arn,
+  SupportCode: output.staticIp?.supportCode,
+  CreatedAt: output.staticIp?.createdAt,
+  Location: output.staticIp?.location,
+  ResourceType: output.staticIp?.resourceType,
+  IpAddress: output.staticIp?.ipAddress,
+  IsAttached: output.staticIp?.isAttached,
+});
+
+/**
+ * Allocates a static IP address.
+ *
+ * Follows the blueprint `aws/lightsail/static-ip` at version 1.0.0.
+ */
+export const LightsailStaticIp = lightsailStaticIp
+  .defineSchema(lightsailStaticIpItems)
+  .defineOperations({
+    // TODO: Allocate the named address in the Region, then attach it to an
+    //   instance if needed.
+    create: async (params) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.allocateStaticIp(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetStaticIpOutput | undefined;
+      const lightsail = lightsailClient();
+      try {
+        output = await lightsail.getStaticIp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.getStaticIp);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LightsailStaticIp was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Release relinquishes the static IP. Use DetachStaticIp to
+    //   disassociate the IP while keeping its allocation.
+    delete: async (key) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.releaseStaticIp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.releaseStaticIp);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<LightsailStaticIpDependencies>()
+  .deriveParams(async () => ({}));
+
+export type LightsailStaticIpInstance = InstanceType<typeof LightsailStaticIp>;

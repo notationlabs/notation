@@ -41,6 +41,8 @@ const refused: Record<string, string> = {
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/project":
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/codebuild/source-credential": "The blueprint has no read operation",
+  "aws/codebuild/webhook": "The blueprint has no read operation",
   "aws/cognito-identity-provider/group-membership":
     "The blueprint has no read operation",
   "aws/cognito-identity-provider/user-pool-domain":
@@ -88,6 +90,8 @@ const refused: Record<string, string> = {
     "PutLifecycleConfiguration sends LifecyclePolicies, which the request can't set",
   "aws/eks/identity-provider-config":
     "AssociateIdentityProviderConfig doesn't return type, a key that AWS assigns",
+  "aws/elastic-beanstalk/environment":
+    "DescribeEnvironments sends EnvironmentIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/listener":
     "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/listener-certificate":
@@ -111,6 +115,8 @@ const refused: Record<string, string> = {
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/kms/grant": "The blueprint has no read operation",
   "aws/lambda/version": "The blueprint has no read operation",
+  "aws/lightsail/instance":
+    "CreateInstances sends instanceNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/opensearch/package-association":
     "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
   "aws/opensearchserverless/access-policy":
@@ -194,6 +200,18 @@ const typeErrors: Record<string, string[]> = {
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
   ],
+  // `VpcSecurityGroupIds` is a list, and the draft derives one ID.
+  "aws/database-migration-service/replication-instance": [
+    "TS2322 Type 'Promise<{ ReplicationSubnetGroupIdentifier: string; ",
+  ],
+  // The draft also refers to a template as the source of a copy. Its option
+  // settings can lack the names that the client requires.
+  "aws/elastic-beanstalk/configuration-template": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type '{ ApplicationName: string; TemplateName: string; ",
+  ],
+  // A disk can be a copy of another disk.
+  "aws/lightsail/disk": ["TS2440 Import declaration conflicts"],
   // The draft takes each ID of a list from one other resource.
   "aws/elasticache/cache-cluster": [
     "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
