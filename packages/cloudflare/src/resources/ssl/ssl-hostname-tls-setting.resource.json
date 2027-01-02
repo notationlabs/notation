@@ -1,0 +1,17 @@
+{
+  "blueprint": "cloudflare/ssl/hostname-tls-setting",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "Cloudflare documents that the zone, the setting and the hostname are the address of the override. So the PUT changes only the override with the same address.",
+    "readEvidence": "The GET takes the same zone, setting and hostname in its path as the PUT. The pattern allows only a lowercase hostname, so that it has a single spelling."
+  },
+  "fields": {
+    "zone_id": {
+      "external": true
+    },
+    "hostname": {
+      "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+    }
+  }
+}

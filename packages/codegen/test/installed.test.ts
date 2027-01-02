@@ -37,6 +37,8 @@ const refused: Record<string, string> = {
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
+  "aws/dax/cluster":
+    "DescribeClusters sends ClusterNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
@@ -80,12 +82,24 @@ const refused: Record<string, string> = {
     "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elasticache/cache-parameter-group":
     "ModifyCacheParameterGroup sends Parameters, which the request can't set",
+  "aws/emr/cluster":
+    "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
   "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
+  "aws/kafka/scram-secret-association":
+    "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/lambda/version": "The blueprint has no read operation",
+  "aws/opensearch/package-association":
+    "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
+  "aws/opensearchserverless/access-policy":
+    "UpdateAccessPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateAccessPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateAccessPolicy would",
+  "aws/opensearchserverless/lifecycle-policy":
+    "UpdateLifecyclePolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateLifecyclePolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateLifecyclePolicy would",
+  "aws/opensearchserverless/security-policy":
+    "UpdateSecurityPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateSecurityPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateSecurityPolicy would",
   "aws/rds/option-group":
     "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
@@ -178,6 +192,15 @@ const typeErrors: Record<string, string[]> = {
     "TS2322 Type 'Promise<{ ApiId: string; RequestModels: string; }>'",
   ],
   // The draft calls DescribeStateMachine without the ARN.
+  // RequestModels and ResponseModels are maps, and the drafts derive one model.
+  "aws/api-gateway/method-response": [
+    "TS2322 Type 'Promise<{ RestApiId: string; ResponseModels: string; ",
+  ],
+  // The draft imports its own class for the resource above it.
+  "aws/api-gateway/resource": ["TS2440 Import declaration conflicts"],
+  "aws/api-gateway/resource-method": [
+    "TS2322 Type 'Promise<{ RestApiId: string; AuthorizerId: string; ",
+  ],
   "aws/sfn/state-machine": ["TS2769 "],
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
@@ -189,6 +212,8 @@ const typeErrors: Record<string, string[]> = {
     "TS2440 Import declaration conflicts",
     "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
   ],
+  // The draft calls DescribeVpcEndpoints without the IDs, which are a list.
+  "aws/opensearch/vpc-endpoint": ["TS2769 No overload matches this call."],
   // The draft calls SetSubscriptionAttributes without the attribute.
   "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
   // The draft calls UntagResource without the keys.

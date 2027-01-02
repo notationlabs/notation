@@ -1,0 +1,141 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateSecurityConfigurationInput,
+  DescribeSecurityConfigurationOutput,
+} from "@notation/blueprints-aws-emr";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { emrClient } from "src/resources/emr/client";
+
+export type EMRSecurityConfigurationKey = {
+  Name: string;
+};
+
+export type EMRSecurityConfigurationCreateParams = {
+  Name: string;
+  SecurityConfiguration: string;
+};
+
+export type EMRSecurityConfigurationUpdateParams = {};
+
+export type EMRSecurityConfigurationReadResult = {
+  CreationDateTime?: Date;
+};
+
+export type EMRSecurityConfigurationSchema = {
+  Key: EMRSecurityConfigurationKey;
+  CreateParams: EMRSecurityConfigurationCreateParams;
+  UpdateParams: EMRSecurityConfigurationUpdateParams;
+  ReadResult: EMRSecurityConfigurationReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const emrSecurityConfiguration = resource<EMRSecurityConfigurationSchema>({
+  type: "aws/emr/EMRSecurityConfiguration",
+  provider: "@notation/aws/resources/emr",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const emrSecurityConfigurationItems = {
+  // TODO: check: 0 to 10280 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  /**
+   * The name of the security configuration.
+   *
+   * Constraint: 0 to 10280 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Send the security configuration as a JSON string. The options include
+  //   encryption, authentication, EMRFS authorization and EC2 instance metadata
+  //   settings. The required keys, certificates and roles depend on the options
+  //   selected.
+  /** The security configuration details in JSON format. */
+  SecurityConfiguration: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time the security configuration was created. */
+  CreationDateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: EMRSecurityConfigurationCreateParams,
+): CreateSecurityConfigurationInput => ({
+  Name: params.Name,
+  SecurityConfiguration: params.SecurityConfiguration,
+});
+
+const keyRequest = (key: EMRSecurityConfigurationKey) => ({ Name: key.Name });
+
+const readParams = (output: DescribeSecurityConfigurationOutput) => ({
+  SecurityConfiguration: output.SecurityConfiguration,
+  CreationDateTime: output.CreationDateTime,
+});
+
+/**
+ * A reusable JSON security configuration selected when an EMR cluster launches.
+ *
+ * Follows the blueprint `aws/emr/security-configuration` at version 1.0.0.
+ */
+export const EMRSecurityConfiguration = emrSecurityConfiguration
+  .defineSchema(emrSecurityConfigurationItems)
+  .defineOperations({
+    // TODO: Creating a security configuration makes it available for reuse by
+    //   new clusters. Set SecurityConfiguration on RunJobFlow to use it.
+    create: async (params) => {
+      const emr = emrClient();
+      try {
+        await emr.createSecurityConfiguration(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeSecurityConfigurationOutput | undefined;
+      const emr = emrClient();
+      try {
+        output = await emr.describeSecurityConfiguration(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "EMRSecurityConfiguration was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: DeleteSecurityConfiguration deletes the reusable configuration by
+    //   name and returns an empty body.
+    delete: async (key) => {
+      const emr = emrClient();
+      try {
+        await emr.deleteSecurityConfiguration(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type EMRSecurityConfigurationInstance = InstanceType<
+  typeof EMRSecurityConfiguration
+>;
