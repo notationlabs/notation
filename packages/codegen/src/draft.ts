@@ -640,13 +640,14 @@ export function generate(
   };
   const entryIssue = entryProblem(index, operations, spec.listEvidence);
   if (entryIssue) unsupported(entryIssue);
-  const tags = tagPlan(blueprint, related, spec, {
+  const tagged = {
     create: create.call,
     read: read.call,
     update: updates.find((op) =>
       namesCall(tagsField(blueprint)?.updatedBy, op.call.name),
     )?.call,
-  });
+  };
+  const tags = tagPlan(blueprint, related, spec, tagged, keys);
   const unmade =
     spec.tags !== false && [...tagSteps].find((name) => !tags?.calls.has(name));
   if (unmade) unsupported(`Expected no call ${unmade}`);
@@ -1387,7 +1388,7 @@ export function generate(
     );
   }
   if (
-    tags &&
+    typeof tags?.target === "string" &&
     !keys.includes(tags.target) &&
     !shape.members.some((entry) => entry.field === tags.target)
   ) {
@@ -2629,7 +2630,9 @@ function applyFieldChoices(
       if (Object.keys(choice ?? {}).some((key) => key !== "name")) {
         unsupported(`${path} accepts only a name`);
       }
-      spec.fields[path] = { ...choice, default: {} };
+      spec.fields[path] = keepsOthers(param.tags)
+        ? { ...choice }
+        : { ...choice, default: {} };
       continue;
     }
     if (
@@ -5254,6 +5257,7 @@ ${kept
       tagHelpers: tagHelpers(
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
+      arnHelpers: arnHelpers(body.code.join("\n")),
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
@@ -5370,6 +5374,9 @@ type ImportedNames = {
   /** Whether the read puts lists in the order of the config. */
   ordersLists: boolean;
 
+  /** The functions of `src/resources/utils/resource-arn`. */
+  arnHelpers: string[];
+
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
 };
@@ -5482,6 +5489,9 @@ function resourceImports(
     ...(names.tagHelpers.length > 0
       ? [{ from: "src/resources/utils/tags", names: names.tagHelpers }]
       : []),
+    ...(names.arnHelpers.length > 0
+      ? [{ from: "src/resources/utils/resource-arn", names: names.arnHelpers }]
+      : []),
     ...input.dependencies.map((dependency) => ({
       from: dependency.module,
       names: blocks.includes(dependency) ? [dependency.className] : [],
@@ -5560,9 +5570,27 @@ function schemaItems(
   return { items, todos: emitter.report, usesValues: emitter.usesValues };
 }
 
+/**
+ * True if deploy leaves the tags alone while the config has none. Resources
+ * with such tags had `tags: false` before codegen could make the calls, so
+ * deploy must not remove the tags that someone else has set since.
+ */
+function keepsOthers(tags: TagPlan): boolean {
+  return typeof tags.target !== "string" || tags.targetArn !== undefined;
+}
+
 // Returns the field with the default to document. The default in the decisions
 // replaces the blueprint's `readWhenNeverSet`. A required field has no default.
 function documented({ field, required, tags }: Param, unset: unknown): Field {
+  if (tags && !tags.restore && keepsOthers(tags)) {
+    const warning =
+      "Deploy changes the tags only if the config sets them, or did so in the last deploy. It then removes all tags that aren't in the config, also those that someone else added.";
+    return {
+      ...field,
+      description: [field.description, warning].filter(Boolean).join(" "),
+      readWhenNeverSet: undefined,
+    };
+  }
   if (tags?.restore) {
     const warning =
       "Each update removes the tags that aren't in the config, also those that someone else added.";
@@ -7021,8 +7049,11 @@ function operationBodies(
   const later = laterReads.join("");
   // An update or a delete by the key would change another kind of resource.
   const sameKind = shape.others ? "      await readOutput(key);\n" : "";
+  const checked = tags?.beforeCreate
+    ? `\n      // Without the ARN, deploy couldn't read or change the tags of the new resource.\n      ${tags.beforeCreate}`
+    : "";
   const code = [
-    `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${preflight}\n${tryCall(
+    `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${checked}${preflight}\n${tryCall(
       created
         ? [
             `const output = await ${call(create, "createRequest(params)")};`,
@@ -7296,6 +7327,7 @@ ${checkState(wait)}        }`
         ? ["      const output = await readOutput(key);"]
         : []),
       `      const target = ${tags.target};`,
+      ...(tags.targetArn ? [`      const targetArn = ${tags.targetArn};`] : []),
       `      const current = ${tags.current};`,
       tryCall(
         `await replaceTags(current, params.${tags.name} ?? {}, { untag: (keys) => ${tags.untag}, tag: (tags) => ${tags.tag} });`,
@@ -7414,6 +7446,12 @@ type TagsCode = {
   /** The expression of the ARN or ID that the tag calls take. */
   target: string;
 
+  /** The expression of the ARN, if the tag calls take it next to a name. */
+  targetArn?: string;
+
+  /** The statement that refuses a key from the config that the ARN can't have. */
+  beforeCreate?: string;
+
   /** The expression of the tags before an update, which has the `target`. */
   current: string;
 
@@ -7442,17 +7480,28 @@ function tagsCode(
   const access = (path: string) =>
     `output.${path.replace(/\./g, "?.").replace(/\[(\d+)\]/g, "?.[$1]")}`;
 
+  const keyOf = (path: string) =>
+    params.find((param) => param.role && param.path === path)!;
+  const returned = (path: string) =>
+    `tagTarget(${access(shape.members.find((entry) => entry.field === path)!.path)}, ${JSON.stringify(path)})`;
+  const built = typeof plan.target === "string" ? undefined : plan.target;
   const key = params.find((param) => param.role && param.path === plan.target);
-  const member = shape.members.find((entry) => entry.field === plan.target);
-  const target = key
-    ? `key.${key.name}`
-    : `tagTarget(${access(member!.path)}, ${JSON.stringify(plan.target)})`;
+  const target =
+    typeof plan.target !== "string"
+      ? `await resourceArn(${JSON.stringify(plan.target.template)}, { ${plan.target.fields.map((path) => `${path}: key.${keyOf(path).name}`).join(", ")} })`
+      : key
+        ? `key.${key.name}`
+        : returned(plan.target);
+  // The service assigns the other fields.
+  const chosen = (built?.fields ?? []).filter(
+    (path) => keyOf(path).propertyType === "param",
+  );
 
   const request = (
-    call: { call: Call; target: string },
+    call: { call: Call; target: string; arn?: string },
     entries: [string, string][] = [],
   ) =>
-    `${client.method(call.call)}(${literal([["target", call.target], ...entries], call.call.name)})`;
+    `${client.method(call.call)}(${literal([["target", call.target], ...(call.arn ? [["targetArn", call.arn] as [string, string]] : []), ...entries], call.call.name)})`;
 
   let inRead = "";
   let list: TagsCode["list"];
@@ -7467,16 +7516,13 @@ function tagsCode(
     };
     inRead = `await readTags(${target})`;
   } else {
-    const returned = shape.members.find(
+    const own = shape.members.find(
       (entry) => topField(context.index, entry.field) === plan.path,
     );
-    if (!returned) {
+    if (!own) {
       throw new Error(`${read.call.name} returns no ${plan.path}`);
     }
-    inRead = tagsIn(
-      access(returned.path.split("[]")[0]!),
-      tagShape(param.field)!,
-    );
+    inRead = tagsIn(access(own.path.split("[]")[0]!), tagShape(param.field)!);
   }
 
   const { member: keyMember } = plan.untag;
@@ -7485,7 +7531,11 @@ function tagsCode(
     read: inRead,
     target,
     current: plan.list ? "await readTags(target)" : inRead,
-    needsOutput: !key || !plan.list,
+    targetArn: plan.targetArn && returned(plan.targetArn),
+    beforeCreate: chosen.length
+      ? `checkArnParts({ ${chosen.map((path) => `${path}: params.${keyOf(path).name}`).join(", ")} });`
+      : undefined,
+    needsOutput: !(key || built) || !plan.list,
     restore: plan.restore ?? false,
     list,
     tag: request(plan.tag, [
@@ -7544,6 +7594,12 @@ const TAG_HELPERS = [
 
 function tagHelpers(code: string): string[] {
   return TAG_HELPERS.filter((name) => new RegExp(`\\b${name}\\(`).test(code));
+}
+
+function arnHelpers(code: string): string[] {
+  return ["checkArnParts", "resourceArn"].filter((name) =>
+    code.includes(`${name}(`),
+  );
 }
 
 /**
