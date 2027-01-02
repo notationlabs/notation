@@ -798,7 +798,14 @@ export function generate(
     unsupported("The client does not expose a typed result");
   }
   if (blueprint.provider === "AWS" && shape.list !== undefined) {
-    const problem = listProblem(index, identity, read.call, shape);
+    const unseen = spec.keyFields.find(
+      (path) =>
+        !sentFields(index, read.call).includes(path) &&
+        !shape.members.some((entry) => entry.field === path),
+    );
+    const problem = unseen
+      ? `${read.call.name} neither takes nor returns ${unseen}, so deploy could take another resource for this one`
+      : listProblem(index, identity, read.call, shape);
     if (problem) unsupported(problem);
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
@@ -1507,6 +1514,25 @@ function generatedParams(
     }
     if (unsent) changes.length = 0;
     const immutable = changes.length === 0;
+    // The blueprint can name the call only for a member, or only in its request.
+    const inside = [path, ...inputsInside(index, path)];
+    const leftOut =
+      spec.updateCalls && immutable && !unsent && !field.createOnly
+        ? updateCalls.find(
+            (call) =>
+              !updates.some((op) => op.call === call) &&
+              inside.some(
+                (member) =>
+                  sentFields(index, call).includes(member) ||
+                  namesCall(index.get(member).updatedBy, call.name),
+              ),
+          )
+        : undefined;
+    if (leftOut && !field.updatedBy?.some(isOwnCall)) {
+      unsupported(
+        `updateCalls leaves out ${leftOut.name}, which can change ${path}, so a change would replace the resource`,
+      );
+    }
     if (
       changes.some((op) => !senders(path).includes(op)) ||
       senders(path).some(
