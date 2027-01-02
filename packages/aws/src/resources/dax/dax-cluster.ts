@@ -4,6 +4,7 @@ import {
   isUnknownAfterApply,
   resource,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -225,7 +226,7 @@ const daxClusterSchema = daxCluster.defineSchema({
  * Follows the blueprint `aws/dax/cluster` at version 1.0.0.
  */
 export const DAXCluster = daxClusterSchema.defineOperations({
-  create: async (params) => {
+  create: async (params, context) => {
     const { ClusterName } = params;
     if (await findCluster(ClusterName)) {
       throw new Error(
@@ -242,6 +243,22 @@ export const DAXCluster = daxClusterSchema.defineOperations({
       const known = matchError(error, dax.createCluster);
       // Deploy takes over a resource that is reported as existing.
       if (known?.kind === "already exists") throw error;
+      if (
+        known?.kind === "invalid input" &&
+        (error as Error).message.startsWith("No permission to assume role")
+      ) {
+        // DAX can't assume a new role for some seconds. It gives the same error
+        // for a role with a wrong trust policy, so deploy gives up after a while.
+        throw new ResourceOperationPendingError(
+          "Waiting for DAX to accept the role",
+          {
+            retryAfterMs: 2_000,
+            cause: error,
+            advice: "Check that dax.amazonaws.com can assume the role.",
+            callbackContext: { ...context },
+          },
+        );
+      }
       throw mapToStandardCreateError(error, { known });
     }
   },

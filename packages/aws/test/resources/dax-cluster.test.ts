@@ -31,6 +31,7 @@ beforeEach(() => {
   failures = {};
   fake = fakeDeploys(sdkClient("dax", "DAXClient"), [DAXCluster], {
     CreateCluster(input) {
+      failing("AssumeRole");
       cluster = {
         TotalNodes: input.ReplicationFactor,
         groups: input.SecurityGroupIds,
@@ -134,6 +135,14 @@ const deploy = (config: Config) =>
     new DAXCluster("cluster", { config });
   });
 const calls = () => fake.takeWrites().map(([call]) => call);
+
+it("waits until DAX can assume a new role", async () => {
+  const message = "No permission to assume role: arn:aws:iam::1:role/dax";
+  const refused = () => awsError("InvalidParameterValueException", message);
+  failures.AssumeRole = [refused(), refused()];
+  await deploy(base);
+  expect(calls()).toEqual(Array(3).fill("CreateCluster"));
+});
 
 it("creates a cluster, and then changes nothing", async () => {
   const config = { ...base, Tags: { team: "shop" }, Description: "Shop" };
