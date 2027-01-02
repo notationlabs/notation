@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/scheduler/schedule-group",
+  "level": "untested",
+  "name": "ScheduleGroup",
+  "deletes": "schedules",
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "Name": { "pattern": "^(?!\\.{1,2}$)[0-9a-zA-Z_.\\-]{1,64}$" }
+  }
+}

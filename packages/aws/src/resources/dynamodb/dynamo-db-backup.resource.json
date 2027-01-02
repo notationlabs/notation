@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/dynamodb/backup",
+  "level": "untested",
+  "deletes": "stored table data",
+  "deletedStates": { "BackupStatus": ["DELETED"] },
+  "fields": {
+    "TableName": { "external": true }
+  }
+}

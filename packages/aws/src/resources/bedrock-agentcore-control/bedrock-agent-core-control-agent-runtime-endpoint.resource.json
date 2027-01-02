@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/agent-runtime-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "agentRuntimeId": {
+      "external": true
+    },
+    "targetVersion": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}
