@@ -23,3 +23,4 @@ export * from "./sage-maker-studio-lifecycle-config";
 export * from "./sage-maker-trial";
 export * from "./sage-maker-trial-component";
 export * from "./sage-maker-user-profile";
+export * from "./sage-maker-leaderboard";

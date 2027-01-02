@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/connect/email-address",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateEmailAddress, so a create with a address that is taken fails.",
+  "updateCalls": ["UpdateEmailAddressMetadata"],
+  "outputs": ["EmailAddressArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    },
+    "DisplayName": {
+      "rejectClear": "Connect might keep the old display name. Set another one instead."
+    }
+  }
+}

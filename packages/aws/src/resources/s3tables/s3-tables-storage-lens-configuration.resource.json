@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/s3tables/storage-lens-configuration",
+  "level": "untested",
+  "outputs": ["storageLensArn"],
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that a put request replaces the configuration that has the same ID. The request changes no other configuration.",
+    "readEvidence": "GetStorageLensConfiguration takes the same storageLensId as PutStorageLensConfiguration, and the blueprint records it as the whole identity of a configuration in its home Region."
+  },
+  "fields": {
+    "include": {
+      "rejectClear": "AWS doesn't say how to remove the included buckets and Regions. Set it to another value instead."
+    },
+    "exclude": {
+      "rejectClear": "AWS doesn't say how to remove the excluded buckets and Regions. Set it to another value instead."
+    },
+    "dataExport": {
+      "rejectClear": "AWS doesn't say how to remove the export. Set it to another value instead.",
+      "external": true
+    },
+    "awsOrg": {
+      "rejectClear": "AWS doesn't say how to remove the organization. Set it to another value instead.",
+      "external": true
+    },
+    "tags": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove the tags. Set it to another value instead."
+    }
+  }
+}

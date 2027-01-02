@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/bedrock-agent/knowledge-base",
+  "level": "untested",
+  "deletes": "knowledge base",
+  "newKeyEvidence": "The blueprint says that AWS assigns knowledgeBaseId, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateKnowledgeBase as a refusal.",
+  "omitRequests": ["clientToken", "metadataConfigurations"],
+  "tags": {
+    "resource": "knowledgeBaseArn"
+  },
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "knowledgeBaseConfiguration": {
+      "external": true
+    },
+    "storageConfiguration": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "userContextModeForRetrieval": {
+      "rejectClear": "AWS doesn't document how an update removes UserContextModeForRetrieval. Set the value that you want instead."
+    },
+    "trustedIdentitySources": {
+      "rejectClear": "AWS doesn't document how an update removes TrustedIdentitySources. Set the value that you want instead."
+    }
+  },
+  "omitFields": [
+    "knowledgeBaseConfiguration.vectorKnowledgeBaseConfiguration.embeddingModelConfiguration.bedrockEmbeddingModelConfiguration.modelConfiguration",
+    "knowledgeBaseConfiguration.managedKnowledgeBaseConfiguration.embeddingModelConfiguration.bedrockEmbeddingModelConfiguration.modelConfiguration"
+  ]
+}

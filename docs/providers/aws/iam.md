@@ -9,16 +9,21 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMRole`](#role) | An identity that AWS services, users and workloads can assume | |
 | [`IAMGroup`](#group) | A group of users | |
 | [`IAMGroupPolicy`](#group-policy) | A policy that is part of a group | |
+| [`IAMUser`](#user) | A user, without a password or keys | |
+| [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | |
+| [`IAMAccessKey`](#access-key) | A long-term access key of a user | **Untested** |
+| [`IAMRolePolicy`](#role-policy) | A policy that is part of a role | |
 | [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | |
 | [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | **Untested** |
 | [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | **Untested** |
 | [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
+| [`IAMServerCertificate`](#server-certificate) | A TLS certificate that you upload | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
 A Lambda function already gets its own role, so you don't need `IAMRole` for it. To give it permissions, see [IAM policies](./lambda.md#iam-policies) of Lambda.
 
-Deploy fails if a policy, role, group, instance profile or provider with the same name already exists. It never takes over or deletes one that it didn't create.
+Deploy fails if a policy, role, group, user, instance profile, provider or server certificate with the same name already exists. It never takes over or deletes one that it didn't create.
 
 ## Policy
 
@@ -118,16 +123,16 @@ export const server = new iam.IAMRole("server", {
 });
 ```
 
-**A new role has no permissions.** `IAMRole` doesn't manage the policies of the role, so add them with another tool. A permissions boundary grants nothing. It only limits what the policies can grant. Without `PermissionsBoundary`, deploy removes a boundary that was added outside Notation.
+**A new role has no permissions.** `IAMRole` doesn't manage the policies of the role. Add inline policies with [`IAMRolePolicy`](#role-policy), and attach managed policies with another tool. A permissions boundary grants nothing. It only limits what the policies can grant. Without `PermissionsBoundary`, deploy removes a boundary that was added outside Notation.
 
 Deploy changes the trust policy, the description, the session limits, the boundary and the tags in place. AWS services can take a few seconds to see a change or a new role.
 
 **A new `RoleName` or `Path` replaces the role.** Deploy deletes the old role before it creates the new one:
 
-- IAM refuses to delete a role that has a policy or is in an instance profile. Deploy then fails and the old role stays. To move to a new name without a gap, declare a second role with another ID and name, move everything to it, and then remove the first one.
+- Deploy also deletes and creates again each `IAMRolePolicy` that takes its `RoleName` from the role. IAM refuses to delete a role that has any other policy or is in an instance profile. Deploy then fails and the old role stays. To move to a new name without a gap, declare a second role with another ID and name, move everything to it, and then remove the first one.
 - A role that is created again with the same name gets a new `RoleId`. Policies of other resources that name the old role stop matching, so save them again.
 
-The same applies when you remove the role from your code. Remove its policies and take it out of its instance profiles first.
+The same applies when you remove the role from your code. If you remove such an `IAMRolePolicy` too, deploy deletes it before the role. Remove the other policies and take it out of its instance profiles first.
 
 | Parameter | Description |
 | :--- | :--- |
@@ -193,6 +198,142 @@ Deploy changes the document in place. A new `PolicyName` or `GroupName` creates 
 | `GroupName` | Required. The name of the group |
 | `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
 | `PolicyDocument` | Required. The policy as an object. All policies of a group together can have 5,120 characters |
+
+## User
+
+Create a user for an app that runs outside AWS and can't use a role:
+
+```ts [infra/access.ts]
+import { iam } from "@notation/aws/resources";
+
+export const backup = new iam.IAMUser("backup", {
+  config: { UserName: "shop-backup", Tags: { team: "shop" } },
+});
+```
+
+The new user has no password, keys or permissions. Give it permissions with a [user policy](#user-policy), and a key with an [access key](#access-key). Notation doesn't manage its password, MFA devices, groups or attached policies.
+
+**Deploy removes a permissions boundary or a tag that isn't in your code.** If someone else sets the user's boundary, add it to your code first.
+
+Deploy refuses a new `UserName`, because the new user would have none of the old one's keys, groups and policies. A new `Path` changes the user in place, and also its `Arn`. **Policies that name the old ARN stop matching the user.**
+
+IAM refuses to delete a user that still has a password, keys, MFA devices, groups or policies. Deploy deletes the `IAMUserPolicy` and `IAMAccessKey` resources in your code first. Remove everything else with another tool.
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserName` | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case |
+| `Path` | Starts and ends with a slash. Defaults to `/` |
+| `PermissionsBoundary` | The ARN of the managed policy that limits what the user can do. Without it, or with `null`, the user has none |
+| `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
+
+The outputs are `Arn` and `UserId`.
+
+## User policy
+
+A user policy belongs to one user. This one lets the user above write backups:
+
+```ts [infra/access.ts]
+export const writeBackups = new iam.IAMUserPolicy("backup:write", {
+  config: {
+    UserName: backup.outputRef("UserName"),
+    PolicyName: "write-backups",
+    PolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["s3:PutObject"],
+          Resource: "arn:aws:s3:::shop-backups/*",
+        },
+      ],
+    },
+  },
+});
+```
+
+Deploy changes the document in place. A new `PolicyName` or `UserName` creates the new policy before it deletes the old one.
+
+Deploy fails if the user already has a policy with the name. IAM can't check this itself, so **don't let another tool write a policy with the same name during a deploy**. Deploy could overwrite it.
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserName` | Required. The name of the user |
+| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
+| `PolicyDocument` | Required. The policy as an object. All policies of a user together can have 2,048 characters |
+
+## Access key
+
+> **Access keys are Untested**, as the [note above](#aws-iam) explains.
+
+An access key works until you delete it. Use a role instead where you can. Where you can't, store the secret in the same deploy, such as in a [`SecureString` parameter](./ssm.md#store-a-secret):
+
+```ts [infra/access.ts]
+import { SystemsManagerParameter } from "@notation/aws/resources/ssm";
+
+export const backupKey = new iam.IAMAccessKey("backup:key-1", {
+  config: { UserName: backup.outputRef("UserName") },
+});
+
+export const backupSecret = new SystemsManagerParameter("backup:secret-1", {
+  config: {
+    Name: "/shop/prod/backup-secret-1",
+    Type: "SecureString",
+    Value: backupKey.credentials.SecretAccessKey,
+  },
+});
+```
+
+The output `AccessKeyId` is the public part of the key.
+
+**IAM returns the secret only once, when it creates the key.** State, plans and logs never contain it, so only the deploy that creates the key can pass it on. If that deploy stops before it stores the secret, or you need the secret in another resource later, declare another key.
+
+To rotate the key, or to replace one whose secret you lost:
+
+1. Add an `IAMAccessKey` with a new ID, and a resource that stores its secret, then deploy. A user can have 2 keys.
+2. Move every app to the new key.
+3. Remove the old key from your code and deploy. Deploy asks you to approve the loss.
+
+If a deploy can't tell whether IAM created a key, it fails and says so. The next deploy creates another key. Check the user's keys, and delete one that nothing uses.
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserName` | Required. The name of the user. Can't change |
+| `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
+
+To turn a key off without deleting it, set `Status: "Inactive"`. You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
+
+## Role policy
+
+A role policy belongs to one role. This one lets the workers of a shop read its orders:
+
+```ts [infra/access.ts]
+export const readOrders = new iam.IAMRolePolicy("worker:read-orders", {
+  config: {
+    RoleName: "shop-worker",
+    PolicyName: "read-orders",
+    PolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["dynamodb:GetItem", "dynamodb:Query"],
+          Resource: "arn:aws:dynamodb:eu-north-1:123456789012:table/orders",
+        },
+      ],
+    },
+  },
+});
+```
+
+To give permissions to a Lambda function in your code, use its [`policy`](./lambda.md#iam-policies) instead.
+
+It changes and fails in the same way as a [user policy](#user-policy).
+
+| Parameter | Description |
+| :--- | :--- |
+| `RoleName` | Required. The name of the role, such as `server.outputRef("RoleName")` of an [`IAMRole`](#role) |
+| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
+| `PolicyDocument` | Required. The policy as an object. All inline policies of a role together can have 10,240 characters |
 
 ## Instance profile
 
@@ -312,6 +453,44 @@ export const paymentsArn = payments.outputRef("Arn");
 - IAM deletes the provider in the background, and deploy waits until it is gone. If it takes too long, check in IAM whether the deletion failed.
 - The resource doesn't manage tags, templates, resource policies or X.509 signers.
 
+## Server certificate
+
+Use a server certificate only where AWS Certificate Manager isn't available. Keep the private key in a [credential source](../../core/secrets.md), so that it never reaches the state:
+
+```ts [infra/certificate.ts]
+import { readFileSync } from "node:fs";
+import { iam } from "@notation/aws/resources";
+import { sources } from "@notation/std/resources";
+
+const key = new sources.Env("certificate-key", {
+  config: { key: "SHOP_TLS_KEY", track: "hmac" },
+});
+
+export const shop = new iam.IAMServerCertificate("certificate:shop", {
+  config: {
+    ServerCertificateName: "shop-2027",
+    CertificateBody: readFileSync("certs/shop.pem", "utf8"),
+    CertificateChain: readFileSync("certs/chain.pem", "utf8"),
+    PrivateKey: key.credentials.value,
+  },
+});
+```
+
+Set `NOTATION_TRACK_KEY` too, which `track: "hmac"` needs.
+
+| Parameter | Description |
+| :--- | :--- |
+| `ServerCertificateName` | Required and fixed. 1 to 128 letters, digits and `_+=,.@-` |
+| `CertificateBody` | Required and fixed. The certificate in PEM format |
+| `PrivateKey` | Required and fixed. The private key in PEM format, without a password |
+| `CertificateChain` | Fixed. The certificates of the issuers in PEM format |
+| `Path` | `"/"` by default. For CloudFront, it must start with `/cloudfront/` and end with `/` |
+
+- **Deleting the certificate deletes its private key from IAM**, and AWS can't give it back. Keep a copy.
+- **A load balancer that still uses a deleted certificate might stop accepting traffic.** Point it to another certificate first.
+- To renew a certificate, declare another one with a new ID and a new name. Then move the load balancers to it, and remove the old one.
+- Notation doesn't manage the tags.
+
 ## AWS permissions
 
 Deploy needs these `iam` actions for each resource that you use:
@@ -323,9 +502,14 @@ Deploy needs these `iam` actions for each resource that you use:
 | Role | `CreateRole`, `GetRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `DeleteRole`, `TagRole`, `UntagRole`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` |
 | Group | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup` |
 | Group policy | `PutGroupPolicy`, `GetGroupPolicy`, `DeleteGroupPolicy` |
+| User | `CreateUser`, `GetUser`, `UpdateUser`, `DeleteUser`, `TagUser`, `UntagUser`, `PutUserPermissionsBoundary`, `DeleteUserPermissionsBoundary` |
+| User policy | `PutUserPolicy`, `GetUserPolicy`, `DeleteUserPolicy` |
+| Access key | `CreateAccessKey`, `ListAccessKeys`, `UpdateAccessKey`, `DeleteAccessKey` |
+| Role policy | `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy` |
 | Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |
 | OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
 | SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
 | Workload identity provider | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider` |
+| Server certificate | `UploadServerCertificate`, `GetServerCertificate`, `UpdateServerCertificate`, `DeleteServerCertificate` |
 
 **Anyone with these permissions can give themselves more access.** Limit `Resource` to the names and paths that you deploy.

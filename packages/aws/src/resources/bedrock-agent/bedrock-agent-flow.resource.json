@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/bedrock-agent/flow",
+  "level": "untested",
+  "deletes": "flow, with its versions and aliases",
+  "createCall": "CreateFlow",
+  "updateCalls": ["UpdateFlow"],
+  "newKeyEvidence": "The blueprint says that AWS assigns id, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateFlow as a refusal.",
+  "omitRequests": ["clientToken", "includedData", "skipResourceInUseCheck"],
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "executionRoleArn": {
+      "external": true
+    },
+    "customerEncryptionKeyArn": {
+      "external": true
+    },
+    "definition": {
+      "external": true
+    }
+  },
+  "omitFields": [
+    "definition.nodes[].configuration.knowledgeBase.rerankingConfiguration.bedrockRerankingConfiguration.modelConfiguration.additionalModelRequestFields",
+    "definition.nodes[].configuration.knowledgeBase.orchestrationConfiguration.additionalModelRequestFields",
+    "definition.nodes[].configuration.prompt.sourceConfiguration.inline.additionalModelRequestFields",
+    "definition.nodes[].configuration.prompt.sourceConfiguration.inline.templateConfiguration.chat.toolConfiguration.tools[].toolSpec"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/vpc-lattice/rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateRule makes a new rule with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "updateCall": "UpdateRule",
+  "fields": {
+    "serviceId": {
+      "external": true
+    },
+    "listenerId": {
+      "external": true
+    },
+    "action": {
+      "external": true
+    }
+  }
+}

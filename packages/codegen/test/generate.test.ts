@@ -806,6 +806,27 @@ it("finds an AWS resource in one of the lists that a read returns", () => {
   expect(code).toMatch(/\}\)? as PutMetricAlarmInput\);/);
 });
 
+it("leaves out the new name of a rename that the AWS client's type requires", () => {
+  const cluster = loadBlueprint(
+    join(repo, `${awsInstalled}redshift/cluster.json`),
+  );
+  const spec = JSON.parse(
+    readFileSync(
+      join(
+        repo,
+        "packages/aws/src/resources/redshift/redshift-cluster.resource.json",
+      ),
+      "utf8",
+    ),
+  );
+  const { code } = generate(cluster, spec);
+  expect(code).not.toContain("NewClusterIdentifier");
+  expect(code).toMatch(/\}\)? as ModifyClusterInput\);/);
+  // The other requests have every argument that their types require.
+  expect(code).not.toContain("as CreateClusterInput");
+  expect(code).not.toContain("as ModifyClusterIamRolesInput");
+});
+
 it("gives AWS JSON inside an object a type that the client accepts", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;

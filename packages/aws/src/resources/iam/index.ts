@@ -1,3 +1,4 @@
+export * from "./iam-access-key";
 export * from "./iam-group";
 export * from "./iam-group-policy";
 export * from "./iam-instance-profile";
@@ -5,5 +6,9 @@ export * from "./iam-open-id-connect-provider";
 export * from "./iam-policy";
 export * from "./iam-policy-version";
 export * from "./iam-role";
+export * from "./iam-role-policy";
 export * from "./iam-saml-provider";
+export * from "./iam-server-certificate";
+export * from "./iam-user";
+export * from "./iam-user-policy";
 export * from "./iam-workload-identity-provider";

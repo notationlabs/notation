@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/connect/analytics-widget",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateAnalyticsWidget to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint lists ResourceConflictException, with the kind refused, for CreateAnalyticsWidget.",
+  "tags": false,
+  "updateCalls": [
+    "UpdateAnalyticsWidgetContent",
+    "UpdateAnalyticsWidgetMetadata"
+  ],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    },
+    "TemplateType": {
+      "rejectClear": "Connect might keep the old template. Set another one instead."
+    },
+    "TemplateVersion": {
+      "rejectClear": "Connect might keep the old template version. Set another one instead."
+    }
+  }
+}

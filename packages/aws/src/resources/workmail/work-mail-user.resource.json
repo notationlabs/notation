@@ -1,0 +1,47 @@
+{
+  "blueprint": "aws/workmail/user",
+  "level": "untested",
+  "deletes": "mailbox",
+  "newKeyEvidence": "The blueprint says that a name is unique in the organization, and that CreateUser refuses a taken name with NameAvailabilityException.",
+  "beforeDelete": false,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "waitStates": {},
+  "updateCalls": ["UpdateUser", "ResetPassword"],
+  "omitRequests": [
+    "Initials",
+    "Telephone",
+    "Street",
+    "JobTitle",
+    "City",
+    "Company",
+    "ZipCode",
+    "Department",
+    "Country",
+    "Office"
+  ],
+  "deletionRefused": "AWS deletes only a disabled user. Disable the user in the WorkMail console first.",
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "Role": {
+      "rejectClear": "AWS doesn't document how to remove the role. Set another value instead."
+    },
+    "FirstName": {
+      "rejectClear": "AWS doesn't document how to remove the first name. Set another value instead."
+    },
+    "LastName": {
+      "rejectClear": "AWS doesn't document how to remove the last name. Set another value instead."
+    },
+    "HiddenFromGlobalAddressList": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set another value instead."
+    },
+    "IdentityProviderUserId": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the link to the user. Set another value instead."
+    }
+  },
+  "outputs": ["Email", "State"]
+}

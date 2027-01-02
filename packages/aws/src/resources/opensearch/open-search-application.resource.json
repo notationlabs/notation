@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/opensearch/application",
+  "level": "untested",
+  "outputs": ["arn", "endpoint"],
+  "name": "OpenSearchApplication",
+  "deletes": "workspaces and dashboards",
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that an application name is unique in the account and Region, and lists ConflictException with status 409 for CreateApplication as a refusal. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "dataSources": {
+      "rejectClear": "AWS doesn't say how to remove the data sources. Set it to another value instead.",
+      "external": true
+    },
+    "iamIdentityCenterOptions": {
+      "rejectClear": "AWS doesn't say how to remove the options. Set it to another value instead.",
+      "external": true
+    },
+    "appConfigs": {
+      "rejectClear": "AWS doesn't say how to remove the settings. Set it to another value instead."
+    },
+    "kmsKeyArn": {
+      "external": true
+    }
+  }
+}

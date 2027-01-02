@@ -1,0 +1,29 @@
+{
+  "blueprint": "aws/ec2/snapshot-lock",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that a lock applies to the snapshot ID in the request, and that LockSnapshot changes the lock that this snapshot has.",
+    "readEvidence": "DescribeLockedSnapshots takes the same SnapshotId as LockSnapshot and returns it. The states that it can return include `expired`."
+  },
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "SnapshotId": {
+      "external": true
+    },
+    "CoolOffPeriod": {
+      "rejectClear": "AWS doesn't say how to remove CoolOffPeriod."
+    },
+    "LockDuration": {
+      "required": true
+    },
+    "ExpirationDate": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove ExpirationDate."
+    },
+    "LockMode": {
+      "writeOnly": true
+    }
+  },
+  "deletionRefused": "AWS can't remove a compliance lock after its cooling-off period. Wait until the lock expires."
+}

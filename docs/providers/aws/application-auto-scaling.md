@@ -8,6 +8,7 @@ Application Auto Scaling changes the capacity of AWS services other than EC2 Aut
 | :----------------------------------------------------------- | :----------------------------------- | :----------- |
 | [`ApplicationAutoScalingScalableTarget`](#scalable-target)   | What can scale, and its limits       | **Untested** |
 | [`ApplicationAutoScalingScheduledAction`](#scheduled-action) | A change of the limits at a set time | **Untested** |
+| [`ApplicationAutoScalingScalingPolicy`](#scaling-policy)     | A rule that scales with a metric     | **Untested** |
 
 Application Auto Scaling is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -15,7 +16,7 @@ Application Auto Scaling is an [optional service](./overview.md#optional-service
 @pm.add("@notation/blueprints-aws-application-auto-scaling")
 ```
 
-Import the classes from the path of the service, `@notation/aws/resources/application-auto-scaling`. Notation has no resource for the scaling policies of a target yet.
+Import the classes from the path of the service, `@notation/aws/resources/application-auto-scaling`.
 
 ## Scalable target
 
@@ -69,9 +70,41 @@ export const morning = new ApplicationAutoScalingScheduledAction("morning", {
 
 The name and the three fields of the target are fixed. The other settings can change. Amazon MSK clusters don't support scheduled actions.
 
+## Scaling policy
+
+This adds and removes tasks to keep their average CPU use near 60%:
+
+```ts [infra/checkout.ts]
+import { ApplicationAutoScalingScalingPolicy } from "@notation/aws/resources/application-auto-scaling";
+
+export const cpu = new ApplicationAutoScalingScalingPolicy("checkout:cpu", {
+  config: {
+    PolicyName: "checkout-cpu",
+    ServiceNamespace: checkout.outputRef("ServiceNamespace"),
+    ResourceId: checkout.outputRef("ResourceId"),
+    ScalableDimension: checkout.outputRef("ScalableDimension"),
+    PolicyType: "TargetTrackingScaling",
+    TargetTrackingScalingPolicyConfiguration: {
+      TargetValue: 60,
+      PredefinedMetricSpecification: {
+        PredefinedMetricType: "ECSServiceAverageCPUUtilization",
+      },
+    },
+  },
+});
+```
+
+| `PolicyType`              | Settings                                   | What it does                                                                                  |
+| :------------------------ | :----------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| `"TargetTrackingScaling"` | `TargetTrackingScalingPolicyConfiguration` | Keeps a metric near a value. AWS makes the alarms                                             |
+| `"StepScaling"`           | `StepScalingPolicyConfiguration`           | Scales in steps when your own alarm fires. Give the alarm the output `PolicyARN` as an action |
+| `"PredictiveScaling"`     | `PredictiveScalingPolicyConfiguration`     | Scales ahead of a forecast. Only for ECS                                                      |
+
+Only the settings can change, and deploy refuses to remove them. The capacity no longer follows the metric after a destroy. Your own alarm for a step scaling policy stays.
+
 ## Resources that already exist
 
-Deploy reads a target or an action before it creates it, and refuses one that exists. **If someone else creates it between the read and the create, deploy overwrites it**, because AWS uses the same call to create and to update.
+Deploy reads a target, an action or a policy before it creates it, and refuses one that exists. **If someone else creates it between the read and the create, deploy overwrites it**, because AWS uses the same call to create and to update.
 
 ## Permissions
 
@@ -79,5 +112,6 @@ Deploy reads a target or an action before it creates it, and refuses one that ex
 | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scalable target  | `application-autoscaling:RegisterScalableTarget`, `application-autoscaling:DescribeScalableTargets`, `application-autoscaling:DeregisterScalableTarget`, `application-autoscaling:ListTagsForResource`, `application-autoscaling:TagResource`, `application-autoscaling:UntagResource` |
 | Scheduled action | `application-autoscaling:PutScheduledAction`, `application-autoscaling:DescribeScheduledActions`, `application-autoscaling:DeleteScheduledAction`                                                                                                                                      |
+| Scaling policy   | `application-autoscaling:PutScalingPolicy`, `application-autoscaling:DescribeScalingPolicies`, `application-autoscaling:DeleteScalingPolicy`                                                                                                                                           |
 
 Deploy also needs `iam:PassRole` if you set `RoleARN`, and `iam:CreateServiceLinkedRole` the first time that the account scales a service.

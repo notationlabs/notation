@@ -1,0 +1,17 @@
+{
+  "name": "LocationPlaceIndex",
+  "blueprint": "aws/location/place-index",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "DataSourceConfiguration": {
+      "clear": {
+        "IntendedUse": "SingleUse"
+      }
+    }
+  },
+  "outputs": ["IndexArn"]
+}

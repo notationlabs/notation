@@ -5,7 +5,7 @@ import type { DescribeResourceServerOutput } from "@notation/blueprints-aws-cogn
 import { cognitoIdentityProviderClient } from "./client";
 import { CognitoUserPool } from "./cognito-user-pool";
 import { callError, createError, isNotFound, readError } from "./errors";
-import { observedSettings } from "./settings";
+import { observedSettings } from "src/resources/utils/settings";
 
 const scopes = v.pipe(
   v.array(

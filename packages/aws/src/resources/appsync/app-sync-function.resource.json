@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/appsync/function",
+  "level": "untested",
+  "outputs": [
+    "functionArn"
+  ],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AppSync assigns the function ID, and that UpdateFunction can give a function another name. It records no unique name, and no token that links a request to an earlier one.",
+  "fields": {
+    "apiId": {
+      "external": true
+    },
+    "dataSourceName": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove description. Set it to another value instead."
+    },
+    "requestMappingTemplate": {
+      "rejectClear": "AWS doesn't say how to remove requestMappingTemplate. Set it to another value instead."
+    },
+    "responseMappingTemplate": {
+      "rejectClear": "AWS doesn't say how to remove responseMappingTemplate. Set it to another value instead."
+    },
+    "functionVersion": {
+      "rejectClear": "AWS doesn't say how to remove functionVersion. Set it to another value instead."
+    },
+    "maxBatchSize": {
+      "rejectClear": "AWS doesn't say how to remove maxBatchSize. Set it to another value instead."
+    },
+    "runtime": {
+      "rejectClear": "AWS doesn't say how to remove runtime. Set it to another value instead."
+    },
+    "code": {
+      "rejectClear": "AWS doesn't say how to remove code. Set it to another value instead."
+    },
+    "syncConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove syncConfig. Set it to another value instead."
+    }
+  }
+}

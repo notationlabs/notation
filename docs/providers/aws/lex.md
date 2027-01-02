@@ -1,14 +1,17 @@
 # Amazon Lex
 
-Amazon Lex runs chat and voice bots. These resources publish versions of a bot, copy it to a second region, and decide who can use it.
+Amazon Lex runs chat and voice bots. These resources create a bot and its intents, publish versions and aliases of it, copy it to a second region, and decide who can use it.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                           | Manages                            | Status       |
-| :---------------------------------------------- | :--------------------------------- | :----------- |
-| [`AmazonLexV2BotVersion`](#bot-version)         | A numbered copy of a bot           | **Untested** |
-| [`AmazonLexV2BotReplica`](#bot-replica)         | A copy of a bot in a second region | **Untested** |
-| [`AmazonLexV2ResourcePolicy`](#resource-policy) | Who can use a bot or a bot alias   | **Untested** |
+| Class                                           | Manages                                      | Status       |
+| :---------------------------------------------- | :------------------------------------------- | :----------- |
+| [`AmazonLexV2Bot`](#bot)                        | A bot and its draft version                  | **Untested** |
+| [`AmazonLexV2Intent`](#intent)                  | Something that a user wants to do            | **Untested** |
+| [`AmazonLexV2BotAlias`](#bot-alias)             | The ID that your app uses to reach a version | **Untested** |
+| [`AmazonLexV2BotVersion`](#bot-version)         | A numbered copy of a bot                     | **Untested** |
+| [`AmazonLexV2BotReplica`](#bot-replica)         | A copy of a bot in a second region           | **Untested** |
+| [`AmazonLexV2ResourcePolicy`](#resource-policy) | Who can use a bot or a bot alias             | **Untested** |
 
 Lex is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -16,7 +19,84 @@ Lex is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-lex-models-v2")
 ```
 
-Import the classes from `@notation/aws/resources/lex-models-v2`. Notation doesn't manage bots, their languages or their aliases. Create them outside Notation, and use the ID of the bot in your code.
+Import the classes from `@notation/aws/resources/lex-models-v2`. Notation has no resources for the languages, slots and slot types of a bot. Create them outside Notation.
+
+## Bot
+
+```ts [infra/bookings-bot.ts]
+import { deployment } from "@notation/core";
+import { AmazonLexV2Bot } from "@notation/aws/resources/lex-models-v2";
+
+const { app, stage } = deployment();
+
+export const bot = new AmazonLexV2Bot("bookings", {
+  config: {
+    BotName: `${app}-${stage}-bookings`,
+    RoleArn: "arn:aws:iam::123456789012:role/bookings-bot",
+    DataPrivacy: { childDirected: false },
+    IdleSessionTTLInSeconds: 300,
+  },
+});
+```
+
+`DataPrivacy.childDirected` says whether the bot is for children under 13, which the law in the United States (COPPA) asks for. A name must be unique in the account.
+
+`BotType` can't change. A network of bots has the type `BotNetwork`, and lists its bots in `BotMembers`. Deploy refuses to remove `Description`, `BotMembers` and `ErrorLogSettings` once they are set.
+
+**The resource doesn't manage the tags of the bot**, because Lex doesn't return its ARN. `TestBotAliasTags` sets the tags of the test alias once, on create.
+
+**Destroy deletes the bot with all its versions, languages, intents, slots and slot types.** Lex refuses it while the bot has an alias or is in a network of bots.
+
+## Intent
+
+This intent recognises a user who wants to book a table. Add the language `en_GB` to the bot before you deploy it:
+
+```ts [infra/bookings-bot.ts]
+import { AmazonLexV2Intent } from "@notation/aws/resources/lex-models-v2";
+
+export const bookTable = new AmazonLexV2Intent("bookings:book-table", {
+  config: {
+    BotId: bot.outputRef("BotId"),
+    BotVersion: "DRAFT",
+    LocaleId: "en_GB",
+    IntentName: "BookTable",
+    SampleUtterances: [
+      { utterance: "Book a table" },
+      { utterance: "I want to eat at your place" },
+    ],
+    FulfillmentCodeHook: { enabled: true },
+  },
+});
+```
+
+`BotId`, `BotVersion` and `LocaleId` can't change, and only `DRAFT` can be edited. Deploy refuses to remove another setting once it is set. Build the language after you change an intent.
+
+**The resource doesn't manage `slotPriorities`**, the order in which Lex asks for the slots. AWS doesn't say whether an update keeps it, so check the order after a deploy that changes the intent.
+
+**Destroy deletes the intent and its slots.**
+
+## Bot alias
+
+An app reaches a bot through an alias. Point the alias to another version to release it:
+
+```ts [infra/bookings-bot.ts]
+import { AmazonLexV2BotAlias } from "@notation/aws/resources/lex-models-v2";
+
+export const live = new AmazonLexV2BotAlias("bookings:live", {
+  config: {
+    BotId: bot.outputRef("BotId"),
+    BotAliasName: "live",
+    BotVersion: "1",
+    BotAliasLocaleSettings: { en_GB: { enabled: true } },
+  },
+});
+```
+
+Everything but `BotId` can change, and the ID of the alias stays the same. A session that is open keeps its version. Deploy refuses to remove a setting once it is set. The name must be unique in the bot. **The resource doesn't manage tags.**
+
+`ConversationLogSettings` can store what users say in CloudWatch Logs and S3, which can be personal data.
+
+**Destroy deletes the ID of the alias**, and apps that use it stop working. Lex refuses it while a network of bots uses the alias.
 
 ## Bot version
 
@@ -87,8 +167,11 @@ export const policy = new AmazonLexV2ResourcePolicy("bookings:policy", {
 
 ## Permissions
 
-| Resource        | Permissions                                                                                                                                                                                             |
-| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Bot version     | `CreateBotVersion`, `DescribeBotVersion`, `DeleteBotVersion` and `DescribeBotAlias` of `lex`                                                                                                            |
-| Bot replica     | `CreateBotReplica`, `DescribeBotReplica`, `DeleteBotReplica`, `DescribeBotAlias` and `DescribeBotVersion` of `lex`. The first replica can also need permission to create the service-linked role of Lex |
-| Resource policy | `CreateResourcePolicy`, `DescribeResourcePolicy`, `UpdateResourcePolicy` and `DeleteResourcePolicy` of `lex`                                                                                            |
+| Resource        | Permissions                                                                                                                                                                                                                                                                                                                                                                          |
+| :-------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bot             | `CreateBot`, `DescribeBot`, `UpdateBot` and `DeleteBot` of `lex`, and `iam:PassRole` for the role. A delete also needs the `Delete` permissions of what is in the bot, such as `DeleteBotVersion`, `DeleteBotLocale`, `DeleteIntent`, `DeleteSlot` and `DeleteSlotType`. A network of bots needs `DescribeBotAlias` and `DescribeBotVersion`. `TestBotAliasTags` needs `TagResource` |
+| Intent          | `CreateIntent`, `DescribeIntent`, `UpdateIntent` and `DeleteIntent` of `lex`                                                                                                                                                                                                                                                                                                         |
+| Bot alias       | `CreateBotAlias`, `DescribeBotAlias`, `UpdateBotAlias` and `DeleteBotAlias` of `lex`, and `DeleteResourcePolicy` if the alias has a policy                                                                                                                                                                                                                                           |
+| Bot version     | `CreateBotVersion`, `DescribeBotVersion`, `DeleteBotVersion` and `DescribeBotAlias` of `lex`                                                                                                                                                                                                                                                                                         |
+| Bot replica     | `CreateBotReplica`, `DescribeBotReplica`, `DeleteBotReplica`, `DescribeBotAlias` and `DescribeBotVersion` of `lex`. The first replica can also need permission to create the service-linked role of Lex                                                                                                                                                                              |
+| Resource policy | `CreateResourcePolicy`, `DescribeResourcePolicy`, `UpdateResourcePolicy` and `DeleteResourcePolicy` of `lex`                                                                                                                                                                                                                                                                         |

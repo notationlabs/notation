@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/device-farm/test-grid-project",
+  "level": "untested",
+  "tags": false,
+  "deletes": "session logs, videos and other generated content",
+  "newKeyEvidence": "The blueprint says that CreateTestGridProject returns the new resource, including its ARN. It records no unique name and no idempotency token.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "vpcConfig": {
+      "external": true,
+      "rejectClear": "This resource can't remove the VPC configuration. Choose No VPC in the settings of the project, then remove it from your code."
+    }
+  }
+}

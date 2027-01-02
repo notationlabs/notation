@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/bedrock/marketplace-model-endpoint",
+  "level": "untested",
+  "createCall": "CreateMarketplaceModelEndpoint",
+  "deleteCall": "DeleteMarketplaceModelEndpoint",
+  "tags": false,
+  "waitStates": {
+    "endpointStatus": [
+      "Creating",
+      "Updating"
+    ]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": [
+    "clientRequestToken",
+    "acceptEula"
+  ],
+  "newKeyEvidence": "The blueprint describes the name as unique, and lists ConflictException for CreateMarketplaceModelEndpoint. Its only link to an earlier request is clientRequestToken, which the resource never repeats.",
+  "fields": {
+    "endpointArn": {
+      "external": true
+    },
+    "endpointConfig": {
+      "external": true
+    }
+  }
+}

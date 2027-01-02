@@ -23,6 +23,18 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/auto-scaling/auto-scaling-group":
+    "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/batch/compute-environment":
+    "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/cloudwatch-logs/subscription-filter":
+    "The blueprint has no read operation",
+  "aws/cloudwatch/alarm":
+    "DescribeAlarms sends AlarmNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudwatch/tags":
+    "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/codebuild/project":
+    "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
     "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
@@ -31,12 +43,45 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/flow-log":
+    "CreateFlowLogs sends ResourceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/instance":
+    "DescribeInstances sends InstanceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
+  "aws/ec2/launch-template":
+    "DescribeLaunchTemplates sends LaunchTemplateIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/route": "The blueprint has no read operation",
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/volume":
+    "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/vpc-endpoint":
+    "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecs/service":
+    "UpdateService sends clusterArn, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateService leaves clusterArn unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateService would",
+  "aws/ecs/task-definition":
+    "DeleteTaskDefinitions sends taskDefinitions[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener":
+    "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener-certificate":
+    "The blueprint has no read operation",
+  "aws/elastic-load-balancing-v2/listener-rule":
+    "DescribeRules sends RuleArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/load-balancer":
+    "DescribeLoadBalancers sends LoadBalancerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/target-group":
+    "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elasticache/cache-parameter-group":
+    "ModifyCacheParameterGroup sends Parameters, which the request can't set",
+  "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
+  "aws/kinesis/stream":
+    "CreateStream doesn't return StreamARN, a key that AWS assigns",
+  "aws/lambda/version": "The blueprint has no read operation",
+  "aws/rds/option-group":
+    "ModifyOptionGroup sends Options[].OptionName, which the request can't set",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -44,10 +89,14 @@ const refused: Record<string, string> = {
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/secrets-manager/resource-policy":
+    "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
+  "aws/wafv2/web-acl":
+    "DeleteWebACL sends LockToken, which the request can't set",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
@@ -96,6 +145,17 @@ const typeErrors: Record<string, string[]> = {
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
   ],
+  // The draft takes each ID of a list from one other resource.
+  "aws/elasticache/cache-cluster": [
+    "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
+  ],
+  "aws/elasticache/replication-group": [
+    "TS2741 Property 'ApplyImmediately' is missing",
+    "TS2322 Type 'Promise<{ PrimaryClusterId: string; ",
+  ],
+  // The draft returns the output of RequestCertificate, where the client types
+  // `CertificateArn` as optional.
+  "aws/acm/certificate": ["TS2322 Type '(params: { readonly DomainName: "],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [
@@ -106,6 +166,17 @@ const typeErrors: Record<string, string[]> = {
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  // The drafts take the ID of a security group where RDS takes a list. The
+  // client also exports `RDSDBInstanceInstance`, which a draft declares.
+  "aws/rds/db-cluster": ["TS2322 Type 'Promise<{ DBSubnetGroupName: string; "],
+  "aws/rds/db-instance": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type 'Promise<{ DBClusterIdentifier: string; ",
+  ],
+  // The draft calls SetSubscriptionAttributes without the attribute.
+  "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
+  // The draft calls UntagResource without the keys.
+  "aws/kinesis/resource-tags": ["TS2769 "],
   // The client has a type for each `Type` of a health check. It also exports
   // `AmazonRoute53HealthCheckInstance`, which the draft declares.
   "aws/route53/health-check": [

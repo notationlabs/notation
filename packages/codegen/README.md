@@ -485,7 +485,7 @@ export function example(prefix: string) {
 }
 ```
 
-For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance.
+For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance. If it refuses to be replaced, set `refusesReplace` to part of its error. The test then checks that deploy refuses `changed` and keeps the resource.
 
 Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds per read check for changes to appear. If cleanup fails, inspect the reported state directory before retrying.
 

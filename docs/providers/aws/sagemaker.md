@@ -31,6 +31,7 @@ Amazon SageMaker AI builds, trains and hosts machine learning models. These reso
 | [`SageMakerInferenceRouter`](#inference-router)                            | Where requests for inference go                         | **Untested** |
 | [`SageMakerInferenceGateway`](#inference-gateway)                          | A cluster's gateway in a global inference gateway       | **Untested** |
 | [`SageMakerMlflowTrackingServer`](#mlflow-tracking-server)                 | A managed MLflow server                                 | **Untested** |
+| [`SageMakerLeaderboard`](#leaderboard)                                     | A ranking of models by their evaluations                | **Untested** |
 
 SageMaker AI is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -579,9 +580,32 @@ export const tracking = new SageMakerMlflowTrackingServer("sagemaker:mlflow", {
 
 **A destroy removes the server with the experiments, runs and registered models that it records.** Export what you need first.
 
+## Leaderboard
+
+A leaderboard compares candidate models by the metrics of their evaluations:
+
+```ts [infra/evaluation.ts]
+import { SageMakerLeaderboard } from "@notation/aws/resources/sagemaker";
+
+export const ranking = new SageMakerLeaderboard("sagemaker:leaderboard", {
+  config: {
+    Name: `${app}-${stage}-summaries`,
+    Type: "CUSTOMER_MODEL",
+    Description: "Models that summarize orders",
+    RequiredMetrics: [
+      { CriterionName: "quality", MetricNames: ["accuracy", "f1"] },
+    ],
+  },
+});
+```
+
+`Name` and `Type` are required. Only `Tags` can change. Add the candidates outside Notation.
+
+**A destroy also deletes the entries of the leaderboard.**
+
 ## Permissions
 
-Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`. An association needs `sagemaker:AddAssociation`, `sagemaker:ListAssociations` and `sagemaker:DeleteAssociation`. An inference gateway needs `sagemaker:AddInferenceGateway`, `sagemaker:ListInferenceGateways` and `sagemaker:RemoveInferenceGateway`.
+Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`. To read a leaderboard, it needs `sagemaker:GetLeaderboard`. An association needs `sagemaker:AddAssociation`, `sagemaker:ListAssociations` and `sagemaker:DeleteAssociation`. An inference gateway needs `sagemaker:AddInferenceGateway`, `sagemaker:ListInferenceGateways` and `sagemaker:RemoveInferenceGateway`.
 
 | Resource                                                                                                                                                                                 | Permissions                                                          |
 | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
