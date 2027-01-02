@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ec2/vpn-concentrator",
+  "level": "untested",
+  "waitStates": {
+    "State": ["pending"]
+  },
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": ["DryRun", "VpnConcentratorIds"],
+  "fields": {
+    "TransitGatewayId": {
+      "external": true
+    }
+  }
+}
