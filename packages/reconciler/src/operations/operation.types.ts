@@ -21,7 +21,7 @@ import type {
   OperationLifecycleStatus,
   OperationName,
 } from "../events";
-import { messageScrubber } from "../sensitive";
+import { messageScrubber, scrubCallError } from "../sensitive";
 import { markReported } from "../reported-error";
 
 export type {
@@ -307,7 +307,22 @@ export type OperationEventParams = ResourceOperationBaseParams &
     >
   >;
 
-export function operationScrubber(params: OperationEventParams) {
+/**
+ * Makes a call to the provider. A step records what it throws, so the
+ * sensitive values that the error repeats are removed first.
+ */
+export async function callProvider<T>(
+  params: Omit<OperationEventParams, "emit">,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw scrubCallError(error, operationScrubber(params));
+  }
+}
+
+export function operationScrubber(params: Omit<OperationEventParams, "emit">) {
   return messageScrubber(
     params.resource.schema,
     params.resource.output,

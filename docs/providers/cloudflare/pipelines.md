@@ -219,7 +219,7 @@ Read the outputs with `.outputRef(...)`:
 | `Type` | Required. `"r2"` for files or `"basin_catalog"` for an Iceberg table |
 | `BucketName` | Required. The bucket to write to |
 | `Jurisdiction` | The bucket's jurisdiction: `"default"`, `"eu"`, `"us"` or `"fedramp"`. Defaults to `"default"`. A `basin_catalog` sink accepts only `"default"` and `"fedramp"` |
-| `Token` | Required. The value of the API token that the sink writes with. State keeps a value that you pass as a string |
+| `Token` | Required. The value of the API token that the sink writes with. State has a [hash](../../core/state.md#secret-values) of a value that you pass as a string |
 | `TokenId` | The ID of the token. Required for `r2`, and only for `r2` |
 | `Path` | The directory to write files under. Only for `r2` |
 | `TimePattern` | A strftime pattern for the directory of each file. Without it, files have no time directories. Only for `r2` |

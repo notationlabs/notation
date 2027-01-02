@@ -42,7 +42,7 @@ The new user has no password. IAM Identity Center can send them an email when th
 
 ### Personal data
 
-Plans, logs and errors hide the names, the addresses and everything else about the person. **The [state](../../core/state.md) stores what your code sets as plain text**, so set only what you need, and limit who can read the state. Deploy never reads other details of the user into the state. An ID such as `people:ada` isn't hidden, so don't put an email address in it.
+Plans, logs and errors hide the names, the addresses and everything else about the person. The [state](../../core/state.md#secret-values) has only a salted hash of each value. **Someone who reads the state can guess a name or an address** and check the guess against its hash, so set only what you need, and limit who can read the state. Deploy never reads other details of the user into the state. An ID such as `people:ada` isn't hidden, so don't put an email address in it.
 
 ### Changes
 

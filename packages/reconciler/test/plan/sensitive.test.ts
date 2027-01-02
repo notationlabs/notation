@@ -112,7 +112,7 @@ it("hides secrets in create, update and drift plans and in events, and applies t
     "private-",
   );
   expect(current()).toEqual(desired);
-  expect((await runtime.state.get("app"))?.params).toEqual(desired);
+  expect(runtime.dump()).not.toContain("private-");
   runtime.close();
 });
 

@@ -361,6 +361,9 @@ beforeEach(() => {
         "DisassociateResolverEndpointIpAddress",
         ({ ResolverEndpointId, IpAddress }) => {
           const live = exists(endpoints[ResolverEndpointId]);
+          exists(
+            live.addresses.find(({ IpId }: Live) => IpId === IpAddress.IpId),
+          );
           live.addresses = live.addresses.filter(
             ({ IpId }: Live) => IpId !== IpAddress.IpId,
           );
@@ -1063,6 +1066,105 @@ describe("Route53ResolverResolverEndpoint", () => {
     await deploy({ Protocols: ["Do53", "DoH"] });
     await deploy({ Protocols: ["DoH"] });
     expect(only(endpoints).Protocols).toEqual(["DoH"]);
+  });
+
+  it("compares with the live protocols if the code had none", async () => {
+    await deploy();
+    calls();
+    await expect(deploy({ Name: "a", Protocols: ["DoH"] })).rejects.toThrow(
+      "This would end Do53",
+    );
+    expect(calls()).toEqual([]);
+    await deploy({ Protocols: ["Do53", "DoH"] });
+    // Someone ends DoH outside deploy, so the clients are back on Do53.
+    only(endpoints).Protocols = ["Do53"];
+    calls();
+    await expect(deploy({ Protocols: ["DoH"] })).rejects.toThrow(
+      "This would end Do53",
+    );
+    expect(calls()).toEqual([]);
+  });
+
+  it("accepts protocols that someone has already changed", async () => {
+    await deploy();
+    only(endpoints).Protocols = ["DoH"];
+    await deploy({ Protocols: ["DoH"] });
+    expect(only(endpoints).Protocols).toEqual(["DoH"]);
+  });
+
+  it("compares with the live type if the code had none", async () => {
+    await deploy();
+    only(endpoints).ResolverEndpointType = "IPV4";
+    calls();
+    await expect(deploy({ ResolverEndpointType: "IPV6" })).rejects.toThrow(
+      "only between IPV4 and DUALSTACK",
+    );
+    expect(calls()).toEqual([]);
+  });
+
+  it("adds no extra address when an answer is lost", async () => {
+    await deploy({ Name: "office" });
+    calls();
+    lost.AssociateResolverEndpointIpAddress = 1;
+    await deploy({
+      Name: "home",
+      IpAddresses: [
+        ...config.IpAddresses,
+        { SubnetId: "subnet-c" },
+        { SubnetId: "subnet-c" },
+      ],
+      Tags: { team: "dns" },
+    });
+    expect(calls()).toEqual([
+      "UpdateResolverEndpoint",
+      "AssociateResolverEndpointIpAddress",
+      "AssociateResolverEndpointIpAddress",
+      "TagResource",
+    ]);
+    expect(addresses()).toHaveLength(4);
+  });
+
+  it("adds an address again if AWS didn't add it", async () => {
+    await deploy({ Name: "office" });
+    refusals.AssociateResolverEndpointIpAddress = [
+      awsError("InternalServiceErrorException", "No answer", 500),
+    ];
+    await deploy({
+      Name: "home",
+      IpAddresses: [...config.IpAddresses, { SubnetId: "subnet-c" }],
+    });
+    expect(addresses()).toHaveLength(3);
+  });
+
+  it("goes on when the answer to a removal is lost", async () => {
+    await deploy({
+      IpAddresses: [...config.IpAddresses, { SubnetId: "subnet-c" }],
+    });
+    addresses()[2]!.Status = "FAILED_CREATION";
+    calls();
+    lost.DisassociateResolverEndpointIpAddress = 1;
+    await deploy({ Name: "home" });
+    expect(calls()).toEqual([
+      "DisassociateResolverEndpointIpAddress",
+      "UpdateResolverEndpoint",
+    ]);
+    expect(only(endpoints).Name).toBe("home");
+    expect(addresses()).toHaveLength(2);
+    // The removal is now a later step, after an address was added.
+    lost.DisassociateResolverEndpointIpAddress = 1;
+    await deploy({
+      Name: "home",
+      IpAddresses: [
+        { SubnetId: "subnet-a" },
+        { SubnetId: "subnet-b", Ip: "10.0.0.5" },
+      ],
+    });
+    expect(calls()).toEqual([
+      "AssociateResolverEndpointIpAddress",
+      "DisassociateResolverEndpointIpAddress",
+    ]);
+    expect(ips()).toContain("10.0.0.5");
+    expect(addresses()).toHaveLength(2);
   });
 
   it("finds its own endpoint when the answer is lost", async () => {

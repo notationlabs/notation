@@ -326,11 +326,21 @@ export const Route53ResolverResolverEndpoint =
               throw needsAction(Id, live, addresses);
             }
           },
-          plan: async () => {
+          plan: async (left) => {
             const live = await getEndpoint(Id);
-            return planOf(live, await listAddresses(Id), patch, params);
+            const addresses = await listAddresses(Id);
+            // The settings are not sent again if an earlier step sent them.
+            const sent = left && !left.some((step) => "settings" in step);
+            const open = Object.fromEntries(
+              Object.entries(patch).filter(
+                ([name]) => !sent || !SETTINGS.some((other) => other === name),
+              ),
+            );
+            return planOf(live, addresses, open, params);
           },
           send: (step) => sendStep(Id, step, params),
+          // AWS would choose one more address, or not find the old one.
+          notTwice: (step) => "add" in step || "remove" in step,
         }),
 
       delete: ({ Id }, _state, context) =>
@@ -356,17 +366,17 @@ export const Route53ResolverResolverEndpoint =
           before &&
           after &&
           !isUnknownAfterApply(after) &&
-          before !== after &&
-          [before, after].includes("IPV6")
+          isRefusedType(before, after)
         ) {
-          return "AWS can change the ResolverEndpointType only between IPV4 and DUALSTACK. Declare another endpoint with its own ID, move your traffic to it, and then remove this one.";
+          return refusedType;
         }
+        // If config had no Protocols, only the update knows the live ones.
         const old = previous.Protocols;
         const next = desired.Protocols;
         return Array.isArray(old) &&
           Array.isArray(next) &&
-          !next.some((name) => isUnknownAfterApply(name) || old.includes(name))
-          ? `This would end ${old.join(" and ")} in the same moment as ${next.join(" and ")} starts. Deploy both first, move your traffic, and then remove the old protocol.`
+          !next.some(isUnknownAfterApply)
+          ? protocolSwitch(old, next)
           : undefined;
       },
 
@@ -390,6 +400,17 @@ type Step =
   | { tagsOf: string };
 
 const nameOf = (Id: string) => `the Resolver endpoint ${Id}`;
+
+const isRefusedType = (before: string, after: string) =>
+  before !== after && [before, after].includes("IPV6");
+const refusedType =
+  "AWS can change the ResolverEndpointType only between IPV4 and DUALSTACK. Declare another endpoint with its own ID, move your traffic to it, and then remove this one.";
+
+/** Why the protocols can't change at once: no old one would be left. */
+const protocolSwitch = (old: string[], next: string[]) =>
+  next.some((name) => old.includes(name))
+    ? undefined
+    : `This would end ${old.join(" and ")} in the same moment as ${next.join(" and ")} starts. Deploy both first, move your traffic, and then remove the old protocol.`;
 
 const getEndpoint = async (ResolverEndpointId: string) =>
   (
@@ -550,6 +571,20 @@ function planOf(
   // An IPv4 address of a pair can get its IPv6 address with the new type.
   const match = matchAddresses(params.IpAddresses, addresses, toDualStack);
   if (SETTINGS.some((name) => name in patch)) {
+    // The live settings can differ from the last config, which can also have
+    // left them out. AWS uses Do53 for an endpoint without Protocols.
+    const { ResolverEndpointType, Protocols } = params;
+    const problem =
+      live.ResolverEndpointType &&
+      ResolverEndpointType &&
+      isRefusedType(live.ResolverEndpointType, ResolverEndpointType)
+        ? refusedType
+        : Protocols &&
+          protocolSwitch(
+            live.Protocols?.length ? live.Protocols : ["Do53"],
+            Protocols,
+          );
+    if (problem) throw new Error(problem);
     const UpdateIpAddresses = match.pairs.flatMap(([wanted, { IpId, Ipv6 }]) =>
       toDualStack && wanted.Ipv6 && !Ipv6 ? [{ IpId, Ipv6: wanted.Ipv6 }] : [],
     );

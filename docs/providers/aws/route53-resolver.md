@@ -184,7 +184,7 @@ If you leave out `Ip` or `Ipv6`, AWS chooses an address of the subnet. The outpu
 - **Before you change an address, add the new one to the DNS servers that use the endpoint.** Deploy attaches new addresses first. It removes the old ones only once AWS has attached all the new ones. AWS can refuse the extra addresses if the endpoint is at its limit, which is 6 by default.
 - AWS can't change only one address of a pair of `Ip` and `Ipv6`. Move the entry to new addresses first.
 - `ResolverEndpointType` can change only between `"IPV4"` and `"DUALSTACK"`. For the change to `"DUALSTACK"`, add an `Ipv6` to the entries, or let AWS choose.
-- **To change from `"Do53"` to `"DoH"`, deploy `Protocols: ["Do53", "DoH"]` first.** Move your traffic, and then remove `"Do53"`. Deploy refuses to do both in one step.
+- **To change from `"Do53"` to `"DoH"`, deploy `Protocols: ["Do53", "DoH"]` first.** Move your traffic, and then remove `"Do53"`. Deploy refuses to do both in one step. It compares with the protocols that the endpoint has in AWS, so `plan` can't always show the refusal.
 - `TargetNameServerMetricsEnabled` and `Ipv6InternetAccessEnabled` are only for `"OUTBOUND"`, and `Dns64Enabled` is only for `"INBOUND"`.
 - `Name`, `Protocols`, `ResolverEndpointType` and the settings that end in `Enabled` can change but can't be removed again. An update keeps the value of a setting that your code never had.
 - **If you destroy the endpoint, its queries stop, and you can lose addresses that AWS chose.** Destroy asks first. Delete the Resolver rules that use an outbound endpoint before it.

@@ -1,10 +1,12 @@
 import {
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
+  revealSensitive,
 } from "@notation/resource";
 import {
   type DeleteResourceParams,
   type StepRunner,
+  callProvider,
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
@@ -42,11 +44,13 @@ export async function* deleteResourceOperation(
         step,
         "delete:remote",
         (context) =>
-          params.resource.delete(
-            params.resource.key,
-            getOperationState(params.resource),
-            context,
-            params.deletion,
+          callProvider(params, () =>
+            params.resource.delete(
+              params.resource.key,
+              getOperationState(params.resource),
+              context,
+              revealSensitive(params.deletion, () => undefined),
+            ),
           ),
         params.maxOperationAttempts,
         undefined,
@@ -81,20 +85,22 @@ export async function* deleteResourceOperation(
 
 async function* stillPresent(
   step: StepRunner,
-  {
-    resource,
-    recordedParams,
-    maxOperationAttempts,
-    creating,
-  }: DeleteResourceParams,
+  params: DeleteResourceParams,
 ): AsyncGenerator<unknown, boolean, unknown> {
+  const { resource, recordedParams, maxOperationAttempts, creating } = params;
   if (!resource.read || creating) return false;
   try {
     yield* runPendingOperation(
       step,
       "delete:read",
       async (context) => {
-        await resource.read!(resource.key, context, recordedParams);
+        await callProvider(params, () =>
+          resource.read!(
+            resource.key,
+            context,
+            revealSensitive(recordedParams),
+          ),
+        );
       },
       maxOperationAttempts,
     );
@@ -114,14 +120,21 @@ async function* stillPresent(
  */
 async function* findCreatedResource(
   step: StepRunner,
-  { resource, recordedParams }: DeleteResourceParams,
+  params: DeleteResourceParams,
 ): AsyncGenerator<unknown, "not-created" | "key-unknown" | undefined, unknown> {
+  const { resource, recordedParams } = params;
   if (resource.requireCreateResult) {
     // A creating record proves only that we intended to use this name.
     if (resource.read) {
       const absent = yield* step.run("delete:check-unconfirmed", async () => {
         try {
-          await resource.read!(resource.key, undefined, recordedParams);
+          await callProvider(params, () =>
+            resource.read!(
+              resource.key,
+              undefined,
+              revealSensitive(recordedParams),
+            ),
+          );
           return false;
         } catch (error) {
           if (ResourceNotFoundError.is(error)) return true;

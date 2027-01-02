@@ -31,6 +31,7 @@ export {
 } from "./prefetch";
 export * from "./reported-error";
 export { readSource, decideSource, sourceState } from "./sources";
+export { recordedUrls, revealForCall, revealForLookup } from "./sensitive";
 export {
   assertNoHiddenCredential,
   clearHeldCredentials,

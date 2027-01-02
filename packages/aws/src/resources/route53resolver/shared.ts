@@ -5,6 +5,7 @@ import type { ListFirewallRulesOutput } from "@notation/blueprints-aws-route53re
 import {
   ResourceCreationUnknownError,
   ResourceDeletionRefusedError,
+  ResourceOperationPendingError,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { change, orMissing, readOrMissing } from "src/resources/utils/calls";
@@ -179,7 +180,8 @@ export async function createOnce<T>(
 /**
  * Makes the calls of an update one after another, and waits for the resource
  * after each. The context keeps the steps that are left, so that an attempt
- * doesn't repeat a step because a read still shows the old value.
+ * doesn't repeat a step because a read still shows the old value. Only a step
+ * in `notTwice` that got no answer makes the next attempt plan again.
  */
 export const inSteps = <Step extends object>(
   what: string,
@@ -187,18 +189,38 @@ export const inSteps = <Step extends object>(
   calls: {
     /** Waits until AWS has finished the last step, or throws if it failed. */
     settle: (left: Step[] | undefined) => Promise<void>;
-    plan: () => Promise<Step[]>;
+    /** Gets the steps that were left if the first of them got no answer. */
+    plan: (left?: Step[]) => Promise<Step[]>;
     send: (step: Step) => Promise<unknown>;
+    /** Whether the step would do harm, or fail, if AWS has already done it. */
+    notTwice?: (step: Step) => boolean;
   },
 ): Promise<void> =>
   keepContext(context, async () => {
     const left = context?.steps as Step[] | undefined;
     await calls.settle(left);
-    const [step, ...rest] = left ?? (await calls.plan());
-    if (!step) return;
-    await calls.send(step);
+    const planned = left && !context?.unanswered;
+    const [step, ...rest] = planned ? left : await calls.plan(left);
+    if (!step) {
+      if (left?.length) await calls.settle([]);
+      return;
+    }
+    try {
+      await calls.send(step);
+    } catch (error) {
+      const unanswered =
+        ResourceOperationPendingError.is(error) &&
+        awsCallMayHaveTakenEffect(error.cause);
+      if (!unanswered || !calls.notTwice?.(step)) throw error;
+      const steps = [step, ...rest];
+      return keepContext(
+        { ...context, steps, unanswered } as ResourceOperationContext,
+        () => Promise.reject(error),
+      );
+    }
     throw waiting(`AWS to change ${what}`, { ...context, waits: 0 }, {
       steps: rest,
+      unanswered: false,
     } as ResourceOperationContext);
   });
 
