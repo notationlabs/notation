@@ -1,0 +1,11 @@
+{
+  "blueprint": "fly/apps/app",
+  "level": "untested",
+  "name": "App",
+  "deletes": "Machines, volumes and secrets",
+  "omitFields": ["Idempotency-Key", "idempotency_key"],
+  "waitStates": {},
+  "outputs": ["id"],
+  "waitForDelete": true,
+  "notFoundEvidence": "An app's name is unique in all of Fly.io. If a 404 has another reason, the create fails and makes no second app. A destroy with a token of another organization takes the app for deleted, and leaves it at Fly.io. The docs say so."
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "fly/apps/ip-assignment",
+  "level": "untested",
+  "name": "IpAssignment",
+  "deletes": false,
+  "fields": {
+    "app_name": {
+      "external": true
+    },
+    "type": {
+      "pattern": "^(?!egress_pair$)"
+    }
+  },
+  "completeList": "Fly.io's API definition gives the call no parameter for a page or a limit, and its answer no cursor or total.",
+  "notFoundEvidence": false,
+  "rejectReplacement": "A replacement would get another address. Add an IpAssignment with another ID, and remove this one when nothing uses it."
+}

@@ -1,0 +1,16 @@
+{
+  "blueprint": "fly/postgres/cluster",
+  "level": "untested",
+  "name": "Cluster",
+  "deletes": "databases and backups",
+  "deletedStates": {
+    "status": ["deleted"]
+  },
+  "waitStates": {
+    "status": ["creating", "initializing"]
+  },
+  "failedStates": {
+    "status": ["failed", "deleting"]
+  },
+  "waitForDelete": true
+}
