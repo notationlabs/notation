@@ -70,14 +70,19 @@ const refused: Record<string, string> = {
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
   "aws/ec2/launch-template":
     "DescribeLaunchTemplates sends LaunchTemplateIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/network-acl-entry": "The blueprint has no read operation",
   "aws/ec2/route": "The blueprint has no read operation",
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/volume":
     "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/volume-attachment": "The blueprint has no read operation",
+  "aws/ec2/vpc-cidr-block-association": "The blueprint has no read operation",
   "aws/ec2/vpc-endpoint":
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/vpc-endpoint-service":
+    "DeleteVpcEndpointServiceConfigurations sends ServiceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ecs/capacity-provider":
     "UpdateCapacityProvider sends name, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateCapacityProvider leaves name unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateCapacityProvider would",
   "aws/ecs/service":
@@ -203,6 +208,18 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // `Groups` is a list, and the draft derives one ID from the security group.
+  // The blueprint's type of the answer has no members for a group.
+  "aws/ec2/network-interface": [
+    "TS2322 Type '(string | undefined)[] | undefined'",
+    "TS2322 Type 'Promise<{ Groups: string; SubnetId: string; }>'",
+  ],
+  // The search for a route needs `Filters`, which the draft doesn't send.
+  "aws/ec2/transit-gateway-route": ["TS2769 No overload matches this call"],
+  // `SubnetIds` is a list, and the draft derives one ID from the subnet.
+  "aws/ec2/transit-gateway-vpc-attachment": [
+    "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
+  ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],

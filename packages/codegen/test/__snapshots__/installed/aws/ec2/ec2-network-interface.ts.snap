@@ -1,0 +1,660 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNetworkInterfaceInput,
+  AssignPrivateIpAddressesInput,
+  DescribeNetworkInterfacesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2ElasticIpInstance } from "src/resources/ec2/ec2-elastic-ip";
+import type { EC2InstanceInstance } from "src/resources/ec2/ec2-instance";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/network-interface"),
+  )
+).values;
+
+export type EC2NetworkInterfaceKey = {
+  NetworkInterfaceId: string;
+};
+
+export type EC2NetworkInterfaceCreateParams = {
+  Ipv4Prefixes?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Ipv4Prefixes"]["value"]
+  >;
+  Ipv4PrefixCount?: number;
+  Ipv6Prefixes?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Ipv6Prefixes"]["value"]
+  >;
+  Ipv6PrefixCount?: number;
+  EnablePrimaryIpv6?: boolean;
+  ConnectionTrackingSpecification?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["ConnectionTrackingSpecification"]["value"]
+  >;
+  Operator?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Operator"]["value"]
+  >;
+  SubnetId: string;
+  Description?: string;
+  Groups?: Array<string>;
+  PrivateIpAddresses?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["PrivateIpAddresses"]["value"]
+  >;
+  SecondaryPrivateIpAddressCount?: number;
+  Ipv6Addresses?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Ipv6Addresses"]["value"]
+  >;
+  Ipv6AddressCount?: number;
+  PrivateIpAddress?: string;
+};
+
+export type EC2NetworkInterfaceUpdateParams = {
+  Ipv4Prefixes?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Ipv4Prefixes"]["value"]
+  >;
+  Ipv4PrefixCount?: number;
+  PrivateIpAddresses?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["PrivateIpAddresses"]["value"]
+  >;
+  SecondaryPrivateIpAddressCount?: number;
+};
+
+export type EC2NetworkInterfaceReadResult = {
+  Association?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["Association"]["value"]
+  >;
+  AvailabilityZone?: string;
+  MacAddress?: string;
+  OutpostArn?: string;
+  OwnerId?: string;
+  PrivateDnsName?: string;
+  PublicDnsName?: string;
+  PublicIpDnsNameOptions?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["PublicIpDnsNameOptions"]["value"]
+  >;
+  RequesterId?: string;
+  RequesterManaged?: boolean;
+  Status?: (typeof values)["Status"][number];
+  VpcId?: string;
+  DenyAllIgwTraffic?: boolean;
+  Ipv6Address?: string;
+  AvailabilityZoneId?: string;
+  GroupDetails?: v.InferOutput<
+    (typeof ec2NetworkInterfaceItems)["GroupDetails"]["value"]
+  >;
+};
+
+export type EC2NetworkInterfaceSchema = {
+  Key: EC2NetworkInterfaceKey;
+  CreateParams: EC2NetworkInterfaceCreateParams;
+  UpdateParams: EC2NetworkInterfaceUpdateParams;
+  ReadResult: EC2NetworkInterfaceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2NetworkInterfaceDependencies = {
+  securityGroup: EC2SecurityGroupInstance;
+  elasticIPAddress: EC2ElasticIpInstance;
+  instance: EC2InstanceInstance;
+  subnet: EC2SubnetInstance;
+  vPC: EC2VpcInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns NetworkInterfaceId.
+// TODO: InterfaceType is not a param, since CreateNetworkInterface doesn't send
+//   it.
+// TODO: SourceDestCheck is not a param, since CreateNetworkInterface doesn't
+//   send it. It is set by ModifyNetworkInterfaceAttribute,
+//   ResetNetworkInterfaceAttribute.
+// TODO: Attachment is not a param, since CreateNetworkInterface doesn't send
+//   it. It is set by ModifyNetworkInterfaceAttribute.
+// TODO: TagSet is not a param, since CreateNetworkInterface doesn't send it. It
+//   is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: AssociatedSubnets is not a param, since CreateNetworkInterface doesn't
+//   send it. It is set by ModifyNetworkInterfaceAttribute.
+// TODO: AssociatePublicIpAddress is not a param, since CreateNetworkInterface
+//   doesn't send it. It is set by ModifyNetworkInterfaceAttribute.
+// TODO: depend on aws/ec2/elastic-ip-association, which has no resource in the
+//   package yet.
+// TODO: depend on aws/ec2/network-interface-attachment, which has no resource
+//   in the package yet.
+const ec2NetworkInterface = resource<EC2NetworkInterfaceSchema>({
+  type: "aws/ec2/EC2NetworkInterface",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2NetworkInterfaceItems = {
+  /** The ID of the network interface. */
+  NetworkInterfaceId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The IPv4 prefixes assigned to the network interface. */
+  Ipv4Prefixes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The IPv4 prefix. */
+        Ipv4Prefix: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** The number of IPv4 prefixes that Amazon Web Services automatically assigns to the network interface. */
+  Ipv4PrefixCount: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by AssignIpv6Addresses,
+  //   UnassignIpv6Addresses, which the update doesn't make.
+  /** The IPv6 prefixes assigned to the network interface. */
+  Ipv6Prefixes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The IPv6 prefix. */
+        Ipv6Prefix: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by AssignIpv6Addresses, which the
+  //   update doesn't make.
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** The number of IPv6 prefixes that Amazon Web Services automatically assigns to the network interface. */
+  Ipv6PrefixCount: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyNetworkInterfaceAttribute,
+  //   which the update doesn't make.
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** If you’re creating a network interface in a dual-stack or IPv6-only subnet, you have the option to assign a primary IPv6 IP address. */
+  EnablePrimaryIpv6: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyNetworkInterfaceAttribute,
+  //   which the update doesn't make.
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** A connection tracking specification for the network interface. */
+  ConnectionTrackingSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Timeout (in seconds) for idle TCP connections in an established state. */
+      TcpEstablishedTimeout: v.optional(v.pipe(v.number(), v.integer())),
+      /** Timeout (in seconds) for idle UDP flows classified as streams which have seen more than one request-response transaction. */
+      UdpStreamTimeout: v.optional(v.pipe(v.number(), v.integer())),
+      /** Timeout (in seconds) for idle UDP flows that have seen traffic only in a single direction or a single request-response transaction. */
+      UdpTimeout: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Operator.Managed: an output inside an input value, left out.
+  // TODO: Operator.HiddenByDefault: an output inside an input value, left out.
+  /** Reserved for internal use. */
+  Operator: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The service provider that manages the resource. */
+      Principal: v.optional(v.string()),
+    }),
+  },
+  /** The ID of the subnet to associate with the network interface. */
+  SubnetId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyNetworkInterfaceAttribute,
+  //   which the update doesn't make.
+  /** A description for the network interface. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyNetworkInterfaceAttribute,
+  //   which the update doesn't make.
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** The IDs of the security groups. */
+  Groups: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: PrivateIpAddresses[].Association: an output inside an input value,
+  //   left out.
+  // TODO: PrivateIpAddresses[].PrivateDnsName: an output inside an input value,
+  //   left out.
+  /** The private IPv4 addresses. */
+  PrivateIpAddresses: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Indicates whether the private IPv4 address is the primary private IPv4 address. */
+        Primary: v.optional(v.boolean()),
+        /** The private IPv4 address. */
+        PrivateIpAddress: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** The number of secondary private IPv4 addresses to assign to a network interface. */
+  SecondaryPrivateIpAddressCount: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by AssignIpv6Addresses,
+  //   UnassignIpv6Addresses, which the update doesn't make.
+  // TODO: Ipv6Addresses[].PublicIpv6DnsName: an output inside an input value,
+  //   left out.
+  /** The IPv6 addresses from the IPv6 CIDR block range of your subnet. */
+  Ipv6Addresses: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The IPv6 address. */
+        Ipv6Address: v.optional(v.string()),
+        /** Determines if an IPv6 address associated with a network interface is the primary IPv6 address. */
+        IsPrimaryIpv6: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by AssignIpv6Addresses, which the
+  //   update doesn't make.
+  // TODO: DescribeNetworkInterfaces doesn't return it.
+  /** The number of IPv6 addresses to assign to a network interface. */
+  Ipv6AddressCount: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The association information for an Elastic IP address (IPv4) associated with the network interface. */
+  Association: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The allocation ID. */
+      AllocationId: v.optional(v.string()),
+      /** The association ID. */
+      AssociationId: v.optional(v.string()),
+      /** The ID of the Elastic IP address owner. */
+      IpOwnerId: v.optional(v.string()),
+      /** The public DNS name. */
+      PublicDnsName: v.optional(v.string()),
+      /** The address of the Elastic IP address bound to the network interface. */
+      PublicIp: v.optional(v.string()),
+      /** The customer-owned IP address associated with the network interface. */
+      CustomerOwnedIp: v.optional(v.string()),
+      /** The carrier IP address associated with the network interface. */
+      CarrierIp: v.optional(v.string()),
+    }),
+  },
+  /** The Availability Zone. */
+  AvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The MAC address. */
+  MacAddress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the Outpost. */
+  OutpostArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Web Services account ID of the owner of the network interface. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The private hostname. */
+  PrivateDnsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A public hostname. */
+  PublicDnsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Public hostname type options. */
+  PublicIpDnsNameOptions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The public hostname type. */
+      DnsHostnameType: v.optional(
+        v.picklist(values["PublicIpDnsNameOptions.DnsHostnameType"]),
+      ),
+      /** An IPv4-enabled public hostname for a network interface. */
+      PublicIpv4DnsName: v.optional(v.string()),
+      /** An IPv6-enabled public hostname for a network interface. */
+      PublicIpv6DnsName: v.optional(v.string()),
+      /** A dual-stack public hostname for a network interface. */
+      PublicDualStackDnsName: v.optional(v.string()),
+    }),
+  },
+  /** The alias or Amazon Web Services account ID of the principal or service that created the network interface. */
+  RequesterId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates whether the network interface is being managed by Amazon Web Services. */
+  RequesterManaged: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The status of the network interface. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates whether a network interface with an IPv6 address is unreachable from the public internet. */
+  DenyAllIgwTraffic: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The IPv6 globally unique address associated with the network interface. */
+  Ipv6Address: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Availability Zone. */
+  AvailabilityZoneId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  PrivateIpAddress: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  GroupDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        GroupId: v.optional(v.string()),
+        GroupName: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2NetworkInterfaceCreateParams,
+): CreateNetworkInterfaceInput => ({
+  Ipv4Prefixes: params.Ipv4Prefixes,
+  Ipv4PrefixCount: params.Ipv4PrefixCount,
+  Ipv6Prefixes: params.Ipv6Prefixes,
+  Ipv6PrefixCount: params.Ipv6PrefixCount,
+  EnablePrimaryIpv6: params.EnablePrimaryIpv6,
+  ConnectionTrackingSpecification: params.ConnectionTrackingSpecification,
+  Operator: params.Operator,
+  SubnetId: params.SubnetId,
+  Description: params.Description,
+  Groups: params.Groups,
+  PrivateIpAddresses: params.PrivateIpAddresses,
+  SecondaryPrivateIpAddressCount: params.SecondaryPrivateIpAddressCount,
+  Ipv6Addresses: params.Ipv6Addresses,
+  Ipv6AddressCount: params.Ipv6AddressCount,
+  PrivateIpAddress: params.PrivateIpAddress,
+});
+
+const updateRequest = (
+  key: EC2NetworkInterfaceKey,
+  params: EC2NetworkInterfaceUpdateParams,
+): AssignPrivateIpAddressesInput => ({
+  Ipv4PrefixCount: params.Ipv4PrefixCount,
+  NetworkInterfaceId: key.NetworkInterfaceId,
+  SecondaryPrivateIpAddressCount: params.SecondaryPrivateIpAddressCount,
+  PrivateIpAddresses: params.PrivateIpAddresses?.map(
+    (entry) => entry.PrivateIpAddress,
+  ),
+});
+
+const readRequest = (key: EC2NetworkInterfaceKey) => ({});
+
+const deleteRequest = (key: EC2NetworkInterfaceKey) => ({
+  NetworkInterfaceId: key.NetworkInterfaceId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeNetworkInterfacesOutput["NetworkInterfaces"]
+  >[number],
+) => ({
+  Ipv4Prefixes: output.Ipv4Prefixes,
+  Ipv6Prefixes: output.Ipv6Prefixes,
+  Operator: output.Operator,
+  SubnetId: output.SubnetId,
+  Description: output.Description,
+  PrivateIpAddresses: output.PrivateIpAddresses,
+  Ipv6Addresses: output.Ipv6Addresses,
+  Association: output.Association,
+  AvailabilityZone: output.AvailabilityZone,
+  MacAddress: output.MacAddress,
+  OutpostArn: output.OutpostArn,
+  OwnerId: output.OwnerId,
+  PrivateDnsName: output.PrivateDnsName,
+  PublicDnsName: output.PublicDnsName,
+  PublicIpDnsNameOptions: output.PublicIpDnsNameOptions,
+  RequesterId: output.RequesterId,
+  RequesterManaged: output.RequesterManaged,
+  Status: output.Status,
+  VpcId: output.VpcId,
+  DenyAllIgwTraffic: output.DenyAllIgwTraffic,
+  Ipv6Address: output.Ipv6Address,
+  AvailabilityZoneId: output.AvailabilityZoneId,
+  PrivateIpAddress: output.PrivateIpAddress,
+  GroupDetails: output.Groups,
+});
+
+/**
+ * Manages an elastic network interface and its addresses, prefixes and
+ * attributes.
+ *
+ * Follows the blueprint `aws/ec2/network-interface` at version 1.1.0.
+ */
+export const EC2NetworkInterface = ec2NetworkInterface
+  .defineSchema(ec2NetworkInterfaceItems)
+  .defineOperations({
+    // TODO: EC2 assigns the primary private IPv4 address if you omit it on an
+    //   IPv4-capable subnet. Secondary IP addresses and prefixes can be requested
+    //   explicitly or by count.
+    // TODO: the request of CreateNetworkInterface leaves out TagSpecifications,
+    //   which no field maps. The tags to apply to the new network interface.
+    // TODO: the request of CreateNetworkInterface leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateNetworkInterface leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateNetworkInterface leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateNetworkInterface leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateNetworkInterface leaves out ClientToken, which
+    //   no field maps. Unique, case-sensitive identifier that you provide to
+    //   ensure the idempotency of the request.
+    // TODO: the request of CreateNetworkInterface leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of CreateNetworkInterface leaves out InterfaceType,
+    //   which no field maps.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createNetworkInterface(createRequest(params));
+        return {
+          NetworkInterfaceId: output.NetworkInterface.NetworkInterfaceId,
+        };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeNetworkInterfaces, make
+    //   DescribeNetworkInterfaceAttribute when Read the selected attribute
+    //   separately.
+    // TODO: the request of DescribeNetworkInterfaces leaves out NextToken,
+    //   which no field maps. The token returned from a previous paginated
+    //   request.
+    // TODO: the request of DescribeNetworkInterfaces leaves out MaxResults,
+    //   which no field maps. The maximum number of items to return for this
+    //   request.
+    // TODO: the request of DescribeNetworkInterfaces leaves out
+    //   IncludeManagedResources, which no field maps. Indicates whether to
+    //   include managed resources in the output.
+    // TODO: the request of DescribeNetworkInterfaces leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeNetworkInterfaces leaves out
+    //   NetworkInterfaceIds, which no field maps. The network interface IDs.
+    // TODO: the request of DescribeNetworkInterfaces leaves out Filters, which
+    //   no field maps. One or more filters.
+    // TODO: the request of DescribeNetworkInterfaces leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeNetworkInterfaces leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: DescribeNetworkInterfaces sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeNetworkInterfaces returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeNetworkInterfacesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeNetworkInterfaces(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeNetworkInterfaces);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.NetworkInterfaces?.find(
+        (entry) => entry.NetworkInterfaceId === key.NetworkInterfaceId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2NetworkInterface was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: UnassignPrivateIpAddresses can make the step instead of
+    //   AssignPrivateIpAddresses.
+    // TODO: make AssignPrivateIpAddresses only when The requested change uses
+    //   AssignPrivateIpAddresses or UnassignPrivateIpAddresses.
+    // TODO: before AssignPrivateIpAddresses, make
+    //   ModifyNetworkInterfaceAttribute or ResetNetworkInterfaceAttribute when
+    //   The requested change uses ModifyNetworkInterfaceAttribute or
+    //   ResetNetworkInterfaceAttribute.
+    // TODO: after AssignPrivateIpAddresses, make AssignIpv6Addresses or
+    //   UnassignIpv6Addresses when The requested change uses AssignIpv6Addresses
+    //   or UnassignIpv6Addresses.
+    // TODO: after AssignPrivateIpAddresses, make ModifyPublicIpDnsNameOptions
+    //   when The public DNS hostname type changes.
+    // TODO: Modify only one interface attribute per request. Setting security
+    //   groups replaces the existing group set.
+    // TODO: Once enabled, the primary IPv6 address remains primary until the
+    //   instance terminates or the interface detaches.
+    // TODO: the request of AssignPrivateIpAddresses leaves out Ipv4Prefixes,
+    //   which no field maps.
+    // TODO: the request of AssignPrivateIpAddresses leaves out
+    //   AllowReassignment, which no field maps.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.assignPrivateIpAddresses(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Detach the network interface before deletion.
+    // TODO: the request of DeleteNetworkInterface leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteNetworkInterface(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteNetworkInterface);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2NetworkInterfaceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    Groups: deps.securityGroup.output.GroupId,
+    SubnetId: deps.subnet.output.SubnetId,
+  }));
+
+export type EC2NetworkInterfaceInstance = InstanceType<
+  typeof EC2NetworkInterface
+>;
