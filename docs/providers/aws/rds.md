@@ -10,6 +10,7 @@ RDS runs relational databases, including Aurora clusters. Notation manages resou
 | [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database        | **Untested** |
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions           | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it       | **Untested** |
+| [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases       | **Untested** |
 
 > **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
 
@@ -231,6 +232,35 @@ All parameters are fixed. Deploy only checks that the deployment still exists, a
 
 **Destroying the deployment deletes neither the production database nor the copy.** AWS bills the copy until you delete it yourself. After a switch, the old production database stays too, and is billed as well. The old cluster of an Aurora database is read-only until you destroy the deployment, and can accept writes afterwards.
 
+## Event subscription
+
+This sends a message to an SNS topic when a database fails or fails over:
+
+```ts [infra/alerts.ts]
+import { RDSEventSubscription } from "@notation/aws/resources/rds";
+
+export const failures = new RDSEventSubscription("failures", {
+  config: {
+    SubscriptionName: "shop-failures",
+    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
+    SourceType: "db-instance",
+    EventCategories: ["failure", "failover"],
+    Enabled: true,
+  },
+});
+```
+
+| Parameter          | Description                                                                                                     |
+| :----------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `SubscriptionName` | Required and fixed. Less than 255 characters, without capital letters                                           |
+| `SnsTopicArn`      | Required. A standard topic, not a FIFO topic. Its policy must let RDS publish to it                             |
+| `EventCategories`  | Required. The kinds of events, which depend on `SourceType`                                                     |
+| `Enabled`          | Required. Whether RDS sends the events                                                                          |
+| `SourceType`       | The kind of resource, such as `"db-instance"` or `"db-cluster"`. Can't be removed from your code once it is set |
+| `SourceIds`        | Fixed. The names of the resources. Needs a `SourceType`. Without it, RDS sends the events of all resources      |
+
+RDS can send events late, in another order or not at all, so don't rely on them alone. Deploy fails if the topic is missing or RDS can't publish to it. Destroying the subscription only stops the messages.
+
 ## Permissions
 
 Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToResource` and `RemoveTagsFromResource` for the tags:
@@ -243,6 +273,7 @@ Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToRe
 | `RDSDBShardGroup`        | `CreateDBShardGroup`, `DescribeDBShardGroups`, `ModifyDBShardGroup`, `DeleteDBShardGroup`                        |
 | `RDSGlobalCluster`       | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                    |
 | `RDSBlueGreenDeployment` | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below |
+| `RDSEventSubscription`   | `CreateEventSubscription`, `DescribeEventSubscriptions`, `ModifyEventSubscription`, `DeleteEventSubscription`    |
 
 AWS creates and deletes databases for a blue/green deployment with your permissions:
 

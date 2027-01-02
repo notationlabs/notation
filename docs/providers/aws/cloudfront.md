@@ -2,16 +2,18 @@
 
 A CloudFront distribution serves your site from AWS's edge locations. It refers by ID to smaller resources that decide what it caches, what it sends to the origin and how it signs its requests. Notation manages these smaller resources. It has no resource for the distribution itself yet, so create the distribution with another tool and pass it the IDs.
 
-| Class                                                                   | Manages                                                              | Status       |
-| :---------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
-| [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
-| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
-| [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
-| [`CloudFrontPublicKey`](#public-key)                                    | A public key that checks signed URLs and cookies                     |              |
-| [`CloudFrontKeyGroup`](#key-group)                                      | The public keys that signed URLs and cookies are checked with        | **Untested** |
-| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)          | Additional CloudWatch metrics for a distribution                     | **Untested** |
-| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)           | Logs of requests that go to a Kinesis data stream                    | **Untested** |
-| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy) | The share of traffic that goes to a staging distribution             | **Untested** |
+| Class                                                                      | Manages                                                              | Status       |
+| :------------------------------------------------------------------------- | :------------------------------------------------------------------- | :----------- |
+| [`CloudFrontCachePolicy`](#cache-policy)                                   | The cache key, and how long objects stay in the cache                |              |
+| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)                  | The headers, cookies and query strings that go to the origin         |              |
+| [`CloudFrontOriginAccessControl`](#origin-access-control)                  | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
+| [`CloudFrontPublicKey`](#public-key)                                       | A public key that checks signed URLs and cookies                     |              |
+| [`CloudFrontKeyGroup`](#key-group)                                         | The public keys that signed URLs and cookies are checked with        | **Untested** |
+| [`CloudFrontMonitoringSubscription`](#monitoring-subscription)             | Additional CloudWatch metrics for a distribution                     | **Untested** |
+| [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)              | Logs of requests that go to a Kinesis data stream                    | **Untested** |
+| [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy)    | The share of traffic that goes to a staging distribution             | **Untested** |
+| [`CloudFrontFieldLevelEncryptionProfile`](#field-level-encryption-profile) | The form fields that CloudFront encrypts for the origin              | **Untested** |
+| [`CloudFrontResourcePolicy`](#resource-policy)                             | Who can use a VPC origin                                             | **Untested** |
 
 > **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
 
@@ -287,17 +289,86 @@ The staging distribution must be enabled, and no other policy can use it. CloudF
 
 Before you delete the policy, remove it from the primary distribution. CloudFront also refuses the delete while a change of the staging distribution is still deploying, so deploy again after a few minutes.
 
+## Field-level encryption profile
+
+A profile names the form fields that CloudFront encrypts with a public key. Only the holder of the private key can then read them behind the origin:
+
+```ts [infra/cdn.ts]
+import { CloudFrontFieldLevelEncryptionProfile } from "@notation/aws/resources/cloudfront";
+
+export const cards = new CloudFrontFieldLevelEncryptionProfile("cards", {
+  config: {
+    Name: "shop-cards",
+    CallerReference: "shop-cards",
+    EncryptionEntities: {
+      Quantity: 1,
+      Items: [
+        {
+          PublicKeyId: "K2JCJMDEHXQW5F",
+          ProviderId: "shop",
+          FieldPatterns: { Quantity: 1, Items: ["card_*"] },
+        },
+      ],
+    },
+  },
+});
+```
+
+| Parameter            | Description                                                                                                                                                                  |
+| :------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`               | Required. 1 to 128 letters, digits, `_` and `-`                                                                                                                              |
+| `CallerReference`    | Required. 1 to 128 characters, unique among the profiles of the account. Can't change                                                                                        |
+| `EncryptionEntities` | Required. Exactly one entry, with a public key and 1 to 10 field names. A name can end with `*`. CloudFront can return the names in [another order](#lists-in-another-order) |
+| `Comment`            | Up to 128 characters                                                                                                                                                         |
+
+Notation has no class for the field-level encryption configuration that puts a profile to use, so create it with another tool. CloudFront refuses to delete a profile that a configuration uses.
+
+**CloudFront refuses to delete the public key while the profile names it.** To change to another key, add the new [`CloudFrontPublicKey`](#public-key) next to the old one, and use its ID in the profile. Remove the old key in a later deploy. Don't change `EncodedKey` of a key that a profile uses.
+
+## Resource policy
+
+This policy lets another account use a VPC origin. Notation has no class for the VPC origin:
+
+```ts [infra/cdn.ts]
+import { CloudFrontResourcePolicy } from "@notation/aws/resources/cloudfront";
+
+const origin = "arn:aws:cloudfront::123456789012:vpcorigin/vo_EXAMPLE";
+
+export const sharing = new CloudFrontResourcePolicy("sharing", {
+  config: {
+    ResourceArn: origin,
+    PolicyDocument: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::210987654321:root" },
+          Action: "cloudfront:GetVpcOrigin",
+          Resource: origin,
+        },
+      ],
+    }),
+  },
+});
+```
+
+Both parameters are required, and `ResourceArn` can't change. Write the principal as an ARN and not as an account ID. CloudFront returns the ARN, so every deploy would show a change.
+
+Deploy fails if the origin already has a policy. **If someone else adds a policy between this check and the create, deploy overwrites it.** Destroying the resource removes the policy, and the other account loses access. CloudFront refuses this while it still deploys a new origin.
+
 ## AWS permissions
 
 The identity that deploys needs the `cloudfront` actions of each resource that you use:
 
-| Resource                     | Actions                                                                                                                                     |
-| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
-| Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
-| Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
-| Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
-| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                     |
-| Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
-| Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
-| Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |
-| Continuous deployment policy | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy` |
+| Resource                       | Actions                                                                                                                                         |
+| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cache policy                   | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                                 |
+| Origin request policy          | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                                 |
+| Origin access control          | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                                 |
+| Public key                     | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                         |
+| Key group                      | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                             |
+| Monitoring subscription        | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                     |
+| Real-time log configuration    | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role         |
+| Continuous deployment policy   | `CreateContinuousDeploymentPolicy`, `GetContinuousDeploymentPolicy`, `UpdateContinuousDeploymentPolicy`, `DeleteContinuousDeploymentPolicy`     |
+| Field-level encryption profile | `CreateFieldLevelEncryptionProfile`, `GetFieldLevelEncryptionProfile`, `UpdateFieldLevelEncryptionProfile`, `DeleteFieldLevelEncryptionProfile` |
+| Resource policy                | `PutResourcePolicy`, `GetResourcePolicy`, `DeleteResourcePolicy`                                                                                |
