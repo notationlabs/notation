@@ -51,7 +51,8 @@ export type StateNode = {
   /**
    * `output` was read later than the last write, by the deploy that finished a
    * read or found out that a delete had failed. It can have settings that someone
-   * else made. Absent once another write has finished.
+   * else made. Absent once another write has finished, unless the Blood engine or
+   * v0.45.0 made that write.
    */
   hasLateOutput?: boolean;
   /**

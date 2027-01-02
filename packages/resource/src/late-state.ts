@@ -12,7 +12,7 @@ export const markLateState = <S extends object>(state: S): S => ({
 
 /**
  * Whether the `state` that `update` received was read later than the last write.
- * It can then have settings that the code never had. Without the mark, they were
- * read directly after the write.
+ * It can then have settings that the code never had. The mark is missing after a
+ * takeover, and if the Blood engine or v0.45.0 made the read.
  */
 export const isLateState = (state: object): boolean => lateState in state;

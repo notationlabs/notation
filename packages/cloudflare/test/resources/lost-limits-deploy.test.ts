@@ -277,6 +277,17 @@ const cases: Record<string, Case> = {
     }),
     "RuleSettings.check_session.enforce",
   ],
+  "the version that turns on the browser controls of a Gateway rule": [
+    GatewayRule,
+    { ...rule, RuleSettings: { biso_admin_controls: { copy: "disabled" } } },
+    { RuleName: "b" },
+    () => ({
+      rule_settings: {
+        biso_admin_controls: { copy: "disabled", version: "v2" },
+      },
+    }),
+    "RuleSettings.biso_admin_controls.version",
+  ],
   "an unknown setting inside RuleSettings of a Gateway rule": [
     GatewayRule,
     rule,

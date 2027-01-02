@@ -399,10 +399,11 @@ const limits: Limits<GatewayRuleUpdateParams> = {
       "RuleSettings.allow_child_bypass",
       "RuleSettings.bypass_parent_rule",
       "RuleSettings.insecure_disable_dnssec_validation",
-      // It only names the members that Cloudflare uses.
-      "RuleSettings.biso_admin_controls.version",
     ].includes(path) ||
-    (path === "RuleSettings.untrusted_cert.action" && value === "pass_through"),
+    (path === "RuleSettings.untrusted_cert.action" &&
+      value === "pass_through") ||
+    // The default. Without `v2`, Cloudflare ignores members such as `copy`.
+    (path === "RuleSettings.biso_admin_controls.version" && value === "v1"),
 };
 
 const ruleRequest = (

@@ -101,7 +101,7 @@ To avoid this, change a resource that controls access in your code, and not in t
 
 Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a setting that your code never had, if the setting can limit access. The error names the setting. Add it to your code, or remove it in the dashboard. Until then, deploy can't change the resource. If plan shows the setting as drift, deploy also fails when your code hasn't changed.
 
-Deploy still removes a few settings that clearly give more access, such as a linked policy that allows everyone. The Blood engine has a gap. After a destroy that failed, or a write whose result it couldn't read, its next deploy can remove a setting that someone else made. A replacement creates a new resource without any of these settings.
+Deploy still removes a few settings that clearly give more access, such as a linked policy that allows everyone. There is a gap after a destroy that failed, or a write whose result deploy couldn't read. If the Blood engine or v0.45.0 ran the deploy after that, a later deploy can remove a setting that someone else made. A replacement creates a new resource without any of these settings.
 
 ## Replacement
 
