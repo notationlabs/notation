@@ -424,7 +424,8 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withoutFields(source, spec.omitFields);
+  const marked = withSecrets(source, spec);
+  const blueprint = withoutFields(marked, spec.omitFields);
   const context = draftContext(blueprint, optional);
   const { index, paths } = context;
   // The fields that identify the resource. The decisions can add others that the
@@ -571,12 +572,23 @@ export function generate(
       : [];
   const remove = operation("delete", spec.deleteCall);
   checkOmittedFields(
-    new FieldIndex(source),
-    spec.omitFields,
+    new FieldIndex(marked),
+    spec,
     create.call,
     updates.map((op) => op.call),
     unsupported,
   );
+  for (const path of Object.keys(spec.documents)) {
+    if (
+      blueprint.provider !== "AWS" ||
+      !index.has(path) ||
+      !isInputDocument(index, path)
+    ) {
+      unsupported(
+        `Remove ${path} from documents, which needs an AWS input of the type json`,
+      );
+    }
+  }
   const operations: Operations = {
     create,
     read,
@@ -613,17 +625,33 @@ export function generate(
     replayToken &&
     tokenReplayProblem(blueprint, creation, create.call, replayToken);
   if (replayProblem) unsupported(replayProblem);
+  for (const { call, operation } of spec.sendValues) {
+    const made = [create, ...updates, read, remove].filter((op) =>
+      isValueOf({ call, operation }, op),
+    );
+    if (made.length > 1) {
+      unsupported(
+        `${call} is the ${made.map((op) => op.lifecycle).join(" and the ")} call. In sendValues, set operation to the one that sends the value`,
+      );
+    }
+  }
+  const valueOnCreate = spec.sendValues.find((entry) =>
+    isValueOf(entry, create),
+  );
   // The recorded answers are for a repeated token, and each create sends a new
-  // one. So the blueprint doesn't say what a create does to other resources.
-  const outcomes = replayToken
-    ? [undefined, undefined]
-    : [existing?.sameInput, existing?.differentInput];
+  // one. So the blueprint doesn't say what a create does to other resources. Nor
+  // does it for a create with a fixed value, such as `Overwrite`.
+  const outcomes =
+    replayToken || valueOnCreate
+      ? [undefined, undefined]
+      : [existing?.sameInput, existing?.differentInput];
   const adopts = outcomes.some(
     (answer) => answer === "kept" || answer === "changed",
   );
   const upserts =
     outcomes.includes(undefined) &&
-    (!/^(POST |Create[A-Z])/.test(create.call.name) ||
+    (Boolean(valueOnCreate) ||
+      !/^(POST |Create[A-Z])/.test(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
       // The sources disagree about a repeated create. For an assigned key,
       // newKeyEvidence settles it.
@@ -656,6 +684,11 @@ export function generate(
         : raceAdvice(chosenKey);
     unsupported(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
+    );
+  }
+  if (valueOnCreate && chosenKey && !spec.acceptCreateRace) {
+    unsupported(
+      `With ${valueOnCreate.path}, ${create.call.name} might overwrite or return an existing resource${raceAdvice(chosenKey)}`,
     );
   }
   if (mayBeNew && !spec.newKeyEvidence) {
@@ -746,7 +779,7 @@ export function generate(
   }
   if (
     assigned.length &&
-    blueprint.identity.fields.some((path) => !keys.includes(path)) &&
+    blueprint.identity.fields.some((path) => !identity.includes(path)) &&
     outcomes.includes(undefined)
   ) {
     unsupported(
@@ -798,17 +831,48 @@ export function generate(
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
-  for (const { call, path, value } of spec.sendValues) {
-    const made = inOrder(operations).find((op) => op.call.name === call);
-    const problem = made
-      ? sentValueProblem(blueprint, made, path, value)
-      : "the resource doesn't make the call";
+  for (const entry of spec.sendValues) {
+    const { call, path, value } = entry;
+    const made = inOrder(operations).find((op) => isValueOf(entry, op));
+    const field = fieldOfOption(index, path);
+    const own = made
+      ? [
+          ...includedParts({ blueprint, spec }, made, params).map(
+            ([, path]) => path,
+          ),
+          ...(made === read ? (shape.options ?? []) : []).map(
+            (option) => option.path,
+          ),
+        ]
+      : [];
+    const problem = !made
+      ? "the resource doesn't make the call"
+      : field
+        ? `it sets ${field} of the resource`
+        : own.includes(path)
+          ? "codegen decides what to send for it"
+          : spec.sendValues.some(
+                (other) =>
+                  other !== entry &&
+                  other.path === path &&
+                  isValueOf(other, made),
+              )
+            ? "it has two values"
+            : sentValueProblem(blueprint, made, path, value);
     if (problem) {
       unsupported(
         `sendValues can't set ${path} of ${call}, because ${problem}`,
       );
     }
-    if (spec.omitRequests.includes(path)) {
+    // Another call can still leave the option out.
+    const isLeftOut = inOrder(operations).some(
+      (op) =>
+        op.call.sends.some((send) => send.path === path) &&
+        !spec.sendValues.some(
+          (other) => other.path === path && isValueOf(other, op),
+        ),
+    );
+    if (spec.omitRequests.includes(path) && !isLeftOut) {
       unsupported(
         `Remove ${path} from omitRequests, because sendValues has it`,
       );
@@ -908,10 +972,27 @@ export function generate(
       "required" in entry &&
       entry.required &&
       /^(boolean|enum|list<enum>)$/.test(entry.type) &&
-      !left.path.includes("[");
-    unsupported(
-      `Unmapped request field ${left.path}. ${canSend ? `${left.call} requires it, so if every resource needs the same value, add it to sendValues` : "Only optional fields may be listed in omitRequests"}`,
-    );
+      !left.path.includes("[") &&
+      !fieldOfOption(index, left.path);
+    // Such a field might say where the call looks for the resource.
+    const isScope =
+      blueprint.provider === "AWS" &&
+      (left.operation === "read" || left.operation === "delete") &&
+      entry &&
+      isMapped(entry) &&
+      !keyFieldsProblem(
+        context,
+        { ...spec, keyFields: [...spec.keyFields, entry.field] },
+        identity,
+        create.call,
+        [read.call, ...updates.map((op) => op.call), remove.call],
+      );
+    const advice = canSend
+      ? `${left.call} requires it, so if every resource needs the same value, add it to sendValues`
+      : isScope
+        ? `If ${left.call} looks in another place without it, add ${entry.field} to keyFields. Otherwise, add ${left.path} to omitRequests`
+        : "Only optional fields may be listed in omitRequests";
+    unsupported(`Unmapped request field ${left.path}. ${advice}`);
   }
   const [assignedPath] = assigned;
   const returned = create.call.returns
@@ -955,7 +1036,7 @@ function keyFieldsProblem(
     if (!index.has(path) || index.ancestors(path).length) {
       return `Unknown top-level field ${path} in keyFields`;
     }
-    const { role, sensitive, type } = index.get(path);
+    const { role, sensitive, type, updatedBy } = index.get(path);
     if (
       identity.includes(path) ||
       role !== "input" ||
@@ -966,6 +1047,11 @@ function keyFieldsProblem(
     }
     if (sensitive || !/^(string|enum|integer)$/.test(type)) {
       return `${path} can't be a part of the key`;
+    }
+    // Another value would replace the resource, and a call with it could miss
+    // the resource after a change outside deploy.
+    if (updatedBy?.length) {
+      return `Remove ${path} from keyFields, because ${updatedBy.map(callRefName).join(" and ")} can change it`;
     }
   }
   if (blueprint.provider !== "AWS") return undefined;
@@ -1165,7 +1251,7 @@ function generatedParams(
     }
     const member =
       blueprint.provider === "AWS" &&
-      memberProblem(index, path, create.call, changes[0]?.call);
+      memberProblem(index, path, create.call, changes[0]?.call, spec.documents);
     if (member) unsupported(member);
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
@@ -1221,7 +1307,17 @@ function memberProblem(
   path: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
+  const unknown = [path, ...inputsInside(index, path)].filter(
+    (member) => isInputDocument(index, member) && !documents[member],
+  );
+  const advice = unknown.length
+    ? `. If the service accepts any JSON in ${unknown.join(", ")}, set documents to the evidence for each path`
+    : "";
+  if (unknown.includes(path)) {
+    return `The blueprint doesn't give the shape of ${path}${advice}`;
+  }
   const calls = update ? [create, update] : [create];
   const requiring = (path: string) =>
     calls.find((call) => isRequiredBy(index.get(path), call.name));
@@ -1232,12 +1328,12 @@ function memberProblem(
   };
   let first: string | undefined;
   for (const member of inputsInside(index, path)) {
-    const problem = refusedMember(index, member, create, update);
+    const problem = refusedMember(index, member, create, update, documents);
     const inside = [member, ...index.ancestors(member)];
     if (!problem || inside.some((path) => omit.includes(path))) continue;
     const optional = inside.find((path) => !requiring(path));
     if (!optional)
-      return `${problem}, but ${requiring(member)!.name} requires it`;
+      return `${problem}, but ${requiring(member)!.name} requires it${advice}`;
     first ??= problem;
     leaveOut(optional);
   }
@@ -1249,12 +1345,12 @@ function memberProblem(
       (path) => !requiring(path),
     );
     if (!optional)
-      return `${first}, but ${requiring(empty)!.name} requires ${empty}`;
+      return `${first}, but ${requiring(empty)!.name} requires ${empty}${advice}`;
     leaveOut(optional);
   }
   return (
     first &&
-    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields`
+    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields${advice}`
   );
 }
 
@@ -1274,6 +1370,15 @@ function emptiedObject(
     );
 }
 
+/**
+ * Whether a field is JSON that a request sends. Most of these have a shape in
+ * the AWS client, which drops a mistyped member without an error.
+ */
+function isInputDocument(index: FieldIndex, path: string): boolean {
+  const { role, type } = index.get(path);
+  return role === "input" && parseType(type).item === "json";
+}
+
 function inputsInside(index: FieldIndex, path: string): string[] {
   return index
     .paths()
@@ -1290,23 +1395,122 @@ function refusedMember(
   member: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
   const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
     index.get(member);
+  if (sensitive) {
+    return `Deploy can't protect ${member}, a secret inside an object`;
+  }
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
     }
+  }
+  if (isInputDocument(index, member) && !documents[member]) {
+    return `The blueprint doesn't give the shape of ${member}`;
   }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
     return `${update.name} does not change ${member}`;
   }
   // Deploy compares the whole object, so it would update it every time.
-  if (neverReturned && !sensitive) {
+  if (neverReturned) {
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;
+}
+
+/**
+ * Returns the values that might be a secret, but that the blueprint doesn't mark
+ * as sensitive. Deploy would write them to the state as text.
+ */
+function possibleSecrets(index: FieldIndex, outputs: string[]): string[] {
+  const isMarked = (path: string) => Boolean(index.get(path).sensitive);
+  const typeOf = (path: string) => parseType(index.get(path).type).item;
+  const paths = index
+    .paths()
+    .filter(
+      (path) =>
+        (index.get(path).role === "input" || outputs.includes(path)) &&
+        ![path, ...index.ancestors(path)].some(isMarked),
+    );
+  const named = paths.filter((path) => {
+    const { description = "", name, references } = index.get(path);
+    return (
+      !references &&
+      /^(string|binary)$/.test(typeOf(path)) &&
+      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
+        name,
+      ) &&
+      // `AdminSecret` can be the ARN of a secret. A password never is.
+      (/(password|passphrase)$/i.test(name) ||
+        !/\b(ARN|Amazon Resource Name)\b/i.test(description))
+    );
+  });
+  // A member without a known shape can repeat the secrets next to it, such as
+  // the steps inside a step of an ARC plan.
+  const tops = new Set(
+    index
+      .paths()
+      .filter((path) => isMarked(path) || named.includes(path))
+      .filter((path) => index.ancestors(path).length)
+      .map((path) => topField(index, path)),
+  );
+  const shapeless = paths.filter(
+    (path) =>
+      typeOf(path) === "json" &&
+      index.ancestors(path).length > 0 &&
+      tops.has(topField(index, path)),
+  );
+  return [...named, ...shapeless];
+}
+
+/** Returns the blueprint with the secrets that the decisions mark. */
+function withSecrets(blueprint: Blueprint, spec: Decisions): Blueprint {
+  const copy = structuredClone(blueprint);
+  const index = new FieldIndex(copy);
+  const refuse = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${reason}.`);
+  };
+  const possible = possibleSecrets(index, spec.outputs);
+  const isLeftOut = (path: string) =>
+    [path, ...index.ancestors(path)].some((part) =>
+      spec.omitFields.includes(part),
+    );
+  for (const [path, isSecret] of Object.entries(spec.secrets)) {
+    if (!index.has(path)) refuse(`Unknown field ${path} in secrets`);
+    if (index.get(path).sensitive) {
+      refuse(
+        `Leave ${path} out of secrets, because the blueprint marks it as sensitive`,
+      );
+    }
+    if (!isSecret && !possible.includes(path)) {
+      refuse(
+        `Leave ${path} out of secrets, because codegen doesn't ask for it`,
+      );
+    }
+  }
+  const isAnswered = (path: string) =>
+    spec.secrets[path] !== undefined ||
+    index.ancestors(path).some((part) => spec.secrets[part]);
+  const open = possible.filter((path) => !isAnswered(path) && !isLeftOut(path));
+  if (open.length) {
+    refuse(
+      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value is never a secret`,
+    );
+  }
+  for (const path of index.paths()) {
+    if (
+      spec.secrets[path] ||
+      (possible.includes(path) &&
+        spec.secrets[path] === undefined &&
+        isLeftOut(path))
+    ) {
+      index.get(path).sensitive = true;
+    }
+  }
+  return copy;
 }
 
 /**
@@ -1343,7 +1547,7 @@ function withoutFields(blueprint: Blueprint, omitted: string[]): Blueprint {
 function checkOmittedFields(
   /** Of the blueprint with these fields. */
   index: FieldIndex,
-  omitted: string[],
+  { documents, omitFields: omitted }: Decisions,
   create: Call,
   updates: Call[],
   unsupported: (reason: string) => never,
@@ -1356,7 +1560,7 @@ function checkOmittedFields(
       ![path, ...inputsInside(index, path)].some(
         (member) =>
           index.ancestors(member).length > 0 &&
-          refusedMember(index, member, create, update),
+          refusedMember(index, member, create, update, documents),
       )
     ) {
       unsupported(
@@ -3200,8 +3404,18 @@ function resourceModule(
   });
   if (spec) {
     for (const path of spec.omitRequests) {
-      if (!requests.omitted.some((item) => item.path === path)) {
-        throw new Error(`Unknown request omission ${path}`);
+      const items = requests.omitted.filter((item) => item.path === path);
+      if (!items.length) throw new Error(`Unknown request omission ${path}`);
+      const isSent = [
+        ...(shape.options ?? []).map((option) => option.path),
+        ...includedParts(context, input.operations.read, params).map(
+          ([, path]) => path,
+        ),
+      ].includes(path);
+      if (isSent && items.every((item) => item.operation === "read")) {
+        throw new Error(
+          `Remove ${path} from omitRequests, because the read needs it`,
+        );
       }
     }
   }
@@ -3769,10 +3983,11 @@ function newTokens(context: CallContext, operation: DraftOperation): string[] {
 /**
  * Returns the options with which a read asks for parts of the resource that AWS
  * leaves out by default, such as `include: ["TAGS"]` of an ECS service. Without
- * them, deploy would take the tags for missing and never remove one.
+ * them, deploy would take the tags for missing and never remove one. A read
+ * doesn't ask for what deploy doesn't compare, such as the value of an API key.
  */
 function includedParts(
-  context: CallContext,
+  context: Pick<CallContext, "blueprint" | "spec">,
   { lifecycle, call }: DraftOperation,
   params: Param[],
 ): [string, string][] {
@@ -3791,7 +4006,11 @@ function includedParts(
     return type === "boolean" &&
       params.some(
         (param) =>
-          param.propertyType === "param" && param.path.toLowerCase() === part,
+          param.propertyType === "param" &&
+          !param.immutable &&
+          !param.field.sensitive &&
+          !spec.fields[param.path]?.writeOnly &&
+          param.path.toLowerCase() === part,
       )
       ? [["true", path]]
       : [];
@@ -3887,10 +4106,40 @@ function sentValueProblem(
   return undefined;
 }
 
+/** Whether the decisions give the value to this operation. */
+function isValueOf(
+  entry: Pick<Decisions["sendValues"][number], "call" | "operation">,
+  { call, lifecycle }: DraftOperation,
+): boolean {
+  return (
+    entry.call === call.name && (entry.operation ?? lifecycle) === lifecycle
+  );
+}
+
+/**
+ * Returns the input that a request option belongs to, if any. One call can take
+ * it without a mapping when another call sets the field with it, and a fixed
+ * value would then hide what the config says.
+ */
+function fieldOfOption(index: FieldIndex, path: string): string | undefined {
+  const mapped = index.blueprint.calls
+    .flatMap((call) => call.sends)
+    .filter(isMapped)
+    .find((entry) => entry.path === path);
+  if (mapped) return mapped.field;
+  return index
+    .children("")
+    .find(
+      (field) =>
+        index.get(field).role === "input" &&
+        field.toLowerCase() === path.toLowerCase(),
+    );
+}
+
 /** Returns the values that the decisions say a request always has. */
 function sentValues(
   { spec }: CallContext,
-  { call }: DraftOperation,
+  operation: DraftOperation,
 ): [string, string][] {
   // A literal type, because the client has one for the values of an enum.
   const write = (value: unknown): string =>
@@ -3898,7 +4147,7 @@ function sentValues(
       ? `[${value.map(write).join(", ")}]`
       : `${JSON.stringify(value)}${typeof value === "string" ? " as const" : ""}`;
   return (spec?.sendValues ?? [])
-    .filter((entry) => entry.call === call.name)
+    .filter((entry) => isValueOf(entry, operation))
     .map(({ path, value }) => [write(value), path]);
 }
 
