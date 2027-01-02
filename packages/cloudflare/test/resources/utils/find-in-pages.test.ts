@@ -35,6 +35,18 @@ it("searches again for an entry that moved to an earlier page", async () => {
   expect(list.mock.calls).toEqual([[1], [2], [1]]);
 });
 
+it("searches again if the list shrinks to one page during the search", async () => {
+  const pages = [["a"], [], ["b"]];
+  const list = vi.fn(async (_number: number) => ({
+    entries: pages.shift()!.map((id) => ({ id })),
+    info: { total_pages: list.mock.calls.length === 1 ? 2 : 1 },
+  }));
+  expect(await findInPages(list, (entry) => [entry.id], ["b"])).toEqual({
+    id: "b",
+  });
+  expect(list.mock.calls).toEqual([[1], [2], [1]]);
+});
+
 it("doesn't read a single page twice", async () => {
   const list = vi.fn(() => ["a"]);
   await find(list, { total_pages: 1 });

@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/eks/access-entry",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientRequestToken"],
+  "fields": {
+    "clusterName": { "external": true },
+    "principalArn": { "external": true },
+    "username": { "required": true },
+    "kubernetesGroups": { "required": true }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/database-migration-service/event-subscription",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "SnsTopicArn": {
+      "external": true
+    },
+    "SourceType": {
+      "required": true
+    },
+    "EventCategoriesList": {
+      "required": true
+    },
+    "Enabled": {
+      "required": true
+    }
+  }
+}

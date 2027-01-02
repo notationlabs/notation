@@ -339,6 +339,127 @@ export const handler: ApiGatewayHandler = async (event) => {
 
 Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`router()`, `eventSourceMapping()`, `rule()`, `schedule()`) without wrapping them in a thunk.
 
+## Aliases, function URLs and other resources
+
+Import these low-level classes from `lambda` in `@notation/aws/resources`.
+
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`LambdaAlias`](#alias) | A name for a version of a function | **Untested** |
+| [`LambdaFunctionUrl`](#function-url) | An HTTPS endpoint of an alias | **Untested** |
+| [`LambdaCodeSigningConfig`](#code-signing-configuration) | Which signatures a function's code must have | **Untested** |
+| [`LambdaCapacityProvider`](#capacity-provider) | The EC2 capacity of Lambda Managed Instances | **Untested** |
+
+Names are fixed. Deploy refuses a name that already exists, so it never takes over someone else's resource.
+
+### Alias
+
+```ts [infra/release.ts]
+import { lambda } from "@notation/aws/lambda";
+import { lambda as resources } from "@notation/aws/resources";
+
+const shop = lambda({ id: "shop", code: { type: "file", path: "dist/shop.js" } });
+
+export const live = new resources.LambdaAlias("shop:live", {
+  config: {
+    FunctionName: shop.fn.outputRef("FunctionName"),
+    Name: "live",
+    FunctionVersion: "$LATEST",
+  },
+});
+```
+
+`FunctionVersion` is `"$LATEST"` or the number of a published version. Notation doesn't publish versions, so publish them outside Notation.
+
+To send part of the traffic to a second version, set `RoutingConfig: { AdditionalVersionWeights: { "2": 0.1 } }`. Both versions must be published. To stop, remove `RoutingConfig`. Don't set it to an empty object, because every deploy would then update the alias.
+
+**Deleting an alias also deletes its permission statements and its function URL.** An event source mapping of the alias stays enabled and keeps retrying.
+
+Deploy needs the permissions `CreateAlias`, `GetAlias`, `UpdateAlias` and `DeleteAlias` of `lambda`.
+
+### Function URL
+
+```ts [infra/release.ts]
+export const url = new resources.LambdaFunctionUrl("shop:url", {
+  config: {
+    FunctionName: live.outputRef("FunctionName"),
+    Qualifier: live.outputRef("Name"),
+    AuthType: "AWS_IAM",
+    Cors: {
+      AllowOrigins: ["https://shop.example.com"],
+      AllowMethods: ["GET", "POST"],
+      AllowHeaders: ["content-type"],
+    },
+  },
+});
+```
+
+- **`Qualifier` is required**, so this resource can only make the URL of an alias, not of the function itself.
+- **The URL has no permissions of its own.** With `AuthType: "NONE"`, it answers 403 until the alias has statements that allow `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` to everyone. Add them outside Notation. With `"AWS_IAM"`, callers in the same account need both permissions in their own policy.
+- **Write `AllowHeaders` in lower case**, as Lambda returns them. `Cors` needs `AllowOrigins`. Remove `Cors` instead of setting an empty object.
+- **Deleting the URL loses its address.** A new URL has another address. Permission statements stay until you remove them.
+
+Read the address in the AWS console, because the resource has no output for it. Deploy needs the permissions `CreateFunctionUrlConfig`, `GetFunctionUrlConfig`, `UpdateFunctionUrlConfig` and `DeleteFunctionUrlConfig` of `lambda`.
+
+### Code signing configuration
+
+```ts [infra/signing.ts]
+import { lambda } from "@notation/aws/resources";
+
+export const signing = new lambda.LambdaCodeSigningConfig("signing", {
+  config: {
+    Description: "Shop releases",
+    AllowedPublishers: {
+      SigningProfileVersionArns: [
+        "arn:aws:signer:eu-north-1:123456789012:/signing-profiles/shop/abcdefghij",
+      ],
+    },
+    CodeSigningPolicies: { UntrustedArtifactOnDeployment: "Enforce" },
+  },
+});
+```
+
+`"Warn"` allows a deployment that fails the check, and `"Enforce"` blocks it. All fields are required, because AWS doesn't document how an update clears them. The resource doesn't manage tags, and doesn't attach the configuration to a function. Lambda refuses to delete a configuration that a function uses.
+
+If a create was interrupted, look for the configuration in AWS before you deploy again. It has no unique name, so deploy can't find it.
+
+Deploy needs the permissions `CreateCodeSigningConfig`, `GetCodeSigningConfig`, `UpdateCodeSigningConfig` and `DeleteCodeSigningConfig` of `lambda`.
+
+### Capacity provider
+
+Functions that use a capacity provider run on EC2 instances in your VPC, which AWS bills to your account.
+
+```ts [infra/capacity.ts]
+import { lambda } from "@notation/aws/resources";
+
+export const capacity = new lambda.LambdaCapacityProvider("capacity", {
+  config: {
+    CapacityProviderName: "shop",
+    VpcConfig: {
+      SubnetIds: ["subnet-0123456789abcdef0"],
+      SecurityGroupIds: ["sg-0123456789abcdef0"],
+    },
+    PermissionsConfig: {
+      CapacityProviderOperatorRoleArn: "arn:aws:iam::123456789012:role/shop-capacity",
+    },
+    CapacityProviderScalingConfig: { MaxVCpuCount: 16, ScalingMode: "Auto" },
+    PropagateTags: { Mode: "None" },
+    TelemetryConfig: {
+      LoggingConfig: { SystemLogLevel: "INFO", LogGroup: "/aws/lambda/shop-capacity" },
+    },
+  },
+});
+```
+
+- **You can change `CapacityProviderScalingConfig`, `PropagateTags` and `TelemetryConfig`.** They are required, because AWS doesn't document how an update clears them. Set each member that you rely on. If AWS returns a default for a member that you left out, every deploy updates the provider.
+- **The other fields are fixed**, and deploy can't see whether they differ from your code.
+- `CapacityProviderName` is the name, not the ARN. The resource doesn't manage the provider's own tags.
+- Delete the function versions that use the provider first. Deploy waits until the provider is gone.
+
+Deploy needs the permissions `CreateCapacityProvider`, `GetCapacityProvider`, `UpdateCapacityProvider` and `DeleteCapacityProvider` of `lambda`, and `iam:PassRole` for the role.
+
 ## Reference
 
 ### Runtime declaration options

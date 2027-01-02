@@ -50,6 +50,12 @@ export type TagPlan = {
 
   /** The names of these calls. */
   calls: Set<string>;
+
+  /**
+   * Set if an update of other fields might remove the tags. Deploy then sets
+   * them again after the update.
+   */
+  restore?: boolean;
 };
 
 const TAGS = /^\w*tags?(list|set)?$/i;

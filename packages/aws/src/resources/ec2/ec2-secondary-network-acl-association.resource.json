@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/ec2/secondary-network-acl-association",
+  "level": "untested",
+  "waitStates": {
+    "State": ["create-in-progress", "update-in-progress", "delete-in-progress"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "SecondaryNetworkAclAssociationIds"
+  ],
+  "fields": {
+    "SecondaryNetworkAclId": {
+      "external": true
+    },
+    "SecondarySubnetId": {
+      "external": true
+    }
+  }
+}

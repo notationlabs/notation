@@ -243,7 +243,11 @@ type Context = {
 };
 
 /** `Context` with the writer of the blueprint's calls. */
-type CallContext = Context & { client: ClientWriter; spec?: Decisions };
+type CallContext = Context & {
+  client: ClientWriter;
+  spec?: Decisions;
+  lookup?: UniqueLookup;
+};
 
 /** The error mappers of the provider package. */
 type Mapper =
@@ -427,9 +431,19 @@ export function generate(
 ): Draft & { name: string; plan: Plan } {
   const spec = decisions.parse(choices);
   if (spec.blueprint !== source.id) throw new Error("Blueprint ID mismatch");
-  const blueprint = withoutFields(source, spec.omitFields);
-  const context = draftContext(blueprint, optional);
-  const { index, paths, keys } = context;
+  const marked = withSecrets(
+    source,
+    spec.key ?? draftContext(source, optional).keys,
+    spec,
+  );
+  const blueprint = withKey(withoutFields(marked, spec.omitFields), spec.key);
+  const context = draftContext(blueprint, optional, spec.key);
+  const { index, paths } = context;
+  // The fields that identify the resource. The decisions can add others that the
+  // calls need, which then become a part of the key.
+  const identity = context.keys;
+  const keys = [...spec.keyFields, ...identity];
+  context.keys = keys;
   const name = spec.name ?? context.name;
   const unsupported = (reason: string): never => {
     throw new Error(`${blueprint.id}: ${reason}.`);
@@ -438,12 +452,16 @@ export function generate(
   const calls = new Map<string, Call>();
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
-    const declared =
-      context.operations.get(lifecycle) ??
-      // A read can find the resource in a list.
-      (lifecycle === "read"
+    // A read can find the resource in a list. The decisions can choose the
+    // list if the read doesn't take the key that they choose.
+    const lists =
+      lifecycle === "read"
         ? context.operations.get("list" as Lifecycle)
-        : undefined);
+        : undefined;
+    const declared =
+      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+        ? lists
+        : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
       ...declared,
       steps: declared.steps.filter(
@@ -458,8 +476,8 @@ export function generate(
     // call that stops the resource before its delete.
     const others = op?.steps.filter((_, i) => i !== Math.max(at ?? 0, 0)) ?? [];
     const canLeaveOut =
-      blueprint.provider === "AWS" &&
-      (lifecycle === "read" || others.every((other) => other.when));
+      lifecycle === "read" || others.every((other) => other.when);
+    const isAlternative = lifecycle === "create" && createsAnotherWay(op);
     if (
       !op ||
       !step ||
@@ -467,17 +485,17 @@ export function generate(
       (selected
         ? !step.oneOfCalls.includes(selected)
         : step.oneOfCalls.length !== 1) ||
-      (step.when && lifecycle !== "update")
+      (step.when && lifecycle !== "update" && !isAlternative)
     ) {
       const required = op?.steps.filter((step) => !step.when) ?? [];
       const calls =
-        lifecycle === "read"
+        lifecycle === "read" || isAlternative
           ? op?.steps.flatMap((step) => step.oneOfCalls)
           : required.length === 1 && lifecycle !== "update"
             ? required[0]!.oneOfCalls
             : undefined;
       const choose =
-        others.length > 0 && calls && blueprint.provider === "AWS"
+        others.length > 0 && calls
           ? `. If the resource needs only one of its calls, set ${lifecycle}Call to ${calls.join(" or ")}`
           : op?.steps.length === 1 &&
               step &&
@@ -494,7 +512,10 @@ export function generate(
     if (!call) {
       call = withOneEntry(
         index,
-        withoutRepeatedSends(index, index.call(callName)),
+        withWholeObjects(
+          index,
+          withoutRepeatedSends(index, index.call(callName)),
+        ),
       );
       if (blueprint.provider === "AWS") call = withOnePath(call);
     }
@@ -526,7 +547,6 @@ export function generate(
     );
     if (
       spec.updateCall ||
-      blueprint.provider !== "AWS" ||
       order.some((at, i) => at < 0 || (i > 0 && at <= order[i - 1]!))
     ) {
       unsupported(
@@ -569,12 +589,19 @@ export function generate(
       : [];
   const remove = operation("delete", spec.deleteCall);
   checkOmittedFields(
-    new FieldIndex(source),
-    spec.omitFields,
+    new FieldIndex(marked),
+    spec,
     create.call,
     updates.map((op) => op.call),
     unsupported,
   );
+  for (const path of Object.keys(spec.documents)) {
+    if (!index.has(path) || !isInputDocument(index, path)) {
+      unsupported(
+        `Remove ${path} from documents, which needs an AWS input of the type json`,
+      );
+    }
+  }
   const operations: Operations = {
     create,
     read,
@@ -582,6 +609,8 @@ export function generate(
     laterUpdates: updates.slice(1),
     delete: remove,
   };
+  const entryIssue = entryProblem(index, operations, spec.listEvidence);
+  if (entryIssue) unsupported(entryIssue);
   const tags = tagPlan(blueprint, related, spec, {
     create: create.call,
     read: read.call,
@@ -596,6 +625,12 @@ export function generate(
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
   const sent = sentFields(index, create.call);
+  const problem = keyFieldsProblem(context, spec, identity, create.call, [
+    read.call,
+    ...updates.map((op) => op.call),
+    remove.call,
+  ]);
+  if (problem) unsupported(problem);
   const chosenKey = keys.every((path) => sent.includes(path));
   const { replayToken } = spec;
   if (replayToken && chosenKey) {
@@ -605,17 +640,33 @@ export function generate(
     replayToken &&
     tokenReplayProblem(blueprint, creation, create.call, replayToken);
   if (replayProblem) unsupported(replayProblem);
+  for (const { call, operation } of spec.sendValues) {
+    const made = [create, ...updates, read, remove].filter((op) =>
+      isValueOf({ call, operation }, op),
+    );
+    if (made.length > 1) {
+      unsupported(
+        `${call} is the ${made.map((op) => op.lifecycle).join(" and the ")} call. In sendValues, set operation to the one that sends the value`,
+      );
+    }
+  }
+  const valueOnCreate = spec.sendValues.find((entry) =>
+    isValueOf(entry, create),
+  );
   // The recorded answers are for a repeated token, and each create sends a new
-  // one. So the blueprint doesn't say what a create does to other resources.
-  const outcomes = replayToken
-    ? [undefined, undefined]
-    : [existing?.sameInput, existing?.differentInput];
+  // one. So the blueprint doesn't say what a create does to other resources. Nor
+  // does it for a create with a fixed value, such as `Overwrite`.
+  const outcomes =
+    replayToken || valueOnCreate
+      ? [undefined, undefined]
+      : [existing?.sameInput, existing?.differentInput];
   const adopts = outcomes.some(
     (answer) => answer === "kept" || answer === "changed",
   );
   const upserts =
     outcomes.includes(undefined) &&
-    (!/^(POST |Create[A-Z])/.test(create.call.name) ||
+    (Boolean(valueOnCreate) ||
+      !/^(POST |Create[A-Z])/.test(create.call.name) ||
       updates.some((op) => op.call === create.call) ||
       // The sources disagree about a repeated create. For an assigned key,
       // newKeyEvidence settles it.
@@ -625,6 +676,20 @@ export function generate(
             note.conflicts?.length &&
             /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
         )));
+  // A create can answer with a list, and an answer with several entries would
+  // leave resources that deploy doesn't know. So each question about the new key
+  // asks about the list too.
+  const listed =
+    !chosenKey &&
+    create.call.returns
+      .filter(isMapped)
+      .some(
+        ({ field, path }) =>
+          keys.includes(field) && !sent.includes(field) && path.includes("[]"),
+      )
+      ? ", and that the answer lists only that resource"
+      : "";
+  const single = listed && `, that each request makes exactly one${listed}`;
   // A call such as `AllocateAddress` can make a new resource each time. Its name
   // doesn't say so, and neither does the blueprint.
   const mayBeNew =
@@ -645,14 +710,30 @@ export function generate(
     const advice =
       token && !chosenKey
         ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}`
-        : raceAdvice(chosenKey);
+        : raceAdvice(chosenKey, blueprint);
     unsupported(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
     );
   }
-  if (mayBeNew && !spec.newKeyEvidence) {
+  if (valueOnCreate && chosenKey && !spec.acceptCreateRace) {
     unsupported(
-      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
+      `With ${valueOnCreate.path}, ${create.call.name} might overwrite or return an existing resource${raceAdvice(chosenKey, blueprint)}`,
+    );
+  }
+  // The service assigns the key, so the read before the create looks for
+  // another unique value, such as the name.
+  const lookup =
+    spec.acceptCreateRace && !chosenKey
+      ? uniqueLookup(context, spec, create.call, read.call, unsupported)
+      : undefined;
+  if (mayBeNew && !spec.newKeyEvidence && !lookup) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one${single}`,
+    );
+  }
+  if (!chosenKey && createsAnotherWay(creation) && !spec.newKeyEvidence) {
+    unsupported(
+      `The service creates this resource in several ways. Set newKeyEvidence to the evidence that ${create.call.name} always makes a new resource and changes no other one${single}`,
     );
   }
   if (
@@ -661,7 +742,19 @@ export function generate(
       create.call === remove.call)
   ) {
     unsupported(
-      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
+      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey, blueprint) : ""}`,
+    );
+  }
+  // The blueprint says that the name is unique, but not what a create with a
+  // taken name does.
+  if (
+    spec.key &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    !spec.acceptCreateRace
+  ) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource with the same ${keys.join(" and ")}. If it always fails, set newKeyEvidence to the evidence${raceAdvice(chosenKey, blueprint)}`,
     );
   }
   if (spec.acceptCreateRace) {
@@ -670,15 +763,12 @@ export function generate(
         `Leave out acceptCreateRace, because the blueprint says that ${create.call.name} refuses an existing resource`,
       );
     }
-    if (!chosenKey) {
-      unsupported("acceptCreateRace needs a key that the config contains");
-    }
     // The read before the create looks for the whole key only.
-    const other = blueprint.identity.lookups?.find(
+    const other = (chosenKey ? blueprint.identity.lookups : undefined)?.find(
       (lookup) =>
         (lookup.unique || lookup.conflicts?.length) &&
-        (lookup.fields.some((path) => !keys.includes(path)) ||
-          keys.some((path) => !lookup.fields.includes(path))),
+        (lookup.fields.some((path) => !identity.includes(path)) ||
+          identity.some((path) => !lookup.fields.includes(path))),
     );
     if (other) {
       unsupported(
@@ -688,7 +778,7 @@ export function generate(
   }
   const shape =
     blueprint.provider === "AWS"
-      ? awsReadShape(context, read.call, spec.deletedStates)
+      ? awsReadShape(context, read.call, remove.call, spec)
       : readShape(read.call, outputPath(blueprint, read.call));
   if (
     blueprint.provider !== "AWS" &&
@@ -704,17 +794,69 @@ export function generate(
     unsupported("The client does not expose a typed result");
   }
   if (shape.list !== undefined) {
-    const problem = listProblem(index, keys, read.call, shape);
+    const problem = listProblem(index, identity, read.call, shape);
     if (problem) unsupported(problem);
   } else if (read.call.pageParameter) {
     unsupported("Need a direct read by key");
   }
+  const failed = failurePaths(blueprint, read, read);
+  const reason = Object.entries(spec.missingReasons ?? {});
+  if (spec.missingReasons && !failed.length) {
+    unsupported(`${read.call.name} lists no failures for missingReasons`);
+  }
+  if (failed.length) {
+    const lists = failed.join(" and ");
+    if (shape.list === undefined) {
+      unsupported(
+        `${read.call.name} lists failures in ${lists}, so deploy could take a resource that it can't read for missing`,
+      );
+    }
+    if (!spec.missingReasons) {
+      unsupported(
+        `${read.call.name} lists what it can't read in ${lists}. Set missingReasons to the values that mean that the resource doesn't exist, such as { "${failed[0]}[].reason": ["MISSING"] }, or to {} if it never lists a missing resource`,
+      );
+    }
+    const [[path, values] = []] = reason;
+    const list = failed.find((list) => path?.startsWith(`${list}[].`));
+    if (
+      reason.length > 1 ||
+      (path &&
+        (!list || !read.call.returns.some((entry) => entry.path === path)))
+    ) {
+      unsupported(
+        `missingReasons needs one member of the entries in ${lists} that ${read.call.name} returns`,
+      );
+    }
+    shape.failures = failed.map((name) => ({
+      list: name,
+      ...(name === list && {
+        missing: { path: path!.slice(`${name}[].`.length), values: values! },
+      }),
+    }));
+  }
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
-    if (!keys.length || keys.some((key) => !sent.includes(key))) {
-      unsupported(`${op.lifecycle} does not address the full key`);
+    if (!identity.length || identity.some((key) => !sent.includes(key))) {
+      unsupported(`${op.lifecycle} does not address the full key${advice(op)}`);
     }
+  }
+  function advice(op: DraftOperation): string {
+    if (spec.key) {
+      const [list] = context.operations.get("list" as Lifecycle)?.steps ?? [];
+      return op === read && list && !list.oneOfCalls.includes(read.call.name)
+        ? `. To find the key in a list, set readCall to ${list.oneOfCalls.join(" or ")}`
+        : "";
+    }
+    const sent = sentFields(index, op.call);
+    const name = blueprint.identity.lookups?.find(
+      (lookup) =>
+        isUniqueName(blueprint, lookup) &&
+        lookup.fields.every((path) => sent.includes(path)),
+    );
+    return name
+      ? `. To use the unique ${name.fields.join(" and ")} as the key, set key to ${JSON.stringify(name.fields)}`
+      : "";
   }
   // A path parameter can be an input on later calls even though only
   // create can supply its value. The schema has one computed primary key.
@@ -722,9 +864,9 @@ export function generate(
   const assigned = keys.filter((path) => !inputs.includes(path));
   if (
     (outcomes.includes(undefined) &&
-      keys.every((key) => key === "account_id" || key === "zone_id")) ||
+      identity.every((key) => key === "account_id" || key === "zone_id")) ||
     (spec.acceptCreateRace &&
-      keys.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
+      identity.every((key) => /^((aws)?account_?id|zone_id)$/i.test(key)))
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
@@ -738,7 +880,7 @@ export function generate(
   }
   if (
     assigned.length &&
-    blueprint.identity.fields.some((path) => !keys.includes(path)) &&
+    blueprint.identity.fields.some((path) => !identity.includes(path)) &&
     outcomes.includes(undefined)
   ) {
     unsupported(
@@ -751,6 +893,7 @@ export function generate(
     assigned.length &&
     outcomes.includes(undefined) &&
     !spec.newKeyEvidence &&
+    !lookup &&
     (blueprint.identity.lookups?.some(
       (lookup) => lookup.unique || lookup.conflicts?.length,
     ) ||
@@ -759,18 +902,28 @@ export function generate(
       ))
   ) {
     unsupported(
-      "Record newKeyEvidence that a successful create returns a fresh key",
+      `Record newKeyEvidence that a successful create returns a fresh key${single}`,
     );
   }
   const given = assigned.length ? givenName(index, create.call) : undefined;
-  if (given && outcomes.includes(undefined) && !spec.newKeyEvidence) {
+  if (
+    given &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    !lookup?.fields.some(({ path }) => path === given)
+  ) {
     unsupported(
-      `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
+      `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key${single}`,
     );
   }
   if (replayToken && !spec.newKeyEvidence) {
     unsupported(
-      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
+      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource${single}`,
+    );
+  }
+  if (listed && !spec.newKeyEvidence) {
+    unsupported(
+      `${create.call.name} returns a list of resources. Set newKeyEvidence to the evidence that each request makes exactly one new resource${listed}`,
     );
   }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
@@ -782,14 +935,85 @@ export function generate(
     tags,
     unsupported,
   );
+  const unnamed = lookup?.fields.find(
+    ({ path }) =>
+      !params.some((param) => param.path === path) ||
+      create.call.sends.some(
+        (entry) =>
+          isMapped(entry) &&
+          entry.field === path &&
+          spec.omitRequests.includes(entry.path),
+      ),
+  );
+  if (unnamed) {
+    unsupported(
+      `Deploy can't look for an existing resource without ${unnamed.path}. Take it out of omitRequests, or write the resource by hand`,
+    );
+  }
   // Some update operations only trigger an action, such as refreshing
   // a pipeline's tables. Config changes still require replacement.
   const needed = updates.filter((op) =>
     params.some((param) => param.update === op),
   );
+  // The decisions can also name a call to say that a change of its field
+  // replaces the resource instead.
+  const replaced = params.filter(({ path }) => {
+    const choice = spec.fields[path];
+    return choice?.replace || choice?.rejectReplace;
+  });
+  const idle =
+    spec.updateCalls &&
+    updates.find(
+      (op) =>
+        !needed.includes(op) &&
+        !replaced.some(({ field }) => namesCall(field.updatedBy, op.call.name)),
+    );
+  if (idle) {
+    unsupported(
+      `${idle.call.name} changes no field of the resource, so deploy would never make it. Leave it out of updateCalls`,
+    );
+  }
+  checkPrerequisites(
+    context,
+    spec,
+    needed.map((op) => op.call.name),
+    [read.call.name, ...(tags?.calls.keys() ?? [])],
+    unsupported,
+  );
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
+  operations.beforeDelete = beforeDelete(
+    context,
+    spec,
+    shape,
+    remove,
+    callOf,
+    unsupported,
+  );
+  for (const param of params) {
+    const { path } = param;
+    const takers = [
+      read.call,
+      ...blueprint.calls.filter(({ name }) =>
+        spec.laterReadCalls?.includes(name),
+      ),
+      remove.call,
+    ].filter((call) => sentFields(index, call).includes(path));
+    const update = needed.find((op) =>
+      isRepeated(context, param, op.call, spec),
+    );
+    const proven = spec.fields[path]?.keyOnlyEvidence !== undefined;
+    if (update && takers.length && !proven) {
+      const names = [...new Set(takers.map(({ name }) => name))].join(" and ");
+      unsupported(
+        `${update.call.name} gets ${path}, but ${names} can take it too and would get only the key. They could miss the resource or find another one if ${path} selects where it is, such as the cluster of an ECS service. If it does, add ${path} to keyFields. Otherwise, set keyOnlyEvidence in fields.${path} to the evidence that the key is enough for every value of ${path}`,
+      );
+    }
+    if (proven && !(update && takers.length)) {
+      unsupported(`${path} needs no keyOnlyEvidence`);
+    }
+  }
   const delayed = inOrder(operations).find((op) => delayPaths(op.call).length);
   if (delayed && spec.applyImmediately === undefined) {
     unsupported(
@@ -804,6 +1028,125 @@ export function generate(
       !param.tags && (!param.immutable || param.propertyType === "computed"),
   );
   const values = findReadValues(index, shape, compared);
+  const readSteps = context.operations.get("read")?.steps ?? [];
+  const conditionOf = (name: string) => {
+    const steps = readSteps.filter((step) => step.oneOfCalls.includes(name));
+    return steps.every((step) => step.when) ? steps[0]?.when : undefined;
+  };
+  operations.laterReads = (spec.laterReadCalls ?? []).map((name) => {
+    if (
+      blueprint.provider !== "AWS" ||
+      name === read.call.name ||
+      !readSteps.some((step) => step.oneOfCalls.includes(name))
+    ) {
+      unsupported(`laterReadCalls needs other calls of the read than ${name}`);
+    }
+    const call = callOf(name);
+    const sent = sentFields(index, call);
+    const later = readShape(call, (path) => path);
+    if (
+      keys.some((key) => !sent.includes(key)) ||
+      later.list !== undefined ||
+      pageOf(call) !== undefined
+    ) {
+      unsupported(
+        `${name} must take the full key and return a single resource to be in laterReadCalls`,
+      );
+    }
+    const found = findReadValues(
+      index,
+      later,
+      compared.filter((param) => values.missing.has(param.name)),
+    ).at;
+    if (!found.size) {
+      unsupported(
+        `Remove ${name} from laterReadCalls, because it returns no other field that an update changes`,
+      );
+    }
+    const condition = conditionOf(name);
+    if (condition && !spec.laterReadEvidence[name]) {
+      unsupported(
+        `Every read would make ${name}, but the blueprint has a condition for it: "${condition}" Remove ${name} from laterReadCalls, or set laterReadEvidence.${name} to the evidence that it succeeds for every resource that the config can describe`,
+      );
+    }
+    // Deploy polls only the main read.
+    const state = ownStates(statesOf(index, later), later).find(
+      ({ path, field }) =>
+        !path.includes("[") &&
+        isState(field) &&
+        index.get(field).role === "output" &&
+        index.get(field).values?.some(isChanging) &&
+        !statesOf(index, shape).some((entry) => entry.field === field),
+    );
+    if (state && !spec.waitStates) {
+      unsupported(
+        `${name} returns ${state.field}, which shows that the service is still changing the resource, but deploy can wait only for a state that ${read.call.name} returns. Remove ${name} from laterReadCalls, or set waitStates to the values of a state that ${read.call.name} returns, or to {} if deploy doesn't need to wait`,
+      );
+    }
+    for (const param of found.keys()) values.missing.delete(param);
+    return {
+      lifecycle: "read",
+      call,
+      todos: [],
+      shape: later,
+      values: found,
+    };
+  });
+  for (const entry of spec.sendValues) {
+    const { call, path, value } = entry;
+    const made = inOrder(operations).find((op) => isValueOf(entry, op));
+    const field = fieldOfOption(index, path);
+    const own = made
+      ? [
+          ...includedParts({ blueprint, spec }, made, params).map(
+            ([, path]) => path,
+          ),
+          ...(made === read ? (shape.options ?? []) : []).map(
+            (option) => option.path,
+          ),
+        ]
+      : [];
+    const problem = !made
+      ? "the resource doesn't make the call"
+      : field
+        ? `it sets ${field} of the resource`
+        : own.includes(path)
+          ? "codegen decides what to send for it"
+          : spec.sendValues.some(
+                (other) =>
+                  other !== entry &&
+                  other.path === path &&
+                  isValueOf(other, made),
+              )
+            ? "it has two values"
+            : sentValueProblem(blueprint, made, path, value);
+    if (problem) {
+      unsupported(
+        `sendValues can't set ${path} of ${call}, because ${problem}`,
+      );
+    }
+    // Another call can still leave the option out.
+    const isLeftOut = inOrder(operations).some(
+      (op) =>
+        op.call.sends.some((send) => send.path === path) &&
+        !spec.sendValues.some(
+          (other) => other.path === path && isValueOf(other, op),
+        ),
+    );
+    if (spec.omitRequests.includes(path) && !isLeftOut) {
+      unsupported(
+        `Remove ${path} from omitRequests, because sendValues has it`,
+      );
+    }
+  }
+  const unneeded = Object.keys(spec.laterReadEvidence).find(
+    (name) => !spec.laterReadCalls?.includes(name) || !conditionOf(name),
+  );
+  if (unneeded) {
+    unsupported(
+      `Leave out laterReadEvidence.${unneeded}, because laterReadCalls has no such call with a condition`,
+    );
+  }
   for (const param of params) {
     if (
       spec.fields[param.path]?.writeOnly &&
@@ -816,8 +1159,29 @@ export function generate(
     const listed = [...values.missing].filter((name) =>
       values.inEntries.has(name),
     );
+    const others = readSteps
+      .flatMap((step) => step.oneOfCalls)
+      .filter(
+        (name) =>
+          name !== read.call.name &&
+          !spec.laterReadCalls?.includes(name) &&
+          params.some(
+            (param) =>
+              values.missing.has(param.name) &&
+              index
+                .call(name)
+                .returns.some(
+                  (entry) => isMapped(entry) && entry.field === param.path,
+                ),
+          ),
+      );
+    const conditional = others.filter(conditionOf);
+    const more = `. To read more, add ${others.join(" or ")} to laterReadCalls`;
+    const proof = conditional.length
+      ? `. The blueprint has a condition for ${conditional.join(" and ")}, so also set ${conditional.map((name) => `laterReadEvidence.${name}`).join(" and ")} to the evidence that the call succeeds for every resource that the config can describe`
+      : "";
     unsupported(
-      `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+      `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? more + proof : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
   }
   // Deploy would lose the resource if the create threw, and would report an input
@@ -858,6 +1222,7 @@ export function generate(
       ...context,
       client,
       name,
+      lookup,
       spec: {
         ...spec,
         omitRequests: spec.omitRequests.filter((path) => !otherPaths.has(path)),
@@ -872,10 +1237,41 @@ export function generate(
       resourceTodos: [],
     },
   );
-  if (result.omitted.length) {
-    unsupported(
-      `Unmapped request field ${result.omitted[0]!.path}. Only optional fields may be listed in omitRequests`,
-    );
+  const [left] = result.omitted;
+  if (left) {
+    const entry = index
+      .call(left.call)
+      .sends.find((send) => send.path === left.path);
+    const canSend =
+      blueprint.provider === "AWS" &&
+      entry &&
+      !isMapped(entry) &&
+      "required" in entry &&
+      entry.required &&
+      /^(boolean|enum|list<enum>)$/.test(entry.type) &&
+      !left.path.includes("[") &&
+      !fieldOfOption(index, left.path);
+    // Such a field might say where the call looks for the resource.
+    const isScope =
+      blueprint.provider === "AWS" &&
+      (left.operation === "read" || left.operation === "delete") &&
+      entry &&
+      isMapped(entry) &&
+      !keyFieldsProblem(
+        context,
+        { ...spec, keyFields: [...spec.keyFields, entry.field] },
+        identity,
+        create.call,
+        [read.call, ...updates.map((op) => op.call), remove.call],
+      );
+    const advice = isInUrl(left)
+      ? "The call's path needs it"
+      : canSend
+        ? `${left.call} requires it, so if every resource needs the same value, add it to sendValues`
+        : isScope
+          ? `If ${left.call} looks in another place without it, add ${entry.field} to keyFields. Otherwise, add ${left.path} to omitRequests`
+          : "Only optional fields may be listed in omitRequests";
+    unsupported(`Unmapped request field ${left.path}. ${advice}`);
   }
   const [assignedPath] = assigned;
   const returned = create.call.returns
@@ -901,6 +1297,74 @@ export function generate(
   };
 }
 
+/** Returns why the decisions' `keyFields` are wrong or incomplete, if so. */
+function keyFieldsProblem(
+  { blueprint, index }: Context,
+  spec: Decisions,
+  identity: string[],
+  create: Call,
+  /** The calls that read, update and delete the resource. */
+  later: Call[],
+): string | undefined {
+  const created = sentFields(index, create);
+  const isFixed = (path: string) =>
+    created.includes(path) &&
+    index.get(path).role === "input" &&
+    !index.get(path).updatedBy?.length;
+  for (const path of spec.keyFields) {
+    if (blueprint.provider !== "AWS") return "keyFields is only for AWS";
+    if (!index.has(path) || index.ancestors(path).length) {
+      return `Unknown top-level field ${path} in keyFields`;
+    }
+    const { role, sensitive, type, updatedBy } = index.get(path);
+    if (
+      identity.includes(path) ||
+      role !== "input" ||
+      !created.includes(path) ||
+      !later.some((call) => sentFields(index, call).includes(path))
+    ) {
+      return `Remove ${path} from keyFields, which needs an input outside the key that the create and a later call send`;
+    }
+    if (sensitive || !/^(string|enum|integer)$/.test(type)) {
+      return `${path} can't be a part of the key`;
+    }
+    // Another value would replace the resource, and a call with it could miss
+    // the resource after a change outside deploy.
+    if (updatedBy?.length) {
+      return `Remove ${path} from keyFields, because ${updatedBy.map(callRefName).join(" and ")} can change it`;
+    }
+  }
+  if (blueprint.provider !== "AWS") return undefined;
+  const [read, remove] = [later[0]!, later.at(-1)!];
+  const deletes = sentFields(index, remove);
+  // Such a call finds the resource by other fields, not inside a parent.
+  if (identity.some((path) => !deletes.includes(path))) return undefined;
+  for (const path of created) {
+    if ([...identity, ...spec.keyFields].includes(path)) continue;
+    const takers = later.filter((call) =>
+      sentFields(index, call).includes(path),
+    );
+    const requiring = [read, remove].find(
+      (call) =>
+        takers.includes(call) && isRequiredBy(index.get(path), call.name),
+    );
+    if (requiring && isFixed(path)) {
+      return `${requiring.name} requires ${path}, which the key lacks. Add ${path} to keyFields`;
+    }
+    // Without the parent, such as the cluster of an ECS service, the calls look
+    // in a default one, and could find another resource or none.
+    if (
+      index.get(path).references &&
+      isFixed(path) &&
+      takers.includes(read) &&
+      takers.includes(remove)
+    ) {
+      return `${read.name} and ${remove.name} might look for the resource in another place without ${path}. Add ${path} to keyFields`;
+    }
+  }
+  return undefined;
+}
+
 function generatedParams(
   context: Context,
   spec: Decisions,
@@ -918,6 +1382,15 @@ function generatedParams(
       ({ call }) =>
         call.onOmittedFields !== "kept" && !unchangedBy(field, call),
     );
+  // An update can require a field that the config leaves out. It then sends the
+  // value that clears the field, or is made only when this field changes.
+  const alwaysSent = (path: string, call: Call) =>
+    spec.fields[path]?.clear !== undefined ||
+    (spec.fields[path]?.rejectClear !== undefined &&
+      sentFields(index, call).every(
+        (other) =>
+          other === path || keys.includes(other) || !inputs.includes(other),
+      ));
   const steps = context.operations.get("update")?.steps ?? [];
   const updateCalls = blueprint.calls.filter((call) =>
     steps.some((step) => namesCall(step.oneOfCalls, call.name)),
@@ -930,6 +1403,17 @@ function generatedParams(
       path.includes(".")
     ) {
       unsupported(`${path} is not a top-level non-key output`);
+    }
+    const secret = [
+      path,
+      ...index
+        .paths()
+        .filter((member) => index.ancestors(member).includes(path)),
+    ].find((member) => index.get(member).sensitive);
+    if (secret) {
+      unsupported(
+        `Remove ${path} from outputs, because deploy would write ${secret} to the state`,
+      );
     }
   }
   for (const path of index.children("")) {
@@ -957,15 +1441,18 @@ function generatedParams(
       continue;
     }
     if (tags?.path === path) {
-      if (clears(field, path)) {
-        unsupported(`Cannot tell whether an update without ${path} clears it`);
-      }
+      const needed = senders(path).find(({ call }) =>
+        isRequiredBy(field, call.name),
+      );
+      if (needed) unsupported(`${needed.call.name} requires ${path}`);
+      tags.restore = clears(field, path);
       params.push({
         path,
         field,
         name: paramName(blueprint, path),
         propertyType: "param",
-        required: false,
+        // Deploy can restore only the tags that it knows.
+        required: tags.restore,
         immutable: false,
         tags,
         todos: [],
@@ -1027,20 +1514,26 @@ function generatedParams(
         (op) =>
           !changes.includes(op) &&
           !unchangedBy(field, op.call) &&
-          !repeats(blueprint, field, op.call),
+          !repeats(blueprint, field, op.call, choice),
       ) ||
       (immutable &&
         !unsent &&
         field.updatedBy?.length &&
         (field === tagsField(blueprint) ||
-          ((updates.length || blueprint.provider === "AWS") &&
+          ((updates.length ||
+            spec.updateCalls ||
+            blueprint.provider === "AWS") &&
             field.updatedBy.some(isOwnCall))))
     ) {
       unsupported(
         `Cannot determine how to update ${path}${
           immutable && field.updatedBy?.length
             ? `. ${field.updatedBy.map(callRefName).join(" and ")} can change it`
-            : ""
+            : immutable &&
+                !isUpdated(field) &&
+                blueprint.provider === "Cloudflare"
+              ? `. ${senders(path)[0]!.call.name} sends it, but the blueprint doesn't say that it changes it. In fields.${path}, set replace to true to replace the resource after a change, or rejectReplace to a message that refuses the change`
+              : ""
         }`,
       );
     }
@@ -1049,7 +1542,16 @@ function generatedParams(
       : immutable
         ? otherUpdates(index, path)
         : [];
-    if (choice?.replace && (!others.length || choice.rejectReplace)) {
+    const resent = immutable
+      ? senders(path).find(
+          ({ call }) =>
+            !unchangedBy(field, call) && !repeats(blueprint, field, call),
+        )
+      : undefined;
+    if (
+      choice?.replace &&
+      ((!others.length && !resent) || choice.rejectReplace)
+    ) {
       unsupported(`Leave out replace for ${path}`);
     }
     if (others.length && !choice?.replace && !choice?.rejectReplace) {
@@ -1062,13 +1564,32 @@ function generatedParams(
         `${changes.map((op) => op.call.name).join(" and ")} both change ${path}`,
       );
     }
-    const member =
-      blueprint.provider === "AWS" &&
-      memberProblem(index, path, create.call, changes[0]?.call);
+    const member = memberProblem(
+      index,
+      path,
+      create.call,
+      (changes[0] ?? resent)?.call,
+      spec.documents,
+    );
     if (member) unsupported(member);
+    const sender = senders(path).find(({ call }) => !unchangedBy(field, call));
+    const lost = sender && entriesMadeAgain(index, path, create.call);
+    if (lost) {
+      unsupported(
+        `The config can't give the ID of an entry of ${lost}, so ${sender!.call.name} might make the entries again with new IDs`,
+      );
+    }
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
         `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+      );
+    }
+    const overwriting = updates.find((op) =>
+      overwrites(index, op.call, create.call, path),
+    );
+    if (overwriting) {
+      unsupported(
+        `${overwriting.call.name} sends other fields inside ${path} without the rest of its value, so it might overwrite ${path}`,
       );
     }
     const partial =
@@ -1081,7 +1602,11 @@ function generatedParams(
       propertyType: "param",
       required:
         isRequiredBy(field, create.call.name) ||
-        updates.some((op) => isRequiredBy(field, op.call.name)),
+        updates.some(
+          (op) =>
+            isRequiredBy(field, op.call.name) &&
+            !(changes.includes(op) && alwaysSent(path, op.call)),
+        ),
       immutable,
       update: changes[0],
       todos: [],
@@ -1104,23 +1629,34 @@ function generatedParams(
     (changed.length !== 1 || when !== `${changed[0]!.path} changes`)
   ) {
     unsupported(
-      `Conditional update when ${when}${blueprint.provider === "AWS" ? `. If a change of a field that ${update.call.name} changes is the only condition, set updateCalls to ["${update.call.name}"]` : ""}`,
+      `Conditional update when ${when}. If a change of a field that ${update.call.name} changes is the only condition, set updateCalls to ["${update.call.name}"]`,
     );
   }
   return params;
 }
 
 /**
- * Returns why an AWS resource can't take an object whole, if so. The create and
- * the update get the same object, and the AWS client drops a member that the
- * call doesn't have, so a configured value would be lost without an error.
+ * Returns why a resource can't take an object whole, if so. The create and the
+ * update get the same object. The AWS client drops a member that the call
+ * doesn't have, and Cloudflare can ignore one, so a configured value would be
+ * lost without an error.
  */
 function memberProblem(
   index: FieldIndex,
   path: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
+  const unknown = [path, ...inputsInside(index, path)].filter(
+    (member) => isInputDocument(index, member) && !documents[member],
+  );
+  const advice = unknown.length
+    ? `. If the service accepts any JSON in ${unknown.join(", ")}, set documents to the evidence for each path`
+    : "";
+  if (unknown.includes(path)) {
+    return `The blueprint doesn't give the shape of ${path}${advice}`;
+  }
   const calls = update ? [create, update] : [create];
   const requiring = (path: string) =>
     calls.find((call) => isRequiredBy(index.get(path), call.name));
@@ -1131,12 +1667,12 @@ function memberProblem(
   };
   let first: string | undefined;
   for (const member of inputsInside(index, path)) {
-    const problem = refusedMember(index, member, create, update);
+    const problem = refusedMember(index, member, create, update, documents);
     const inside = [member, ...index.ancestors(member)];
     if (!problem || inside.some((path) => omit.includes(path))) continue;
     const optional = inside.find((path) => !requiring(path));
     if (!optional)
-      return `${problem}, but ${requiring(member)!.name} requires it`;
+      return `${problem}, but ${requiring(member)!.name} requires it${advice}`;
     first ??= problem;
     leaveOut(optional);
   }
@@ -1148,13 +1684,75 @@ function memberProblem(
       (path) => !requiring(path),
     );
     if (!optional)
-      return `${first}, but ${requiring(empty)!.name} requires ${empty}`;
+      return `${first}, but ${requiring(empty)!.name} requires ${empty}${advice}`;
     leaveOut(optional);
   }
   return (
     first &&
-    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields`
+    `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields${advice}`
   );
+}
+
+/**
+ * Whether an update sends another field inside a value that only the create
+ * sends, such as `description` at `metadata.description`, where the create sends
+ * the field `metadata`.
+ */
+function overwrites(
+  index: FieldIndex,
+  update: Call,
+  create: Call,
+  path: string,
+): boolean {
+  if (update === create || sentFields(index, update).includes(path)) {
+    return false;
+  }
+  const places = create.sends
+    .filter(isMapped)
+    .filter((entry) => entry.field === path)
+    .map((entry) => entry.path);
+  return update.sends.some(
+    (entry) =>
+      isMapped(entry) &&
+      places.some((place) => entry.path.startsWith(`${place}.`)),
+  );
+}
+
+/**
+ * Returns a list in a Cloudflare field whose entries an update might make again,
+ * if any. Cloudflare takes an entry without its ID for a new one, and other
+ * resources can use the old ID. An entry that must refer to another resource has
+ * that reference to identify it.
+ */
+function entriesMadeAgain(
+  index: FieldIndex,
+  path: string,
+  create: Call,
+): string | undefined {
+  const { provider, id } = index.blueprint;
+  if (provider !== "Cloudflare") return undefined;
+  // An entry can also have the ID of the resource itself, such as `profile_id`.
+  const own = id.split(/[/-]/).at(-1)!;
+  const isOwnId = (name: string) =>
+    /^(id|uid|uuid)$|(_|[a-z](?=I))(id|uid|uuid)$/i.test(name) &&
+    !new RegExp(`^(${own}|account|zone)_?id$`, "i").test(name);
+  return [
+    path,
+    ...index.paths().filter((inside) => index.ancestors(inside).includes(path)),
+  ].find((list) => {
+    const field = index.get(list);
+    if (field.role === "output" || !field.fields) return false;
+    if (!parseType(field.type).collections.includes("list")) return false;
+    const members = index
+      .children(index.container(list))
+      .map((member) => index.get(member));
+    return (
+      members.some(({ name, role }) => role === "output" && isOwnId(name)) &&
+      !members.some(
+        (member) => member.references && isRequiredBy(member, create.name),
+      )
+    );
+  });
 }
 
 /** Returns an object that has no input left without the fields, if any. */
@@ -1173,6 +1771,20 @@ function emptiedObject(
     );
 }
 
+/**
+ * Whether a field is JSON that an AWS request sends. Most of these have a shape
+ * in the AWS client, which drops a mistyped member without an error. The
+ * Cloudflare client sends any JSON as it is.
+ */
+function isInputDocument(index: FieldIndex, path: string): boolean {
+  const { role, type } = index.get(path);
+  return (
+    index.blueprint.provider === "AWS" &&
+    role === "input" &&
+    parseType(type).item === "json"
+  );
+}
+
 function inputsInside(index: FieldIndex, path: string): string[] {
   return index
     .paths()
@@ -1189,23 +1801,262 @@ function refusedMember(
   member: string,
   create: Call,
   update: Call | undefined,
+  documents: Decisions["documents"],
 ): string | undefined {
-  const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
-    index.get(member);
+  const {
+    acceptedBy,
+    cannotClear,
+    createOnly,
+    neverReturned,
+    sensitive,
+    updatedBy,
+  } = index.get(member);
+  if (sensitive) {
+    return `Deploy can't protect ${member}, a secret inside an object`;
+  }
   for (const call of update ? [create, update] : [create]) {
     if (acceptedBy && !namesCall(acceptedBy, call.name)) {
       return `${call.name} does not accept ${member}`;
     }
+    if (unsentMembers(index, call, topField(index, member)).includes(member)) {
+      return `${call.name} does not send ${member}`;
+    }
+  }
+  if (isInputDocument(index, member) && !documents[member]) {
+    return `The blueprint doesn't give the shape of ${member}`;
   }
   if (!update) return undefined;
   if (createOnly || (updatedBy?.length && !namesCall(updatedBy, update.name))) {
     return `${update.name} does not change ${member}`;
   }
+  // The config could remove the member, and the service would keep it.
+  const isAlwaysSent = [create, update].some((call) =>
+    isRequiredBy(index.get(member), call.name),
+  );
+  if (cannotClear && !isAlwaysSent) {
+    return `No call removes ${member} once it is set`;
+  }
   // Deploy compares the whole object, so it would update it every time.
-  if (neverReturned && !sensitive) {
+  if (neverReturned) {
     return `The service never returns ${member}, so every deploy would update ${topField(index, member)}`;
   }
   return undefined;
+}
+
+/** Returns the members that a call leaves out of an object that it sends. */
+function unsentMembers(index: FieldIndex, { name }: Call, top: string) {
+  const sent = index
+    .call(name)
+    .sends.filter(isMapped)
+    .map((entry) => entry.field)
+    .filter((path) => topField(index, path) === top);
+  if (!sent.length) return [];
+  return inputsInside(index, top).filter(
+    (member) =>
+      ![member, ...index.ancestors(member)].some((path) =>
+        sent.includes(path),
+      ) && !sent.some((path) => index.ancestors(path).includes(member)),
+  );
+}
+
+/**
+ * Returns whether a request can hold the value of the field. The call takes the
+ * value whole, or takes each of its members at another place. Cloudflare can take
+ * members at any depth, but a list inside the object must be sent whole.
+ */
+function sendsMembers(index: FieldIndex, call: Call, path: string): boolean {
+  const sent = call.sends
+    .filter(isMapped)
+    .filter((entry) => topField(index, entry.field) === path);
+  const members = sent.filter((entry) => entry.field !== path);
+  const place =
+    index.blueprint.provider === "AWS" ? /^(\[\])?\.[^.[]+$/ : /^\.[^[]+$/;
+  return (
+    members.length === 0 ||
+    (members.length === sent.length &&
+      members.every((entry) => place.test(entry.field.slice(path.length))))
+  );
+}
+
+/**
+ * Returns the members of a field that an update might keep when the config no
+ * longer has them: an optional member that the update sends one by one, and a
+ * member that it sends as a list of values, such as `SubnetIds[]`. `kept` has
+ * those that the blueprint says it keeps.
+ */
+function keepableMembers(index: FieldIndex, path: string, { name }: Call) {
+  const call = index.call(name);
+  const sends = withoutRepeatedSends(index, call)
+    .sends.filter(isMapped)
+    .filter((entry) => topField(index, entry.field) === path);
+  if (sends.some((entry) => entry.field === path)) {
+    return { members: [], kept: [] };
+  }
+  const listed = sends
+    .filter((entry) => entry.path.endsWith("[]") && entry.field.includes("[]."))
+    .map((entry) => entry.field);
+  const optional =
+    call.onOmittedFields === "removed"
+      ? []
+      : inputsInside(index, path).filter(
+          (member) =>
+            !isRequiredBy(index.get(member), name) && !listed.includes(member),
+        );
+  const replacesList = index.get(path).onOmittedEntries?.entries === "removed";
+  return {
+    members: [...optional, ...(replacesList ? [] : listed)],
+    // `onOmittedFields` is only about the fields of the request itself.
+    kept:
+      call.onOmittedFields === "kept"
+        ? optional.filter((member) =>
+            sends.some(
+              (entry) => entry.field === member && !entry.path.includes("."),
+            ),
+          )
+        : [],
+  };
+}
+
+type Lookup = NonNullable<Blueprint["identity"]["lookups"]>[number];
+
+/**
+ * Whether the config can give an AWS resource a value of the fields that no
+ * other resource has at the same time.
+ */
+function isUniqueName(blueprint: Blueprint, lookup: Lookup): boolean {
+  return (
+    blueprint.provider === "AWS" &&
+    lookup.unique === true &&
+    !lookup.conflicts?.length &&
+    lookup.fields.every(
+      (path) =>
+        blueprint.fields.find((field) => field.name === path)?.role === "input",
+    )
+  );
+}
+
+/**
+ * Returns the blueprint with other fields as the key, which also identify the
+ * resource. A service can give a resource an ID that its calls don't take, such
+ * as the `UserId` of an IAM user, whose calls take the `UserName`.
+ */
+function withKey(blueprint: Blueprint, key: string[] | undefined): Blueprint {
+  if (!key) return blueprint;
+  const { identity } = blueprint;
+  const same = (fields: string[]) =>
+    fields.length === key.length && fields.every((path) => key.includes(path));
+  const lookup = identity.lookups?.find(({ fields }) => same(fields));
+  if (!lookup || !isUniqueName(blueprint, lookup)) {
+    throw new Error(
+      `${blueprint.id}: The blueprint doesn't say that the config can set a unique ${key.join(" and ")}.`,
+    );
+  }
+  return { ...blueprint, identity: { ...identity, fields: lookup.fields } };
+}
+
+/**
+ * Returns the values that might be a secret, but that the blueprint doesn't mark
+ * as sensitive. Deploy would write them to the state as text.
+ */
+function possibleSecrets(
+  index: FieldIndex,
+  keys: string[],
+  spec: Decisions,
+): string[] {
+  // Deploy also stores the key and these outputs.
+  const stored = [...keys, ...spec.outputs];
+  const isMarked = (path: string) => Boolean(index.get(path).sensitive);
+  const typeOf = (path: string) => parseType(index.get(path).type).item;
+  const paths = index
+    .paths()
+    .filter(
+      (path) =>
+        (index.get(path).role === "input" ||
+          stored.includes(topField(index, path))) &&
+        ![path, ...index.ancestors(path)].some(isMarked),
+    );
+  const named = paths.filter((path) => {
+    const { description = "", name, references } = index.get(path);
+    return (
+      !references &&
+      /^(string|binary)$/.test(typeOf(path)) &&
+      /(password|passphrase|secret|(private|api|secret|shared|access|restricted|application|(?<!meta)data)_?key|(access|auth|authorization|bearer|refresh|api|jwt)_?token|^token|authorization_?code|credentials?(_?map)?)$/i.test(
+        name,
+      ) &&
+      // `AdminSecret` can be the ARN of a secret. A password never is.
+      (/(password|passphrase)$/i.test(name) ||
+        !/\b(ARN|Amazon Resource Name)\b/i.test(description))
+    );
+  });
+  // A member without a known shape can repeat the secrets next to it, such as
+  // the steps inside a step of an ARC plan.
+  const tops = new Set(
+    index
+      .paths()
+      .filter(
+        (path) => isMarked(path) || named.includes(path) || spec.secrets[path],
+      )
+      .filter((path) => index.ancestors(path).length)
+      .map((path) => topField(index, path)),
+  );
+  const shapeless = paths.filter(
+    (path) =>
+      typeOf(path) === "json" &&
+      index.ancestors(path).length > 0 &&
+      tops.has(topField(index, path)),
+  );
+  return [...named, ...shapeless];
+}
+
+/** Returns the blueprint with the secrets that the decisions mark. */
+function withSecrets(
+  blueprint: Blueprint,
+  keys: string[],
+  spec: Decisions,
+): Blueprint {
+  const copy = structuredClone(blueprint);
+  const index = new FieldIndex(copy);
+  const refuse = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${reason}.`);
+  };
+  const possible = possibleSecrets(index, keys, spec);
+  const isLeftOut = (path: string) =>
+    [path, ...index.ancestors(path)].some((part) =>
+      spec.omitFields.includes(part),
+    );
+  for (const [path, isSecret] of Object.entries(spec.secrets)) {
+    if (!index.has(path)) refuse(`Unknown field ${path} in secrets`);
+    if (index.get(path).sensitive) {
+      refuse(
+        `Leave ${path} out of secrets, because the blueprint marks it as sensitive`,
+      );
+    }
+    if (!isSecret && !possible.includes(path)) {
+      refuse(
+        `Leave ${path} out of secrets, because codegen doesn't ask for it`,
+      );
+    }
+  }
+  const isAnswered = (path: string) =>
+    spec.secrets[path] !== undefined ||
+    index.ancestors(path).some((part) => spec.secrets[part]);
+  const open = possible.filter((path) => !isAnswered(path) && !isLeftOut(path));
+  if (open.length) {
+    refuse(
+      `${open.join(", ")} might be a secret, but the blueprint doesn't mark it as sensitive. In secrets, set each path to true, or to false if its value never is or contains a secret`,
+    );
+  }
+  for (const path of index.paths()) {
+    if (
+      spec.secrets[path] ||
+      (possible.includes(path) &&
+        spec.secrets[path] === undefined &&
+        isLeftOut(path))
+    ) {
+      index.get(path).sensitive = true;
+    }
+  }
+  return copy;
 }
 
 /**
@@ -1242,20 +2093,21 @@ function withoutFields(blueprint: Blueprint, omitted: string[]): Blueprint {
 function checkOmittedFields(
   /** Of the blueprint with these fields. */
   index: FieldIndex,
-  omitted: string[],
+  { documents, omitEvidence, omitFields: omitted }: Decisions,
   create: Call,
   updates: Call[],
   unsupported: (reason: string) => never,
 ) {
+  const unused = new Set(Object.keys(omitEvidence));
   for (const path of omitted) {
-    const top = index.get(topField(index, path));
-    const update = updates.find((call) => namesCall(top.updatedBy, call.name));
+    const top = topField(index, path);
+    const { updatedBy } = index.get(top);
+    const update = updates.find((call) => namesCall(updatedBy, call.name));
     if (
-      index.blueprint.provider !== "AWS" ||
       ![path, ...inputsInside(index, path)].some(
         (member) =>
           index.ancestors(member).length > 0 &&
-          refusedMember(index, member, create, update),
+          refusedMember(index, member, create, update, documents),
       )
     ) {
       unsupported(
@@ -1270,9 +2122,81 @@ function checkOmittedFields(
         `${requiring.name} requires ${path}, so omitFields can't have it`,
       );
     }
+    if (path !== top) continue;
+    // Deploy never reads such a field, so it would lose a value without a sign.
+    for (const { name } of updates) {
+      const call = index.call(name);
+      const field = index.get(path);
+      if (
+        call.onOmittedFields === "kept" ||
+        unchangedBy(field, call) ||
+        !sentFields(index, call).includes(path)
+      ) {
+        continue;
+      }
+      if (
+        call.onOmittedFields === "removed" ||
+        (field.clearRequest?.omit && namesCall(field.clearedBy, name))
+      ) {
+        unsupported(
+          `${name} removes ${path} when a request leaves it out, so omitFields can't have it`,
+        );
+      }
+      if (!omitEvidence[path]) {
+        unsupported(
+          `${name} might remove ${path} when a request leaves it out, and deploy can't notice that. Set omitEvidence.${path} to the evidence that it keeps the value`,
+        );
+      }
+      unused.delete(path);
+    }
   }
+  const [needless] = unused;
+  if (needless) unsupported(`Leave out omitEvidence.${needless}`);
   const empty = emptiedObject(index, omitted);
   if (empty) unsupported(`omitFields leaves no member in ${empty}`);
+}
+
+/**
+ * Refuses an update that needs another call first, if the resource doesn't make
+ * that call, such as `DetachVolume` before `AttachVolume`.
+ */
+function checkPrerequisites(
+  context: Context,
+  spec: Decisions,
+  updates: string[],
+  otherCalls: string[],
+  unsupported: (reason: string) => never,
+) {
+  const steps = context.operations.get("update")?.steps ?? [];
+  const stepOf = (name: string) =>
+    steps.find((step) => step.oneOfCalls.includes(name));
+  const evidence = { ...spec.leftOutCalls };
+  for (const update of updates) {
+    for (const call of stepOf(update)?.dependsOn?.calls ?? []) {
+      if (updates.includes(call) || otherCalls.includes(call)) continue;
+      if (!stepOf(call)?.when) {
+        unsupported(`${update} needs ${call}, which the resource doesn't make`);
+      }
+      if (!spec.leftOutCalls?.[call]) {
+        unsupported(
+          `${update} can need ${call} first, which the resource doesn't make. Write the resource by hand, or set leftOutCalls.${call} to the evidence that ${update} usually works without it, and fails with an error if not`,
+        );
+      }
+      delete evidence[call];
+    }
+  }
+  const [needless] = Object.keys(evidence);
+  if (needless) unsupported(`Leave out leftOutCalls.${needless}`);
+}
+
+/**
+ * Whether each step of a create is for another kind of resource, such as
+ * `CreateKey` for a new KMS key and `ReplicateKey` for a replica.
+ */
+function createsAnotherWay(create: { steps: Step[] } | undefined): boolean {
+  return Boolean(
+    create?.steps.every((step) => step.when) && create.steps.length > 1,
+  );
 }
 
 function isOwnCall(ref: CallRef): boolean {
@@ -1329,7 +2253,7 @@ function delayPaths(call: Call): string[] {
 }
 
 /**
- * Returns why an AWS call can't replace the value of a field, if so. A call
+ * Returns why a call can't replace the value of a field, if so. An AWS call
  * such as `AddPrincipals` keeps the entries that the config no longer has.
  */
 function changesPart(
@@ -1338,7 +2262,6 @@ function changesPart(
   create: Call,
   update: Call,
 ): string | undefined {
-  if (index.blueprint.provider !== "AWS") return undefined;
   const isCollection = /^(list|map|set)</.test(index.get(path).type);
   const pathsIn = (call: Call) =>
     call.sends
@@ -1348,11 +2271,11 @@ function changesPart(
   const onCreate = pathsIn(create);
   const part = pathsIn(update).find(
     (name) =>
-      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+      (/^(add|append|remove|delete|assign|unassign|associate|disassociate|attach|detach)([A-Z_]|$)/.test(
         name[0]!.toLowerCase() + name.slice(1),
       ) ||
         // Such as `UserIdsToAdd` and `UserIdsToRemove`.
-        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+        /To(Be)?(Add|Append|Remove|Delete|Assign|Unassign|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
           name,
         )) &&
       !onCreate.includes(name),
@@ -1368,11 +2291,14 @@ function changesPart(
   if (kept) {
     return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
-  return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
+  if (update !== create && /^(POST|DELETE) /.test(update.name)) {
+    return `${update.name} might add to ${path} or remove from it, and not replace it`;
+  }
+  return /^(Batch)?(Remove|Unassign|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
     update.name,
   ) ||
     (isCollection &&
-      /^(Batch)?(Add|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
+      /^(Batch)?(Add|Assign|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
         update.name,
       ))
     ? `${update.name} changes only a part of ${path}`
@@ -1441,9 +2367,8 @@ function applyFieldChoices(
         .filter((member) => index.ancestors(member).includes(path));
       for (const member of nested) {
         const child = index.get(member);
-        // The schema leaves these out, and an AWS read does too.
+        // The schema and the read leave these out.
         if (
-          index.blueprint.provider === "AWS" &&
           outputsInside(index, path).some(
             (output) =>
               member === output || index.ancestors(member).includes(output),
@@ -1452,26 +2377,31 @@ function applyFieldChoices(
           continue;
         }
         if (child.references) hasReference = true;
-        if (
-          child.sensitive ||
-          (child.references && !choice?.external) ||
-          (child.role === "output" && field.role !== "output")
-        ) {
+        if (child.sensitive || (child.references && !choice?.external)) {
           unsupported(`${member} needs custom handling`);
         }
       }
       for (const call of [create.call, ...updates.map((op) => op.call)]) {
-        if (
-          call.sends.some(
-            (entry) =>
-              isMapped(entry) &&
-              entry.field !== path &&
-              topField(index, entry.field) === path,
-          )
-        ) {
+        if (!sendsMembers(index, call, path)) {
           unsupported(`${path} must be sent as a whole`);
         }
       }
+    }
+    const { members, kept } = update
+      ? keepableMembers(index, path, update.call)
+      : { members: [], kept: [] };
+    if (kept.length) {
+      unsupported(
+        `${update!.call.name} keeps ${kept.join(", ")} when a request leaves it out`,
+      );
+    }
+    if (members.length && !choice?.membersEvidence) {
+      unsupported(
+        `${update!.call.name} might keep ${members.join(", ")} when a request leaves it out. Set membersEvidence in fields.${path} to the evidence that it removes or resets what is left out`,
+      );
+    }
+    if (!members.length && choice?.membersEvidence) {
+      unsupported(`Leave out membersEvidence for ${path}`);
     }
     if (choice?.external && !hasReference) {
       unsupported(`${path} does not reference another resource`);
@@ -1494,6 +2424,29 @@ function applyFieldChoices(
     ) {
       unsupported(`${path} cannot have a default`);
     }
+    const clear = field.clearRequest?.value;
+    const clearsUnset =
+      update &&
+      ((clear !== undefined && field.clearedBy?.includes(update.call.name)) ||
+        (!field.cannotClear &&
+          (update.call.onOmittedFields === "removed" ||
+            (field.clearRequest?.omit &&
+              field.clearedBy?.includes(update.call.name)))));
+    if (choice?.rejectClear) {
+      if (
+        !update ||
+        param.required ||
+        param.immutable ||
+        clearsUnset ||
+        choice.default !== undefined ||
+        choice.clear !== undefined ||
+        choice.clearByOmission
+      ) {
+        unsupported(`Leave out rejectClear for ${path}`);
+      }
+      // Deploy never compares the value of a field that isn't set.
+      continue;
+    }
     if (choice?.clear !== undefined || choice?.clearByOmission) {
       if (
         param.required ||
@@ -1505,18 +2458,12 @@ function applyFieldChoices(
         unsupported(`Invalid clear operation for ${path}`);
       }
     } else if (update && !param.required && !param.immutable) {
-      const clear = field.clearRequest?.value;
       if (clear !== undefined && field.clearedBy?.includes(update.call.name)) {
         spec.fields[path] = { ...choice, clear: JSON.parse(clear) };
-      } else if (
-        field.cannotClear ||
-        (update.call.onOmittedFields !== "removed" &&
-          !(
-            field.clearRequest?.omit &&
-            field.clearedBy?.includes(update.call.name)
-          ))
-      ) {
-        unsupported(`Specify required, clear or clearByOmission for ${path}`);
+      } else if (!clearsUnset) {
+        unsupported(
+          `Specify required, clear, clearByOmission or rejectClear for ${path}`,
+        );
       }
     }
     if (
@@ -1537,7 +2484,11 @@ function applyFieldChoices(
   }
 }
 
-function draftContext(blueprint: Blueprint, optional = false): Context {
+function draftContext(
+  blueprint: Blueprint,
+  optional = false,
+  key?: string[],
+): Context {
   const paths = draftPaths(blueprint);
   if (blueprint.calls.length === 0) {
     throw new Error(`The blueprint ${blueprint.id} has no calls`);
@@ -1563,7 +2514,9 @@ function draftContext(blueprint: Blueprint, optional = false): Context {
     index,
     paths,
     name: resourceName(blueprint),
-    keys: keyFields(blueprint, index, operations),
+    keys: key
+      ? blueprint.identity.fields
+      : keyFields(blueprint, index, operations),
     operations,
   };
 }
@@ -1814,18 +2767,209 @@ function draftOperation(
   };
 }
 
-function raceAdvice(chosenKey: boolean): string {
-  return chosenKey
-    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same key, and readEvidence to the evidence that the read finds it, for every form of the key that the create accepts"
+function raceAdvice(chosenKey: boolean, blueprint: Blueprint): string {
+  const lookups = uniqueLookups(blueprint);
+  const key = chosenKey
+    ? "key"
+    : blueprint.provider === "AWS" && lookups.length === 1
+      ? lookups[0]!.fields.join(" and ")
+      : undefined;
+  return key
+    ? `. If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace.createEvidence to the evidence that the create affects only the resource with the same ${key}, and readEvidence to the evidence that the read finds it, for every form of the ${key} that the create accepts`
     : "";
 }
 
+/** Returns the names of the params that the lookup compares, if there is one. */
+function lookupNames({ lookup }: CallContext, params: Param[]) {
+  const names = lookup?.fields.map(({ path }) => nameOf(params, path)) ?? [];
+  return [names.slice(0, -1).join(", "), ...names.slice(-1)]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+function nameOf(params: Param[], path: string): string {
+  return params.find((param) => param.path === path)!.name;
+}
+
+function uniqueLookups({ identity }: Blueprint) {
+  return (identity.lookups ?? []).filter(
+    (lookup) => lookup.unique || lookup.conflicts?.length,
+  );
+}
+
+/**
+ * How to find an existing resource before a create, if the service assigns the
+ * key but refuses a second resource with the same value of other fields.
+ */
+type UniqueLookup = {
+  call: Call;
+
+  /** The list in the answer of the call. */
+  list: string;
+
+  /** The fields, with their paths in an entry of the list. */
+  fields: { path: string; member: string; required: boolean }[];
+};
+
+function uniqueLookup(
+  { blueprint, index, operations }: Context,
+  spec: Decisions,
+  create: Call,
+  read: Call,
+  unsupported: (reason: string) => never,
+): UniqueLookup {
+  const [unique, ...others] = uniqueLookups(blueprint);
+  if (blueprint.provider !== "AWS" || !unique || others.length) {
+    return unsupported(
+      "acceptCreateRace needs a key that the config contains, or a single unique lookup of an AWS resource",
+    );
+  }
+  const names = unique.fields.join(" and ");
+  const sent = create.sends.filter(isMapped).map((entry) => entry.field);
+  if (
+    unique.conflicts?.length ||
+    unique.fields.some((path) => !sent.includes(path))
+  ) {
+    unsupported(
+      `${create.name} might overwrite or return a resource with the same ${names}, which the config can't rule out`,
+    );
+  }
+  // The errors of the search contain the values.
+  const secret = unique.fields.find((path) => index.get(path).sensitive);
+  if (secret) {
+    unsupported(
+      `Deploy can't look for an existing resource by ${secret}, because it is sensitive`,
+    );
+  }
+  const required = (path: string) =>
+    isRequiredBy(index.get(path), create.name) ||
+    Boolean(spec.fields[path]?.required);
+  // Without any value to compare, every resource in the list would match.
+  if (!unique.fields.some(required)) {
+    unsupported(
+      `The service can choose ${names}. Set required to true for it, so that deploy can look for an existing resource`,
+    );
+  }
+  const lists = operations.get("list" as Lifecycle)?.steps ?? [];
+  const calls = [
+    read,
+    ...lists
+      .flatMap((step) => step.oneOfCalls)
+      .map((name) => withOneEntry(index, index.call(name))),
+  ];
+  for (const call of calls) {
+    const shape = readShape(call, (path) => path);
+    const search: DraftOperation = { lifecycle: "read", call, todos: [] };
+    const fields = unique.fields.map((path) => ({
+      path,
+      member: shape.members.find(
+        (entry) => entry.field === path && !entry.path.includes("["),
+      )?.path,
+      required: required(path),
+    }));
+    if (
+      shape.list !== undefined &&
+      pageOf(call) !== null &&
+      !failurePaths(blueprint, search, search).length &&
+      fields.every(({ member }) => member) &&
+      call.sends.every((entry) =>
+        isMapped(entry)
+          ? !isRequiredBy(index.get(entry.field), call.name) ||
+            fields.some((f) => f.path === entry.field && f.required)
+          : !("required" in entry && entry.required),
+      )
+    ) {
+      return {
+        call,
+        list: shape.list,
+        fields: fields as UniqueLookup["fields"],
+      };
+    }
+  }
+  return unsupported(
+    `No call lists the resources with their ${names}, so deploy can't look for an existing one before the create`,
+  );
+}
+
+/**
+ * Returns the function that looks for an existing resource before a create. An
+ * optional field that the config leaves out matches every value, because the
+ * service can choose it.
+ */
+function existingLookup(
+  { client, index, name, spec }: CallContext,
+  { call, list, fields: unique }: UniqueLookup,
+  params: Param[],
+): string {
+  // The search looks only in the place that these fields select, such as a
+  // cluster. An entry can have such a field in another form than the config.
+  const scope = sentFields(index, call).filter((path) =>
+    spec?.keyFields.includes(path),
+  );
+  const rest = unique.filter(({ path }) => !scope.includes(path));
+  const fields = rest.length ? rest : unique;
+  const value = (path: string) => `params.${nameOf(params, path)}`;
+  const request = call.sends.filter(isMapped).flatMap((entry) => {
+    const field = fields.find(({ path }) => path === entry.field);
+    return field?.required || scope.includes(entry.field)
+      ? [[value(entry.field), entry.path] as [string, string]]
+      : [];
+  });
+  const found = fields.map(({ path, member, required }) => {
+    const entry = `entry.${member.replace(/\./g, "?.")}`;
+    return required
+      ? entry
+      : `${value(path)} === undefined ? undefined : ${entry}`;
+  });
+  const entries = listSearch(
+    client,
+    call,
+    request.length ? literal(request, call.name) : undefined,
+    { list },
+    found,
+    fields.map(({ path }) => value(path)),
+  );
+  const missing = index
+    .errorsOf(call.name)
+    .some((error) => error.kind === "not found");
+  return `const findExisting = async (params: ${name}CreateParams) => {
+      ${client.setup}
+      try {
+        return await ${entries};
+      } catch (error) {
+        const known = matchError(error, ${client.method(call)});${missing ? '\n        if (known?.kind === "not found") return undefined;' : ""}
+        throw mapToStandardError(error, { known });
+      }
+};`;
+}
+
 /** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
-function createRace(context: Context, spec: Decisions): string {
+function createRace(
+  context: CallContext,
+  spec: Decisions,
+  params: Param[],
+): string {
   const lag = context.operations.get("create")?.readLag?.seconds;
   const lags = spec.readLagsCreate ?? Boolean(lag);
   const seconds = spec.readLagSeconds ?? lag;
-  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
+  const when = seconds
+    ? `in the last ${seconds} seconds`
+    : "a short time before";
+  const names = lookupNames(context, params);
+  if (names) {
+    return ` Deploy looks for a resource with the same ${names} before it creates one, and refuses to take it over. If someone else creates it between the search and the create, deploy takes it over or overwrites it.${lags ? ` The search can also miss a resource that was created ${when}.` : ""}`;
+  }
+  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${when}.` : ""}`;
+}
+
+/** Returns the docs of a resource whose chosen key the service can change. */
+function renameRisk({ identity }: Blueprint): string {
+  const name = identity.lookups?.find(
+    ({ fields }) => fields === identity.fields,
+  );
+  return name?.mutable
+    ? ` Deploy finds the resource by its ${name.fields.join(" and ")}. If someone renames it outside deploy, deploy no longer finds it and creates a new one.`
+    : "";
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -2303,11 +3447,26 @@ type ReadShape = {
    */
   list?: string;
 
+  /**
+   * The other lists of the response, if each has another kind of resource.
+   * A key in one of them is taken, although the resource isn't there.
+   */
+  others?: string[];
+
+  /** The options that the read sends so that it returns every kind. */
+  options?: { path: string; values: string[] }[];
+
   /** The members that the read returns, by their path in the resource. */
   members: { path: string; field: string }[];
 
   /** The member whose given values mean that the resource is deleted. */
   deleted?: { path: string; values: string[] };
+
+  /**
+   * The lists of what the call couldn't read. An entry whose member has one of
+   * the `missing` values says that the resource doesn't exist.
+   */
+  failures?: { list: string; missing?: { path: string; values: string[] } }[];
 
   waits?: Waits;
 };
@@ -2341,19 +3500,27 @@ function readShape(
 }
 
 // A read can return an object's fields one by one: when it returns
-// `status.ssl` and `status.ownership`, the object is returned at `status`.
+// `status.ssl` and `status.ownership`, the object is returned at `status`. It
+// can return the entries of a list in the same way.
 function objectReturned(
   index: FieldIndex,
   shape: ReadShape,
   path: string,
 ): string | undefined {
-  if (index.get(path).type !== "object") return undefined;
+  const { type } = index.get(path);
+  if (type !== "object" && type !== "list<object>") return undefined;
+  const entry = type === "object" ? "" : "[]";
   let parent: string | undefined;
   for (const child of index.children(index.container(path))) {
-    const entry = shape.members.find((entry) => entry.field === child);
-    const name = index.get(child).name;
-    if (!entry?.path.endsWith(`.${name}`)) return undefined;
-    const prefix = entry.path.slice(0, -name.length - 1);
+    const { name, role } = index.get(child);
+    const at =
+      shape.members.find((entry) => entry.field === child)?.path ??
+      objectReturned(index, shape, child);
+    // Deploy doesn't compare an output inside an input.
+    if (at === undefined && role === "output") continue;
+    const suffix = `${entry}.${name}`;
+    if (!at?.endsWith(suffix)) return undefined;
+    const prefix = at.slice(0, -suffix.length);
     if (parent !== undefined && parent !== prefix) return undefined;
     parent = prefix;
   }
@@ -2367,7 +3534,230 @@ export type Operations = {
 
   /** The updates of other fields, which an AWS resource can need. */
   laterUpdates?: DraftOperation[];
+
+  /** The calls that read fields which the main read doesn't return. */
+  laterReads?: LaterRead[];
   delete: DraftOperation;
+  beforeDelete?: BeforeDelete;
+};
+
+/** A call that the delete needs while the resource is in some states. */
+type BeforeDelete = {
+  call: Call;
+
+  /** The member of the read's output with the state, and these states. */
+  when: { path: string; values: string[] };
+
+  /** The request's expressions, which have the `key` and the `current` read. */
+  entries: [string, string][];
+
+  /**
+   * The states that deploy waits for after the call, those that it waits out
+   * even if an earlier deploy made the call, and those of a failure.
+   */
+  wait?: {
+    path: string;
+    ready: string[];
+    changing: string[];
+    failed: string[];
+  };
+};
+
+/**
+ * Returns the call that the decisions make before the delete. Asks for a
+ * decision if the blueprint says that the delete depends on such a call.
+ */
+function beforeDelete(
+  context: Context,
+  spec: Decisions,
+  shape: ReadShape,
+  remove: DraftOperation,
+  callOf: (name: string) => Call,
+  unsupported: (reason: string) => never,
+): BeforeDelete | undefined {
+  const { blueprint, index, keys } = context;
+  const { steps } = context.operations.get("delete")!;
+  const own = steps.find((step) =>
+    namesCall(step.oneOfCalls, remove.call.name),
+  )!;
+  const chosen = spec.beforeDelete;
+  if (!chosen) {
+    const first = steps.find(
+      (step) =>
+        step !== own &&
+        step.when &&
+        step.oneOfCalls.some((name) => own.dependsOn?.calls.includes(name)),
+    );
+    if (first && chosen === undefined) {
+      const make =
+        blueprint.provider === "AWS"
+          ? "Set beforeDelete to the call, the states in which deploy makes it, and the evidence that it affects only this resource and that the delete isn't then refused for another reason. Or set it"
+          : "Set beforeDelete";
+      unsupported(
+        `${remove.call.name} needs ${stepCalls(first)} first. The blueprint says when: ${first.when!.replace(/\.$/, "")}. ${make} to false to let the delete fail`,
+      );
+    }
+    return undefined;
+  }
+  const step = steps.find(
+    (step) =>
+      step !== own && step.when && namesCall(step.oneOfCalls, chosen.call),
+  );
+  if (!step || blueprint.provider !== "AWS") {
+    return unsupported(
+      `beforeDelete needs a conditional call of the delete, not ${chosen.call}`,
+    );
+  }
+  const memberOf = (field: string) =>
+    shape.members.find(
+      (entry) => entry.field === field && !entry.path.includes("["),
+    );
+  const [[field, values] = []] = Object.entries(chosen.when);
+  const member = field && memberOf(field);
+  if (!field || !values || !member || Object.keys(chosen.when).length > 1) {
+    return unsupported("beforeDelete needs one field that the read returns");
+  }
+  const known =
+    index.get(field).type === "boolean"
+      ? ["true", "false"]
+      : index.get(field).values;
+  const unknown = values.find((value) => known && !known.includes(value));
+  if (unknown) unsupported(`${field} can't be ${unknown}`);
+
+  const call = callOf(chosen.call);
+  // Someone has turned the protection on so that a delete fails.
+  if (
+    [chosen.call, field, ...Object.keys(chosen.send)].some((name) =>
+      /protect/i.test(name),
+    )
+  ) {
+    unsupported(
+      "Deploy must not turn off a protection against deletion. Set beforeDelete to false",
+    );
+  }
+  const operation: DraftOperation = { lifecycle: "delete", call, todos: [] };
+  const entries = call.sends.flatMap((entry): [string, string][] => {
+    const value = chosen.send[entry.path];
+    if (isMapped(entry) && keys.includes(entry.field)) {
+      const name =
+        spec.fields[entry.field]?.name ??
+        paramName(blueprint, index.get(entry.field).name);
+      return [[`key.${name}`, entry.path]];
+    }
+    if (value !== undefined) {
+      const unfixed = isMapped(entry)
+        ? { ...index.get(entry.field), path: entry.path }
+        : entry;
+      const sends = call.sends.map((other) =>
+        other === entry ? (unfixed as typeof entry) : other,
+      );
+      const problem = sentValueProblem(
+        blueprint,
+        { ...operation, call: { ...call, sends } },
+        entry.path,
+        value,
+      );
+      if (problem) {
+        unsupported(
+          `beforeDelete can't send ${entry.path} of ${call.name}, because ${problem}`,
+        );
+      }
+      return [[fixedValue(value), entry.path]];
+    }
+    if (isToken(entry) && "required" in entry && entry.required) {
+      return [["randomUUID()", entry.path]];
+    }
+    // Such as the lock token of the resource.
+    const output =
+      isMapped(entry) &&
+      isRequiredBy(index.get(entry.field), call.name) &&
+      index.get(entry.field).role === "output" &&
+      memberOf(entry.field);
+    return output
+      ? [[`current.${output.path.replace(/\./g, "?.")}`, entry.path]]
+      : [];
+  });
+  const sent = entries.map(([, path]) => path);
+  const unsentKey = context.keys.find(
+    (key) =>
+      !spec.keyFields.includes(key) &&
+      !call.sends.some((entry) => isMapped(entry) && entry.field === key),
+  );
+  const unsentPath = [
+    ...call.sends.map((entry) => entry.path),
+    ...Object.keys(chosen.send),
+  ].find((path) => {
+    const entry = call.sends.find((send) => send.path === path);
+    const required =
+      !entry ||
+      (isMapped(entry)
+        ? isRequiredBy(index.get(entry.field), call.name)
+        : "required" in entry && entry.required);
+    return (
+      required &&
+      !/[.[]/.test(path) &&
+      !sent.some((other) => other.split(/[.[]/)[0] === path)
+    );
+  });
+  if (unsentKey || unsentPath) {
+    unsupported(
+      `beforeDelete can't make ${call.name}, which ${unsentKey ? `doesn't take the key's ${unsentKey}` : `needs a value for ${unsentPath}. Add it to send`}`,
+    );
+  }
+
+  // The delete returns early for a resource that the read takes for gone.
+  const present = [
+    { path: member.path, values },
+    {
+      path: step.poll && memberOf(step.poll.field)?.path,
+      values: Array.isArray(step.poll?.succeedsWhen)
+        ? step.poll.succeedsWhen
+        : [],
+    },
+  ]
+    .filter(({ path }) => path === shape.deleted?.path)
+    .flatMap(({ values }) => values)
+    .find((state) => shape.deleted!.values.includes(state));
+  if (present) {
+    unsupported(
+      `Remove ${present} from deletedStates, because the resource still needs its delete in that state`,
+    );
+  }
+
+  const { poll } = step;
+  if (!poll) return { call, when: { path: member.path, values }, entries };
+  // The delete would fail while the service still makes the change.
+  const { failsWhen: failed = [], succeedsWhen: ready } = poll;
+  const polled = memberOf(poll.field);
+  if (!polled || !Array.isArray(ready)) {
+    return unsupported(
+      `Cannot tell when ${call.name} has finished, because the read doesn't show it`,
+    );
+  }
+  return {
+    call,
+    when: { path: member.path, values },
+    entries,
+    wait: {
+      path: polled.path,
+      ready,
+      changing: (index.get(poll.field).values ?? []).filter(
+        (state) =>
+          isChanging(state) &&
+          !/creat|delet/i.test(state) &&
+          ![...ready, ...failed].includes(state) &&
+          !(poll.field === field && values.includes(state)),
+      ),
+      failed,
+    },
+  };
+}
+
+type LaterRead = DraftOperation & {
+  shape: ReadShape;
+
+  /** Where the response has the value of each param, by the param's name. */
+  values: Map<string, string>;
 };
 
 function updatesOf({ update, laterUpdates = [] }: Operations) {
@@ -2379,6 +3769,7 @@ function inOrder(operations: Operations): DraftOperation[] {
     operations.create,
     ...updatesOf(operations),
     operations.read,
+    ...(operations.laterReads ?? []),
     operations.delete,
   ];
 }
@@ -2450,57 +3841,183 @@ function withoutRepeatedSends(index: FieldIndex, call: Call): Call {
 }
 
 /**
+ * Returns an AWS call that sends an object or a list whole if the blueprint maps
+ * every member of it to the same place in the request's value.
+ */
+function withWholeObjects(index: FieldIndex, call: Call): Call {
+  if (index.blueprint.provider !== "AWS") return call;
+  const whole = new Map<string, string>();
+  for (const top of sentFields(index, call)) {
+    const entries = call.sends
+      .filter(isMapped)
+      .filter((entry) => topField(index, entry.field) === top);
+    const [first] = entries;
+    const inside = first!.field.slice(top.length);
+    const path = first!.path.slice(0, -inside.length || undefined);
+    if (
+      path &&
+      inside &&
+      entries.every(
+        (entry) => entry.path === path + entry.field.slice(top.length),
+      ) &&
+      unsentMembers(index, call, top).length === 0
+    ) {
+      whole.set(top, path);
+    }
+  }
+  if (!whole.size) return call;
+  const sends = call.sends.filter(
+    (entry) => !isMapped(entry) || !whole.has(topField(index, entry.field)),
+  );
+  for (const [field, path] of whole) sends.push({ path, field });
+  return { ...call, sends };
+}
+
+/**
  * Returns an AWS call that sends one value where the call takes a list of them.
  * A read by key sends its key this way, such as at `VpcIds[]`.
  */
 function withOneEntry(index: FieldIndex, call: Call): Call {
   if (index.blueprint.provider !== "AWS") return call;
+  const lists = entryLists(call);
   const sends = call.sends.map((entry) =>
     isMapped(entry) &&
-    /^[^[]*\[\]$/.test(entry.path) &&
-    !entry.field.includes("[]") &&
-    parseType(index.get(entry.field).type).collections.length === 0
+    (lists.includes(entry.path.split("[]")[0]!) ||
+      (/^[^[]*\[\]$/.test(entry.path) &&
+        !entry.field.includes("[]") &&
+        parseType(index.get(entry.field).type).collections.length === 0))
       ? { ...entry, path: entry.path.replace("[]", "[0]") }
       : entry,
   );
   return { ...call, sends: sends as Call["sends"] };
 }
 
+// A path in the entries of a list, or the entries themselves. `Origins[]` is a
+// list of bare keys, such as URLs.
+const IN_LIST = /^([^[]*?)\[\](?:\.|$)/;
+
+/**
+ * Returns the lists of a request in which the resource is an entry, such as
+ * `Targets` of `RegisterTargets`, which has the ID of the target at
+ * `Targets[].Id`. The fields of a list that belongs to the resource are inside
+ * a list too, such as `Actions[].Type`.
+ */
+function entryLists(call: Call): string[] {
+  const inside = call.sends
+    .filter(isMapped)
+    .filter((entry) => entry.path.includes("[]."));
+  const lists = new Set(inside.map((entry) => entry.path.split("[]")[0]!));
+  return [...lists].filter((list) =>
+    inside.every(
+      ({ path, field }) =>
+        !path.startsWith(`${list}[]`) ||
+        (path.split("[]").length === 2 && !field.includes("[]")),
+    ),
+  );
+}
+
+/** Returns why the calls can't take the resource as an entry of a list, if so. */
+function entryProblem(
+  index: FieldIndex,
+  operations: Operations,
+  evidence: string | undefined,
+): string | undefined {
+  if (index.blueprint.provider !== "AWS") return undefined;
+  const inLists = inOrder(operations).flatMap(({ lifecycle, call }) =>
+    entryLists(index.call(call.name)).map((list) => ({
+      lifecycle,
+      name: call.name,
+      list,
+    })),
+  );
+  const changesListed =
+    /^(Batch)?(Add|Append|Associate|Attach|Authorize|Create|Delete|Deregister|Detach|Disassociate|Register|Remove|Tag|Untag)[A-Z]/;
+  const unsure = inLists
+    .filter(
+      ({ lifecycle, name }) =>
+        lifecycle !== "read" && !changesListed.test(name),
+    )
+    .map(
+      ({ name, list }) => `${name} sends the resource as an entry of ${list}`,
+    );
+  if (evidence) {
+    return unsure.length ? undefined : "No call needs listEvidence";
+  }
+  return unsure.length
+    ? `${[...new Set(unsure)].join(", and ")}. Set listEvidence to the evidence that no such call changes or removes the entries that the request leaves out`
+    : undefined;
+}
+
 /**
  * Returns where an AWS read has the resource. If a list has all of the key that
- * the read returns, the resource is an entry of the list.
+ * the read returns, the resource is an entry of the list. The response can also
+ * repeat a part of the key that the request sends, such as the cluster.
  */
 function awsReadShape(
   context: Context,
   call: Call,
-  deletedStates: Decisions["deletedStates"],
+  remove: Call,
+  { deletedStates, readList }: Decisions,
 ): ReadShape {
   const { blueprint, index, keys, operations } = context;
   const members = call.returns.filter(isMapped);
-  const lists = new Set(
-    members
-      .filter((entry) => keys.includes(entry.field))
-      .map((entry) => /^([^[]*?)\[\]\./.exec(entry.path)?.[1]),
+  const sent = sentFields(index, call);
+  const places = keys.map((key) => ({
+    key,
+    lists: members
+      .filter((entry) => entry.field === key)
+      .map(({ path }) => {
+        // A list of bare keys shows nothing new if the request has the key.
+        const entry = sent.includes(key) ? /^([^[]*?)\[\]\./ : IN_LIST;
+        return entry.exec(path)?.[1];
+      }),
+  }));
+  const inEntries = places.some(
+    ({ lists }) => lists.length > 0 && !lists.includes(undefined),
   );
-  const [list] = lists;
+  const lists = new Set(
+    places.flatMap(({ key, lists }) =>
+      inEntries && sent.includes(key)
+        ? lists.filter((list) => list !== undefined)
+        : lists,
+    ),
+  );
+  const separate =
+    lists.size > 1 && !lists.has(undefined) ? ([...lists] as string[]) : [];
+  if (readList ? !separate.includes(readList) : separate.length) {
+    throw new Error(
+      `${blueprint.id}: ${
+        separate.length
+          ? `${call.name} returns ${separate.join(", ")} in separate lists. Set readList to the one that has the resource`
+          : `${call.name} has no separate lists for readList`
+      }.`,
+    );
+  }
+  const list = readList ?? [...lists][0];
   const shape: ReadShape =
-    lists.size === 1 && list !== undefined
+    (readList || lists.size === 1) && list !== undefined
       ? {
           list,
+          ...(readList && {
+            others: separate.filter((other) => other !== list),
+            options: kindOptions(call),
+          }),
           members: members
-            .filter((entry) => entry.path.startsWith(`${list}[].`))
+            .filter((entry) => `${entry.path}.`.startsWith(`${list}[].`))
             .map((entry) => ({
+              // An entry can be the key itself, such as a URL. Its path is "".
               path: entry.path.slice(`${list}[].`.length),
               field: entry.field,
             })),
         }
       : readShape(call, (path) => path);
 
+  const states = statesOf(index, shape);
   // A service can return a deleted resource for a while, such as EC2 with the
   // state `deleted`. The wait for the delete names these states.
   if (deletedStates) {
     const [[field, values] = []] = Object.entries(deletedStates);
-    const state = shape.members.find((entry) => entry.field === field);
+    const state = states.find((entry) => entry.field === field);
     if (Object.keys(deletedStates).length > 1 || (field && !state)) {
       throw new Error(
         `${blueprint.id}: deletedStates needs one field that the read returns.`,
@@ -2509,18 +4026,28 @@ function awsReadShape(
     if (state) shape.deleted = { path: state.path, values: values! };
     return shape;
   }
-  for (const { poll } of operations.get("delete")?.steps ?? []) {
+  for (const { oneOfCalls, poll } of operations.get("delete")?.steps ?? []) {
+    // Another step can wait for the resource to stop, which doesn't delete it.
+    if (!namesCall(oneOfCalls, remove.name)) continue;
     if (poll?.call !== call.name || !Array.isArray(poll.succeedsWhen)) continue;
-    const state = shape.members.find((entry) => entry.field === poll.field);
+    const state = states.find((entry) => entry.field === poll.field);
     if (state && !state.path.includes("[")) {
+      const other = poll.succeedsWhen.find(
+        (value) => !stateWords(value).some((word) => GONE.test(word)),
+      );
+      if (other) {
+        throw new Error(
+          `${blueprint.id}: The state ${other} might not mean that the resource is gone. Set deletedStates to the values of ${poll.field}, or of another field, that only a deleted resource has.`,
+        );
+      }
       shape.deleted = { path: state.path, values: poll.succeedsWhen };
     }
   }
   if (shape.deleted) return shape;
-  const gone = shape.members.find(
+  const gone = ownStates(states, shape).find(
     (entry) =>
       !entry.path.includes("[") &&
-      /(state|status)$/i.test(entry.field) &&
+      isState(entry.field) &&
       index
         .get(entry.field)
         .values?.some((value) => /^(deleted|terminated)$/i.test(value)),
@@ -2531,6 +4058,51 @@ function awsReadShape(
     );
   }
   return shape;
+}
+
+/**
+ * Returns the members of a read with those inside an object that it returns
+ * whole, such as `State.Code` in `State`.
+ */
+function statesOf(index: FieldIndex, { members }: ReadShape) {
+  const inside = (entry: ReadShape["members"][number]): typeof members =>
+    index.has(entry.field) && index.get(entry.field).type === "object"
+      ? index.children(entry.field).flatMap((field) => {
+          const path = `${entry.path}.${index.get(field).name}`;
+          return [{ path, field }, ...inside({ path, field })];
+        })
+      : [];
+  const nested = members.flatMap(inside);
+  return [
+    ...members,
+    ...nested.filter(
+      ({ field }) => !members.some((entry) => entry.field === field),
+    ),
+  ];
+}
+
+/**
+ * Leaves out the states of a part of the resource, such as
+ * `EncryptionControl.State` of a VPC.
+ */
+function ownStates(states: ReadShape["members"], { members }: ReadShape) {
+  return states.filter(
+    (entry) =>
+      members.includes(entry) || /(state|status)\.\w+$/i.test(entry.field),
+  );
+}
+
+/**
+ * Returns the options that choose the kinds of resources that a list has, such
+ * as `AlarmTypes`, with every value. Without them, the service can leave out a
+ * kind, as CloudWatch does with composite alarms.
+ */
+function kindOptions(call: Call): { path: string; values: string[] }[] {
+  return call.sends.flatMap((entry) =>
+    !isMapped(entry) && entry.type === "list<enum>" && entry.values?.length
+      ? [{ path: entry.path, values: entry.values }]
+      : [],
+  );
 }
 
 /** The states in which a resource is still changing, and those of a failure. */
@@ -2597,10 +4169,9 @@ function waitsOf(
   operations: Operations,
   unsupported: (reason: string) => never,
 ): Waits | undefined {
+  const states = statesOf(index, shape);
   const memberOf = (field: string) =>
-    shape.members.find(
-      (entry) => entry.field === field && !entry.path.includes("["),
-    );
+    states.find((entry) => entry.field === field && !entry.path.includes("["));
   const pollOf = (operation: DraftOperation | undefined) =>
     operation &&
     steps
@@ -2634,10 +4205,10 @@ function waitsOf(
       return { path: memberOf(field)!.path, changing, failed };
     }
     if (!poll && lifecycle === "create") {
-      const member = shape.members.find(
+      const member = ownStates(states, shape).find(
         (entry) =>
           !entry.path.includes("[") &&
-          /(state|status)$/i.test(entry.field) &&
+          isState(entry.field) &&
           index.get(entry.field).role === "output" &&
           index
             .get(entry.field)
@@ -2661,7 +4232,7 @@ function waitsOf(
       const isUpdating = (value: string) =>
         isChanging(value) && /updat|modif/i.test(value);
       const own = created && memberOf(created.field) && created.field;
-      const other = shape.members.find(
+      const other = ownStates(states, shape).find(
         ({ path, field }) =>
           !path.includes("[") && isState(field) && can(field, isUpdating),
       );
@@ -2801,7 +4372,7 @@ function waitsOf(
   }
 
   function failedDelete(): StateWait | undefined {
-    for (const { path, field } of shape.members) {
+    for (const { path, field } of ownStates(states, shape)) {
       if (path.includes("[") || !isState(field)) continue;
       const failed = index
         .get(field)
@@ -2817,8 +4388,14 @@ function waitsOf(
 }
 
 function isState(path: string): boolean {
-  return /(state|status)$/i.test(path);
+  // Such as `State`, and `State.Code` or `Status.StatusCode` inside an object.
+  return /(state|status)(\.(\w*code|name|value))?$/i.test(path);
 }
+
+// The words of a state that only a deleted resource has. A state such as
+// `STOPPED` or `INACTIVE` can have another cause.
+const GONE =
+  /^(delet|terminat|remov|destroy|deprovision)\w*$|^(disassociated|deregistered|detached|revoked|cancell?ed|rejected)$/;
 
 const DELETION = /^(delet|terminat|remov|destroy|deprovision)(e|ion|al)?$/;
 
@@ -2836,6 +4413,11 @@ function isDeleting(state: string): boolean {
         ),
       ))
   );
+}
+
+/** Whether the URL of a Cloudflare call has the request path. */
+function isInUrl({ call, path }: Omission): boolean {
+  return call.includes(`{${path}}`);
 }
 
 /** Returns why a read that lists resources can't find one by its key, if so. */
@@ -2860,11 +4442,23 @@ function listProblem(
   );
   if (parent)
     return `${call.name} needs ${parent.path}, which isn't in the key`;
-  // A request can take only part of the key, such as the account.
+  // The request and the entries can each have a part of the key, such as the user
+  // and the group of a membership. An optional filter might match more than the
+  // key, so the entries have to show such a part, or the response next to them.
   const own = keys.filter((key) => index.get(key).role === "output");
   const names = own.length ? own : keys.slice(-1);
-  const unmatched = names.find((key) => !returned(key));
-  if (unmatched) return `The entries of the read lack ${unmatched}`;
+  const certain = (key: string) =>
+    index.blueprint.provider === "AWS" &&
+    sent.includes(key) &&
+    (isRequiredBy(index.get(key), call.name) ||
+      call.returns.some(
+        (entry) =>
+          isMapped(entry) && entry.field === key && !entry.path.includes("["),
+      ));
+  const unmatched = names.find((key) => !returned(key) && !certain(key));
+  if (unmatched || !keys.some(returned)) {
+    return `The entries of the read lack ${unmatched ?? names[0]}`;
+  }
   // A missing page would make deploy create the resource again.
   const page =
     index.blueprint.provider === "AWS" ? pageOf(call) : numberedPages(call);
@@ -2939,6 +4533,7 @@ function resourceModule(
   const requests = requestBuilders(context, params, input.operations, shape);
   const omitted = requests.omitted.filter((item) => {
     if (!spec) return true;
+    if (isInUrl(item)) return true;
     const tags = params.find((param) => param.tags)?.tags;
     if (
       item.operation === "create" &&
@@ -2951,13 +4546,21 @@ function resourceModule(
     )!;
     if (
       item.operation === "read" &&
-      (blueprint.provider === "AWS" || shape.list !== undefined) &&
       (isReadOption(op.call, item.path) ||
-        (item.path === "page" && numberedPages(op.call)))
+        (item.path === "page" && numberedPages(op.call)) ||
+        shape.options?.some((option) => option.path === item.path))
     ) {
       return false;
     }
     if (newTokens(context, op).includes(item.path)) return false;
+    if (
+      includedParts(context, op, params).some(([, path]) => path === item.path)
+    ) {
+      return false;
+    }
+    if (sentValues(context, op).some(([, path]) => path === item.path)) {
+      return false;
+    }
     // `generate` has checked that the decisions say what to send.
     if (delayPaths(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
@@ -2986,7 +4589,7 @@ function resourceModule(
     if (
       entry &&
       isMapped(entry) &&
-      item.operation === "read" &&
+      op.call === input.operations.read.call &&
       shape.list !== undefined &&
       !op.call.name.includes(`{${item.path}}`) &&
       !isRequiredBy(context.index.get(entry.field), op.call.name)
@@ -3010,8 +4613,27 @@ function resourceModule(
   });
   if (spec) {
     for (const path of spec.omitRequests) {
-      if (!requests.omitted.some((item) => item.path === path)) {
-        throw new Error(`Unknown request omission ${path}`);
+      const items = requests.omitted.filter((item) => item.path === path);
+      if (!items.length) throw new Error(`Unknown request omission ${path}`);
+      const sent = [
+        input.operations.read,
+        ...(input.operations.laterReads ?? []),
+      ].flatMap((op) => [
+        ...(op === input.operations.read ? (shape.options ?? []) : []).map(
+          (option) => ({ call: op.call.name, path: option.path }),
+        ),
+        ...includedParts(context, op, params).map(([, path]) => ({
+          call: op.call.name,
+          path,
+        })),
+      ]);
+      const isSent = (item: Omission) =>
+        item.operation === "read" &&
+        sent.some((one) => one.call === item.call && one.path === path);
+      if (items.every(isSent)) {
+        throw new Error(
+          `Remove ${path} from omitRequests, because the read needs it`,
+        );
       }
     }
   }
@@ -3022,6 +4644,9 @@ function resourceModule(
     params,
     input.readValues,
     shape,
+  );
+  const laterReads = (operations.laterReads ?? []).map((later) =>
+    readParams(context, later, params, later.values, later.shape),
   );
   const lookup = readLookup(
     name,
@@ -3044,7 +4669,8 @@ function resourceModule(
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
         : "") +
-      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
+      (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
+      (spec?.key ? renameRisk(blueprint) : ""),
     77,
   )
     .map((line) => ` * ${line}`)
@@ -3071,7 +4697,22 @@ function resourceModule(
       );
     }
     const rejection = replacementRejection(name, spec);
-    if (rejection) {
+    const kept = params.filter((param) => spec.fields[param.path]?.rejectClear);
+    if (kept.length) {
+      body.code.push(
+        `    rejectChange: (previous, desired, { replace }) => {
+      if (replace) return ${JSON.stringify(rejection || undefined)};
+      if (!desired || isUnknownAfterApply(desired)) return undefined;
+${kept
+  .map(
+    (param) =>
+      `      if (previous.${param.name} !== undefined && desired.${param.name} === undefined) return ${JSON.stringify(spec.fields[param.path]!.rejectClear)};`,
+  )
+  .join("\n")}
+      return undefined;
+    },`,
+      );
+    } else if (rejection) {
       body.code.push(
         `    rejectChange: (_previous, _desired, { replace }) => replace ? ${JSON.stringify(rejection)} : undefined,`,
       );
@@ -3080,18 +4721,27 @@ function resourceModule(
   const usesValues = schema.usesValues || uses.values;
   const code = [
     resourceImports(context, input, {
-      types: [...requests.types, read.type],
+      types: [
+        ...requests.types,
+        read.type,
+        ...laterReads.map((later) => later.type),
+      ],
       usesValues,
       matchError: body.matchError,
       mappers: body.mappers,
-      makesToken: requests.code.some((code) => code.includes("randomUUID()")),
-      leavesOutputs: read.code.includes("withoutOutputs("),
+      makesToken: [...requests.code, ...body.code].some((code) =>
+        code.includes("randomUUID()"),
+      ),
+      leavesOutputs: [read, ...laterReads].some(({ code }) =>
+        code.includes("withoutOutputs("),
+      ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       checksFailures: body.code.some((code) => code.includes("checkFailures(")),
       findsEntry:
-        Boolean(spec) && shape.list !== undefined
+        Boolean(spec) &&
+        (shape.list !== undefined || context.lookup !== undefined)
           ? ["findEntry", "findInPages"].filter((name) =>
               body.helpers.some((code) => code.includes(`${name}(`)),
             )
@@ -3110,9 +4760,20 @@ function resourceModule(
       : "",
     `${todoLines([...input.resourceTodos, ...(spec ? [] : schema.todos)], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies, input.operations.create.call).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
-    binaryHelpers([...requests.code, read.code].join("\n"), Boolean(spec)),
+    binaryHelpers(
+      [...requests.code, read.code, ...laterReads.map(({ code }) => code)].join(
+        "\n",
+      ),
+      Boolean(spec),
+    ),
     ...requests.code,
     read.code,
+    ...laterReads.map(({ code }, i) =>
+      code.replace(
+        "readParams",
+        `${camel(operations.laterReads![i]!.call.name)}Params`,
+      ),
+    ),
     ...body.helpers,
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
@@ -3146,7 +4807,7 @@ function withOmissions(
   operations: Operations,
   omitted: Omission[],
 ): Operations {
-  const add = (operation: DraftOperation): DraftOperation => ({
+  const add = <T extends DraftOperation>(operation: T): T => ({
     ...operation,
     todos: [
       ...operation.todos,
@@ -3167,7 +4828,9 @@ function withOmissions(
     read: add(operations.read),
     update: operations.update && add(operations.update),
     laterUpdates: operations.laterUpdates?.map(add),
+    laterReads: operations.laterReads?.map(add),
     delete: add(operations.delete),
+    beforeDelete: operations.beforeDelete,
   };
 }
 
@@ -3227,6 +4890,11 @@ function resourceImports(
         "ResourceNotFoundError",
         ...(context.spec?.deletionRefused
           ? ["ResourceDeletionRefusedError"]
+          : []),
+        ...(Object.values(context.spec?.fields ?? {}).some(
+          (field) => field.rejectClear,
+        )
+          ? ["isUnknownAfterApply"]
           : []),
       ],
     },
@@ -3305,10 +4973,22 @@ function schemaItems(
       .ancestors(path)
       .some((ancestor) => index.get(ancestor).role !== "output");
   };
+  // An update that takes the members of an object one by one also needs those
+  // that only it requires.
+  const updateRequires = (path: string) => {
+    const top = topField(index, path);
+    const call = params.find((param) => param.path === top)?.update?.call;
+    return Boolean(
+      context.spec &&
+      call?.sends.some((entry) => isMapped(entry) && entry.field === path) &&
+      isRequiredBy(index.get(path), call.name),
+    );
+  };
   const emitter = new BlueprintEmitter(
     index,
     excluded,
-    (path) => isRequiredBy(index.get(path), create.call.name),
+    (path) =>
+      isRequiredBy(index.get(path), create.call.name) || updateRequires(path),
     context.layout.timestamp,
     context.spec?.omitFields,
   );
@@ -3349,7 +5029,16 @@ function schemaItems(
 
 // Returns the field with the default to document. The default in the decisions
 // replaces the blueprint's `readWhenNeverSet`. A required field has no default.
-function documented({ field, required }: Param, unset: unknown): Field {
+function documented({ field, required, tags }: Param, unset: unknown): Field {
+  if (tags?.restore) {
+    const warning =
+      "Each update removes the tags that aren't in the config, also those that someone else added.";
+    return {
+      ...field,
+      description: [field.description, warning].filter(Boolean).join(" "),
+      readWhenNeverSet: undefined,
+    };
+  }
   if (required) return { ...field, readWhenNeverSet: undefined };
   if (unset === undefined) return field;
   const value =
@@ -3572,6 +5261,43 @@ function newTokens(context: CallContext, operation: DraftOperation): string[] {
   );
 }
 
+/**
+ * Returns the options with which a read asks for parts of the resource that AWS
+ * leaves out by default, such as `include: ["TAGS"]` of an ECS service. Without
+ * them, deploy would take the tags for missing and never remove one. A read
+ * doesn't ask for what deploy doesn't compare, such as the value of an API key.
+ */
+function includedParts(
+  context: Pick<CallContext, "blueprint" | "spec">,
+  { lifecycle, call }: DraftOperation,
+  params: Param[],
+): [string, string][] {
+  const { blueprint, spec } = context;
+  if (!spec || blueprint.provider !== "AWS" || lifecycle !== "read") return [];
+  return call.sends.flatMap((entry): [string, string][] => {
+    if (isMapped(entry) || !("type" in entry)) return [];
+    const { path, type } = entry;
+    if (/^include$/i.test(path) && type === "list<enum>" && entry.values) {
+      const values = entry.values.map(
+        (value) => `${JSON.stringify(value)} as const`,
+      );
+      return [[`[${values.join(", ")}]`, path]];
+    }
+    const part = /^(?:include|show)(\w+)$/i.exec(path)?.[1]?.toLowerCase();
+    return type === "boolean" &&
+      params.some(
+        (param) =>
+          param.propertyType === "param" &&
+          !param.immutable &&
+          !param.field.sensitive &&
+          !spec.fields[param.path]?.writeOnly &&
+          param.path.toLowerCase() === part,
+      )
+      ? [["true", path]]
+      : [];
+  });
+}
+
 /** Whether a request entry is an idempotency token without a field. */
 function isToken(entry: Call["sends"][number]): boolean {
   return (
@@ -3612,20 +5338,132 @@ function tokenReplayProblem(
   }
 }
 
+/**
+ * Returns why the decisions can't give a request entry a fixed value, if so. The
+ * value must not decide which resource a call finds, nor hide a field of the
+ * config.
+ */
+function sentValueProblem(
+  blueprint: Blueprint,
+  operation: DraftOperation,
+  path: string,
+  value: Decisions["sendValues"][number]["value"],
+): string | undefined {
+  const { call, lifecycle } = operation;
+  const entry = call.sends.find((send) => send.path === path);
+  if (blueprint.provider !== "AWS") return "only an AWS call can have one";
+  if (!entry) return "the call doesn't take it";
+  if (isMapped(entry)) return `it sets ${entry.field} of the resource`;
+  if (path.includes("[")) return "it is in an entry of a list";
+  const required = "required" in entry && entry.required;
+  if (
+    isToken(entry) ||
+    delayPaths(call).includes(path) ||
+    /^dry_?run$/i.test(path) ||
+    (lifecycle === "read" && !required && isReadOption(call, path))
+  ) {
+    return "codegen decides what to send for it";
+  }
+  const { type, values } = entry as { type?: string; values?: string[] };
+  const list = /^list<(.*)>$/.exec(type ?? "")?.[1];
+  const entries = Array.isArray(value) ? value : [value];
+  const expected = {
+    boolean: "boolean",
+    integer: "number",
+    long: "number",
+    number: "number",
+    string: "string",
+    enum: "string",
+  }[list ?? type ?? ""];
+  if (
+    Boolean(list) !== Array.isArray(value) ||
+    entries.some(
+      (one) =>
+        typeof one !== expected || (values && !values.includes(String(one))),
+    )
+  ) {
+    return `the value isn't ${values ? `one of ${values.join(", ")}` : `of the type ${type}`}`;
+  }
+  return undefined;
+}
+
+/** Whether the decisions give the value to this operation. */
+function isValueOf(
+  entry: Pick<Decisions["sendValues"][number], "call" | "operation">,
+  { call, lifecycle }: DraftOperation,
+): boolean {
+  return (
+    entry.call === call.name && (entry.operation ?? lifecycle) === lifecycle
+  );
+}
+
+/**
+ * Returns the input that a request option belongs to, if any. One call can take
+ * it without a mapping when another call sets the field with it, and a fixed
+ * value would then hide what the config says.
+ */
+function fieldOfOption(index: FieldIndex, path: string): string | undefined {
+  const mapped = index.blueprint.calls
+    .flatMap((call) => call.sends)
+    .filter(isMapped)
+    .find((entry) => entry.path === path);
+  if (mapped) return mapped.field;
+  return index
+    .children("")
+    .find(
+      (field) =>
+        index.get(field).role === "input" &&
+        field.toLowerCase() === path.toLowerCase(),
+    );
+}
+
+/** Returns the values that the decisions say a request always has. */
+function sentValues(
+  { spec }: CallContext,
+  operation: DraftOperation,
+): [string, string][] {
+  return (spec?.sendValues ?? [])
+    .filter((entry) => isValueOf(entry, operation))
+    .map(({ path, value }) => [fixedValue(value), path]);
+}
+
+function fixedValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(fixedValue).join(", ")}]`;
+  // A literal type, because the client has one for the values of an enum.
+  return `${JSON.stringify(value)}${typeof value === "string" ? " as const" : ""}`;
+}
+
+/** Matches a list of the entries that a call failed for. */
+const FAILURES =
+  /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures|errordetails))$/i;
+
+/**
+ * Matches what a Cloudflare call reports about itself inside a result. The
+ * client checks only the `success` and the `errors` next to the result.
+ */
+const CLOUDFLARE_FAILURES =
+  /^result\.(success|errors?|un(successful|processed)\w*|fail(ures|ed)\w*|invalid\w*)$/;
+
 /** A mapping whose path is in the method's input, with the blueprint's path. */
 type SentMapping = Mapping & { blueprintPath: string };
 
 /**
- * Returns the paths at which an AWS call lists the entries of the request that
- * it failed for. Such a call answers without an error. A list that the read maps
- * to the same field is a part of the resource's state.
+ * Returns the paths at which a call lists the entries of the request that it
+ * failed for. Such a call answers without an error. A list that the read maps to
+ * the same field is a part of the resource's state.
  */
 function failurePaths(
   blueprint: Blueprint,
   { call }: DraftOperation,
   read: DraftOperation,
 ): string[] {
-  if (blueprint.provider !== "AWS") return [];
+  if (blueprint.provider !== "AWS") {
+    const reported = call.returns
+      .filter((entry) => !isMapped(entry))
+      .map(({ path }) => path.split("[]")[0]!)
+      .filter((path) => CLOUDFLARE_FAILURES.test(path));
+    return [...new Set(reported)].map(outputPath(blueprint, call));
+  }
   const fields = read.call.returns.filter(isMapped).map(({ field }) => field);
   // Some blueprints have only the members of the entries, as `failed[].reason`.
   const listOf = (path: string) => path.split("[]")[0]!;
@@ -3641,15 +5479,11 @@ function failurePaths(
   const paths = call.returns
     .map(({ path }) => listOf(path))
     .filter((path) => !state.includes(path))
-    .filter((path) =>
-      /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
-        path,
-      ),
-    );
+    .filter((path) => FAILURES.test(path));
   return [...new Set(paths)];
 }
 
-/** Returns the statements that throw if an AWS call lists failures. */
+/** Returns the statements that throw if a call lists failures. */
 function failureChecks(
   context: CallContext,
   operation: DraftOperation,
@@ -3658,7 +5492,7 @@ function failureChecks(
   if (!context.spec) return [];
   return failurePaths(context.blueprint, operation, read).map(
     (path) =>
-      `checkFailures(${JSON.stringify(operation.call.name)}, output${propertyAccess(path)});`,
+      `checkFailures(${JSON.stringify(operation.call.name)}, output${context.blueprint.provider === "AWS" ? "" : "?"}${propertyAccess(path)});`,
   );
 }
 
@@ -3708,15 +5542,45 @@ function unchangedBy(field: Field, call: Call): boolean {
 }
 
 /**
- * Whether an update repeats the value that the create sent. The call requires a
+ * Whether an update repeats the value that the create sent, because it takes a
  * field that it isn't known to change, such as the type of the resource. The
- * param is immutable, so the value is always the same.
+ * param is immutable, so the value is always the same. Without it, the call
+ * could refuse the request or reset the field.
+ *
+ * An object can have members that the update doesn't take, so it is repeated
+ * only if the call requires it. A token such as `UpdateToken` changes with each
+ * update, and a field such as `Condition` or `VersionBump` is about one request.
+ * For Cloudflare, the decisions must say that a change replaces the resource.
  */
-function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
+export function repeats(
+  blueprint: Blueprint,
+  field: Field,
+  call: Call,
+  choice?: Decisions["fields"][string],
+): boolean {
+  if (isUpdated(field)) return false;
+  if (isRequiredBy(field, call.name)) return true;
+  if (unchangedBy(field, call)) return false;
+  return blueprint.provider === "AWS"
+    ? !/\b(object|json)\b/.test(field.type) &&
+        !/(token|hash|etag|version(id)?|condition|bump)$/i.test(field.name)
+    : Boolean(choice?.replace || choice?.rejectReplace);
+}
+
+/** Whether an update sends the param only because it repeats the value. */
+function isRepeated(
+  { blueprint, index }: Context,
+  param: Param,
+  call: Call,
+  spec: Decisions,
+): boolean {
   return (
-    blueprint.provider === "AWS" &&
-    !isUpdated(field) &&
-    isRequiredBy(field, call.name)
+    !param.role &&
+    !param.tags &&
+    param.immutable &&
+    param.propertyType === "param" &&
+    sentFields(index, call).includes(param.path) &&
+    repeats(blueprint, param.field, call, spec.fields[param.path])
   );
 }
 
@@ -3950,6 +5814,9 @@ function updateSource(
       if (choice?.clear !== undefined) {
         return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
       }
+      if (choice?.rejectClear && isRequiredBy(param.field, update.call.name)) {
+        return `params.${param.name}!`;
+      }
       return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
     }
     const unset = param.field.clearRequest?.value;
@@ -4028,6 +5895,7 @@ function requestBuilders(
             String(context.spec!.applyImmediately),
             path,
           ]),
+          ...sentValues(context, operation),
         ]
       : [];
   createEntries.push(...tokens(create));
@@ -4039,6 +5907,37 @@ function requestBuilders(
     omitted,
     true,
   );
+  const laterReads = (operations.laterReads ?? []).map(
+    (later) =>
+      `const ${camel(later.call.name)}Request = (key: ${name}Key): ${client.inputType(later.call)} => (${literal(
+        [
+          ...requestEntries(
+            context.index,
+            later,
+            params,
+            fromKey,
+            omitted,
+            true,
+            true,
+          ),
+          ...includedParts(context, later, params),
+          ...sentValues(context, later),
+        ],
+        later.call.name,
+      )});`,
+  );
+  for (const { path, values } of shape.options ?? []) {
+    readEntries.push([
+      `[${values.map((value) => `${JSON.stringify(value)} as const`).join(", ")}]`,
+      path,
+    ]);
+  }
+  readEntries.push(
+    ...includedParts(context, read, params).filter(
+      ([, path]) => !shape.options?.some((option) => option.path === path),
+    ),
+  );
+  readEntries.push(...sentValues(context, read));
   const deleteEntries = requestEntries(
     context.index,
     operations.delete,
@@ -4053,23 +5952,30 @@ function requestBuilders(
   const sameKey = JSON.stringify(readEntries) === JSON.stringify(deleteEntries);
   const request = (operation: DraftOperation, entries: [string, string][]) =>
     literal(entries, operation.call.name);
+  // An AWS client's type is a union if the call needs one of several fields, such
+  // as `MetricName` or `Metrics`. The params don't say which, and the service
+  // refuses a request without any.
+  const asInput = ({ call }: DraftOperation) =>
+    context.spec &&
+    context.blueprint.provider === "AWS" &&
+    (call.requiresAtLeastOneOf || call.inputChoices)
+      ? ` as ${client.inputType(call)}`
+      : "";
 
   const takesOutput = new Set<string>();
   if (withOutput(deleteEntries)) takesOutput.add(operations.delete.call.name);
-  const types = [client.inputType(create.call)];
+  const types = [
+    client.inputType(create.call),
+    ...(operations.laterReads ?? []).map(({ call }) => client.inputType(call)),
+  ];
   const code = [
-    `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
+    ...laterReads,
+    `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)}${asInput(create)});`,
   ];
   for (const update of updates) {
     const repeated = context.spec
-      ? params.filter(
-          (param) =>
-            !param.role &&
-            !param.tags &&
-            param.immutable &&
-            param.propertyType === "param" &&
-            sentFields(context.index, update.call).includes(param.path) &&
-            repeats(context.blueprint, param.field, update.call),
+      ? params.filter((param) =>
+          isRepeated(context, param, update.call, context.spec!),
         )
       : [];
     const paramsType = [
@@ -4100,7 +6006,7 @@ function requestBuilders(
     types.push(client.inputType(update.call));
     if (withOutput(updateEntries)) takesOutput.add(update.call.name);
     code.push(
-      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
+      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)}${asInput(update)});`,
     );
   }
   code.push(
@@ -4172,12 +6078,11 @@ function readParams(
         "text",
       );
       const unset = context.spec && valueOfNull(param, context.spec);
-      const outputs =
-        context.spec && context.blueprint.provider === "AWS"
-          ? outputsInside(context.index, param.path).map((path) =>
-              path.slice(param.path.length).replace(/^\./, ""),
-            )
-          : [];
+      const outputs = context.spec
+        ? outputsInside(context.index, param.path).map((path) =>
+            path.slice(param.path.length).replace(/^\./, ""),
+          )
+        : [];
       const input = outputs.length
         ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
         : value;
@@ -4250,14 +6155,7 @@ function readLookup(
   deletedWhenSet?: string,
   generated = false,
 ): { check: string; value: string; todos: string[] } {
-  if (generated && shape.list !== undefined) {
-    return {
-      check: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
-      value: "output",
-      todos: [],
-    };
-  }
-  if (shape.list === undefined) {
+  if (generated || shape.list === undefined) {
     const deleted = shape.members.find(
       (entry) => entry.field === deletedWhenSet,
     );
@@ -4266,7 +6164,10 @@ function readLookup(
       ...(deleted
         ? [`output.${deleted.path.replace(/\./g, "?.")} != null`]
         : []),
-      ...(shape.deleted ? [isDeleted("output", shape.deleted)] : []),
+      // The search of a list leaves out the deleted resources itself.
+      ...(shape.deleted && shape.list === undefined
+        ? [isDeleted("output", shape.deleted)]
+        : []),
     ].join(" || ");
     return {
       check: `      if (${missing}) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }`,
@@ -4380,6 +6281,7 @@ function operationBodies(
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
+    operations.beforeDelete ||
     (spec &&
       (checksOf(remove).length > 0 ||
         shape.list !== undefined ||
@@ -4406,7 +6308,12 @@ function operationBodies(
             ]),
             "mapToStandardError",
           )}`
-      : "";
+      : context.lookup
+        ? `
+      if (await findExisting(params)) {
+        throw new Error("Refusing to take over an existing ${context.name} with the same ${lookupNames(context, params)}.");
+      }`
+        : "";
   const outputFor = ({ call }: DraftOperation) =>
     takesOutput.has(call.name) ? ", await readOutput(key)" : "";
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key${outputFor(remove)})`;
@@ -4416,7 +6323,7 @@ function operationBodies(
     : client.outputType(read.call);
   const readOutput = `      let output: ${outputType} | undefined;\n${tryCall(
     inList
-      ? `output = await ${findInList(client, read.call, readRequest, shape, keys, context.blueprint.provider === "AWS")};`
+      ? `output = await ${findInList(client, read.call, readRequest, shape, keys, spec?.keyFields)};`
       : `output = await ${call(read, readRequest)};`,
     handler(read, [
       `if (known?.kind !== "not found") {`,
@@ -4425,7 +6332,14 @@ function operationBodies(
     ]),
     "mapToStandardError",
   )}\n${lookup.check}`;
+  const before = operations.beforeDelete;
+  const removal = waits?.delete || before?.wait;
   const helpers: string[] = [];
+  if (context.lookup) {
+    helpers.push(existingLookup(context, context.lookup, params));
+    matchError = true;
+    mappers.add("mapToStandardError");
+  }
   if (sharedRead) {
     helpers.push(
       `const readOutput = async (key: ${context.name}Key) => {\n${readOutput}\n      return ${lookup.value};\n};`,
@@ -4446,6 +6360,25 @@ function operationBodies(
         : []),
     );
   }
+  // The read has found the resource, so this can't be for a missing one. Deploy
+  // would make the resource again if it took the error for that.
+  const laterReads = (operations.laterReads ?? []).map((later) => {
+    const own = camel(later.call.name);
+    helpers.push(
+      `const ${own}Read = async (key: ${context.name}Key) => {\n${tryCall(
+        `return ${own}Params(await ${call(later, `${own}Request(key)`)});`,
+        [
+          `const known = matchError(error, ${client.method(later.call)});`,
+          "throw mapToStandardError(error, { known });",
+        ],
+        "mapToStandardError",
+      )}\n};`,
+    );
+    return `, ...(await ${own}Read(key))`;
+  });
+  const later = laterReads.join("");
+  // An update or a delete by the key would change another kind of resource.
+  const sameKind = shape.others ? "      await readOutput(key);\n" : "";
   const code = [
     `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${preflight}\n${tryCall(
       created
@@ -4462,15 +6395,15 @@ function operationBodies(
           ]
         : ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
-      !preflight || sharedRead,
+      !preflight || sharedRead || Boolean(context.lookup),
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
-        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
-    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
+    `${todoLines(remove.todos, "    ")}    delete: async (key${removal ? ", _state, context" : ""}) => ${body(removal)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${sameKind}${before ? prepared(before) : ""}${tryCall(
       deleted(),
       handler(remove, [
         ...(checksOf(remove).length
@@ -4487,7 +6420,8 @@ function operationBodies(
         "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
-    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(waits?.delete)},`,
+      !before,
+    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(removal)},`,
   ];
   return { code, helpers, matchError, mappers };
 
@@ -4530,17 +6464,70 @@ ${failed ? checkState(failed) : ""}        throw waiting("the service to delete 
 `;
   }
 
+  // Makes the call that the delete needs first. The attempts after it wait for
+  // its result, and don't make it again. The call can find no resource although
+  // the read does, such as a part that is already gone. The delete goes on then.
+  function prepared({ call, when, entries, wait }: BeforeDelete): string {
+    const operation: DraftOperation = { lifecycle: "delete", call, todos: [] };
+    const reason = `"${call.name} of ${context.name}"`;
+    const made = tryCall(
+      make(operation, literal(entries, call.name)),
+      handler(operation, [
+        'if (known?.kind !== "not found") throw mapToStandardError(error, { known });',
+        ...(wait ? ["found = false;"] : []),
+      ]),
+      "mapToStandardError",
+      false,
+    );
+    return `${client.setup ? `      ${client.setup}\n` : ""}      const current = await readOutput(key).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (!current) return;
+      const needed = ${JSON.stringify(when.values)}.includes(String(current.${when.path.replace(/\./g, "?.")}));
+${
+  wait
+    ? `      if (context?.preparing) {
+        const state = String(current.${wait.path.replace(/\./g, "?.")});
+        checkState("${context.name}", state, ${JSON.stringify({ changing: [], failed: wait.failed })}, context);
+        if (needed || !${JSON.stringify(wait.ready)}.includes(state)) throw waiting(${reason}, context);
+      } else `
+    : "      "
+}if (needed) {
+${wait ? "        let found = true;\n" : ""}${made}
+${wait ? `        if (found) throw waiting(${reason}, context, { preparing: true });\n` : ""}      }
+${
+  wait?.changing.length
+    ? `      else checkState("${context.name}", String(current.${wait.path.replace(/\./g, "?.")}), ${JSON.stringify({ changing: wait.changing, failed: [] })}, context);\n`
+    : ""
+}`;
+  }
+
+  // `rejectChange` compares the config with the params of the last finished
+  // deploy. They lack a value that an interrupted update might have set, but
+  // the next patch contains its field.
+  function refusedRemovals(): string {
+    return params
+      .filter((param) => spec?.fields[param.path]?.rejectClear)
+      .map(
+        ({ path, name }) =>
+          `      if (${JSON.stringify(name)} in patch && params.${name} === undefined) throw new Error(${JSON.stringify(spec!.fields[path]!.rejectClear)});`,
+      )
+      .join("\n");
+  }
+
   function updateOperation(): string {
     if (operations.laterUpdates?.length) return updateOperations();
     const wait = update && waits?.updates[0];
     const sent =
       update &&
-      tryCall(
-        make(update, `updateRequest(key, params${outputFor(update)})`),
-        ["throw mapToStandardError(error);"],
-        "mapToStandardError",
-        !tags,
-      );
+      sameKind +
+        tryCall(
+          make(update, `updateRequest(key, params${outputFor(update)})`),
+          ["throw mapToStandardError(error);"],
+          "mapToStandardError",
+          !tags,
+        );
     const main = wait
       ? `      if (context?.updated) {
         const output = await readOutput(key);
@@ -4550,11 +6537,13 @@ ${sent}
       }`
       : sent;
     const last = wait ? ", _state, context" : "";
+    const refused = refusedRemovals();
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => ${body(wait)}\n${main}\n    ${bodyEnd(wait)},`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, ${refused ? "patch" : "_patch"}, params${last}) => ${body(wait)}\n${refused ? `${refused}\n` : ""}${main}\n    ${bodyEnd(wait)},`;
     }
     return [
       `    update: async (key, patch, params${last}) => ${body(wait)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(main
         ? [
@@ -4573,6 +6562,7 @@ ${sent}
   function updateOperations(): string {
     const updates = updatesOf(operations);
     const waiting = updates.some((_, i) => waits?.updates[i]);
+    const refused = refusedRemovals();
     const steps = updates.map((op, i) => {
       const names = params
         .filter((param) => param.update?.call.name === op.call.name)
@@ -4601,12 +6591,14 @@ ${checkState(wait)}        }`
     });
     return [
       `    update: async (key, patch, params${waiting ? ", _state, context" : ""}) => ${body(waiting)}`,
+      ...(refused ? [refused] : []),
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(waiting
         ? [
             '      const done = typeof context?.done === "number" ? context.done : 0;',
           ]
         : []),
+      ...(sameKind ? [sameKind.trimEnd()] : []),
       ...steps,
       ...(tags ? tagUpdate(tags) : []),
       `    ${bodyEnd(waiting)},`,
@@ -4615,7 +6607,9 @@ ${checkState(wait)}        }`
 
   function tagUpdate(tags: TagsCode): string[] {
     return [
-      `      if (!("${tags.name}" in patch)) return;`,
+      ...(tags.restore
+        ? ["      // The update might have removed the tags."]
+        : [`      if (!("${tags.name}" in patch)) return;`]),
       ...(tags.needsOutput
         ? ["      const output = await readOutput(key);"]
         : []),
@@ -4636,24 +6630,64 @@ function findInList(
   client: ClientWriter,
   call: Call,
   request: string,
-  { list, members, deleted }: ReadShape,
+  { list, others, members, deleted, failures }: ReadShape,
   keys: Param[],
-  isAws: boolean,
+  /** The fields that the decisions add to the key. */
+  added: string[] = [],
 ): string {
-  const numbered = !isAws && numberedPages(call);
-  const page = isAws ? pageOf(call) : undefined;
-  const entries = `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
   const own = keys.flatMap((param) => {
+    // The request has selected the place. An entry can have it in another form,
+    // such as the ARN of a cluster that the config gives by name.
+    const isSent = call.sends.some(
+      (entry) => isMapped(entry) && entry.field === param.path,
+    );
+    if (added.includes(param.path) && isSent) return [];
     const member = members.find((entry) => entry.field === param.path);
     return member && !member.path.includes("[")
-      ? [[`entry.${member.path.replace(/\./g, "?.")}`, `key.${param.name}`]]
+      ? [
+          [
+            `entry${member.path && `.${member.path.replace(/\./g, "?.")}`}`,
+            `key.${param.name}`,
+          ],
+        ]
       : [];
   });
-  if (numbered) {
-    return `findInPages(async (number) => { const page = await ${client.method(call)}({ ...${request}, page: number }); return { entries: ${entries}, info: page.result_info }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  return listSearch(
+    client,
+    call,
+    request,
+    { list, others, deleted, failures },
+    own.map(([entry]) => entry!),
+    own.map(([, key]) => key!),
+  );
+}
+
+/** Returns the expression that finds the entry with the wanted values. */
+function listSearch(
+  client: ClientWriter,
+  call: Call,
+  request: string | undefined,
+  { list, others, deleted, failures }: Omit<ReadShape, "members">,
+  found: string[],
+  wanted: string[],
+): string {
+  const page = pageOf(call);
+  const at = (list: string) =>
+    `page${list ? `.${list.replace(/\./g, "?.")}` : ""}`;
+  const entries = at(list!);
+  const keyOf = `(entry) => [${found.join(", ")}]`;
+  const taken = others?.map((list) => `...(${at(list)} ?? []).map(${keyOf})`);
+  const failed = failures?.map(
+    ({ list, missing }) =>
+      `...(${at(list)} ?? [])${missing ? `.filter((entry) => !${isDeleted("entry", missing)})` : ""}`,
+  );
+  if (numberedPages(call)) {
+    return `findInPages(async (number) => { const page = await ${client.method(call)}({ ${request ? `...${request}, ` : ""}page: number }); return { entries: ${entries}, info: page.result_info }; }, ${keyOf}, [${wanted.join(", ")}])`;
   }
-  const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""} }; }, (entry) => [${own.map(([entry]) => entry).join(", ")}], [${own.map(([, key]) => key).join(", ")}])`;
+  const input = page
+    ? `{ ${request ? `...${request}, ` : ""}${page.sent}: token }`
+    : (request ?? "{}");
+  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""}${failed ? `, failures: [${failed.join(", ")}]` : ""} }; }, ${keyOf}, [${wanted.join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */
@@ -4672,6 +6706,9 @@ type TagsCode = {
 
   /** Whether the update needs the read's `output` for these expressions. */
   needsOutput: boolean;
+
+  /** Whether every update sets the tags, as another call might remove them. */
+  restore: boolean;
 
   /** The call that reads the tags of the `target`, if the read doesn't. */
   list?: { call: Call; code: string };
@@ -4736,6 +6773,7 @@ function tagsCode(
     target,
     current: plan.list ? "await readTags(target)" : inRead,
     needsOutput: !key || !plan.list,
+    restore: plan.restore ?? false,
     list,
     tag: request(plan.tag, [
       [
@@ -4814,10 +6852,7 @@ function createdKey(
   // A create that sends one entry of a list body answers with a list too. The
   // blueprint doesn't record that the answer has an entry for each entry of
   // the request, so the create checks that it has one.
-  // Some Cloudflare creates of one resource answer with a list too.
-  const oneEntry =
-    sendsOneEntry(blueprint, create.call) ||
-    (context.spec !== undefined && blueprint.provider === "Cloudflare");
+  const oneEntry = !context.spec && sendsOneEntry(blueprint, create.call);
   let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
@@ -4834,7 +6869,25 @@ function createdKey(
     if (oneEntry && path.startsWith("[].")) {
       inList = true;
       path = path.slice(3);
-    } else if (path.includes("[]")) {
+    } else if (context.spec) {
+      // `generate` has checked that the create makes one resource.
+      const entry = /^([^[]*)\[\]\.?([^[]*)$/.exec(path);
+      if (entry) {
+        const list = entry[1]
+          ? `output.${entry[1].replace(/\./g, "?.")}`
+          : "output";
+        const member = entry[2]?.replace(/\./g, "?.");
+        const shown = param.field.sensitive
+          ? "${created.length} values"
+          : '[${created.join(", ")}]';
+        guards.push(
+          `const created = ${list}${member ? `?.map((entry) => entry.${member})` : ""} ?? [];`,
+          `if (created.length !== 1 || created[0] == null${param.field.type === "string" ? ' || created[0] === ""' : ""}) { throw new Error(\`Create returned ${shown} instead of one ${param.name}. Check the provider before retrying.\`); }`,
+        );
+        return `${param.name}: created[0]`;
+      }
+    }
+    if (path.includes("[]")) {
       throw new Error(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );

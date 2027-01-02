@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/ec2/snapshot",
+  "level": "untested",
+  "updateCalls": [],
+  "deletes": "backup",
+  "createCall": "CreateSnapshot",
+  "omitRequests": ["DryRun", "OwnerIds", "RestorableByUserIds"],
+  "fields": {
+    "VolumeId": {
+      "external": true
+    }
+  }
+}

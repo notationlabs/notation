@@ -1,0 +1,359 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateOpenIDConnectProviderInput,
+  UpdateOpenIDConnectProviderThumbprintInput,
+  GetOpenIDConnectProviderOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMOpenIdConnectProviderKey = {
+  Arn: string;
+};
+
+export type IAMOpenIdConnectProviderCreateParams = {
+  Url: string;
+  ClientIDList?: Array<string>;
+  ThumbprintList: Array<string>;
+  Tags?: v.InferOutput<(typeof iamOpenIdConnectProviderItems)["Tags"]["value"]>;
+  ContextProvider?: v.InferOutput<
+    (typeof iamOpenIdConnectProviderItems)["ContextProvider"]["value"]
+  >;
+  IdentityCenterInstanceArn?: string;
+};
+
+export type IAMOpenIdConnectProviderUpdateParams = {
+  ThumbprintList: Array<string>;
+};
+
+export type IAMOpenIdConnectProviderReadResult = {
+  CreateDate?: Date;
+  IdentityStoreArn?: string;
+};
+
+export type IAMOpenIdConnectProviderSchema = {
+  Key: IAMOpenIdConnectProviderKey;
+  CreateParams: IAMOpenIdConnectProviderCreateParams;
+  UpdateParams: IAMOpenIdConnectProviderUpdateParams;
+  ReadResult: IAMOpenIdConnectProviderReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Arn.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const iamOpenIdConnectProvider = resource<IAMOpenIdConnectProviderSchema>({
+  type: "aws/iam/IAMOpenIdConnectProvider",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamOpenIdConnectProviderItems = {
+  /** The Amazon Resource Name (ARN) of the new IAM OpenID Connect provider that is created. */
+  Arn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: HTTPS issuer URL of 1 to 255 characters. A path is allowed.
+  //   Query parameters are forbidden. AWS advises against specifying a port.
+  /**
+   * The URL of the identity provider.
+   *
+   * Constraint: HTTPS issuer URL of 1 to 255 characters. A path is allowed. Query parameters are forbidden. AWS advises against specifying a port.
+   */
+  Url: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddClientIDToOpenIDConnectProvider,
+  //   RemoveClientIDFromOpenIDConnectProvider, which the update doesn't make.
+  // TODO: check: each entry 1 to 255 characters.
+  /**
+   * Provides a list of client IDs, also known as audiences.
+   *
+   * Constraint: each entry 1 to 255 characters
+   */
+  ClientIDList: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: required, since UpdateOpenIDConnectProviderThumbprint refuses a
+  //   request without it, though CreateOpenIDConnectProvider accepts one.
+  // TODO: check: each entry 40 characters.
+  // TODO: a change removes the entries that it leaves out.
+  /**
+   * A list of server certificate thumbprints for the OpenID Connect (OIDC) identity provider's server certificates.
+   *
+   * Constraint: each entry 40 characters
+   */
+  ThumbprintList: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by TagOpenIDConnectProvider,
+  //   UntagOpenIDConnectProvider, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$.
+  /**
+   * A list of tags that you want to attach to the new IAM OpenID Connect (OIDC) provider.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key name that can be used to look up or retrieve the associated value.
+         *
+         * Constraint: 1 to 128 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$
+         */
+        Key: v.string(),
+        /**
+         * The value associated with this tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateOpenIDConnectProvider, which
+  //   the update doesn't make.
+  // TODO: ContextProvider.KeyDefinitionList: check: 0 to 10 entries.
+  // TODO: ContextProvider.KeyDefinitionList[].SourceKey: check: 1 to 128
+  //   characters.
+  // TODO: ContextProvider.KeyDefinitionList[].TargetKey: check: 1 to 128
+  //   characters.
+  // TODO: ContextProvider.SubjectSourceKey: check: 1 to 128 characters.
+  // TODO: ContextProvider.SubjectTypeValue: check: 0 to 128 characters.
+  // TODO: ContextProvider.SubjectTypeSourceKey: check: 1 to 128 characters.
+  /** The trusted identity propagation context provider configuration to associate with the OpenID Connect (OIDC) provider. */
+  ContextProvider: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * A list of source-to-target key mappings that define how keys from the external identity provider's assertion or token are mapped into trusted context keys.
+       *
+       * Constraint: 0 to 10 entries
+       */
+      KeyDefinitionList: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The key in the external identity provider's assertion or token to read the value from.
+             *
+             * Constraint: 1 to 128 characters
+             */
+            SourceKey: v.string(),
+            /**
+             * The trusted context key to map the source value into.
+             *
+             * Constraint: 1 to 128 characters
+             */
+            TargetKey: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /**
+       * The source key that is used to derive the subject for the injected trusted context.
+       *
+       * Constraint: 1 to 128 characters
+       */
+      SubjectSourceKey: v.string(),
+      /**
+       * A static value for the subject type, such as user or workload.
+       *
+       * Constraint: 0 to 128 characters
+       */
+      SubjectTypeValue: v.optional(v.string()),
+      /**
+       * The source key that supplies the subject type from the external identity provider's assertion or token.
+       *
+       * Constraint: 1 to 128 characters
+       */
+      SubjectTypeSourceKey: v.optional(v.string()),
+    }),
+  },
+  // TODO: immutable, since it is changed by UpdateOpenIDConnectProvider, which
+  //   the update doesn't make.
+  // TODO: check: 10 to 1224 characters.
+  /**
+   * The Amazon Resource Name (ARN) of the IAM Identity Center instance to associate with the OpenID Connect (OIDC) provider.
+   *
+   * Constraint: 10 to 1224 characters
+   */
+  IdentityCenterInstanceArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time when the IAM OIDC provider resource object was created in the Amazon Web Services account. */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) of the identity store that is resolved from the associated IAM Identity Center instance. */
+  IdentityStoreArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMOpenIdConnectProviderCreateParams,
+): CreateOpenIDConnectProviderInput => ({
+  Url: params.Url,
+  ClientIDList: params.ClientIDList,
+  ThumbprintList: params.ThumbprintList,
+  Tags: params.Tags,
+  ContextProvider: params.ContextProvider,
+  IdentityCenterInstanceArn: params.IdentityCenterInstanceArn,
+});
+
+const updateRequest = (
+  key: IAMOpenIdConnectProviderKey,
+  params: IAMOpenIdConnectProviderUpdateParams,
+): UpdateOpenIDConnectProviderThumbprintInput => ({
+  OpenIDConnectProviderArn: key.Arn,
+  ThumbprintList: params.ThumbprintList,
+});
+
+const keyRequest = (key: IAMOpenIdConnectProviderKey) => ({
+  OpenIDConnectProviderArn: key.Arn,
+});
+
+const readParams = (output: GetOpenIDConnectProviderOutput) => ({
+  Url: output.Url,
+  ClientIDList: output.ClientIDList,
+  ThumbprintList: output.ThumbprintList,
+  Tags: output.Tags,
+  ContextProvider: output.ContextProvider,
+  IdentityCenterInstanceArn: output.IdentityCenterInstanceArn,
+  CreateDate: output.CreateDate,
+  IdentityStoreArn: output.IdentityStoreArn,
+});
+
+/**
+ * An OpenID Connect identity provider registered in IAM.
+ *
+ * Follows the blueprint `aws/iam/open-id-connect-provider` at version 1.0.0.
+ */
+export const IAMOpenIdConnectProvider = iamOpenIdConnectProvider
+  .defineSchema(iamOpenIdConnectProviderItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   EntityAlreadyExistsException already exists.
+    // TODO: An invalid tag or a tag count over the limit rejects the entire
+    //   creation request.
+    // TODO: Specifying an IAM Identity Center instance at creation requires a
+    //   context provider in the same request.
+    // TODO: If the caller omits thumbprints, IAM retrieves the thumbprint of
+    //   the top intermediate CA. IAM uses its trusted root store for the JWKS
+    //   endpoint when possible.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        const output = await iam.createOpenIDConnectProvider(
+          createRequest(params),
+        );
+        return { Arn: output.OpenIDConnectProviderArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetOpenIDConnectProvider, make ListOpenIDConnectProviderTags.
+    read: async (key) => {
+      let output: GetOpenIDConnectProviderOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getOpenIDConnectProvider(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getOpenIDConnectProvider);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "IAMOpenIdConnectProvider was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateOpenIDConnectProviderThumbprint only when When replacing
+    //   certificate thumbprints.
+    // TODO: before UpdateOpenIDConnectProviderThumbprint, make
+    //   AddClientIDToOpenIDConnectProvider when When adding a client ID.
+    // TODO: before UpdateOpenIDConnectProviderThumbprint, make
+    //   RemoveClientIDFromOpenIDConnectProvider when When removing a client ID.
+    // TODO: after UpdateOpenIDConnectProviderThumbprint, make
+    //   UpdateOpenIDConnectProvider when When changing trusted identity
+    //   propagation.
+    // TODO: after UpdateOpenIDConnectProviderThumbprint, make
+    //   TagOpenIDConnectProvider when When adding tags or changing tag values.
+    // TODO: after UpdateOpenIDConnectProviderThumbprint, make
+    //   UntagOpenIDConnectProvider when When removing tag keys.
+    // TODO: Change the context provider and IAM Identity Center association in
+    //   separate requests. Remove any IAM Identity Center association in a
+    //   separate request before removing the context provider.
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.updateOpenIDConnectProviderThumbprint(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: IAM leaves the role trust policies that refer to the provider in
+    //   place. Attempts to assume those roles through the deleted provider fail.
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteOpenIDConnectProvider(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteOpenIDConnectProvider);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IAMOpenIdConnectProviderInstance = InstanceType<
+  typeof IAMOpenIdConnectProvider
+>;

@@ -10,6 +10,7 @@ export function isErrorWithCode(
   );
 }
 
+export { checkFailures } from "./check-failures";
 export { findEntry } from "./find-entry";
 export { setEntry } from "./set-entry";
 export { sortedJson } from "./sorted-json";
@@ -29,3 +30,4 @@ export {
   type NameSafe,
 } from "./id";
 export { awsPartition } from "./aws-partition";
+export { withoutOutputs } from "./without-outputs";

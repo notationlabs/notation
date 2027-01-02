@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/gamelift/matchmaking-rule-set",
+  "level": "untested",
+  "deletes": false
+}

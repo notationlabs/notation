@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/codestar-notifications/notification-rule",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "Arn"
+  },
+  "updateCalls": ["UpdateNotificationRule"],
+  "omitRequests": ["ClientRequestToken"],
+  "fields": {
+    "Status": {
+      "clear": "ENABLED"
+    },
+    "Targets": {
+      "external": true
+    },
+    "EventTypeIds": {
+      "writeOnly": true
+    }
+  }
+}

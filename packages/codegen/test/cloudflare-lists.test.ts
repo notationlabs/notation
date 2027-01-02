@@ -66,4 +66,75 @@ describe("a Cloudflare resource that a read finds in a list", () => {
       bloodCode([{ source: "key", plan }], [load("stream/signing-key")]),
     ).toThrow("finds the resource in a list");
   });
+
+  it("can't lose a parameter of the call's path", () => {
+    const at = "external_script_id";
+    const b = load("workers-builds/trigger");
+    expect(() => make(b, { omitRequests: [at] })).toThrow(`needs ${at}`);
+    const removed = structuredClone(load("stream/signing-key"));
+    const call = removed.calls.find(({ name }) => name.startsWith("DELETE "))!;
+    const name = `${call.name}/{${at}}`;
+    call.sends.push({ path: at, in: "path", type: "string" } as never);
+    const text = JSON.stringify(removed).replaceAll(
+      JSON.stringify(call.name),
+      JSON.stringify(name),
+    );
+    expect(() => make(JSON.parse(text), { omitRequests: [at] })).toThrow(
+      `Unmapped request field ${at}. The call's path needs it`,
+    );
+  });
+
+  it("is missing if the entry says that it is deleted", () => {
+    const b = load("stream/signing-key");
+    const { code } = make(b, { deletedWhenSet: "created" });
+    expect(code).toMatch(/if \(!output \|\| output\.created != null\)/);
+  });
+});
+
+describe("a Cloudflare create that answers with a list", () => {
+  const ramp = load("magic-transit/cf1-site-ramp");
+  const fields = {
+    cf1_site_id: { external: true },
+    source_ramp_id: { external: true },
+    type: { name: "RampType" },
+  };
+
+  it("needs evidence that the list has only the new resource", () => {
+    expect(() => make(ramp, { fields })).toThrow(
+      "each request makes exactly one new resource, and that the answer lists only that resource",
+    );
+  });
+
+  it("gives the keys in its error if the list has others", async () => {
+    const { code } = make(ramp, { fields, newKeyEvidence: "test evidence" });
+    const check = /const created = [^]+?\n\s+return \{[^}]+\};/.exec(code)![0];
+    const created = new Function("output", check) as (o: unknown) => object;
+    expect(created([{ id: "a" }])).toEqual({ Cf1SiteRampId: "a" });
+    expect(() => created([{ id: "a" }, { id: "b" }])).toThrow("[a, b]");
+    expect(() => created([])).toThrow("instead of one");
+    expect(() => created(null)).toThrow("instead of one");
+  });
+});
+
+describe("a Cloudflare call that reports a failure in its result", () => {
+  const b = structuredClone(load("stream/signing-key"));
+  const reports = (method: string) => {
+    const copy = structuredClone(b);
+    copy.calls
+      .find(({ name }) => name.startsWith(method))!
+      .returns.push({ path: "result.success", type: "boolean" } as never);
+    return copy;
+  };
+
+  it("fails the delete", () => {
+    expect(make(reports("DELETE "), {}).code).toMatch(
+      /checkFailures\([^;]+output\?\.success,?\s*\)/,
+    );
+  });
+
+  it("is refused if a create could lose the resource", () => {
+    expect(() => make(reports("POST "), {})).toThrow(
+      "can make the resource and list what it failed for in success",
+    );
+  });
 });

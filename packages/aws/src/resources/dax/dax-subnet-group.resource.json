@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/dax/subnet-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SubnetGroupName": {
+      "pattern": "^[a-z](-?[a-z0-9])*$"
+    },
+    "Description": {
+      "required": true
+    },
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    }
+  }
+}

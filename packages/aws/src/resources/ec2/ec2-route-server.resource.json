@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ec2/route-server",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "RouteServerIds"],
+  "fields": {
+    "PersistRoutes": {
+      "required": true,
+      "writeOnly": true
+    },
+    "PersistRoutesDuration": {
+      "required": true
+    },
+    "SnsNotificationsEnabled": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/sagemaker/trial",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "TrialArn"
+  },
+  "fields": {
+    "DisplayName": {
+      "required": true
+    },
+    "ExperimentName": {
+      "external": true
+    },
+    "MetadataProperties": {
+      "external": true
+    }
+  },
+  "deletionRefused": "Remove the trial components of the trial first."
+}

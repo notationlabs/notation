@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/apigatewayv2/model",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ApiId": {
+      "external": true
+    }
+  }
+}

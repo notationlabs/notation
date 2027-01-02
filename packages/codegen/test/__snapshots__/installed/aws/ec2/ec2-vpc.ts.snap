@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ec2Client } from "src/resources/ec2/client";
+import type { EC2DhcpOptionsInstance } from "src/resources/ec2/ec2-dhcp-options";
 
 const values = (
   await optionalPackage("ec2", () => import("@notation/blueprints-aws-ec2/vpc"))
@@ -66,6 +67,11 @@ export type EC2VpcSchema = {
   ReadResult: EC2VpcReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2VpcDependencies = {
+  dHCPOptionSet: EC2DhcpOptionsInstance;
+};
+
 // TODO: write the update. The draft has none, since no step of the blueprint's
 //   update operation changes a param and sends only the key and params:
 //   ModifyVpcAttribute, ModifyVpcTenancy.
@@ -83,8 +89,6 @@ export type EC2VpcSchema = {
 //   set by AssociateDhcpOptions of aws/ec2/dhcp-options-association.
 // TODO: Tags is not a param, since CreateVpc doesn't send it. It is set by
 //   CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
-// TODO: depend on aws/ec2/dhcp-options, which has no resource in the package
-//   yet.
 const ec2Vpc = resource<EC2VpcSchema>({
   type: "aws/ec2/EC2Vpc",
   provider: "@notation/aws/resources/ec2",
@@ -599,96 +603,100 @@ const readParams = (
  *
  * Follows the blueprint `aws/ec2/vpc` at version 1.1.0.
  */
-export const EC2Vpc = ec2Vpc.defineSchema(ec2VpcItems).defineOperations({
-  // TODO: CreateDefaultVpc can make the step instead of CreateVpc.
-  // TODO: Supply an IPv4 CIDR directly or allocate it from an IPv4 IPAM pool.
-  //   EC2 canonicalizes an explicit CIDR. IPv6 is optional.
-  // TODO: CreateDefaultVpc provisions a /16 VPC and a default subnet in each
-  //   Availability Zone. EC2 allows one default VPC per Region.
-  // TODO: The default VPC is ready when its state is available.
-  // TODO: the request of CreateVpc leaves out TagSpecifications, which no
-  //   field maps. The tags to assign to the VPC.
-  // TODO: the request of CreateVpc leaves out
-  //   TagSpecifications[].ResourceType, which no field maps. The type of
-  //   resource to tag on creation.
-  // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags, which
-  //   no field maps. The tags to apply to the resource.
-  // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags[].Key,
-  //   which no field maps. The key of the tag.
-  // TODO: the request of CreateVpc leaves out
-  //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
-  //   tag.
-  // TODO: the request of CreateVpc leaves out DryRun, which no field maps.
-  //   Checks whether you have the required permissions for the action, without
-  //   actually making the request, and provides an error response.
-  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
-  //   an "already exists" error, and deploy takes the existing resource over.
-  //   Throw another error in the catch to fail instead.
-  create: async (params) => {
-    const ec2 = ec2Client();
-    try {
-      const output = await ec2.createVpc(createRequest(params));
-      return { VpcId: output.Vpc.VpcId };
-    } catch (error) {
-      throw mapToStandardCreateError(error);
-    }
-  },
+export const EC2Vpc = ec2Vpc
+  .defineSchema(ec2VpcItems)
+  .defineOperations({
+    // TODO: CreateDefaultVpc can make the step instead of CreateVpc.
+    // TODO: Supply an IPv4 CIDR directly or allocate it from an IPv4 IPAM pool.
+    //   EC2 canonicalizes an explicit CIDR. IPv6 is optional.
+    // TODO: CreateDefaultVpc provisions a /16 VPC and a default subnet in each
+    //   Availability Zone. EC2 allows one default VPC per Region.
+    // TODO: The default VPC is ready when its state is available.
+    // TODO: the request of CreateVpc leaves out TagSpecifications, which no
+    //   field maps. The tags to assign to the VPC.
+    // TODO: the request of CreateVpc leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags, which
+    //   no field maps. The tags to apply to the resource.
+    // TODO: the request of CreateVpc leaves out TagSpecifications[].Tags[].Key,
+    //   which no field maps. The key of the tag.
+    // TODO: the request of CreateVpc leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateVpc leaves out DryRun, which no field maps.
+    //   Checks whether you have the required permissions for the action, without
+    //   actually making the request, and provides an error response.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createVpc(createRequest(params));
+        return { VpcId: output.Vpc.VpcId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
 
-  // TODO: after DescribeVpcs, make DescribeVpcAttribute when Read the
-  //   selected attribute separately.
-  // TODO: the request of DescribeVpcs leaves out Filters, which no field
-  //   maps. The filters.
-  // TODO: the request of DescribeVpcs leaves out Filters[].Name, which no
-  //   field maps. The name of the filter.
-  // TODO: the request of DescribeVpcs leaves out Filters[].Values, which no
-  //   field maps. The filter values.
-  // TODO: the request of DescribeVpcs leaves out VpcIds, which no field maps.
-  //   The IDs of the VPCs.
-  // TODO: the request of DescribeVpcs leaves out NextToken, which no field
-  //   maps. The token returned from a previous paginated request.
-  // TODO: the request of DescribeVpcs leaves out MaxResults, which no field
-  //   maps. The maximum number of items to return for this request.
-  // TODO: the request of DescribeVpcs leaves out DryRun, which no field maps.
-  //   Checks whether you have the required permissions for the action, without
-  //   actually making the request, and provides an error response.
-  // TODO: DescribeVpcs sends no field of the key, so the request doesn't name
-  //   the resource.
-  // TODO: DescribeVpcs returns its result in pages, and the draft reads only
-  //   the first page.
-  read: async (key) => {
-    let output: DescribeVpcsOutput | undefined;
-    const ec2 = ec2Client();
-    try {
-      output = await ec2.describeVpcs(readRequest(key));
-    } catch (error) {
-      const known = matchError(error, ec2.describeVpcs);
-      if (known?.kind !== "not found") {
+    // TODO: after DescribeVpcs, make DescribeVpcAttribute when Read the
+    //   selected attribute separately.
+    // TODO: the request of DescribeVpcs leaves out Filters, which no field
+    //   maps. The filters.
+    // TODO: the request of DescribeVpcs leaves out Filters[].Name, which no
+    //   field maps. The name of the filter.
+    // TODO: the request of DescribeVpcs leaves out Filters[].Values, which no
+    //   field maps. The filter values.
+    // TODO: the request of DescribeVpcs leaves out VpcIds, which no field maps.
+    //   The IDs of the VPCs.
+    // TODO: the request of DescribeVpcs leaves out NextToken, which no field
+    //   maps. The token returned from a previous paginated request.
+    // TODO: the request of DescribeVpcs leaves out MaxResults, which no field
+    //   maps. The maximum number of items to return for this request.
+    // TODO: the request of DescribeVpcs leaves out DryRun, which no field maps.
+    //   Checks whether you have the required permissions for the action, without
+    //   actually making the request, and provides an error response.
+    // TODO: DescribeVpcs sends no field of the key, so the request doesn't name
+    //   the resource.
+    // TODO: DescribeVpcs returns its result in pages, and the draft reads only
+    //   the first page.
+    read: async (key) => {
+      let output: DescribeVpcsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeVpcs(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeVpcs);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Vpcs?.find((entry) => entry.VpcId === key.VpcId);
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2Vpc was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Detach or delete dependent gateways and resources first. EC2
+    //   deletes the default security group, network ACL and route table with the
+    //   VPC. Flow logs are removed eventually.
+    // TODO: the request of DeleteVpc leaves out DryRun, which no field maps.
+    //   Checks whether you have the required permissions for the action, without
+    //   actually making the request, and provides an error response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteVpc(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteVpc);
+        if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
-    }
-    const entry = output?.Vpcs?.find((entry) => entry.VpcId === key.VpcId);
-    if (!entry) {
-      throw new ResourceNotFoundError("EC2Vpc was not found");
-    }
-    return { ...key, ...readParams(entry) };
-  },
-
-  // TODO: Detach or delete dependent gateways and resources first. EC2
-  //   deletes the default security group, network ACL and route table with the
-  //   VPC. Flow logs are removed eventually.
-  // TODO: the request of DeleteVpc leaves out DryRun, which no field maps.
-  //   Checks whether you have the required permissions for the action, without
-  //   actually making the request, and provides an error response.
-  delete: async (key) => {
-    const ec2 = ec2Client();
-    try {
-      await ec2.deleteVpc(deleteRequest(key));
-    } catch (error) {
-      const known = matchError(error, ec2.deleteVpc);
-      if (known?.kind === "not found") return;
-      throw mapToStandardError(error, { known });
-    }
-  },
-});
+    },
+  })
+  .requireDependencies<EC2VpcDependencies>()
+  .deriveParams(async () => ({}));
 
 export type EC2VpcInstance = InstanceType<typeof EC2Vpc>;

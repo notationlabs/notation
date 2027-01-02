@@ -100,8 +100,11 @@ function isReference({ index, spec }: Plan, path: string): boolean {
   );
 }
 
+/** Returns the members that an app can give. */
 function membersOf({ index }: Plan, path: string): string[] {
-  return index.children(index.container(path));
+  return index
+    .children(index.container(path))
+    .filter((member) => index.get(member).role !== "output");
 }
 
 /** Throws if the value, or a value inside it, has no type in Blood. */

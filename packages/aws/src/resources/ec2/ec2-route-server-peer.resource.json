@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/route-server-peer",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "RouteServerPeerIds"],
+  "fields": {
+    "RouteServerEndpointId": {
+      "external": true
+    }
+  }
+}

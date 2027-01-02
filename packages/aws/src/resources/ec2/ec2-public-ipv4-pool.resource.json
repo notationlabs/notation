@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/ec2/public-ipv4-pool",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "PoolIds", "NetworkBorderGroup"],
+  "tags": {
+    "resourceType": "ipv4pool-ec2"
+  }
+}

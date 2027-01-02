@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
+import type { APIGatewayV2DeploymentInstance } from "src/resources/api-gateway/api-gateway-v2-deployment";
 
 export type APIGatewayV2StageKey = {
   ApiId: string;
@@ -69,6 +70,11 @@ export type APIGatewayV2StageSchema = {
   ReadResult: APIGatewayV2StageReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayV2StageDependencies = {
+  deployment: APIGatewayV2DeploymentInstance;
+};
+
 // TODO: A stage name is unique within its API, and letter case tells two names
 //   apart: `prod` and `PROD` are two stages.
 // TODO: The stage named `$default` is served at the base of the API's URL, and
@@ -76,8 +82,6 @@ export type APIGatewayV2StageSchema = {
 // TODO: depend on aws/apigatewayv2/api, which has no resource in the package
 //   yet.
 // TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
-//   package yet.
-// TODO: depend on aws/apigatewayv2/deployment, which has no resource in the
 //   package yet.
 const apiGatewayV2Stage = resource<APIGatewayV2StageSchema>({
   type: "aws/apiGateway/APIGatewayV2Stage",
@@ -89,7 +93,6 @@ const apiGatewayV2Stage = resource<APIGatewayV2StageSchema>({
 const apiGatewayV2StageItems = {
   // TODO: when the aws/apigatewayv2/api doesn't exist, AWS refuses the call
   //   with NotFoundException invalid input.
-  // TODO: derive ApiId, or leave it a param that the user sets.
   /** The identifier of the API that the stage belongs to. */
   ApiId: {
     propertyType: "param",
@@ -612,6 +615,11 @@ export const APIGatewayV2Stage = apiGatewayV2Stage
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<APIGatewayV2StageDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ApiId: deps.deployment.output.ApiId,
+    DeploymentId: deps.deployment.output.DeploymentId,
+  }));
 
 export type APIGatewayV2StageInstance = InstanceType<typeof APIGatewayV2Stage>;

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/global-accelerator/custom-routing-endpoint-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ListenerArn": {
+      "external": true
+    }
+  }
+}

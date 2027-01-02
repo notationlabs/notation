@@ -27,20 +27,22 @@ export async function findInPages<T>(
   keyOf: (entry: T) => unknown[],
   wanted: unknown[],
 ): Promise<T | undefined> {
-  let pages = 1;
+  let several = false;
   const search = () =>
     findEntry(
       async (token) => {
         const number = Number(token ?? 1);
         const { entries, info } = await page(number);
-        pages = pagesOf(info);
+        const pages = pagesOf(info);
+        // The list can also shrink to one page during the search.
+        several ||= pages > 1 || number > 1;
         return { entries, next: number < pages ? String(number + 1) : null };
       },
       keyOf,
       wanted,
     );
   const found = await search();
-  return found ?? (pages > 1 ? search() : undefined);
+  return found ?? (several ? search() : undefined);
 }
 
 function pagesOf(info: Page<unknown>["info"]): number {
