@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/customer-profiles/recommender-schema",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "waitForDelete": true,
+  "fields": {
+    "DomainName": {
+      "external": true
+    }
+  }
+}

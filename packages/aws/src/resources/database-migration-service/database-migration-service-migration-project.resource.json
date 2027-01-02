@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/database-migration-service/migration-project",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MigrationProjectName": {
+      "required": true
+    },
+    "SourceDataProviderDescriptors": {
+      "external": true,
+      "writeOnly": true
+    },
+    "TargetDataProviderDescriptors": {
+      "external": true,
+      "writeOnly": true
+    },
+    "InstanceProfileIdentifier": {
+      "external": true,
+      "writeOnly": true
+    },
+    "TransformationRules": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "SchemaConversionApplicationAttributes": {
+      "external": true,
+      "required": true
+    }
+  }
+}

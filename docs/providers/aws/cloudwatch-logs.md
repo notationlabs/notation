@@ -2,7 +2,7 @@
 
 A metric filter watches the events that arrive in a log group, and publishes a CloudWatch metric for those that match a pattern. You can then put an alarm on the metric, for example to hear about errors that a function only writes to its log.
 
-`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
+`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
 
 ## Count the errors of a function
 
@@ -76,6 +76,26 @@ A log group can have up to 100 metric filters.
 | `dimensions` | Up to 3 dimensions with the field that gives each value, such as `{ Service: "$.service" }` |
 | `unit` | A CloudWatch unit, such as `"Count"` or `"Milliseconds"` |
 
+## Log stream
+
+A log stream holds the log events of one source, inside a log group. Most AWS services make their own streams. Declare one for a program that writes to a fixed stream.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+
+Import `cloudwatchLogs` from `@notation/aws/resources`. The log group must exist:
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const importer = new cloudwatchLogs.CloudWatchLogsLogStream("logs:importer", {
+  config: { LogGroupName: "/shop/jobs", LogStreamName: "importer" },
+});
+```
+
+- **Deleting the stream deletes its log events.**
+- Both names are fixed. Deploy refuses a stream that already exists.
+- **Use it in log groups with few streams.** To find the stream, deploy lists the streams of the group page by page, which is slow in a group with thousands of them.
+
 ## Permissions
 
-Deploy needs `logs:PutMetricFilter`, `logs:DescribeMetricFilters` and `logs:DeleteMetricFilter` on the log group.
+For a metric filter, deploy needs `logs:PutMetricFilter`, `logs:DescribeMetricFilters` and `logs:DeleteMetricFilter` on the log group. For a log stream, it needs `logs:CreateLogStream`, `logs:DescribeLogStreams` and `logs:DeleteLogStream`.

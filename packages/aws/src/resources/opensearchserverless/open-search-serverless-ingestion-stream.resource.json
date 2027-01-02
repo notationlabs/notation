@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/opensearchserverless/ingestion-stream",
+  "level": "untested",
+  "omitRequests": ["clientToken"],
+  "deletes": false,
+  "fields": {
+    "collectionId": {
+      "external": true
+    },
+    "indexName": {
+      "external": true
+    },
+    "failureIndexName": {
+      "external": true
+    },
+    "source": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    }
+  },
+  "outputs": ["arn"]
+}

@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/databrew/dataset",
+  "level": "untested",
+  "tags": {
+    "resource": "ResourceArn"
+  },
+  "deletes": false,
+  "fields": {
+    "Input": {
+      "external": true
+    },
+    "Format": {
+      "required": true
+    },
+    "FormatOptions": {
+      "clear": {}
+    },
+    "PathOptions": {
+      "clear": {}
+    }
+  }
+}

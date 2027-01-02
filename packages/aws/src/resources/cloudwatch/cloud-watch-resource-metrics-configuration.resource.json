@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/cloudwatch/resource-metrics-configuration",
+  "level": "untested",
+  "deletes": false
+}

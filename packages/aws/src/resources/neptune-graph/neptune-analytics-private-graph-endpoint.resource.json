@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/neptune-graph/private-graph-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "graphIdentifier": {
+      "external": true
+    },
+    "vpcId": {
+      "external": true
+    },
+    "subnetIds": {
+      "external": true
+    },
+    "vpcSecurityGroupIds": {
+      "external": true
+    }
+  }
+}

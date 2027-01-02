@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/memorydb/multi-region-cluster",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ShowClusterDetails", "UpdateStrategy"],
+  "fields": {
+    "Description": {
+      "required": true
+    },
+    "EngineVersion": {
+      "required": true
+    },
+    "MultiRegionParameterGroupName": {
+      "external": true,
+      "required": true
+    },
+    "NumShards": {
+      "required": true
+    }
+  }
+}

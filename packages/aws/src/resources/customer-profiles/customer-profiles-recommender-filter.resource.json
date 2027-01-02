@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/customer-profiles/recommender-filter",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "waitForDelete": true,
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "RecommenderSchemaName": {
+      "external": true
+    }
+  }
+}

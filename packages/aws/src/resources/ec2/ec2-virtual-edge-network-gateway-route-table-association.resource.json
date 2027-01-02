@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/ec2/virtual-edge-network-gateway-route-table-association",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["delete-complete"]
+  },
+  "waitStates": {
+    "State": ["create-in-progress", "update-in-progress"]
+  },
+  "omitRequests": [
+    "ClientToken",
+    "DryRun",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationIds"
+  ],
+  "fields": {
+    "VirtualEdgeNetworkGatewayRouteTableId": {
+      "external": true
+    },
+    "SecondarySubnetId": {
+      "external": true
+    }
+  }
+}
