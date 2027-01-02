@@ -504,13 +504,16 @@ export function generate(
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     // A read can find the resource in a list. The decisions can choose the
-    // list if the read doesn't take the key that they choose.
+    // list if the read doesn't take the key that they choose, or if the read
+    // can't tell that the resource is missing and the list needs its parent.
     const lists =
       lifecycle === "read"
         ? context.operations.get("list" as Lifecycle)
         : undefined;
     const declared =
-      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+      selected &&
+      (spec.key || (isSharedProvider(blueprint) && spec.keyFields.length)) &&
+      lists?.steps[0]?.oneOfCalls.includes(selected)
         ? lists
         : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
@@ -1626,7 +1629,9 @@ function keyFieldsProblem(
     index.get(path).role === "input" &&
     !index.get(path).updatedBy?.length;
   for (const path of spec.keyFields) {
-    if (blueprint.provider !== "AWS") return "keyFields is only for AWS";
+    if (blueprint.provider !== "AWS" && !isSharedProvider(blueprint)) {
+      return "keyFields isn't for Cloudflare";
+    }
     if (!index.has(path) || index.ancestors(path).length) {
       return `Unknown top-level field ${path} in keyFields`;
     }

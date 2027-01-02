@@ -13,10 +13,11 @@
   "fields": {
     "projectId": {
       "external": true
-    },
-    "sourceEnvironmentId": {
-      "external": true
     }
   },
-  "readCall": "Query.environments"
+  "readCall": "Query.environments",
+  "keyFields": [
+    "projectId"
+  ],
+  "newKeyEvidence": "Railway's API schema describes environmentCreate as \"Creates a new environment.\""
 }

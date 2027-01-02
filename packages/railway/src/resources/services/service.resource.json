@@ -15,7 +15,16 @@
     }
   },
   "updateCalls": [
-    "Mutation.serviceUpdate"
+    "Mutation.serviceUpdate",
+    "Mutation.serviceConnect"
   ],
-  "readCall": "Query.project"
+  "readCall": "Query.project",
+  "keyFields": [
+    "projectId"
+  ],
+  "omitFields": [
+    "kind",
+    "variables"
+  ],
+  "newKeyEvidence": "Railway's API schema describes serviceCreate as \"Creates a new service.\""
 }

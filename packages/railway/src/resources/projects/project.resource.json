@@ -9,11 +9,21 @@
   "fields": {
     "workspaceId": {
       "external": true
-    },
-    "baseEnvironmentId": {
-      "external": true
     }
   },
   "readCall": "Query.projects",
-  "deleteCall": "Mutation.projectDelete"
+  "deleteCall": "Mutation.projectDelete",
+  "keyFields": [
+    "workspaceId"
+  ],
+  "completeList": "Railway's API schema describes the call as \"Gets all projects for a user or workspace.\" Deploy passes the workspace. Without includeDeleted, it leaves out only deleted projects.",
+  "omitRequests": [
+    "input.botPrEnvironments",
+    "input.focusedPrEnvironments",
+    "input.baseEnvironmentId"
+  ],
+  "newKeyEvidence": "Railway's API schema describes projectCreate as \"Creates a new project.\"",
+  "omitFields": [
+    "clearanceDefaultForNewEnvironments"
+  ]
 }
