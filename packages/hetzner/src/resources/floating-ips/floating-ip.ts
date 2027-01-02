@@ -156,7 +156,7 @@ const readParams = (output: NonNullable<GetFloatingIpOutput>) => ({
   Description: output.floating_ip?.description,
   FloatingIPName: output.floating_ip?.name,
   Labels: output.floating_ip?.labels,
-  Ip: output.floating_ip?.ip,
+  Ip: output.floating_ip?.ip ?? undefined,
 });
 
 const readOutput = async (key: FloatingIpKey) => {

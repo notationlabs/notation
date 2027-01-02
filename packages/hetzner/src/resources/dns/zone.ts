@@ -231,7 +231,7 @@ const keyRequest = (key: ZoneKey) => ({ id_or_name: key.ZoneId });
 const readParams = (output: NonNullable<GetZoneOutput>) => ({
   Ttl: output.zone?.ttl,
   Labels: output.zone?.labels,
-  AuthoritativeNameservers: output.zone?.authoritative_nameservers,
+  AuthoritativeNameservers: output.zone?.authoritative_nameservers ?? undefined,
 });
 
 const readOutput = async (key: ZoneKey) => {

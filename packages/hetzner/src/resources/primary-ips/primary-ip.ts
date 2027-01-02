@@ -171,7 +171,7 @@ const readParams = (output: NonNullable<GetPrimaryIpOutput>) => ({
   PrimaryIPName: output.primary_ip?.name,
   Labels: output.primary_ip?.labels,
   AutoDelete: output.primary_ip?.auto_delete,
-  Ip: output.primary_ip?.ip,
+  Ip: output.primary_ip?.ip ?? undefined,
 });
 
 const readOutput = async (key: PrimaryIpKey) => {

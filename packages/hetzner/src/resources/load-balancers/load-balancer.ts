@@ -402,9 +402,9 @@ const readParams = (output: NonNullable<GetLoadBalancerOutput>) => ({
   LoadBalancerType: output.load_balancer?.load_balancer_type?.name,
   Algorithm: output.load_balancer?.algorithm,
   Labels: output.load_balancer?.labels,
-  Ipv4Address: output.load_balancer?.public_net?.ipv4?.ip,
-  Ipv6Address: output.load_balancer?.public_net?.ipv6?.ip,
-  PrivateNet: output.load_balancer?.private_net,
+  Ipv4Address: output.load_balancer?.public_net?.ipv4?.ip ?? undefined,
+  Ipv6Address: output.load_balancer?.public_net?.ipv6?.ip ?? undefined,
+  PrivateNet: output.load_balancer?.private_net ?? undefined,
 });
 
 const readOutput = async (key: LoadBalancerKey) => {

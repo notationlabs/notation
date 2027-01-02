@@ -175,7 +175,7 @@ const readParams = (output: NonNullable<GetVolumeOutput>) => ({
   Size: output.volume?.size,
   VolumeName: output.volume?.name,
   Labels: output.volume?.labels,
-  LinuxDevice: output.volume?.linux_device,
+  LinuxDevice: output.volume?.linux_device ?? undefined,
 });
 
 const readOutput = async (key: VolumeKey) => {

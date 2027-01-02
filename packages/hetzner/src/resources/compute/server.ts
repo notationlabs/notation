@@ -276,9 +276,9 @@ const keyRequest = (key: ServerKey) => ({ id: key.ServerId });
 const readParams = (output: NonNullable<GetServerOutput>) => ({
   ServerName: output.server?.name,
   Labels: output.server?.labels,
-  Ipv4Address: output.server?.public_net?.ipv4?.ip,
-  Ipv6Network: output.server?.public_net?.ipv6?.ip,
-  PrivateNet: output.server?.private_net,
+  Ipv4Address: output.server?.public_net?.ipv4?.ip ?? undefined,
+  Ipv6Network: output.server?.public_net?.ipv6?.ip ?? undefined,
+  PrivateNet: output.server?.private_net ?? undefined,
 });
 
 const readOutput = async (key: ServerKey) => {
