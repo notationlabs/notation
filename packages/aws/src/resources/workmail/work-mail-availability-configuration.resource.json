@@ -3,6 +3,9 @@
   "level": "untested",
   "deletes": false,
   "omitFields": ["EwsProvider"],
+  "omitEvidence": {
+    "EwsProvider": "An update does not keep it. A domain has exactly one provider, and AWS documents that the one in the request overrides the stored one. The config always has a Lambda provider, so an update that changes it also ends an Exchange provider that someone set elsewhere. The docs warn about it."
+  },
   "omitRequests": ["ClientToken"],
   "fields": {
     "OrganizationId": {

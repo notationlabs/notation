@@ -300,7 +300,11 @@ export const orders = new QuickSightDataSet("quicksight:orders", {
 
 - In `LogicalTableMap`, the filter conditions with their own type, the `ColumnIdMappings` of a source, and column descriptions. Write a filter as a `ConditionExpression` instead.
 
-Deploy refuses to update a dataset that has a `DataPrepConfiguration` or a `SemanticModelConfiguration`, because the update would remove them. It also refuses an update that would change who can see which rows or columns: if `RowLevelPermissionTagConfiguration` has `TagRuleConfigurations` or a `MatchAllValue`, which this resource can't manage, or if the dataset has row or column rules that your code doesn't have. The new data preparation experience of QuickSight adds them. Change such a dataset in QuickSight, and then make the same change in the code. Its tags can still change.
+Deploy refuses to update a dataset that has a `DataPrepConfiguration` or a `SemanticModelConfiguration`, because the update would remove them. The new data preparation experience of QuickSight adds them. Change such a dataset in QuickSight, and then make the same change in the code.
+
+Deploy also refuses an update that would change who can see which rows or columns: if `RowLevelPermissionTagConfiguration` has `TagRuleConfigurations` or a `MatchAllValue`, which this resource can't manage, or if the dataset has row or column rules that your code doesn't have. Add missing rules to the code, or remove them in QuickSight.
+
+The tags of a dataset can change in all these cases.
 
 An optional setting, such as `LogicalTableMap` or `ColumnLevelPermissionRules`, can change but not be removed once it is set. `FolderArns` and `UseAs` can't change.
 

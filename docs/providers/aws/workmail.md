@@ -174,7 +174,7 @@ export const partner = new WorkMailAvailabilityConfiguration("mail:partner", {
 
 The policy of the function must let WorkMail invoke it for your organization. Only `LambdaProvider` can change.
 
-**The resource refuses `EwsProvider`**, which asks an Exchange server, because it needs a password that deploy can't hide inside an object. If someone switches the domain to Exchange elsewhere, deploy can't see it.
+**The resource refuses `EwsProvider`**, which asks an Exchange server, because it needs a password that deploy can't hide inside an object. If someone switches the domain to Exchange elsewhere, deploy can't see it. The next change of `LambdaProvider` then replaces the Exchange settings, including the password.
 
 ## Access control rule
 
