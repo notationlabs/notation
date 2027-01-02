@@ -204,7 +204,7 @@ describe("a provider without a layout of its own", () => {
       const source = JSON.parse(text) as Blueprint;
       expect(() =>
         generate(source, { blueprint: source.id, deletes: "issues" }),
-      ).toThrow("upsert");
+      ).toThrow("might return or change an existing resource");
     },
   );
 
