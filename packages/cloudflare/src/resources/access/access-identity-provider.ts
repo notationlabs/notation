@@ -15,7 +15,15 @@ import { values } from "@notation/blueprints-cloudflare/access/identity-provider
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
-import { readSettings } from "src/resources/utils/settings";
+import {
+  readSettings,
+  unmanagedSettings,
+  withUnmanaged,
+} from "src/resources/utils/settings";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AccessIdentityProviderKey = {
   AccountId: string;
@@ -291,6 +299,34 @@ const changes = (
       !isDeepStrictEqual(from[name], to[name]),
   );
 
+/** The members that only Cloudflare sets, and the secrets. */
+const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
+
+/**
+ * Returns the SCIM settings that an update has to send back, because the config
+ * can't have them. Throws for any other setting that the config can't have. An
+ * update would remove it, and it could be one that limits who can log in.
+ */
+function unknownSettings(
+  live: NonNullable<GetIdentityProviderOutput>,
+): Record<string, unknown> {
+  const unknown = (schema: v.GenericSchema, settings: unknown) =>
+    Object.entries(unmanagedSettings(schema, settings)).filter(
+      ([name, value]) => !outputs.includes(name) && value,
+    );
+  const scim = unknown(scimConfigSchema, live.scim_config);
+  const names = [
+    ...unknown(configSchema, live.config),
+    ...scim.filter(([name]) => name !== "group_member_deprovision"),
+  ].map(([name]) => name);
+  if (names.length) {
+    throw new Error(
+      `The identity provider ${live.name} has settings that notation doesn't know: ${names.join(", ")}. An update would remove them, which could let more users log in. Change the provider in the Cloudflare dashboard, and make the same change in code.`,
+    );
+  }
+  return Object.fromEntries(scim);
+}
+
 /** Stands in for the client secret, which Cloudflare doesn't return. */
 const NOT_RETURNED = "(not returned)";
 
@@ -370,24 +406,41 @@ export const AccessIdentityProvider = accessIdentityProvider
       };
     },
 
-    update: async (key, _patch, params) => {
+    // The PUT turns off SCIM, and with it the removal of deprovisioned users, if
+    // the request leaves out `scim_config`.
+    update: async (key, patch, params) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
         params.ClientSecret === undefined;
+      let unset: Partial<AccessIdentityProviderUpdateParams> = {};
       try {
+        const live = await access.getIdentityProvider(keyRequest(key));
         if (needsSecret) {
           // After a refused update, going back to the old config changes nothing.
-          const live = await access.getIdentityProvider(keyRequest(key));
           if (live && !changes(readParams(live, params), params)) return;
           throw new Error(NEEDS_SECRET);
         }
+        if (!live) throw new Error("Cloudflare didn't return the provider.");
+        const keptScim = unknownSettings(live);
+        unset = unsetSettings<AccessIdentityProviderUpdateParams>(
+          patch,
+          params,
+          readParams(live),
+          ["SamlCertificateSetId", "ScimConfig"],
+        );
+        const sent = request({ ...params, ...unset });
+        // The config might have just removed SCIM.
+        const scim = sent.scim_config
+          ? withUnmanaged(scimConfigSchema, sent.scim_config, keptScim)
+          : {};
         await access.replaceIdentityProvider({
           ...keyRequest(key),
-          ...request(params),
+          ...sent,
+          scim_config: Object.keys(scim).length ? scim : undefined,
         });
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

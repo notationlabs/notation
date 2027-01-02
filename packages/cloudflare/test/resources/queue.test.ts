@@ -208,21 +208,25 @@ describe("read", () => {
 
 describe("update", () => {
   // The PUT sets what the request leaves out to Cloudflare's default.
-  it("sends the whole config, without the settings that the code leaves out", async () => {
+  it("sends the whole config, and the retention period that the code leaves out", async () => {
     mockFetch(() => ok(stored));
 
     await update({ QueueName: "renamed", DeliveryDelay: 5 });
 
     expect(requests()).toEqual([
+      { request: `GET ${API}/q1` },
       {
         request: `PUT ${API}/q1`,
-        body: { queue_name: "renamed", settings: { delivery_delay: 5 } },
+        body: {
+          queue_name: "renamed",
+          settings: { delivery_delay: 5, message_retention_period: 345_600 },
+        },
       },
     ]);
   });
 
   it("explains the error when a rename takes another queue's name", async () => {
-    mockFetch(nameTaken);
+    mockFetch(({ method }) => (method === "PUT" ? nameTaken() : ok(stored)));
 
     await expect(update({ QueueName: "taken" })).rejects.toThrow(
       "already has a queue named taken",

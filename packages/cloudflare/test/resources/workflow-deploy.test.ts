@@ -48,6 +48,8 @@ function fakeCloudflare() {
 
     if (service === "workflows") {
       const workflow = route.split("/")[1]!;
+      if (route === "workflows/settings") return ok({});
+      if (route.endsWith("/versions")) return ok([]);
       const existing = workflows.get(workflow);
       if (method === "PUT") {
         const { script_name, class_name, schedules = [] } = sent();

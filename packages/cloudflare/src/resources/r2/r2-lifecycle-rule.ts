@@ -12,6 +12,10 @@ import { inBucketQueue } from "./bucket-queue";
 import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 type StoredRule = GetBucketLifecycleOutput["rules"][number];
 
@@ -367,18 +371,33 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
 
     // A not found of the bucket, from the GET or the PUT, wrote nothing, so
     // the attempt after it reads the rules again.
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
       checkHasTransition(key, params);
       await inBucketQueue(key, async () => {
+        let unset: Partial<R2LifecycleRuleParams> = {};
         try {
           const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
+          const live = rules.find((rule) => rule.id === key.RuleId);
+          // The PUT replaces the rule, and would remove what the config leaves
+          // out. Without the prefix, the rule would delete more objects.
+          unset = unsetSettings<R2LifecycleRuleParams>(
+            patch,
+            params,
+            live ? fromApiRule(live) : {},
+            [
+              "Prefix",
+              "DeleteObjectsTransition",
+              "AbortMultipartUploadsTransition",
+              "StorageClassTransitions",
+            ],
+          );
           await putBucketSetting(
             key,
             "lifecycle",
             {
               rules: [
                 ...rules.filter((rule) => rule.id !== key.RuleId),
-                toApiRule(key.RuleId, params),
+                toApiRule(key.RuleId, { ...params, ...unset }),
               ],
             },
             "update",
@@ -388,7 +407,10 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
           if (known?.kind === "not found") {
             throw bucketLagError(key.BucketName, error);
           }
-          throw mapToStandardError(error, { known });
+          throw explainUnsetSettings(
+            mapToStandardError(error, { known }),
+            unset,
+          );
         }
       });
     },

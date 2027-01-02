@@ -55,7 +55,7 @@ it("reads neither the headers nor the precedence that Cloudflare chose", async (
   });
 });
 
-it("sends back what it doesn't manage, and clears what config left out", async () => {
+it("sends back what the config leaves out", async () => {
   mockFetch(() => ok(live));
   await update(params);
   expect(sent()).toEqual({
@@ -64,8 +64,24 @@ it("sends back what it doesn't manage, and clears what config left out", async (
     enabled: false,
     filters: ["http"],
     precedence: 7000,
+    rule_settings: {
+      ...headers,
+      new_setting: true,
+      block_reason: "Old reason",
+    },
+  });
+});
+
+it("clears what the config has removed", async () => {
+  mockFetch(() => ok({ ...live, traffic: "old", identity: "theirs" }));
+  const removed = { RuleSettings: undefined, Traffic: undefined };
+  await rule().update(key, removed as any, params as any, {} as any);
+  expect(sent()).toMatchObject({
+    identity: "theirs",
     rule_settings: { ...headers, new_setting: true },
   });
+  expect(sent()).not.toHaveProperty("traffic");
+  expect(sent().rule_settings).not.toHaveProperty("block_reason");
 });
 
 it("prefers the settings and the precedence of config", async () => {

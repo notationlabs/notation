@@ -20,6 +20,10 @@ import {
   unmanagedSettings,
   withUnmanaged,
 } from "src/resources/utils/settings";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 // State is JSON, which drops a property that is set to `undefined`, so each
 // deploy would see a changed config. `exactOptional` refuses such a property.
@@ -480,22 +484,49 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
     };
   },
 
-  // The PUT removes what the request leaves out. So it also sends the settings
-  // that only Cloudflare has, and the precedence if config has none.
-  update: async (key, _patch, params) => {
+  // The PUT removes what the request leaves out. So it also sends what only
+  // Cloudflare has, and the precedence if config has none.
+  update: async (key, patch, params) => {
     let kept: Record<string, unknown> = {};
+    let unset: Partial<GatewayRuleUpdateParams> = {};
     try {
       const rule = await gateway.getRule(keyRequest(key));
       kept = unmanagedSettings(settingsSchema, rule.rule_settings);
-      const settings = withUnmanaged(settingsSchema, params.RuleSettings, kept);
+      unset = unsetSettings<GatewayRuleUpdateParams>(
+        patch,
+        params,
+        {
+          Traffic: rule.traffic,
+          Identity: rule.identity,
+          DevicePosture: rule.device_posture,
+          Description: rule.description,
+          RuleSettings: readSettings(settingsSchema, rule.rule_settings),
+          Schedule: readSettings(scheduleSchema, rule.schedule),
+          Expiration: readExpiration(rule.expiration, undefined),
+        },
+        [
+          "Traffic",
+          "Identity",
+          "DevicePosture",
+          "Description",
+          "RuleSettings",
+          "Schedule",
+          "Expiration",
+        ],
+      );
+      const sent = { ...params, ...unset };
+      const settings = withUnmanaged(settingsSchema, sent.RuleSettings, kept);
       await gateway.replaceRule({
         ...keyRequest(key),
-        ...ruleRequest(params),
+        ...ruleRequest(sent),
         precedence: params.Precedence ?? rule.precedence,
         rule_settings: Object.keys(settings).length ? settings : undefined,
       });
     } catch (error) {
-      throw hideSentBack(mapToStandardError(error), kept);
+      throw explainUnsetSettings(
+        hideSentBack(mapToStandardError(error), kept),
+        unset,
+      );
     }
   },
 

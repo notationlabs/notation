@@ -194,7 +194,9 @@ const accountTokenSchema = accountToken.defineSchema({
  *
  * A change made in the dashboard to the name, the policies or the IP ranges
  * is seen as drift, and the deploy updates the token back to the config. A
- * removed expiry or not-before time is not seen as drift. The read doesn't
+ * removed expiry or not-before time is not seen as drift. Deploy keeps IP
+ * ranges and times that were added to a token whose config has none, until you
+ * add them to the config and remove them again. The read doesn't
  * check the token's status, so a token that is disabled in the dashboard
  * stays disabled.
  *
@@ -281,19 +283,22 @@ export const AccountToken = accountTokenSchema.defineOperations({
     };
   },
 
-  // A PUT replaces the whole token, so the update sends the whole config.
-  // When the config doesn't set them, it sends an empty condition and null
-  // times, which remove them from the token (blueprint 2.3.0, `unsetRequest`
-  // of `condition`, `expires_on` and `not_before`).
-  update: async (key, _patch, params) => {
+  // A PUT keeps what it leaves out. An empty condition and null times remove
+  // them from the token (blueprint 2.3.0, `unsetRequest` of `condition`,
+  // `expires_on` and `not_before`). So the update sends those only for a param
+  // that the config has removed. Otherwise a token could lose a limit that
+  // someone set outside deploy.
+  update: async (key, patch, params) => {
     checkResources(params.Policies);
     try {
       await tokens.updateAccountToken({
         ...keyRequest(key),
         ...tokenRequest(params),
-        condition: conditionRequest(params.Condition) ?? {},
-        expires_on: params.ExpiresOn ?? null,
-        not_before: params.NotBefore ?? null,
+        ...("Condition" in patch && {
+          condition: conditionRequest(params.Condition) ?? {},
+        }),
+        ...("ExpiresOn" in patch && { expires_on: params.ExpiresOn ?? null }),
+        ...("NotBefore" in patch && { not_before: params.NotBefore ?? null }),
       });
     } catch (error) {
       const known = matchError(error, tokens.updateAccountToken);

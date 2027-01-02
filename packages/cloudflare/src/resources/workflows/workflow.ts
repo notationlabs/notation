@@ -10,6 +10,10 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workflows } from "src/api/workflows";
 import type { WorkerScriptInstance } from "src/resources/workers/worker-script";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const DAY_MS = 86_400_000;
 const MAX_RETENTION_MS = 30 * DAY_MS;
@@ -288,6 +292,43 @@ function refusedConfig(
   return undefined;
 }
 
+/** The limits of the Workers Free and Workers Paid plans. */
+const planSteps = [1_024, 10_000];
+
+/**
+ * Returns the settings that the workflow has of its own. Cloudflare returns them
+ * only with its newest version, where the defaults of the plan and the account
+ * stand in for those that aren't set.
+ */
+async function readOverrides(key: WorkflowKey): Promise<{
+  Limits?: { steps: number };
+  Concurrency?: { limit: number };
+  DefaultRetention?: v.InferOutput<typeof defaultRetentionSchema>;
+}> {
+  const [{ result = [] }, settings] = await Promise.all([
+    workflows.listVersions(keyRequest(key)),
+    workflows.getSettings({ account_id: key.AccountId }),
+  ]);
+  const newest = result.toSorted((a, b) =>
+    b.created_on.localeCompare(a.created_on),
+  )[0];
+  const steps = newest?.limits?.steps;
+  const limit = newest?.concurrency?.limit;
+  const own = newest?.default_retention;
+  const account = settings.default_retention;
+  const retention = (name: "success_retention" | "error_retention") =>
+    own?.[name] === account?.[name] ? undefined : own?.[name];
+  return {
+    Limits:
+      steps === undefined || planSteps.includes(steps) ? undefined : { steps },
+    Concurrency: limit === undefined ? undefined : { limit },
+    DefaultRetention: {
+      success_retention: retention("success_retention"),
+      error_retention: retention("error_retention"),
+    },
+  };
+}
+
 /** Whether both lists have the same cron expressions, in any order. */
 function sameCrons(a: { cron: string }[], b: { cron: string }[]): boolean {
   const crons = new Set(a.map(({ cron }) => cron));
@@ -312,7 +353,12 @@ function sameCrons(a: { cron: string }[], b: { cron: string }[]): boolean {
  *
  * Cloudflare doesn't return `Limits`, `Concurrency` and `DefaultRetention`
  * with the workflow, so deploy doesn't notice a change made to them outside
- * notation. It doesn't compare the jurisdiction either.
+ * notation. An update keeps them if your code leaves them out, with these
+ * exceptions. It resets a limit of 1,024 or 10,000 steps, which are the defaults
+ * of the plans. If your code has only one of the two durations of
+ * `DefaultRetention`, it resets the other one.
+ *
+ * Deploy doesn't compare the jurisdiction either.
  *
  * Follows the blueprint `cloudflare/workflows/workflow` at version 1.4.0.
  */
@@ -358,11 +404,21 @@ export const Workflow = workflowSchema
       };
     },
 
-    update: async (_key, _patch, params) => {
+    update: async (key, patch, params) => {
+      let unset: Partial<WorkflowUpdateParams> = {};
       try {
-        await workflows.putWorkflow(putRequest(params));
+        unset = unsetSettings<WorkflowUpdateParams>(
+          patch,
+          params,
+          await readOverrides(key),
+          ["Limits", "Concurrency", "DefaultRetention"],
+        );
+        await workflows.putWorkflow(putRequest({ ...params, ...unset }));
       } catch (error) {
-        throw refusedConfig(params, error) ?? mapToStandardError(error);
+        throw explainUnsetSettings(
+          refusedConfig(params, error) ?? mapToStandardError(error),
+          unset,
+        );
       }
     },
 
