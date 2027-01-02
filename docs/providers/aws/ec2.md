@@ -316,6 +316,8 @@ export const peering = new EC2VpcPeeringConnection("shop-to-billing", {
 
 **Deploy only sends the request.** The owner of the other VPC has to accept it within 7 days, also if both VPCs are in your account. Deploy doesn't wait for this, and doesn't report a request that failed, was rejected or has expired. Check the status in AWS, and then add routes on both sides.
 
+A connection that AWS lists as `deleted` counts as missing, but a request that failed, was rejected or has expired still counts as existing. Destroy waits until the connection is gone.
+
 Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. `RequesterPeeringConnectionOptions` is required, but can be empty. It takes `AllowMultipathResilience` and `MultipathResilienceMode`, and AWS only accepts a change of it once the connection is active. Notation doesn't manage DNS resolution between the VPCs or the options of the other side.
 
 ### Gateways

@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ec2Client } from "src/resources/ec2/client";
+import { keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import {
@@ -202,7 +203,12 @@ const readOutput = async (key: EC2VpcPeeringConnectionKey) => {
           ...readRequest(key),
           NextToken: token,
         });
-        return { entries: page.VpcPeeringConnections, next: page.NextToken };
+        return {
+          entries: page.VpcPeeringConnections?.filter(
+            (entry) => !["deleted"].includes(String(entry.Status?.Code)),
+          ),
+          next: page.NextToken,
+        };
       },
       (entry) => [entry.VpcPeeringConnectionId],
       [key.VpcPeeringConnectionId],
@@ -296,16 +302,33 @@ export const EC2VpcPeeringConnection = ec2VpcPeeringConnection
       }
     },
 
-    delete: async (key) => {
-      const ec2 = ec2Client();
-      try {
-        await ec2.deleteVpcPeeringConnection(deleteRequest(key));
-      } catch (error) {
-        const known = matchError(error, ec2.deleteVpcPeeringConnection);
-        if (known?.kind === "not found") return;
-        throw mapToStandardError(error, { known });
-      }
-    },
+    delete: async (key, _state, context) =>
+      keepContext(context, async () => {
+        if (context?.deleting) {
+          const output = await readOutput(key).catch((error) => {
+            if (ResourceNotFoundError.is(error)) return undefined;
+            throw error;
+          });
+          if (!output) return;
+          throw waiting(
+            "the service to delete EC2VpcPeeringConnection",
+            context,
+          );
+        }
+        const ec2 = ec2Client();
+        try {
+          await ec2.deleteVpcPeeringConnection(deleteRequest(key));
+        } catch (error) {
+          const known = matchError(error, ec2.deleteVpcPeeringConnection);
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+        throw waiting(
+          "the service to delete EC2VpcPeeringConnection",
+          context,
+          { deleting: true },
+        );
+      }),
   });
 
 export type EC2VpcPeeringConnectionInstance = InstanceType<

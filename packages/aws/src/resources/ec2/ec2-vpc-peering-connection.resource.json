@@ -9,6 +9,8 @@
   ],
   "deleteCall": "DeleteVpcPeeringConnection",
   "updateCalls": ["ModifyVpcPeeringConnectionOptions"],
+  "deletedStates": { "Status.Code": ["deleted"] },
+  "waitForDelete": true,
   "fields": {
     "VpcId": {
       "external": true
