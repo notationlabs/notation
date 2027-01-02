@@ -743,6 +743,8 @@ aws/glue/table update: UpdateTable leaves out VersionId, since the create doesn'
 aws/guardduty/detector create: CreateDetector leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/filter create: CreateFilter leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/malware-protection-plan create: CreateMalwareProtectionPlan leaves out ClientToken, which no field maps. The idempotency token for the create request.
+aws/guardduty/organization-admin-account read: ListOrganizationAdminAccounts leaves out MaxResults, which no field maps. The maximum number of results to return in the response.
+aws/guardduty/organization-admin-account read: ListOrganizationAdminAccounts leaves out NextToken, which no field maps. A token to use for paginating results that are returned in the response.
 aws/iam/policy-version create: CreatePolicyVersion leaves out SetAsDefault, which no field maps. Specifies whether to set this version as the policy's default version.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out PathPrefix, which no field maps. Returns the policies whose paths begin with the prefix. The default is `/`, which returns every policy.
 aws/iam/role-policy-attachment read: ListAttachedRolePolicies leaves out Marker, which no field maps
@@ -760,6 +762,8 @@ aws/identitystore/user update: UpdateUser leaves out Revision, since Revision is
 aws/kafka/cluster-policy create: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster-policy update: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster delete: DeleteCluster leaves out CurrentVersion, since the request is built from the key
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps, which no field maps
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps.status, which no field maps, though UpdateKeyspace requires it. Shows how to enable client-side timestamps settings for the specified table.
 aws/kinesis/resource-policy create: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy read: GetResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy update: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
@@ -790,6 +794,7 @@ aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, s
 aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
 aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
+aws/macie2/account create: EnableMacie leaves out clientToken, which no field maps. A unique, case-sensitive token that you provide to ensure the idempotency of the request.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mq/broker create: CreateBroker leaves out CreatorRequestId, which no field maps. The unique ID that the requester receives for the created broker.
@@ -1015,6 +1020,13 @@ aws/route53/health-check update: UpdateHealthCheck leaves out Regions, since the
 aws/route53/health-check update: UpdateHealthCheck leaves out AlarmIdentifier, since the param is immutable
 aws/route53/health-check update: UpdateHealthCheck leaves out InsufficientDataHealthStatus, since the param is immutable
 aws/route53/health-check update: UpdateHealthCheck leaves out HealthCheckSourceId, since the param is immutable
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out Priority, which no field maps. Optional additional filter for the rules to retrieve.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out Action, which no field maps. Optional additional filter for the rules to retrieve.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out MaxResults, which no field maps. The maximum number of objects that you want Resolver to return for this request.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out NextToken, which no field maps. For the first call to this list request, omit this value.
+aws/route53resolver/firewall-rule update: UpdateFirewallRule leaves out DnsThreatProtection, since the param is immutable, and UpdateFirewallRule doesn't change it
+aws/route53resolver/firewall-rule update: UpdateFirewallRule leaves out FirewallRuleType, since the param is immutable, and UpdateFirewallRule doesn't change it
+aws/route53resolver/resolver-endpoint update: UpdateResolverEndpoint leaves out UpdateIpAddresses, since the create doesn't send UpdateIpAddresses. The blueprint doesn't record whether UpdateResolverEndpoint keeps the value of a field that it leaves out
 aws/s3/encryption create: PutBucketEncryption leaves out ExpectedBucketOwner, which no field maps. The account ID that must own the bucket.
 aws/s3/encryption create: PutBucketEncryption leaves out ContentMD5, which no field maps. The MD5 digest of the body. The SDK computes a checksum itself.
 aws/s3/encryption create: PutBucketEncryption leaves out ChecksumAlgorithm, which no field maps. The checksum that the SDK computes for the body.
@@ -1079,6 +1091,8 @@ aws/s3/tagging delete: DeleteBucketTagging leaves out ExpectedBucketOwner, which
 aws/s3/tagging update: PutBucketTagging leaves out ExpectedBucketOwner, which no field maps. The account that must own the bucket. Another account gives AccessDenied.
 aws/s3/tagging update: PutBucketTagging leaves out ContentMD5, which no field maps. MD5 digest of the body. The SDK adds a checksum when it is left out.
 aws/s3/tagging update: PutBucketTagging leaves out ChecksumAlgorithm, which no field maps
+aws/s3-control/multi-region-access-point create: CreateMultiRegionAccessPoint leaves out ClientToken, which no field maps, though CreateMultiRegionAccessPoint requires it. An idempotency token used to identify the request and guarantee that requests are unique.
+aws/s3-control/multi-region-access-point delete: DeleteMultiRegionAccessPoint leaves out ClientToken, which no field maps, though DeleteMultiRegionAccessPoint requires it. An idempotency token used to identify the request and guarantee that requests are unique.
 aws/sagemaker/domain delete: DeleteDomain leaves out RetentionPolicy, which no field maps. The retention policy for this domain, which specifies whether resources will be retained after the Domain is deleted.
 aws/sagemaker/domain delete: DeleteDomain leaves out RetentionPolicy.HomeEfsFileSystem, which no field maps. The default is Retain, which specifies to keep the data stored on the Amazon EFS volume.
 aws/sagemaker/domain update: UpdateDomain leaves out DomainSettingsForUpdate, which no field maps. A collection of DomainSettings configuration values to update.
@@ -1126,6 +1140,9 @@ aws/sagemaker/notebook-instance update: UpdateNotebookInstance leaves out Disass
 aws/scheduler/schedule create: CreateSchedule leaves out ClientToken, which no field maps. A token that the documentation says makes the request idempotent. The tests saw no such effect.
 aws/scheduler/schedule delete: DeleteSchedule leaves out ClientToken, which no field maps. A token that the documentation says makes the request idempotent. The tests saw no such effect.
 aws/scheduler/schedule update: UpdateSchedule leaves out ClientToken, which no field maps. A token that the documentation says makes the request idempotent. The tests saw no such effect.
+aws/servicediscovery/instance create: RegisterInstance leaves out CreatorRequestId, which no field maps. A unique string that identifies the request and that allows failed RegisterInstance requests to be retried without the risk of executing the operation twice.
+aws/servicediscovery/instance update: RegisterInstance leaves out CreatorRequestId, which no field maps. A unique string that identifies the request and that allows failed RegisterInstance requests to be retried without the risk of executing the operation twice.
+aws/ses/configuration-set read: DescribeConfigurationSet leaves out ConfigurationSetAttributeNames, which no field maps. A list of configuration set attributes to return.
 aws/sfn/state-machine create: CreateStateMachine leaves out publish, which no field maps. Publish the resulting revision as a state machine version. Defaults to false.
 aws/sfn/state-machine create: CreateStateMachine leaves out versionDescription, which no field maps. Description of up to 256 characters. Supplying this without publish set to true returns ValidationException.
 aws/sfn/state-machine read: DescribeStateMachine leaves out stateMachineArn, which no field maps, though DescribeStateMachine requires it. Use an unqualified ARN for the current revision, a version ARN for the snapshot or the parent ARN followed by / and a Distributed Map label for the child definition.
@@ -1138,12 +1155,29 @@ aws/sns/subscription create: Subscribe leaves out ReturnSubscriptionArn, which n
 aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeName, which no field maps, though SetSubscriptionAttributes requires it. The attribute to change.
 aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeValue, which no field maps. The new value. Leaving it out removes RedrivePolicy or DeliveryPolicy, and is refused for other attributes except ReplayPolicy, which fails with a 500.
 aws/sqs/queue read: GetQueueAttributes leaves out AttributeNames, which no field maps. The attributes to return. `All` returns every attribute. Without it, the response has no attributes.
+aws/ssm/document-permission create: ModifyDocumentPermission leaves out AccountIdsToAdd, which no field maps. The Amazon Web Services users that should have access to the document.
+aws/ssm/document-permission create: ModifyDocumentPermission leaves out AccountIdsToRemove, which no field maps. The Amazon Web Services users that should no longer have access to the document.
+aws/ssm/document-permission create: ModifyDocumentPermission leaves out SharedDocumentVersion, which no field maps. (Optional) The version of the document to share.
+aws/ssm/document-permission read: DescribeDocumentPermission leaves out MaxResults, which no field maps. The maximum number of items to return for this call.
+aws/ssm/document-permission read: DescribeDocumentPermission leaves out NextToken, which no field maps. The token for the next set of items to return.
+aws/ssm/document-permission delete: ModifyDocumentPermission leaves out AccountIdsToAdd, which no field maps. The Amazon Web Services users that should have access to the document.
+aws/ssm/document-permission delete: ModifyDocumentPermission leaves out AccountIdsToRemove, which no field maps. The Amazon Web Services users that should no longer have access to the document.
+aws/ssm/document-permission delete: ModifyDocumentPermission leaves out SharedDocumentVersion, which no field maps. (Optional) The version of the document to share.
+aws/ssm/document-permission update: ModifyDocumentPermission leaves out AccountIdsToAdd, which no field maps. The Amazon Web Services users that should have access to the document.
+aws/ssm/document-permission update: ModifyDocumentPermission leaves out AccountIdsToRemove, which no field maps. The Amazon Web Services users that should no longer have access to the document.
+aws/ssm/document-permission update: ModifyDocumentPermission leaves out SharedDocumentVersion, which no field maps. (Optional) The version of the document to share.
 aws/ssm/document read: DescribeDocument leaves out DocumentVersion, which no field maps. The document version for which you want information.
 aws/ssm/document read: DescribeDocument leaves out VersionName, which no field maps. An optional field specifying the version of the artifact associated with the document.
 aws/ssm/document delete: DeleteDocument leaves out DocumentVersion, which no field maps. Version number to delete.
 aws/ssm/document delete: DeleteDocument leaves out VersionName, which no field maps. Named version to delete.
 aws/ssm/document delete: DeleteDocument leaves out Force, which no field maps. Some SSM document types require that you specify a Force flag before you can delete the document.
 aws/ssm/document update: UpdateDocument leaves out DocumentVersion, which no field maps. The latest numbered version or $LATEST.
+aws/ssm/maintenance-window-task create: RegisterTaskWithMaintenanceWindow leaves out TaskInvocationParameters.RunCommand.Parameters, which no field maps. Each task parameter maps to a list of strings.
+aws/ssm/maintenance-window-task create: RegisterTaskWithMaintenanceWindow leaves out TaskInvocationParameters.Automation.Parameters, which no field maps. Each task parameter maps to a list of strings.
+aws/ssm/maintenance-window-task create: RegisterTaskWithMaintenanceWindow leaves out ClientToken, which no field maps. User-provided idempotency token.
+aws/ssm/maintenance-window-task update: UpdateMaintenanceWindowTask leaves out TaskInvocationParameters.RunCommand.Parameters, which no field maps. Each task parameter maps to a list of strings.
+aws/ssm/maintenance-window-task update: UpdateMaintenanceWindowTask leaves out TaskInvocationParameters.Automation.Parameters, which no field maps. Each task parameter maps to a list of strings.
+aws/ssm/maintenance-window-task update: UpdateMaintenanceWindowTask leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
 aws/ssm/maintenance-window create: CreateMaintenanceWindow leaves out ClientToken, which no field maps. User-provided idempotency token.
 aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
 aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Enabled, since the create doesn't send Enabled

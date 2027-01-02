@@ -9,6 +9,10 @@ import type {
 } from "@notation/blueprints-cloudflare/api-shield";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { apiShield } from "src/api/api-shield";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ApiShieldUserLabelKey = {
   ZoneId: string;
@@ -112,6 +116,26 @@ const readParams = (output: NonNullable<GetUserLabelOutput>) => ({
   Metadata: output.metadata,
 });
 
+const readOutput = async (key: ApiShieldUserLabelKey) => {
+  let output: GetUserLabelOutput | undefined;
+  try {
+    output = await apiShield.getUserLabel(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, apiShield.getUserLabel) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("ApiShieldUserLabel was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates one or more user-defined labels
  * for classifying web and API operations.
@@ -122,20 +146,14 @@ export const ApiShieldUserLabel = apiShieldUserLabel
   .defineSchema(apiShieldUserLabelItems)
   .defineOperations({
     create: async (params) => {
-      try {
-        await apiShield.getUserLabel(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing ApiShieldUserLabel.",
         );
-      } catch (error) {
-        const known =
-          matchError(error, apiShield.getUserLabel) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
       try {
         await apiShield.createUserLabel(createRequest(params));
@@ -147,30 +165,22 @@ export const ApiShieldUserLabel = apiShieldUserLabel
     },
 
     read: async (key) => {
-      let output: GetUserLabelOutput | undefined;
-      try {
-        output = await apiShield.getUserLabel(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, apiShield.getUserLabel) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("ApiShieldUserLabel was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Metadata",
+      ]);
       try {
-        await apiShield.replaceUserLabel(updateRequest(key, params));
+        await apiShield.replaceUserLabel(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

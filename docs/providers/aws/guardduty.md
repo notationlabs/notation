@@ -1,6 +1,6 @@
 # AWS GuardDuty
 
-Amazon GuardDuty watches an AWS account for threats and reports them as findings. The detector turns GuardDuty on in a region. The other resources hide findings, scan new S3 objects for malware, turn on custom detection rules, give GuardDuty lists of trusted and dangerous addresses, and export the findings to S3.
+Amazon GuardDuty watches an AWS account for threats and reports them as findings. The detector turns GuardDuty on in a region. The other resources hide findings, scan new S3 objects for malware, turn on custom detection rules, give GuardDuty lists of trusted and dangerous addresses, export the findings to S3, and watch the other accounts of an AWS organization.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them in an account without production workloads first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -16,6 +16,9 @@ Amazon GuardDuty watches an AWS account for threats and reports them as findings
 | [`GuardDutyTrustedEntitySet`](#lists)                                      | IP addresses and domains that you trust             | **Untested** |
 | [`GuardDutyThreatIntelSet`](#lists)                                        | IP addresses that are dangerous                     | **Untested** |
 | [`GuardDutyThreatEntitySet`](#lists)                                       | IP addresses and domains that are dangerous         | **Untested** |
+| [`GuardDutyOrganizationAdminAccount`](#administrator-of-an-organization)   | The account that administers GuardDuty              | **Untested** |
+| [`GuardDutyOrganizationConfiguration`](#settings-of-an-organization)       | Which accounts turn on GuardDuty by themselves      | **Untested** |
+| [`GuardDutyMember`](#member)                                               | An account whose findings the administrator sees    | **Untested** |
 
 GuardDuty is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -245,19 +248,111 @@ A detector can have one trusted list of each kind, and six threat lists of each 
 
 Deploy doesn't manage the tags of a list. Wait until a list is active or inactive before you destroy it. The file in S3 stays. In an AWS organization, only the administrator account can manage the lists, and they also apply to the member accounts.
 
+## Administrator of an organization
+
+One account of an AWS organization can administer GuardDuty for the others. Deploy this with the management account of the organization, in each region that you use:
+
+```ts [infra/organization.ts]
+import { GuardDutyOrganizationAdminAccount } from "@notation/aws/resources/guardduty";
+
+export const admin = new GuardDutyOrganizationAdminAccount("guardduty:admin", {
+  config: { AdminAccountId: "123456789012" },
+});
+```
+
+The account must belong to the organization. **This can turn on GuardDuty in that account**, which AWS charges for. Deploy waits until GuardDuty reports the administrator as enabled.
+
+Deploy fails if the organization has an administrator in the region, and refuses to change `AdminAccountId`. To move to another account:
+
+1. In the old administrator account, change each `"ALL"` in the [settings of the organization](#settings-of-an-organization) to `"NEW"` or `"NONE"`, and deploy.
+2. Remove the [members](#member), and deploy.
+3. Remove `GuardDutyOrganizationAdminAccount`, and deploy with the management account. Deploy waits until GuardDuty no longer lists the administrator.
+4. Declare the new administrator.
+
+The old account stays registered as a delegated administrator in AWS Organizations. Remove it there if you need to.
+
+## Settings of an organization
+
+Deploy this with the administrator account. It says which accounts turn on GuardDuty and its protections by themselves:
+
+```ts [infra/security.ts]
+import { GuardDutyOrganizationConfiguration } from "@notation/aws/resources/guardduty";
+
+export const organization = new GuardDutyOrganizationConfiguration(
+  "security:organization",
+  {
+    config: {
+      DetectorId: detector.outputRef("DetectorId"),
+      AutoEnableOrganizationMembers: "NEW",
+      Features: [{ Name: "S3_DATA_EVENTS", AutoEnable: "NEW" }],
+    },
+  },
+);
+```
+
+| Value    | Accounts                                                             |
+| :------- | :------------------------------------------------------------------- |
+| `"ALL"`  | All accounts, also the ones that exist. AWS charges for each of them |
+| `"NEW"`  | Accounts that join later                                             |
+| `"NONE"` | None. GuardDuty stays on where it is on                              |
+
+- `AutoEnableOrganizationMembers` is required. A change can take up to 24 hours to reach all accounts.
+- `Features` takes the same names as the [detector](#detector), without `AI_ANALYST`. GuardDuty doesn't accept `RUNTIME_MONITORING` and `EKS_RUNTIME_MONITORING` together.
+- Every detector of an administrator has these settings. **Deploy fails if someone else turned on a setting that your code would change.** Deploy the current value first, and then change it.
+- An update sends back the features that your code leaves out. Deploy refuses to remove a feature from your code. Set its `AutoEnable` to the value that you want instead.
+- If GuardDuty returns both kinds of runtime monitoring, an update can send only one of them. What happens to the other one is: Not known. Set the one that you use in `Features`.
+- The older parameters `AutoEnable` and `DataSources` aren't available.
+
+**When you remove the resource, the settings stay as they are**, and new accounts can still turn on GuardDuty. To stop that, deploy `"NONE"` first.
+
+## Member
+
+This adds an account to the detector of the administrator, which then sees its findings. Deploy it with the administrator account:
+
+```ts [infra/security.ts]
+import { GuardDutyMember } from "@notation/aws/resources/guardduty";
+
+export const payments = new GuardDutyMember("security:payments", {
+  config: {
+    DetectorId: detector.outputRef("DetectorId"),
+    AccountId: "123456789012",
+    Email: "payments@example.com",
+  },
+});
+```
+
+| Parameter                             | Description                                                                  |
+| :------------------------------------ | :--------------------------------------------------------------------------- |
+| `DetectorId`, `AccountId`, `Email`    | Required. Can't change                                                       |
+| `Invite`                              | `true` sends an invitation, which an account outside your organization needs |
+| `Message`, `DisableEmailNotification` | For the invitation. A later change has no effect                             |
+| `Monitoring`                          | `"ENABLED"` or `"DISABLED"`. Without it, deploy leaves this as it is         |
+
+- **An account of your organization** needs no invitation. The [settings of the organization](#settings-of-an-organization) then apply to all accounts in the request, so this can turn on GuardDuty there, which AWS charges for.
+- **Any other account** has to turn on GuardDuty and accept the invitation. Deploy doesn't wait for that. The output `RelationshipStatus` is `Invited` until then, and `Enabled` once GuardDuty monitors the account.
+- **With `Monitoring: "DISABLED"`, GuardDuty stops looking for threats in the account.** It works only for a member that GuardDuty already monitors, so you can't create one this way. GuardDuty refuses it while the settings of the organization are `"ALL"`.
+- Deploy sends one invitation. If the account leaves later, invite it again in GuardDuty.
+
+Deploy fails if the account is a member already, also if the settings of the organization added it. It can't see whether the email address differs from your code.
+
+When you remove the resource, deploy disassociates the account and deletes the member. The administrator no longer sees its findings. Whether GuardDuty stays on in that account is: Not known.
+
 ## AWS permissions
 
 The identity that deploys needs these actions of `guardduty`:
 
-| Used for                | Actions                                                                                                                                                                                     |
-| :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Detector                | `CreateDetector`, `ListDetectors`, `GetDetector`, `UpdateDetector`, `DeleteDetector`, `TagResource`, `UntagResource`                                                                        |
-| Filter                  | `CreateFilter`, `GetFilter`, `UpdateFilter`, `DeleteFilter`, `ListFilters`, `ListDetectors`, `TagResource`, `UntagResource`                                                                 |
-| Malware scans           | `CreateMalwareProtectionPlan`, `GetMalwareProtectionPlan`, `UpdateMalwareProtectionPlan`, `DeleteMalwareProtectionPlan`, `TagResource`, `UntagResource`, and `iam:PassRole` for the role    |
-| Rule in an account      | `CreateCustomDetectionRuleAssociation`, `GetCustomDetectionRuleAssociation`, `UpdateCustomDetectionRuleAssociation`, `DeleteCustomDetectionRuleAssociation`, `TagResource`, `UntagResource` |
-| Rule in an organization | `CreateCustomDetectionRuleOrgConfiguration`, `GetCustomDetectionRuleOrgConfiguration`, `UpdateCustomDetectionRuleOrgConfiguration`, `DeleteCustomDetectionRuleOrgConfiguration`             |
-| Export to S3            | `CreatePublishingDestination`, `DescribePublishingDestination`, `UpdatePublishingDestination`, `DeletePublishingDestination`                                                                |
-| Trusted IP list         | `CreateIPSet`, `GetIPSet`, `UpdateIPSet` and `DeleteIPSet`                                                                                                                                  |
-| Trusted entity list     | `CreateTrustedEntitySet`, `GetTrustedEntitySet`, `UpdateTrustedEntitySet` and `DeleteTrustedEntitySet`                                                                                      |
-| Threat IP list          | `CreateThreatIntelSet`, `GetThreatIntelSet`, `UpdateThreatIntelSet` and `DeleteThreatIntelSet`                                                                                              |
-| Threat entity list      | `CreateThreatEntitySet`, `GetThreatEntitySet`, `UpdateThreatEntitySet` and `DeleteThreatEntitySet`                                                                                          |
+| Used for                         | Actions                                                                                                                                                                                     |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Detector                         | `CreateDetector`, `ListDetectors`, `GetDetector`, `UpdateDetector`, `DeleteDetector`, `TagResource`, `UntagResource`                                                                        |
+| Filter                           | `CreateFilter`, `GetFilter`, `UpdateFilter`, `DeleteFilter`, `ListFilters`, `ListDetectors`, `TagResource`, `UntagResource`                                                                 |
+| Malware scans                    | `CreateMalwareProtectionPlan`, `GetMalwareProtectionPlan`, `UpdateMalwareProtectionPlan`, `DeleteMalwareProtectionPlan`, `TagResource`, `UntagResource`, and `iam:PassRole` for the role    |
+| Rule in an account               | `CreateCustomDetectionRuleAssociation`, `GetCustomDetectionRuleAssociation`, `UpdateCustomDetectionRuleAssociation`, `DeleteCustomDetectionRuleAssociation`, `TagResource`, `UntagResource` |
+| Rule in an organization          | `CreateCustomDetectionRuleOrgConfiguration`, `GetCustomDetectionRuleOrgConfiguration`, `UpdateCustomDetectionRuleOrgConfiguration`, `DeleteCustomDetectionRuleOrgConfiguration`             |
+| Export to S3                     | `CreatePublishingDestination`, `DescribePublishingDestination`, `UpdatePublishingDestination`, `DeletePublishingDestination`                                                                |
+| Trusted IP list                  | `CreateIPSet`, `GetIPSet`, `UpdateIPSet` and `DeleteIPSet`                                                                                                                                  |
+| Trusted entity list              | `CreateTrustedEntitySet`, `GetTrustedEntitySet`, `UpdateTrustedEntitySet` and `DeleteTrustedEntitySet`                                                                                      |
+| Threat IP list                   | `CreateThreatIntelSet`, `GetThreatIntelSet`, `UpdateThreatIntelSet` and `DeleteThreatIntelSet`                                                                                              |
+| Threat entity list               | `CreateThreatEntitySet`, `GetThreatEntitySet`, `UpdateThreatEntitySet` and `DeleteThreatEntitySet`                                                                                          |
+| Administrator of an organization | `EnableOrganizationAdminAccount`, `ListOrganizationAdminAccounts` and `DisableOrganizationAdminAccount`. AWS can also ask for permissions of `organizations`                                |
+| Settings of an organization      | `DescribeOrganizationConfiguration`, `UpdateOrganizationConfiguration`, `ListDetectors`                                                                                                     |
+| Member                           | `CreateMembers`, `GetMembers`, `ListMembers`, `InviteMembers`, `StartMonitoringMembers`, `StopMonitoringMembers`, `DisassociateMembers`, `DeleteMembers`, `ListDetectors`                   |

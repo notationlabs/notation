@@ -576,7 +576,7 @@ export const async = new resources.LambdaFunctionEventInvokeConfig("shop:async",
 - **Lambda loses an event that fails for good if `OnFailure` has no destination** and the function has no dead-letter queue.
 - The function's role needs permission for the destination, such as `sqs:SendMessage`.
 - Deploy fails if a configuration exists. **Don't let another tool write one during a deploy**, because Lambda can't refuse the second write.
-- Deploy removes a setting that isn't in your code. Destroy brings back the defaults.
+- If you remove a setting from your code, deploy removes it in Lambda too. It keeps a `DestinationConfig` that someone else set while your code has none, but the plan doesn't show it. Destroy brings back the defaults.
 - If a deploy is interrupted during the create, the next one refuses the configuration that it finds. Delete it if it is yours, then deploy again.
 
 Deploy needs the permissions `PutFunctionEventInvokeConfig`, `GetFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` of `lambda`.

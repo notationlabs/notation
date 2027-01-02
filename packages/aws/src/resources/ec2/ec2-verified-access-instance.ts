@@ -13,6 +13,7 @@ import {
 } from "src/resources/ec2/shared";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { findEntry } from "src/resources/utils/find-entry";
+import { settingsOfOthers } from "src/resources/utils/live-members";
 import { removedMember } from "src/resources/utils/removed-member";
 import { observedSettings } from "src/resources/utils/settings";
 import {
@@ -20,6 +21,7 @@ import {
   tagsOfList,
   type Tags,
 } from "src/resources/utils/tags";
+import { explainUnsetSettings } from "src/resources/utils/unset-settings";
 
 const text = v.pipe(v.string(), v.minLength(1));
 const off = v.strictObject({ Enabled: v.literal(false) });
@@ -179,6 +181,11 @@ export const EC2VerifiedAccessInstance =
     update: async (key, patch, params) => {
       const id = key.VerifiedAccessInstanceId;
       const instance = await describe(id);
+      const { AccessLogs } = params;
+      const logs =
+        "AccessLogs" in patch && AccessLogs
+          ? withLiveSettings(await describeLogs(id), AccessLogs)
+          : undefined;
       try {
         if ("Description" in patch || "CidrEndpointsCustomSubDomain" in patch) {
           // AWS doesn't say what happens to one that the request leaves out.
@@ -190,11 +197,18 @@ export const EC2VerifiedAccessInstance =
               instance.CidrEndpointsCustomSubDomain?.SubDomain,
           });
         }
-        if ("AccessLogs" in patch && params.AccessLogs) {
-          await setLogs(id, params.AccessLogs);
-        }
       } catch (error) {
         throw mapToStandardError(error);
+      }
+      if (logs && AccessLogs) {
+        try {
+          await setLogs(id, logs);
+        } catch (error) {
+          throw explainUnsetSettings(
+            mapToStandardError(error),
+            settingsOfOthers(logs, AccessLogs, "AccessLogs"),
+          );
+        }
       }
       if ("Tags" in patch) {
         const current = tagsOfList(instance.Tags, "Key", "Value");
@@ -335,6 +349,34 @@ function readLogs(live: Logs["AccessLogs"], wanted: AccessLogs): AccessLogs {
     logs.IncludeTrustContext = trust;
   }
   return logs as AccessLogs;
+}
+
+/**
+ * Adds the live settings that config doesn't set and that the read doesn't show:
+ * the version of the logs, and where in the bucket they go. Another bucket can
+ * have another owner.
+ */
+function withLiveSettings(live: Logs["AccessLogs"], logs: AccessLogs) {
+  const { S3 } = logs;
+  const bucket = live?.S3;
+  return {
+    ...logs,
+    ...(!logs.LogVersion &&
+      live?.LogVersion && {
+        LogVersion: live.LogVersion as AccessLogs["LogVersion"],
+      }),
+    ...(S3?.Enabled &&
+      bucket?.Enabled && {
+        S3: {
+          ...(bucket.Prefix && { Prefix: bucket.Prefix }),
+          ...(bucket.BucketOwner &&
+            bucket.BucketName === S3.BucketName && {
+              BucketOwner: bucket.BucketOwner,
+            }),
+          ...S3,
+        },
+      }),
+  } satisfies AccessLogs;
 }
 
 /**

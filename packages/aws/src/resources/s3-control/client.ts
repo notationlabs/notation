@@ -12,3 +12,12 @@ export const s3ControlClient = checked(
   "s3-control",
   () => new S3Control(options()),
 );
+
+/**
+ * S3 takes the requests for a Multi-Region Access Point only in this region,
+ * wherever its buckets are.
+ */
+export const s3ControlGlobalClient = checked(
+  "s3-control",
+  () => new S3Control({ ...options(), region: "us-west-2" }),
+);

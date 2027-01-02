@@ -188,6 +188,22 @@ describe("EC2VerifiedAccessInstance", () => {
     });
   });
 
+  it("keeps the log settings that config doesn't have", async () => {
+    const S3 = { Enabled: true, BucketName: "logs" } as const;
+    await deploy({ AccessLogs: { S3 } });
+    logs.S3 = { ...S3, Prefix: "theirs/", BucketOwner: "123456789012" };
+    logs.LogVersion = "ocsf-0.1";
+    await deploy({ AccessLogs: { S3, IncludeTrustContext: true } });
+    expect(logs).toMatchObject({
+      S3: { ...S3, Prefix: "theirs/", BucketOwner: "123456789012" },
+      LogVersion: "ocsf-0.1",
+      IncludeTrustContext: true,
+    });
+    // Another bucket can have another owner.
+    await deploy({ AccessLogs: { S3: { ...S3, BucketName: "other" } } });
+    expect(logs.S3).toEqual({ ...S3, BucketName: "other", Prefix: "theirs/" });
+  });
+
   it.each<[string, Config, Config, string]>([
     ["the description", { Description: "a" }, {}, "remove Description"],
     ["the logs", logging, {}, "would go on logging"],

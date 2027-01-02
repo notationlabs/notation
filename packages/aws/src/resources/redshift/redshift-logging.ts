@@ -8,6 +8,10 @@ import {
 import { removedParam } from "src/resources/utils/calls";
 import { inConfigOrder } from "src/resources/utils/config-order";
 import { isSet, knownValue } from "src/resources/utils/config-params";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { redshiftClient } from "./client";
 import { RedshiftCluster } from "./redshift-cluster";
 import { clusterError, find, isMissing, turnOn } from "./shared";
@@ -144,11 +148,24 @@ export const RedshiftLogging = logging
       );
     },
 
-    update: async ({ ClusterIdentifier }, _patch, params) => {
+    // AWS doesn't say what happens to a setting that the request leaves out.
+    update: async ({ ClusterIdentifier }, patch, params) => {
+      const live = await readLogging(ClusterIdentifier);
+      // CloudWatch takes no prefix, and config always names its logs.
+      const same =
+        params.LogDestinationType === "s3" &&
+        (live?.LogDestinationType ?? "s3") === "s3";
+      const unset = unsetSettings(patch, params, same ? { ...live } : {}, [
+        "S3KeyPrefix",
+        "LogExports",
+      ]);
       try {
-        await enable(ClusterIdentifier, params);
+        await enable(ClusterIdentifier, { ...params, ...unset });
       } catch (error) {
-        throw clusterError(ClusterIdentifier, error);
+        throw explainUnsetSettings(
+          clusterError(ClusterIdentifier, error),
+          unset,
+        );
       }
     },
 

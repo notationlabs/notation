@@ -11,6 +11,7 @@ import { samePolicy } from "src/resources/s3-policy-document";
 import type { PolicyDocument } from "src/resources/templates/iam.policy";
 import { change, orMissing } from "src/resources/utils/calls";
 import { mapToStandardCreateError } from "src/resources/utils/errors";
+import { withLiveMembers } from "src/resources/utils/live-members";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { removedMember } from "src/resources/utils/removed-member";
 import { observedSettings } from "src/resources/utils/settings";
@@ -207,7 +208,7 @@ export const TransferFamilyUser = transferFamilyUserSchema.defineOperations({
 
   // It isn't known whether AWS keeps a setting that an update leaves out, so the
   // request also has the live ones.
-  update: async (key, patch, params) => {
+  update: async (key, patch, params, state) => {
     const { ServerId, UserName } = key;
     const live = await describeUser(key);
     if (SETTINGS.some((name) => name in patch)) {
@@ -217,7 +218,7 @@ export const TransferFamilyUser = transferFamilyUserSchema.defineOperations({
         transferFamilyClient().updateUser({
           ServerId,
           UserName,
-          ...request(params, live),
+          ...request(params, live, state),
         }),
       );
     }
@@ -301,7 +302,11 @@ function invalidDirectory(params: Partial<Settings>): string | undefined {
 }
 
 /** The settings of config, and the live ones that config doesn't set. */
-function request(params: Settings, live?: LiveUser) {
+function request(
+  params: Settings,
+  live?: LiveUser,
+  previous?: Partial<Settings>,
+) {
   const type =
     params.HomeDirectoryType ??
     // Someone else can have switched the user to LOGICAL.
@@ -318,7 +323,14 @@ function request(params: Settings, live?: LiveUser) {
         ? (params.HomeDirectoryMappings ?? live?.HomeDirectoryMappings)
         : undefined,
     Policy: params.Policy ? JSON.stringify(params.Policy) : live?.Policy,
-    PosixProfile: params.PosixProfile ?? live?.PosixProfile,
+    // Config can leave out the SecondaryGids.
+    PosixProfile: params.PosixProfile
+      ? withLiveMembers<NonNullable<Settings["PosixProfile"]>>(
+          live?.PosixProfile,
+          previous?.PosixProfile,
+          params.PosixProfile,
+        )
+      : live?.PosixProfile,
   };
 }
 

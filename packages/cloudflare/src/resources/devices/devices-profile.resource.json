@@ -104,5 +104,6 @@
       "rejectReplace": "Cloudflare sets the type of a profile when it creates it. Declare another profile."
     }
   },
-  "omitRequests": ["always_exclude", "always_include", "speed_test_settings"]
+  "omitRequests": ["always_exclude", "always_include", "speed_test_settings"],
+  "exclusive": [["include", "exclude"]]
 }

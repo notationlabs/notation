@@ -12,6 +12,8 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMUser`](#user) | A user, without a password or keys | |
 | [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | |
 | [`IAMAccessKey`](#access-key) | A long-term access key of a user | **Untested** |
+| [`IAMSSHPublicKey`](#ssh-public-key) | An SSH key of a user for CodeCommit | **Untested** |
+| [`IAMSigningCertificate`](#signing-certificate) | A certificate with which a user signs requests | **Untested** |
 | [`IAMGroupMembership`](#group-membership) | A user in a group | **Untested** |
 | [`IAMUserPolicyAttachment`](#attach-a-policy) | A managed policy of a user | **Untested** |
 | [`IAMGroupPolicyAttachment`](#attach-a-policy) | A managed policy of a group | **Untested** |
@@ -22,6 +24,9 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | **Untested** |
 | [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
 | [`IAMServerCertificate`](#server-certificate) | A TLS certificate that you upload | **Untested** |
+| [`IAMAccountAlias`](#account-alias) | The name in the sign-in address of the AWS account | **Untested** |
+| [`IAMAccountPasswordPolicy`](#password-policy) | The rules for the passwords of IAM users | **Untested** |
+| [`IAMOutboundWebIdentityFederation`](#outbound-identity-federation) | Tokens with which your apps sign in to other services | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -306,6 +311,53 @@ If a deploy can't tell whether IAM created a key, it fails and says so. The next
 
 To turn a key off without deleting it, set `Status: "Inactive"`. You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
 
+## SSH public key
+
+> **SSH public keys are Untested**, as the [note above](#aws-iam) explains.
+
+With an SSH key, a user signs in to CodeCommit from a Git client:
+
+```ts [infra/access.ts]
+import { readFileSync } from "node:fs";
+
+export const laptop = new iam.IAMSSHPublicKey("ana:laptop", {
+  config: {
+    UserName: "ana",
+    SSHPublicKeyBody: readFileSync("keys/ana.pub", "utf8"),
+  },
+});
+```
+
+The output `SSHPublicKeyId` is the user name that the Git client needs. `Fingerprint` is the MD5 digest of the key.
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserName` | Required and fixed. The name of the user |
+| `SSHPublicKeyBody` | Required and fixed. The public key as `ssh-rsa` or PEM, with at least 2,048 bits |
+| `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
+
+- **Use only the public key.** Deploy refuses a private one, because the state holds this value as plain text.
+- **A deleted key never gets its ID back.** To replace a key, declare another one with a new ID, move the Git clients to it, and then remove the old one. A user can have 5 keys.
+- You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
+- IAM refuses a key that the user already has. If a deploy was interrupted and the next one reports a duplicate, delete the key in IAM and deploy again.
+
+## Signing certificate
+
+> **Signing certificates are Untested**, as the [note above](#aws-iam) explains.
+
+Some older AWS tools sign their requests with an X.509 certificate instead of an access key:
+
+```ts [infra/access.ts]
+export const signer = new iam.IAMSigningCertificate("ana:signer", {
+  config: {
+    UserName: "ana",
+    CertificateBody: readFileSync("certs/ana.pem", "utf8"),
+  },
+});
+```
+
+`CertificateBody` is the certificate in PEM format. Its private key stays with you, and deploy refuses a value that contains one. `UserName`, `Status` and the rules for a replacement and a duplicate are the same as for an [SSH public key](#ssh-public-key). A user can have 2 certificates. The output `CertificateId` is the ID that IAM gives the certificate.
+
 ## Group membership
 
 > **Group memberships are Untested**, as the [note above](#aws-iam) explains.
@@ -583,6 +635,81 @@ Set `NOTATION_TRACK_KEY` too, which `track: "hmac"` needs.
 - To renew a certificate, declare another one with a new ID and a new name. Then move the load balancers to it, and remove the old one.
 - Notation doesn't manage the tags.
 
+## Account alias
+
+> **The account alias is Untested**, as the [note above](#aws-iam) explains.
+
+The alias replaces the number of your AWS account in its sign-in address, such as `https://shop-prod.signin.aws.amazon.com/console`:
+
+```ts [infra/account.ts]
+import { iam } from "@notation/aws/resources";
+
+export const alias = new iam.IAMAccountAlias("account:alias", {
+  config: { AccountAlias: "shop-prod" },
+});
+```
+
+An alias has 3 to 63 lowercase letters, digits and single hyphens. No other AWS account can have the same one.
+
+**An AWS account has only one alias, so declare it in one stage of one app.** Deploy fails if the account has an alias already. If someone sets one between that check and the create, deploy replaces it.
+
+**When you change or remove the alias, the old sign-in address stops working**, and another AWS account can take the name. If someone changes the alias outside deploy, the next deploy sets yours again, but a destroy leaves the other one in place.
+
+## Password policy
+
+> **The password policy is Untested**, as the [note above](#aws-iam) explains.
+
+These rules apply to the passwords of all IAM users in the AWS account, but not to the root user:
+
+```ts [infra/account.ts]
+export const passwords = new iam.IAMAccountPasswordPolicy("account:passwords", {
+  config: {
+    MinimumPasswordLength: 14,
+    RequireSymbols: true,
+    RequireNumbers: true,
+    RequireUppercaseCharacters: true,
+    RequireLowercaseCharacters: true,
+    AllowUsersToChangePassword: true,
+    PasswordReusePrevention: 5,
+  },
+});
+```
+
+| Parameter | Description | Without it |
+| :--- | :--- | :--- |
+| `MinimumPasswordLength` | 6 to 128 | 6 |
+| `RequireSymbols`, `RequireNumbers`, `RequireUppercaseCharacters`, `RequireLowercaseCharacters` | Whether a password needs one of these characters | `false` |
+| `AllowUsersToChangePassword` | Whether users can change their own password in the console | `false` |
+| `MaxPasswordAge` | 1 to 1,095 days until a password expires | Never |
+| `PasswordReusePrevention` | 1 to 24 earlier passwords that a user can't use again | None |
+| `HardExpiry` | Whether an expired password locks the user out of the console until an administrator sets a new one | `false` |
+
+**The policy replaces the whole default policy of AWS.** The last column applies to each rule that you leave out, so a short config can make passwords weaker. List every rule that you need.
+
+**A lower `MaxPasswordAge` can expire existing passwords at once.** With `HardExpiry`, this can lock out every user, including the one that deploys.
+
+- An AWS account has only one policy. Deploy fails if there is one already. If someone sets one between that check and the create, deploy overwrites it.
+- An update keeps a rule that someone else set and that your code never had. If you remove a rule from your code, the last column applies again.
+- When you remove the resource, the default policy of AWS applies again.
+
+## Outbound identity federation
+
+> **Outbound identity federation is Untested**, as the [note above](#aws-iam) explains.
+
+With this, the roles and users of your AWS account can get short-lived tokens from AWS, and sign in to another service without a stored secret:
+
+```ts [infra/account.ts]
+export const issuer = new iam.IAMOutboundWebIdentityFederation(
+  "account:issuer",
+);
+```
+
+The output `IssuerIdentifier` is the URL of the issuer. Register it in the other service, so that it trusts the tokens.
+
+An AWS account has one issuer. Deploy fails if the federation is already on.
+
+**When you remove the resource, no app in the AWS account can get a new token.** The tokens that AWS has already issued still work until they expire. Whether the issuer has the same URL when you turn it on again is: Not known.
+
 ## AWS permissions
 
 Deploy needs these `iam` actions for each resource that you use:
@@ -597,6 +724,8 @@ Deploy needs these `iam` actions for each resource that you use:
 | User | `CreateUser`, `GetUser`, `UpdateUser`, `DeleteUser`, `TagUser`, `UntagUser`, `PutUserPermissionsBoundary`, `DeleteUserPermissionsBoundary` |
 | User policy | `PutUserPolicy`, `GetUserPolicy`, `DeleteUserPolicy` |
 | Access key | `CreateAccessKey`, `ListAccessKeys`, `UpdateAccessKey`, `DeleteAccessKey` |
+| SSH public key | `UploadSSHPublicKey`, `GetSSHPublicKey`, `UpdateSSHPublicKey`, `DeleteSSHPublicKey` |
+| Signing certificate | `UploadSigningCertificate`, `ListSigningCertificates`, `UpdateSigningCertificate`, `DeleteSigningCertificate` |
 | Group membership | `AddUserToGroup`, `ListGroupsForUser`, `RemoveUserFromGroup` |
 | User policy attachment | `AttachUserPolicy`, `ListAttachedUserPolicies`, `DetachUserPolicy` |
 | Group policy attachment | `AttachGroupPolicy`, `ListAttachedGroupPolicies`, `DetachGroupPolicy` |
@@ -607,5 +736,8 @@ Deploy needs these `iam` actions for each resource that you use:
 | SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
 | Workload identity provider | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider` |
 | Server certificate | `UploadServerCertificate`, `GetServerCertificate`, `UpdateServerCertificate`, `DeleteServerCertificate` |
+| Account alias | `CreateAccountAlias`, `ListAccountAliases`, `DeleteAccountAlias` |
+| Password policy | `UpdateAccountPasswordPolicy`, `GetAccountPasswordPolicy`, `DeleteAccountPasswordPolicy` |
+| Outbound identity federation | `EnableOutboundWebIdentityFederation`, `GetOutboundWebIdentityFederationInfo`, `DisableOutboundWebIdentityFederation` |
 
 **Anyone with these permissions can give themselves more access.** Limit `Resource` to the names and paths that you deploy.

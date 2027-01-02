@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/elastic-load-balancing-v2/trust-store-revocation",
+  "name": "ElasticLoadBalancingV2TrustStoreRevocation",
+  "level": "untested",
+  "deletes": "revocation list",
+  "newKeyEvidence": "AWS assigns a new ID to each file that is added, and never uses an ID again in the same trust store. Each request adds one file, and the answer lists the files that it added.",
+  "readLagsCreate": true,
+  "fields": {
+    "TrustStoreArn": {
+      "external": true
+    },
+    "S3Bucket": {
+      "external": true,
+      "required": true
+    },
+    "S3Key": {
+      "required": true
+    }
+  }
+}

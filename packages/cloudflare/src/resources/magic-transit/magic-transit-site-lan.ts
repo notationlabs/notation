@@ -15,6 +15,10 @@ import { values } from "@notation/blueprints-cloudflare/magic-transit/site-lan";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { magicTransit } from "src/api/magic-transit";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MagicTransitSiteLanKey = {
   AccountId: string;
@@ -302,6 +306,26 @@ const readParams = (output: NonNullable<GetSiteLanOutput>) => ({
   VlanTag: output.vlan_tag,
 });
 
+const readOutput = async (key: MagicTransitSiteLanKey) => {
+  let output: GetSiteLanOutput | undefined;
+  try {
+    output = await magicTransit.getSiteLan(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, magicTransit.getSiteLan) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("MagicTransitSiteLan was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures a local network on an appliance
  * site.
@@ -329,22 +353,7 @@ export const MagicTransitSiteLan = magicTransitSiteLan
     },
 
     read: async (key) => {
-      let output: GetSiteLanOutput | undefined;
-      try {
-        output = await magicTransit.getSiteLan(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, magicTransit.getSiteLan) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("MagicTransitSiteLan was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -393,10 +402,26 @@ export const MagicTransitSiteLan = magicTransitSiteLan
         throw new Error(
           "Cloudflare doesn't say how to clear this setting of a LAN. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "BondId",
+        "HaLink",
+        "IsBreakout",
+        "IsPrioritized",
+        "LanName",
+        "Nat",
+        "Physport",
+        "RemoteSubnets",
+        "RoutedSubnets",
+        "StaticAddressing",
+        "VlanTag",
+      ]);
       try {
-        await magicTransit.replaceSiteLan(updateRequest(key, params));
+        await magicTransit.replaceSiteLan(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

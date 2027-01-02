@@ -52,6 +52,8 @@ pub struct LoadBalancerMonitorOptions {
     /// The timeout (in seconds) before marking the health check as failed.
     pub timeout: Option<i64> = .None
     /// The protocol to use for the health check.
+    ///
+    /// Default: `http`.
     pub monitor_type: Option<LoadBalancerMonitorType> = .None
 }
 

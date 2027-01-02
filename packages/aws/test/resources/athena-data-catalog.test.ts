@@ -113,6 +113,27 @@ it("removes its own description, and keeps that of someone else", async () => {
   });
 });
 
+it("removes its own version of the SDK, and keeps that of someone else", async () => {
+  const hive = (name: string, version?: string) => ({
+    Type: "HIVE" as const,
+    Parameters: {
+      "metadata-function": lambda(name),
+      ...(version && { "sdk-version": version }),
+    },
+  });
+  await deploy(hive("one", "1.0"));
+  await deploy(hive("one"));
+  expect(catalog!.Parameters).not.toHaveProperty("sdk-version");
+  catalog!.Parameters["sdk-version"] = "2.0";
+  await deploy(hive("two"));
+  expect(catalog!.Parameters).toMatchObject({
+    "metadata-function": lambda("two"),
+    "sdk-version": "2.0",
+  });
+  const sent = aws.calls.filter(([name]) => name === "UpdateDataCatalog");
+  expect(sent.at(-1)![1].Parameters).not.toHaveProperty("catalog");
+});
+
 it("doesn't take over a catalog, also after a create without an answer", async () => {
   lost = refusal("InternalServerException", 500, "No answer");
   await expect(deploy()).rejects.toThrow();

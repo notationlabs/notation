@@ -15,6 +15,10 @@ import { values } from "@notation/blueprints-cloudflare/notifications/policy";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { notifications } from "src/api/notifications";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type NotificationPolicyKey = {
   AccountId: string;
@@ -397,9 +401,31 @@ const readParams = (output: NonNullable<GetPolicyOutput>) => ({
   PolicyName: output.name,
 });
 
+const readOutput = async (key: NotificationPolicyKey) => {
+  let output: GetPolicyOutput | undefined;
+  try {
+    output = await notifications.getPolicy(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, notifications.getPolicy) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("NotificationPolicy was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures which account events trigger an
- * alert and where Cloudflare delivers it.
+ * alert and where Cloudflare delivers it. An update that changes AlertType
+ * removes a value that someone sets outside deploy for AlertInterval, Filters,
+ * if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/notifications/policy` at version 1.0.1.
  */
@@ -423,22 +449,7 @@ export const NotificationPolicy = notificationPolicy
     },
 
     read: async (key) => {
-      let output: GetPolicyOutput | undefined;
-      try {
-        output = await notifications.getPolicy(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, notifications.getPolicy) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("NotificationPolicy was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -451,10 +462,21 @@ export const NotificationPolicy = notificationPolicy
         throw new Error(
           "Notation doesn't know how Cloudflare removes the filters of a policy. Keep them, or declare another policy with a new resource ID.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["AlertInterval", "Description", "Filters"],
+        [],
+        { AlertInterval: ["AlertType", null], Filters: ["AlertType", null] },
+      );
       try {
-        await notifications.updatePolicy(updateRequest(key, params));
+        await notifications.updatePolicy(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
