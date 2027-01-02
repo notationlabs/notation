@@ -10,6 +10,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ecsClient } from "src/resources/ecs/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 const values = (
   await optionalPackage(
@@ -56,11 +57,15 @@ export type ECSDaemonTaskDefinitionSchema = {
   ReadResult: ECSDaemonTaskDefinitionReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECSDaemonTaskDefinitionDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns DaemonTaskDefinitionArn.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const ecsDaemonTaskDefinition = resource<ECSDaemonTaskDefinitionSchema>({
   type: "aws/ecs/ECSDaemonTaskDefinition",
   provider: "@notation/aws/resources/ecs",
@@ -547,7 +552,12 @@ export const ECSDaemonTaskDefinition = ecsDaemonTaskDefinition
         throw mapToStandardError(error);
       }
     },
-  });
+  })
+  .requireDependencies<ECSDaemonTaskDefinitionDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    TaskRoleArn: deps.role.output.Arn,
+    ExecutionRoleArn: deps.role.output.Arn,
+  }));
 
 export type ECSDaemonTaskDefinitionInstance = InstanceType<
   typeof ECSDaemonTaskDefinition
