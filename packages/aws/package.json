@@ -72,6 +72,7 @@
     "@notation/blueprints-aws-agent-registry-control": "^0.1.0",
     "@notation/blueprints-aws-amp": "^0.1.0",
     "@notation/blueprints-aws-amplify": "^0.1.0",
+    "@notation/blueprints-aws-api-gateway": "^0.1.0",
     "@notation/blueprints-aws-appconfig": "^0.1.0",
     "@notation/blueprints-aws-appfabric": "^0.1.0",
     "@notation/blueprints-aws-appflow": "^0.1.0",
@@ -285,6 +286,7 @@
     "@notation/blueprints-aws-agent-registry-control": "^0.1.0",
     "@notation/blueprints-aws-amp": "^0.1.0",
     "@notation/blueprints-aws-amplify": "^0.1.0",
+    "@notation/blueprints-aws-api-gateway": "^0.1.0",
     "@notation/blueprints-aws-appconfig": "^0.1.0",
     "@notation/blueprints-aws-appfabric": "^0.1.0",
     "@notation/blueprints-aws-appflow": "^0.1.0",
@@ -505,6 +507,9 @@
       "optional": true
     },
     "@notation/blueprints-aws-amplify": {
+      "optional": true
+    },
+    "@notation/blueprints-aws-api-gateway": {
       "optional": true
     },
     "@notation/blueprints-aws-appconfig": {

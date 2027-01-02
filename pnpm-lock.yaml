@@ -380,6 +380,9 @@ importers:
       '@notation/blueprints-aws-amplify':
         specifier: ^0.1.0
         version: 0.1.0
+      '@notation/blueprints-aws-api-gateway':
+        specifier: ^0.1.0
+        version: 0.1.0
       '@notation/blueprints-aws-appconfig':
         specifier: ^0.1.0
         version: 0.1.0
@@ -1388,6 +1391,10 @@ packages:
 
   '@aws-sdk/client-amplify@3.1200.0':
     resolution: {integrity: sha512-mioaItGffI9QjP3r/LGCGCv6Lqt8jd0p1tlSORqvzAJuPHwp73pb1k4sQGClwhXG5cvDBL1q4B9V/Yi5cNGnGw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-api-gateway@3.1200.0':
+    resolution: {integrity: sha512-vnhO8AlSyiT4kBCTct/ctz7FRLpgxd7cG4DmpOXIf2Y+2alwmTuGSmhpObxRZSvJG+u+rQfz6kV6z/Y+D/bAxg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-apigatewayv2@3.1187.0':
@@ -2456,6 +2463,10 @@ packages:
 
   '@aws-sdk/middleware-eventstream@3.972.43':
     resolution: {integrity: sha512-35RY/ZYB3ywBILwEY7kKXOPiST9rRfID68Rfz8kV7sDcKMcM0htf5hhdU9mxx4FfTxcmlEJfMZe5hW8DOVjZKA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/middleware-sdk-api-gateway@3.972.42':
+    resolution: {integrity: sha512-dxlyXf0tBbXynsfLobaPn48D1iqK+FW1nSBfORf2JZtKbYY9TjvpLh/DJIMSxK9h/Sqw7xeAVST5QqSqS7BM+g==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/middleware-sdk-ec2@3.972.82':
@@ -3546,6 +3557,9 @@ packages:
 
   '@notation/blueprints-aws-amplify@0.1.0':
     resolution: {integrity: sha512-cWIDcEkJowpSB4hczaYh5GTYiEDEegyZC9MnGuyzVi5SyNIsikwOwDv8g+SXuP+uWsEh9L3I5x0EsUL6mcu7gg==}
+
+  '@notation/blueprints-aws-api-gateway@0.1.0':
+    resolution: {integrity: sha512-QYcrJ3QpcwhM4YAV6KAZmCccQ183u0o7gP08wm69/2R4BXoz6ROJw0FI2/k1/xYmls4nPkLUWaWmwmLI9tq7iQ==}
 
   '@notation/blueprints-aws-apigatewayv2@0.6.0':
     resolution: {integrity: sha512-S0a/M7uMipNkK9YD9OWgNL+qK10D7YdGgz+i8JrX+roFP1rJej1Q4yVLV0QZL8CCYYz5FV0ycMQfb6cL6Cmj2A==}
@@ -7614,6 +7628,18 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/client-api-gateway@3.1200.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.5
+      '@aws-sdk/credential-provider-node': 3.973.5
+      '@aws-sdk/middleware-sdk-api-gateway': 3.972.42
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-apigatewayv2@3.1187.0':
     dependencies:
       '@aws-sdk/core': 3.982.5
@@ -10535,6 +10561,13 @@ snapshots:
       '@smithy/types': 4.22.0
       tslib: 2.9.1
 
+  '@aws-sdk/middleware-sdk-api-gateway@3.972.42':
+    dependencies:
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/middleware-sdk-ec2@3.972.82':
     dependencies:
       '@aws-sdk/core': 3.982.5
@@ -11600,6 +11633,11 @@ snapshots:
   '@notation/blueprints-aws-amplify@0.1.0':
     dependencies:
       '@aws-sdk/client-amplify': 3.1200.0
+      '@notation/blueprints-core': 0.2.2
+
+  '@notation/blueprints-aws-api-gateway@0.1.0':
+    dependencies:
+      '@aws-sdk/client-api-gateway': 3.1200.0
       '@notation/blueprints-core': 0.2.2
 
   '@notation/blueprints-aws-apigatewayv2@0.6.0':

@@ -65,7 +65,8 @@ export async function addAwsServices(services: string[]): Promise<string[]> {
 
   // Also completes a service whose client is missing after a failed run.
   for (const service of new Set(services)) {
-    const target = path.join(packageDir, "src/resources", service, "client.ts");
+    const { folder } = serviceNames("aws", service);
+    const target = path.join(packageDir, "src/resources", folder, "client.ts");
     if (existsSync(target)) continue;
     mkdirSync(path.dirname(target), { recursive: true });
     const code = optionalClient(service, anyBlueprint(service));

@@ -37,6 +37,7 @@ import {
   awsClientClass,
   awsClientName,
   clientName,
+  folderArgument,
   serviceNames,
 } from "./services.ts";
 import {
@@ -209,7 +210,8 @@ function isSharedLayout(layout: Layout): boolean {
 
 const OPTIONAL_AWS: Layout = {
   ...LAYOUTS.aws!,
-  clientModule: (service) => `src/resources/${service}/client`,
+  clientModule: (service) =>
+    `src/resources/${serviceNames("aws", service).folder}/client`,
   optional: true,
 };
 
@@ -5598,7 +5600,7 @@ ${kept
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
-      ? `const values = (await optionalPackage(${JSON.stringify(context.paths.service)}, () => import(${JSON.stringify(context.client.blueprintModule)}))).values;`
+      ? `const values = (await optionalPackage(${JSON.stringify(context.paths.service)}, () => import(${JSON.stringify(context.client.blueprintModule)})${folderArgument(context.paths)})).values;`
       : "",
     ...types,
     dependencies.length > 0
@@ -8163,7 +8165,7 @@ function resourceMeta(
   const blocks = dependencies.filter((dependency) => dependency.blocksDelete);
   const meta = [
     `  type: ${JSON.stringify(`${paths.packageName}/${paths.type}/${name}`)},`,
-    `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources${layout.optional ? `/${paths.service}` : ""}`)},`,
+    `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources${layout.optional ? `/${paths.folder}` : ""}`)},`,
   ];
   if (spec) {
     meta.push(`  deletes: ${JSON.stringify(spec.deletes)},`);

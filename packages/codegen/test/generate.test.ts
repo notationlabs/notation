@@ -374,8 +374,12 @@ it("keeps the folder and type names that a service already has", () => {
   const names = { folder: "event-bridge", type: "eventBridge" };
   expect(serviceNames("aws", "eventbridge")).toEqual(names);
   expect(serviceNames("aws", "ecr")).toEqual({ folder: "ecr", type: "ecr" });
-  // API Gateway v2 has this folder. Cloudflare has no such service.
-  expect(() => serviceNames("aws", "api-gateway")).toThrow("aws/apigatewayv2");
+  // API Gateway v2 has the folder api-gateway. Cloudflare has no such service.
+  expect(serviceNames("aws", "api-gateway")).toEqual({
+    folder: "api-gateway-rest",
+    type: "apiGatewayRest",
+  });
+  expect(() => serviceNames("aws", "event-bridge")).toThrow("aws/eventbridge");
   expect(serviceNames("cloudflare", "api-gateway").folder).toBe("api-gateway");
 });
 
