@@ -57,6 +57,7 @@ export function example(prefix: string) {
     },
     // Another create takes about a quarter of an hour.
     recreate: false,
+    writeOnly: ["SecurityGroupIds" as const, "NumReplicasPerShard" as const],
     timeout: 1800,
   };
 }

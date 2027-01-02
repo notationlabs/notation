@@ -50,6 +50,7 @@ export function example(prefix: string) {
       PreferredMaintenanceWindow: "tue:03:00-tue:04:00",
       Tags: { Name: prefix, added: "outside" },
     },
+    writeOnly: ["VpcSecurityGroupIds" as const],
     timeout: 1200,
   };
 }
