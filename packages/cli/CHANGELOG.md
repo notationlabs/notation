@@ -1,5 +1,20 @@
 # @notation/cli
 
+## 0.46.0
+
+### Patch Changes
+
+- Updated dependencies [e12fd29]
+- Updated dependencies [78ac7d1]
+- Updated dependencies [8cacdee]
+- Updated dependencies [7e45222]
+- Updated dependencies [60a39d2]
+  - @notation/core@0.46.0
+  - @notation/resource@0.46.0
+  - @notation/build@0.46.0
+  - @notation/dashboard@0.46.0
+  - @notation/std@0.46.0
+
 ## 0.45.0
 
 ### Minor Changes
