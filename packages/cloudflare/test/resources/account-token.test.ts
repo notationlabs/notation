@@ -736,14 +736,42 @@ describe("AccountToken", () => {
 
     it("sends an empty condition and null times when the config no longer sets them", async () => {
       route({});
+      const removed = {
+        Condition: undefined,
+        ExpiresOn: undefined,
+        NotBefore: undefined,
+      };
 
-      await token.update!(key, {} as any, params, {} as any);
+      const last = {
+        Condition: { requestIp: { in: RANGES } },
+        ExpiresOn: "2031-01-01T00:00:00Z",
+        NotBefore: "2026-01-01T00:00:00Z",
+      };
+
+      await token.update!(key, removed as any, params, last as any);
 
       expect(calls.at(-1)!.body).toMatchObject({
         condition: {},
         expires_on: null,
         not_before: null,
       });
+    });
+
+    // Cloudflare keeps what a PUT leaves out.
+    it("sends neither the policies nor the limits if only the name changes", async () => {
+      route({});
+
+      await token.update!(key, { Name: "new" } as any, params, {} as any);
+
+      const body = calls.at(-1)!.body as object;
+      for (const name of [
+        "policies",
+        "condition",
+        "expires_on",
+        "not_before",
+      ]) {
+        expect(body).not.toHaveProperty(name);
+      }
     });
   });
 });

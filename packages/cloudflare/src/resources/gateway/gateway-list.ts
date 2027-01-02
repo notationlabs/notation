@@ -15,6 +15,10 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
 import { isPending } from "src/resources/is-pending";
 import { refuseUnset } from "src/resources/refuse-unset";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const itemsSchema = v.pipe(
   v.array(
@@ -253,11 +257,23 @@ export const GatewayList = gatewayListSchema.defineOperations({
   },
 
   // The PUT replaces all the items.
-  update: async (key, _patch, params) => {
+  // The PUT removes the description if the request leaves it out.
+  update: async (key, patch, params) => {
+    let unset: Partial<GatewayListUpdateParams> = {};
     try {
-      await gateway.replaceList({ ...keyRequest(key), ...listRequest(params) });
+      const list = await gateway.getList(keyRequest(key));
+      unset = unsetSettings<GatewayListUpdateParams>(
+        patch,
+        params,
+        { Description: list.description },
+        ["Description"],
+      );
+      await gateway.replaceList({
+        ...keyRequest(key),
+        ...listRequest({ ...params, ...unset }),
+      });
     } catch (error) {
-      throw mapToStandardError(error);
+      throw explainUnsetSettings(mapToStandardError(error), unset);
     }
   },
 

@@ -16,6 +16,10 @@ import { bucketLagError } from "./bucket-lag";
 import { bucketRequest } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type R2CustomDomainKey = {
   AccountId: string;
@@ -343,20 +347,33 @@ export const R2CustomDomain = r2CustomDomain
     },
 
     // The PUT sets `enabled` to true when it is left out, and removes the
-    // ciphers when `minTLS` is sent without them, so the update sends every
-    // param. A 10006, which says that the bucket doesn't exist, changed
+    // ciphers when `minTLS` is sent without them, so the update sends both. It
+    // keeps a `minTLS` that is left out. A 10006, which says that the bucket doesn't exist, changed
     // nothing, so the attempt after it sends the params again.
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
       checkCiphers(params);
+      let unset: Partial<R2CustomDomainUpdateParams> = {};
       try {
+        // Ciphers can't be set with MinTLS 1.3.
+        if (params.Ciphers === undefined && params.MinTLS !== "1.3") {
+          const { ciphers } = await r2.getCustomDomain(keyRequest(key));
+          unset = unsetSettings<R2CustomDomainUpdateParams>(
+            patch,
+            params,
+            { Ciphers: ciphers },
+            ["Ciphers"],
+          );
+        }
         await r2.updateCustomDomain({
           ...keyRequest(key),
           enabled: params.Enabled,
           minTLS: params.MinTLS,
-          ciphers: params.Ciphers ?? [],
+          ciphers: params.Ciphers ?? unset.Ciphers ?? [],
         });
       } catch (error) {
-        const known = matchError(error, r2.updateCustomDomain);
+        const known =
+          matchError(error, r2.updateCustomDomain) ??
+          matchError(error, r2.getCustomDomain);
         if (known?.code === "10006") {
           throw bucketLagError(key.BucketName, error);
         }
@@ -367,7 +384,7 @@ export const R2CustomDomain = r2CustomDomain
             { cause: error },
           );
         }
-        throw mapToStandardError(error, { known });
+        throw explainUnsetSettings(mapToStandardError(error, { known }), unset);
       }
     },
 

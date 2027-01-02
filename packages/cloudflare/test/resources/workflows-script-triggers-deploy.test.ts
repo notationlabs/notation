@@ -99,6 +99,7 @@ function answerWorkflow(method: string, name: string, body: unknown) {
     workflows.set(name, { script_name, class_name });
     return ok({ name });
   }
+  if (name === "settings") return ok({});
   if (!workflows.has(name)) {
     return fail(404, 10200, "workflows.api.error.workflow.not_found");
   }
@@ -264,6 +265,7 @@ beforeEach(async () => {
     const route = new URL(url).pathname.replace("/client/v4/accounts/acc/", "");
     const [service, name, worker, collection] = route.split("/");
     if (service === "triggers") return answerTriggers(method, name!, body);
+    if (worker === "versions") return ok([]);
     if (service === "workflows") return answerWorkflow(method, name!, body);
     return answerWorker(method, worker, collection, body);
   });

@@ -199,6 +199,8 @@ config: {
 
 When you remove `Limits`, `Concurrency` or `DefaultRetention` from your code, the next deploy resets it to the default of your Cloudflare account and plan.
 
+If someone sets one of them outside Notation and your code leaves it out, an update keeps it. But Cloudflare doesn't tell a limit of 1,024 or 10,000 steps from the default of the plan, so an update resets such a limit. An update also resets a duration of `DefaultRetention` if your code has only the other one.
+
 On Workers Paid, an instance that a schedule starts doesn't count towards `Concurrency` for its first hour. So scheduled instances can overlap, even with `{ limit: 1 }`.
 
 A retention is a number of milliseconds, or a number and a unit from `second` to `month`, in lower case. Notation refuses any other unit. Cloudflare would accept `"10 h"` and keep the instance for 10 milliseconds.

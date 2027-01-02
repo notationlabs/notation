@@ -293,9 +293,9 @@ const readOutput = async (key: LoadBalancerMonitorKey) => {
 
 /**
  * Untested. Replacement is disabled. Defines health probes that pools can run
- * against their origins. An update that changes MonitorType removes a value
- * that someone sets outside deploy for AllowInsecure, Method, Port, if the
- * config leaves it out.
+ * against their origins. An update that changes MonitorType might remove a
+ * value that someone sets outside deploy for AllowInsecure, Method, Port, if
+ * the config leaves it out.
  *
  * Follows the blueprint `cloudflare/load-balancers/monitor` at version 1.0.0.
  */

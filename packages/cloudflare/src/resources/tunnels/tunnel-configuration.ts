@@ -9,7 +9,16 @@ import type {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { tunnels } from "src/api/tunnels";
-import { readSettings } from "src/resources/utils/settings";
+import { hideSentBack } from "src/resources/utils/sent-back";
+import {
+  readSettings,
+  unmanagedSettings,
+  withUnmanaged,
+} from "src/resources/utils/settings";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 // State is JSON, which drops a property that is set to `undefined`, so each
 // deploy would see a changed config. `exactOptional` refuses such a property.
@@ -269,6 +278,13 @@ async function checkUnused(key: TunnelConfigurationKey): Promise<void> {
  * reaches the service behind each of them. A tunnel has one configuration, so
  * this resource manages all of it, and an update replaces it.
  *
+ * An update keeps the `OriginRequest` settings that someone added outside
+ * deploy, if the config leaves out `OriginRequest`, and those that this resource
+ * doesn't have, such as `bastionMode`. It removes such a setting from the
+ * `originRequest` of a rule, because it replaces all rules. If the config has
+ * `OriginRequest`, the update also removes the settings that `OriginRequest`
+ * leaves out, such as `access`.
+ *
  * Create fails if the tunnel already has a configuration. If someone else makes
  * one between that check and the create, deploy replaces it.
  *
@@ -297,11 +313,37 @@ export const TunnelConfiguration = tunnelConfigurationSchema.defineOperations({
   },
 
   // The PUT removes what the request leaves out.
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params) => {
+    let unset: Partial<TunnelConfigurationUpdateParams> = {};
+    let kept: Record<string, unknown> = {};
     try {
-      await tunnels.putConfiguration(putRequest(key, params));
+      const live = (await tunnels.getConfiguration(keyRequest(key)))?.config
+        ?.originRequest;
+      kept = unmanagedSettings(originRequestSchema, live);
+      unset = unsetSettings<TunnelConfigurationUpdateParams>(
+        patch,
+        params,
+        { OriginRequest: readSettings(originRequestSchema, live) },
+        ["OriginRequest"],
+      );
+      const originRequest = withUnmanaged(
+        originRequestSchema,
+        unset.OriginRequest ?? params.OriginRequest,
+        kept,
+      );
+      await tunnels.putConfiguration(
+        putRequest(key, {
+          ...params,
+          OriginRequest: Object.keys(originRequest).length
+            ? originRequest
+            : undefined,
+        }),
+      );
     } catch (error) {
-      throw mapToStandardError(error);
+      throw explainUnsetSettings(
+        hideSentBack(mapToStandardError(error), kept),
+        unset,
+      );
     }
   },
 

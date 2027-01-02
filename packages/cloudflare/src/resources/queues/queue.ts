@@ -15,6 +15,10 @@ import { queues } from "src/api/queues";
 import { findCreated } from "src/resources/find-created";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { queueNameSchema, wholeNumber } from "./schemas";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 type QueueKey = { AccountId: string; QueueId: string };
 
@@ -218,11 +222,20 @@ export const Queue = queueSchema.defineOperations({
   // The PUT sets each setting that the request leaves out to Cloudflare's
   // default. The PATCH would keep its value, so a setting that is removed from
   // the config would stay in effect.
-  update: async (key, _patch, params) => {
+  // The PUT resets the retention period if the request leaves it out.
+  update: async (key, patch, params) => {
+    let unset: Partial<QueueUpdateParams> = {};
     try {
+      const { settings } = await queues.getQueue(keyRequest(key));
+      unset = unsetSettings<QueueUpdateParams>(
+        patch,
+        params,
+        { MessageRetentionPeriod: settings.message_retention_period },
+        ["MessageRetentionPeriod"],
+      );
       await queues.replaceQueue({
         ...keyRequest(key),
-        ...configRequest(params),
+        ...configRequest({ ...params, ...unset }),
       });
     } catch (error) {
       const known = matchError(error, queues.replaceQueue);
@@ -231,7 +244,7 @@ export const Queue = queueSchema.defineOperations({
           cause: error,
         });
       }
-      throw mapToStandardError(error, { known });
+      throw explainUnsetSettings(mapToStandardError(error, { known }), unset);
     }
   },
 

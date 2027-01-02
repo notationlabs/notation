@@ -287,7 +287,7 @@ describe("R2CustomDomain", () => {
 
     missing = false;
     await domain.update!(key, {} as any, params, {} as any);
-    expect(calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
   });
 
   it("sends every param in an update, and an empty cipher list when the ciphers are left out", async () => {
@@ -297,6 +297,7 @@ describe("R2CustomDomain", () => {
     await domain.update!(key, { Enabled: false } as any, update, {} as any);
 
     expect(calls).toEqual([
+      expect.objectContaining({ method: "GET" }),
       {
         method: "PUT",
         url: `${CUSTOM_URL}/cdn.example.com`,
@@ -304,6 +305,24 @@ describe("R2CustomDomain", () => {
         body: { enabled: false, minTLS: "1.2", ciphers: [] },
       },
     ]);
+  });
+
+  it("sends back the ciphers that someone set outside deploy", async () => {
+    const ciphers = ["ECDHE-RSA-AES128-GCM-SHA256"];
+    mockFetch(() => ok({ domain: "cdn.example.com", ciphers }));
+    const sent = async (patch: object, params: any) => {
+      await domain.update!(key, patch as any, params, {} as any);
+      return calls.at(-1)!.body;
+    };
+
+    expect(await sent({}, params)).toMatchObject({ ciphers });
+    expect(await sent({ Ciphers: undefined }, params)).toMatchObject({
+      ciphers: [],
+    });
+    // Cloudflare refuses ciphers with this version.
+    expect(await sent({}, { ...params, MinTLS: "1.3" })).toMatchObject({
+      ciphers: [],
+    });
   });
 
   it("reads the domain and its status", async () => {

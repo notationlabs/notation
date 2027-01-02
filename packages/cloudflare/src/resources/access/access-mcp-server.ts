@@ -304,8 +304,8 @@ const readOutput = async (key: AccessMcpServerKey) => {
  * registered with Access, whose tools and prompts portals offer. An update
  * might remove a value that someone sets outside deploy for AuthCredentials,
  * AutomaticXaaEnabled, ClientSecret, if the config leaves it out. An update
- * that changes AutomaticXaaEnabled removes a value that someone sets outside
- * deploy for XaaMode, if the config leaves it out.
+ * that changes AutomaticXaaEnabled might remove a value that someone sets
+ * outside deploy for XaaMode, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/access/mcp-server` at version 1.0.0.
  */

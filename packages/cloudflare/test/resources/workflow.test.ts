@@ -67,8 +67,29 @@ const found = () =>
  * Mocks the calls of a create. The check for an existing workflow gets the
  * response `missing`, and the PUT gets the response `put`.
  */
+const retention = { success_retention: 1_000, error_retention: 2_000 };
+
+/** Answers the two calls that read the settings of a workflow's own. */
+const answerSettings = (url: string, own: object = {}) => {
+  if (url.endsWith("/workflows/settings")) {
+    return ok({ default_retention: retention });
+  }
+  if (!url.endsWith("/versions")) return undefined;
+  const version = {
+    created_on: "2026-12-02",
+    limits: { steps: 1_024 },
+    concurrency: null,
+    default_retention: retention,
+    ...own,
+  };
+  const older = { ...version, created_on: "2026-12-01", limits: { steps: 5 } };
+  return ok([older, version]);
+};
+
 const mockCreate = (put: () => Response) =>
-  mockFetch((call) => (call.method === "GET" ? missing() : put()));
+  mockFetch((call) =>
+    call.method === "GET" ? (answerSettings(call.url) ?? missing()) : put(),
+  );
 
 const update = () => workflow.update!(key, {} as any, params, params);
 
@@ -148,8 +169,31 @@ describe("Workflow", () => {
     }
   });
 
-  it("sends every setting in an update, and clears the ones that config leaves out", async () => {
-    mockFetch(found);
+  it("keeps the settings of a workflow's own that the config leaves out", async () => {
+    const own = {
+      limits: { steps: 77 },
+      concurrency: { limit: 3 },
+      default_retention: { ...retention, success_retention: 500 },
+    };
+    mockFetch(({ url }) => answerSettings(url, own) ?? found());
+    const { Limits, Concurrency, DefaultRetention, ...rest } = params as any;
+    const sent = async (patch: object) => {
+      await workflow.update!(key, patch as any, rest, params);
+      return JSON.parse(calls.at(-1)!.body as string);
+    };
+
+    expect(await sent({})).toMatchObject({
+      limits: { steps: 77 },
+      concurrency: { limit: 3 },
+      default_retention: { success_retention: 500 },
+    });
+    const removed = await sent({ Concurrency: undefined });
+    expect(removed).toMatchObject({ limits: { steps: 77 } });
+    expect(removed).not.toHaveProperty("concurrency");
+  });
+
+  it("sends every setting in an update, without the defaults of the plan and the account", async () => {
+    mockFetch(({ url }) => answerSettings(url) ?? found());
 
     await workflow.update!(
       key,
@@ -162,17 +206,16 @@ describe("Workflow", () => {
       params,
     );
 
-    expect(calls.map((call) => [call.method, call.url])).toEqual([
-      ["PUT", WORKFLOW_URL],
-    ]);
-    expect(JSON.parse(calls[0]!.body as string)).toEqual({
+    const [put] = calls.filter((call) => call.method === "PUT");
+    expect(put!.url).toBe(WORKFLOW_URL);
+    expect(JSON.parse(put!.body as string)).toEqual({
       script_name: "app--dev--api",
       class_name: "OrderWorkflow",
     });
   });
 
   it("fails an update of a workflow that was created again in another jurisdiction", async () => {
-    mockFetch(() =>
+    mockCreate(() =>
       fail(409, 10209, "workflows.api.error.workflow.jurisdiction_immutable"),
     );
 

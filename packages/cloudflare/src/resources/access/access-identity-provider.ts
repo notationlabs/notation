@@ -15,7 +15,15 @@ import { values } from "@notation/blueprints-cloudflare/access/identity-provider
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
-import { readSettings } from "src/resources/utils/settings";
+import {
+  readSettings,
+  unmanagedSettings,
+  withUnmanaged,
+} from "src/resources/utils/settings";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AccessIdentityProviderKey = {
   AccountId: string;
@@ -253,19 +261,25 @@ const keyRequest = (key: AccessIdentityProviderKey) => ({
   account_id: key.AccountId,
 });
 
-/** Leaves out the members that only Cloudflare sets, and the secrets. */
+/**
+ * Leaves out the members that only Cloudflare sets, and the secrets. Also leaves
+ * out a param that `desired` doesn't have, so that the state shows which ones an
+ * update can remove.
+ */
 const readParams = (
   output: NonNullable<GetIdentityProviderOutput>,
   desired?: AccessIdentityProviderUpdateParams,
 ) => ({
   Config: readSettings(configSchema, output.config, desired?.Config) ?? {},
   IdentityProviderName: output.name,
-  SamlCertificateSetId: output.saml_certificate_set_id || undefined,
-  ScimConfig: readSettings(
-    scimConfigSchema,
-    output.scim_config,
-    desired?.ScimConfig,
-  ),
+  SamlCertificateSetId:
+    desired && desired.SamlCertificateSetId === undefined
+      ? undefined
+      : output.saml_certificate_set_id || undefined,
+  ScimConfig:
+    desired && desired.ScimConfig === undefined
+      ? undefined
+      : readSettings(scimConfigSchema, output.scim_config, desired?.ScimConfig),
   Type: output.type,
 });
 
@@ -290,6 +304,131 @@ const changes = (
       !containsUnknownAfterApply(to[name]) &&
       !isDeepStrictEqual(from[name], to[name]),
   );
+
+/** The members that only Cloudflare sets, and the secrets. */
+const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
+
+/**
+ * Returns the settings that an update has to send back, because the config can't
+ * have them. Throws for a setting that isn't known to be safe to send back. An
+ * update would remove it, and it could be one that limits who can log in.
+ */
+function unknownSettings(live: NonNullable<GetIdentityProviderOutput>) {
+  const unknown = (schema: v.GenericSchema, settings: unknown) =>
+    Object.entries(unmanagedSettings(schema, settings)).filter(
+      ([name, value]) =>
+        !outputs.includes(name) && (value === false || !isEmpty(value)),
+    );
+  const config = unknown(configSchema, live.config);
+  const scim = unknown(scimConfigSchema, live.scim_config);
+  const names = [
+    ...config,
+    ...scim.filter(([name]) => name !== "group_member_deprovision"),
+  ]
+    .filter(([, value]) => value !== false)
+    .map(([name]) => name);
+  if (names.length) {
+    throw new Error(
+      `The identity provider ${live.name} has settings that notation doesn't know: ${names.join(", ")}. An update would remove them, which could let more users log in. Change the provider in the Cloudflare dashboard, and make the same change in code.`,
+    );
+  }
+  return {
+    Config: Object.fromEntries(config),
+    ScimConfig: Object.fromEntries(scim),
+  };
+}
+
+const isEmpty = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  value === false ||
+  value === "" ||
+  (typeof value === "object" && Object.keys(value).length === 0);
+
+/**
+ * Returns the params for an update, which replaces the whole identity provider.
+ * Keeps the live value of everything that the code hasn't changed, because
+ * someone else could have made it stricter. The next deploy shows the
+ * difference as drift, and then the update restores what the code has.
+ *
+ * Throws if the code changes `Config` or `ScimConfig` and leaves out a setting
+ * that someone else has made there. Without it, more users could log in.
+ */
+function nextParams(
+  live: AccessIdentityProviderUpdateParams,
+  last: Partial<AccessIdentityProviderUpdateParams>,
+  patch: object,
+  params: AccessIdentityProviderUpdateParams,
+): AccessIdentityProviderUpdateParams {
+  const lost: string[] = [];
+
+  const merge = (path: "Config" | "ScimConfig") => {
+    const from: Record<string, unknown> = live[path] ?? {};
+    const before: Record<string, unknown> = last[path] ?? {};
+    const to: Record<string, unknown> = params[path] ?? {};
+    // Otherwise the update repairs drift, or finishes an update that failed.
+    const isChanged = !isDeepStrictEqual(last[path], params[path]);
+    const merged = { ...to };
+    for (const [name, value] of Object.entries(from)) {
+      if (to[name] === undefined) {
+        const isRemoved = isChanged && isDeepStrictEqual(before[name], value);
+        const isDefault =
+          name === "identity_update_behavior" && value === "no_action";
+        if (!isRemoved && !isDefault && !isEmpty(value)) {
+          lost.push(`${path}.${name}`);
+        }
+      } else if (isChanged && isDeepStrictEqual(before[name], to[name])) {
+        merged[name] = value;
+      }
+    }
+    return merged;
+  };
+
+  /** Whether the code has just removed a param. */
+  const isRemoved = (name: "SamlCertificateSetId" | "ScimConfig") => {
+    // After an update that failed, the patch can name a param that the code
+    // never had. The state has only those that it had.
+    if (!(name in patch) || last[name] === undefined) return false;
+    if (live[name] !== undefined && !isDeepStrictEqual(live[name], last[name]))
+      lost.push(name);
+    return true;
+  };
+
+  const next = {
+    ...params,
+    // The settings of another type don't apply.
+    Config: !("Config" in patch || "Type" in patch)
+      ? live.Config
+      : live.Type === params.Type
+        ? (merge("Config") as AccessIdentityProviderUpdateParams["Config"])
+        : params.Config,
+    IdentityProviderName:
+      "IdentityProviderName" in patch
+        ? params.IdentityProviderName
+        : live.IdentityProviderName,
+    SamlCertificateSetId:
+      params.SamlCertificateSetId === undefined
+        ? isRemoved("SamlCertificateSetId")
+          ? undefined
+          : live.SamlCertificateSetId
+        : "SamlCertificateSetId" in patch
+          ? params.SamlCertificateSetId
+          : (live.SamlCertificateSetId ?? params.SamlCertificateSetId),
+    ScimConfig:
+      params.ScimConfig === undefined
+        ? isRemoved("ScimConfig")
+          ? undefined
+          : live.ScimConfig
+        : "ScimConfig" in patch
+          ? (merge("ScimConfig") as typeof params.ScimConfig)
+          : (live.ScimConfig ?? params.ScimConfig),
+    Type: "Type" in patch ? params.Type : live.Type,
+  };
+  if (lost.length === 0) return next;
+  throw new Error(
+    `The identity provider ${live.IdentityProviderName} has settings that someone made outside deploy, and that your code leaves out: ${lost.join(", ")}. An update would remove them, which could let more users log in or keep their access. Add them to your code, or remove them in the Cloudflare dashboard.`,
+  );
+}
 
 /** Stands in for the client secret, which Cloudflare doesn't return. */
 const NOT_RETURNED = "(not returned)";
@@ -316,6 +455,10 @@ function refusePlainSecret(config: object): void {
  * Untested. Replacement is disabled. A login method that Access offers to
  * users, such as Microsoft Entra ID, Okta, a generic SAML or OIDC provider, or
  * a one-time PIN.
+ *
+ * An update keeps what someone set outside deploy, if your code didn't change
+ * that setting. It fails if your code changes `Config` or `ScimConfig`, and
+ * leaves out a setting that someone made there. The error names the setting.
  *
  * Follows the blueprint `cloudflare/access/identity-provider` at version 1.0.0.
  */
@@ -370,24 +513,50 @@ export const AccessIdentityProvider = accessIdentityProvider
       };
     },
 
-    update: async (key, _patch, params) => {
+    // The PUT turns off SCIM, and with it the removal of deprovisioned users, if
+    // the request leaves out `scim_config`.
+    update: async (key, patch, params, state) => {
       // An unchanged credential is there, but undefined.
       const needsSecret =
         Object.hasOwn(params, "ClientSecret") &&
         params.ClientSecret === undefined;
+      let unset: Partial<AccessIdentityProviderUpdateParams> = {};
       try {
+        const live = await access.getIdentityProvider(keyRequest(key));
+        if (!live) throw new Error("Cloudflare didn't return the provider.");
+        const current = readParams(live) as AccessIdentityProviderUpdateParams;
+        const next = nextParams(current, state, patch, params);
+        // After a refused update, going back to the old config changes nothing.
         if (needsSecret) {
-          // After a refused update, going back to the old config changes nothing.
-          const live = await access.getIdentityProvider(keyRequest(key));
-          if (live && !changes(readParams(live, params), params)) return;
+          if (!changes(current, next)) return;
           throw new Error(NEEDS_SECRET);
         }
+        const unknown = unknownSettings(live);
+        unset = Object.fromEntries(
+          updatable
+            .filter((name) => !isDeepStrictEqual(next[name], params[name]))
+            .map((name) => [name, next[name]]),
+        );
+        const sent = request(next);
+        // The config might have just removed SCIM.
+        const scim = sent.scim_config
+          ? withUnmanaged(
+              scimConfigSchema,
+              sent.scim_config,
+              unknown.ScimConfig,
+            )
+          : {};
         await access.replaceIdentityProvider({
           ...keyRequest(key),
-          ...request(params),
+          ...sent,
+          config:
+            live.type === next.Type
+              ? withUnmanaged(configSchema, sent.config, unknown.Config)
+              : sent.config,
+          scim_config: Object.keys(scim).length ? scim : undefined,
         });
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

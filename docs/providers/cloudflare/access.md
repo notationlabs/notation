@@ -383,7 +383,9 @@ Cloudflare doesn't return the secret, so deploy can't notice that someone change
 
 `ScimConfig` lets the identity provider update and remove users. **Cloudflare shows the SCIM secret only once, and Notation doesn't save or output it.** After the first deploy with SCIM, open the identity provider in the dashboard, select **Regenerate Secret**, and copy the endpoint and the new secret from there.
 
-An update replaces the whole identity provider. It removes the SCIM settings and the SAML certificate set if your code doesn't have them, also when someone set them in the dashboard. If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
+An update keeps what someone set in the dashboard, if your code didn't change that setting. Deploy refuses an update that changes `Config` or `ScimConfig` if your code leaves out a setting that someone made there, because more users could then log in. The error names the setting. Add it to your code, or remove it in the dashboard. Deploy can also refuse this when your code hasn't changed, because it then tries to restore your `Config`.
+
+If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
 
 **When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
 

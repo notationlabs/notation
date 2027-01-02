@@ -1,5 +1,6 @@
 // Checking level: standard
 
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { matchError, type ErrorEntry } from "@notation/blueprints-core";
 import type {
@@ -194,7 +195,9 @@ const accountTokenSchema = accountToken.defineSchema({
  *
  * A change made in the dashboard to the name, the policies or the IP ranges
  * is seen as drift, and the deploy updates the token back to the config. A
- * removed expiry or not-before time is not seen as drift. The read doesn't
+ * removed expiry or not-before time is not seen as drift. Deploy keeps IP
+ * ranges and times that were added to a token whose config has none, until you
+ * add them to the config and remove them again. The read doesn't
  * check the token's status, so a token that is disabled in the dashboard
  * stays disabled.
  *
@@ -249,7 +252,9 @@ export const AccountToken = accountTokenSchema.defineOperations({
     },
   },
 
-  read: async (key) => {
+  // Leaves out a limit that the config doesn't have, so that the state shows
+  // which limits an update can remove.
+  read: async (key, _context, params) => {
     let token: GetAccountTokenOutput;
     try {
       token = await tokens.getAccountToken(keyRequest(key));
@@ -272,28 +277,53 @@ export const AccountToken = accountTokenSchema.defineOperations({
           resources: v.parse(resourcesSchema, policy.resources),
         })),
       ),
-      ...(token.expires_on && { ExpiresOn: token.expires_on }),
-      ...(token.not_before && { NotBefore: token.not_before }),
+      ...(token.expires_on &&
+        (!params || params.ExpiresOn) && { ExpiresOn: token.expires_on }),
+      ...(token.not_before &&
+        (!params || params.NotBefore) && { NotBefore: token.not_before }),
       // `{}` and not undefined, so that drift is seen when the IP ranges
       // are removed in the dashboard. A config without a condition is not
       // compared.
-      Condition: sortedCondition(readCondition(token)) ?? {},
+      Condition: sortedCondition(readCondition(token, params)) ?? {},
     };
   },
 
-  // A PUT replaces the whole token, so the update sends the whole config.
-  // When the config doesn't set them, it sends an empty condition and null
-  // times, which remove them from the token (blueprint 2.3.0, `unsetRequest`
-  // of `condition`, `expires_on` and `not_before`).
-  update: async (key, _patch, params) => {
+  // A PUT keeps what it leaves out, so the update sends only what changes.
+  // Otherwise it could undo a limit that someone else has made tighter. An empty
+  // condition and null times remove them from the token (blueprint 2.3.0,
+  // `unsetRequest` of `condition`, `expires_on` and `not_before`). After an
+  // update that failed, `patch` can name a limit that the config never had. So
+  // the update removes only a limit that is in the state.
+  update: async (key, patch, params, state) => {
     checkResources(params.Policies);
+    const last = state as Partial<AccountTokenParams>;
+    const { name, policies } = tokenRequest(params);
     try {
+      const needsLive =
+        "Condition" in patch || params.ExpiresOn || params.NotBefore;
+      const live = needsLive
+        ? await tokens.getAccountToken(keyRequest(key))
+        : undefined;
+      const time = (
+        name: "ExpiresOn" | "NotBefore",
+        current: string | null | undefined,
+      ) => {
+        if (name in patch)
+          return params[name] ?? (last[name] ? null : undefined);
+        // `read` doesn't report a time that someone else has removed.
+        return current ? undefined : params[name];
+      };
+      const condition =
+        live && "Condition" in patch
+          ? nextCondition(readCondition(live), last.Condition, params.Condition)
+          : undefined;
       await tokens.updateAccountToken({
         ...keyRequest(key),
-        ...tokenRequest(params),
-        condition: conditionRequest(params.Condition) ?? {},
-        expires_on: params.ExpiresOn ?? null,
-        not_before: params.NotBefore ?? null,
+        name,
+        policies: "Policies" in patch ? policies : undefined,
+        condition,
+        expires_on: time("ExpiresOn", live?.expires_on),
+        not_before: time("NotBefore", live?.not_before),
       });
     } catch (error) {
       const known = matchError(error, tokens.updateAccountToken);
@@ -366,14 +396,48 @@ const conditionRequest = (
     },
   };
 
-const readCondition = (
+/** Returns the IP ranges, without a list that `params` don't have. */
+function readCondition(
   token: GetAccountTokenOutput,
-): AccountTokenCondition => ({
-  requestIp: {
-    in: token.condition?.request_ip?.in,
-    notIn: token.condition?.request_ip?.not_in,
-  },
-});
+  params?: Partial<AccountTokenParams>,
+): AccountTokenCondition {
+  const has = (list: "in" | "notIn") =>
+    !params || params.Condition?.requestIp?.[list];
+  const ranges = token.condition?.request_ip;
+  return {
+    requestIp: {
+      in: has("in") ? ranges?.in : undefined,
+      notIn: has("notIn") ? ranges?.not_in : undefined,
+    },
+  };
+}
+
+/**
+ * Returns the condition for an update, which replaces the whole condition. Keeps
+ * the live value of a list of IP ranges that the config hasn't changed, because
+ * someone else could have made it stricter.
+ */
+function nextCondition(
+  live: AccountTokenCondition,
+  last: AccountTokenCondition | undefined,
+  next: AccountTokenCondition | undefined,
+): ConditionRequest {
+  const sorted = (ranges?: string[]) => ranges && [...ranges].sort();
+  const isSame = (list: "in" | "notIn") =>
+    isDeepStrictEqual(
+      sorted(last?.requestIp?.[list]),
+      sorted(next?.requestIp?.[list]),
+    );
+  // Otherwise the update repairs drift, or finishes an update that failed.
+  const isChanged = !isSame("in") || !isSame("notIn");
+  const ranges = (list: "in" | "notIn") => {
+    const [from, to] = [live.requestIp?.[list], next?.requestIp?.[list]];
+    if (to) return isChanged && isSame(list) ? (from ?? to) : to;
+    return last?.requestIp?.[list] ? undefined : from;
+  };
+  const condition = { requestIp: { in: ranges("in"), notIn: ranges("notIn") } };
+  return conditionRequest(sortedCondition(condition)) ?? {};
+}
 
 /**
  * Throws for an `ExpiresOn` that has passed. Cloudflare creates such a token
