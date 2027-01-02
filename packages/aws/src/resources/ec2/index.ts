@@ -1,3 +1,4 @@
+export * from "./ec2-egress-only-internet-gateway";
 export * from "./ec2-internet-gateway";
 export * from "./ec2-route";
 export * from "./ec2-route-table";

@@ -7,6 +7,7 @@ A VPC is a private network in an AWS region. Notation manages a VPC and the part
 | [`EC2Vpc`](#vpc) | A private network with a range of IP addresses |
 | [`EC2Subnet`](#subnet) | A part of the VPC's range, in one Availability Zone |
 | [`EC2InternetGateway`](#internet-gateway) | The connection between a VPC and the internet |
+| [`EC2EgressOnlyInternetGateway`](#egress-only-internet-gateway) | A gateway that only lets IPv6 traffic out of a VPC |
 | [`EC2RouteTable`](#route-table) | A set of routes that subnets can share |
 | [`EC2Route`](#route) | Where traffic for a range of addresses goes |
 | [`EC2RouteTableAssociation`](#route-table-association) | Which route table a subnet uses |
@@ -132,6 +133,44 @@ Notation can't manage subnets with only IPv6, or those on an Outpost.
 
 The output is `InternetGatewayId`. `VpcId` is the VPC that the gateway is attached to. Deploy attaches, moves and detaches the gateway in place. A VPC can have one internet gateway.
 
+### Egress-only internet gateway
+
+With this gateway, instances can connect to the internet over IPv6, but the internet can't connect to them. The VPC needs an IPv6 range, and a route has to send the traffic to the gateway:
+
+```ts [infra/ipv6.ts]
+import {
+  EC2EgressOnlyInternetGateway,
+  EC2Route,
+  EC2RouteTable,
+  EC2Vpc,
+} from "@notation/aws/resources/ec2";
+
+const vpc = new EC2Vpc("private-vpc", {
+  config: { CidrBlock: "10.1.0.0/16", AmazonProvidedIpv6CidrBlock: true },
+});
+const VpcId = vpc.outputRef("VpcId");
+
+const egress = new EC2EgressOnlyInternetGateway("private-egress", {
+  config: { VpcId, Tags: { Name: "private" } },
+});
+
+const routes = new EC2RouteTable("private-routes", { config: { VpcId } });
+
+export const outbound = new EC2Route("private-outbound", {
+  config: {
+    RouteTableId: routes.outputRef("RouteTableId"),
+    Destination: "::/0",
+    EgressOnlyInternetGatewayId: egress.outputRef(
+      "EgressOnlyInternetGatewayId",
+    ),
+  },
+});
+```
+
+The output is `EgressOnlyInternetGatewayId`. `VpcId` is required and fixed. A VPC can have one egress-only internet gateway, and a region 5 by default.
+
+**Delete this gateway before you change a fixed parameter of its VPC, such as `CidrBlock`.** Deploy doesn't delete the gateway before the VPC. It would delete the other parts of the network, and then stop because EC2 refuses to delete the VPC. So remove the gateway and its routes from your code and deploy, then change the VPC and deploy, then add them again.
+
 ### Route table
 
 The output is `RouteTableId`. `VpcId` is required and fixed.
@@ -193,6 +232,7 @@ Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for t
 | `EC2Vpc` | `CreateVpc`, `DescribeVpcs`, `DescribeVpcAttribute`, `ModifyVpcAttribute`, `DeleteVpc` |
 | `EC2Subnet` | `CreateSubnet`, `DescribeSubnets`, `ModifySubnetAttribute`, `DeleteSubnet` |
 | `EC2InternetGateway` | `CreateInternetGateway`, `DescribeInternetGateways`, `AttachInternetGateway`, `DetachInternetGateway`, `DeleteInternetGateway` |
+| `EC2EgressOnlyInternetGateway` | `CreateEgressOnlyInternetGateway`, `DescribeEgressOnlyInternetGateways`, `DeleteEgressOnlyInternetGateway` |
 | `EC2RouteTable` | `CreateRouteTable`, `DescribeRouteTables`, `DeleteRouteTable` |
 | `EC2Route` | `CreateRoute`, `DescribeRouteTables`, `ReplaceRoute`, `DeleteRoute` |
 | `EC2RouteTableAssociation` | `AssociateRouteTable`, `DescribeRouteTables`, `ReplaceRouteTableAssociation`, `DisassociateRouteTable` |
