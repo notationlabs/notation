@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/lambda-web/web-function-endpoint",
+  "level": "untested",
+  "deletes": "domain name",
+  "name": "LambdaWebFunctionEndpoint",
+  "fields": {
+    "functionName": {
+      "external": true
+    },
+    "revisionWeights": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    },
+    "autoDeploymentMode": {
+      "clear": "Disabled"
+    }
+  },
+  "outputs": ["endpointArn", "domainName"]
+}

@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/fsx/snapmirror-policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint describes ClientRequestToken as the idempotency token of CreateSnapmirrorPolicy, and says that a token identifies a single request and that the service generates the ID. It records no other link to an earlier request. Deploy never repeats a token.",
+  "omitRequests": [
+    "ClientRequestToken",
+    "SnapmirrorPolicyIds"
+  ],
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "StorageVirtualMachineId": {
+      "external": true
+    },
+    "RetentionRules": {
+      "rejectClear": "AWS doesn't document how to remove the retention rules. Set another value instead."
+    },
+    "TransferSchedule": {
+      "rejectClear": "AWS doesn't document how to remove the transfer schedule. Set another value instead."
+    },
+    "NetworkCompressionEnabled": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set it to true or false instead."
+    },
+    "ThrottleInKbps": {
+      "rejectClear": "AWS doesn't document how to remove the bandwidth limit. Set another value instead."
+    }
+  }
+}

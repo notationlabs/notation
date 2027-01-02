@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/cloudwatch-logs/delivery-destination",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "deliveryDestinationConfiguration": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    }
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the name is unique among the delivery destinations of the account, and that PutDeliveryDestination updates the one with the supplied name. The request names no other delivery destination.",
+    "readEvidence": "GetDeliveryDestination takes the same name as PutDeliveryDestination, and answers ResourceNotFoundException if no destination has it."
+  },
+  "outputs": ["arn"]
+}

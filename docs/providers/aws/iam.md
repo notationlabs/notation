@@ -13,12 +13,13 @@ IAM decides who can do what in your AWS account. Use these classes for permissio
 | [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | **Untested** |
 | [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | **Untested** |
 | [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
+| [`IAMServerCertificate`](#server-certificate) | A TLS certificate that you upload | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
 A Lambda function already gets its own role, so you don't need `IAMRole` for it. To give it permissions, see [IAM policies](./lambda.md#iam-policies) of Lambda.
 
-Deploy fails if a policy, role, group, instance profile or provider with the same name already exists. It never takes over or deletes one that it didn't create.
+Deploy fails if a policy, role, group, instance profile, provider or server certificate with the same name already exists. It never takes over or deletes one that it didn't create.
 
 ## Policy
 
@@ -312,6 +313,44 @@ export const paymentsArn = payments.outputRef("Arn");
 - IAM deletes the provider in the background, and deploy waits until it is gone. If it takes too long, check in IAM whether the deletion failed.
 - The resource doesn't manage tags, templates, resource policies or X.509 signers.
 
+## Server certificate
+
+Use a server certificate only where AWS Certificate Manager isn't available. Keep the private key in a [credential source](../../core/secrets.md), so that it never reaches the state:
+
+```ts [infra/certificate.ts]
+import { readFileSync } from "node:fs";
+import { iam } from "@notation/aws/resources";
+import { sources } from "@notation/std/resources";
+
+const key = new sources.Env("certificate-key", {
+  config: { key: "SHOP_TLS_KEY", track: "hmac" },
+});
+
+export const shop = new iam.IAMServerCertificate("certificate:shop", {
+  config: {
+    ServerCertificateName: "shop-2027",
+    CertificateBody: readFileSync("certs/shop.pem", "utf8"),
+    CertificateChain: readFileSync("certs/chain.pem", "utf8"),
+    PrivateKey: key.credentials.value,
+  },
+});
+```
+
+Set `NOTATION_TRACK_KEY` too, which `track: "hmac"` needs.
+
+| Parameter | Description |
+| :--- | :--- |
+| `ServerCertificateName` | Required and fixed. 1 to 128 letters, digits and `_+=,.@-` |
+| `CertificateBody` | Required and fixed. The certificate in PEM format |
+| `PrivateKey` | Required and fixed. The private key in PEM format, without a password |
+| `CertificateChain` | Fixed. The certificates of the issuers in PEM format |
+| `Path` | `"/"` by default. For CloudFront, it must start with `/cloudfront/` and end with `/` |
+
+- **Deleting the certificate deletes its private key from IAM**, and AWS can't give it back. Keep a copy.
+- **A load balancer that still uses a deleted certificate might stop accepting traffic.** Point it to another certificate first.
+- To renew a certificate, declare another one with a new ID and a new name. Then move the load balancers to it, and remove the old one.
+- Notation doesn't manage the tags.
+
 ## AWS permissions
 
 Deploy needs these `iam` actions for each resource that you use:
@@ -327,5 +366,6 @@ Deploy needs these `iam` actions for each resource that you use:
 | OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
 | SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
 | Workload identity provider | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider` |
+| Server certificate | `UploadServerCertificate`, `GetServerCertificate`, `UpdateServerCertificate`, `DeleteServerCertificate` |
 
 **Anyone with these permissions can give themselves more access.** Limit `Resource` to the names and paths that you deploy.

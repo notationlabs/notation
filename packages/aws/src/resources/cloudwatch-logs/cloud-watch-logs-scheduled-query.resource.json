@@ -1,0 +1,40 @@
+{
+  "blueprint": "aws/cloudwatch-logs/scheduled-query",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "destinationConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the destination. Set the value that you want instead."
+    },
+    "executionRoleArn": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "logGroupIdentifiers": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "timezone": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "startTimeOffset": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "endTimeOffset": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "scheduleStartTime": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "scheduleEndTime": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set the value that you want instead."
+    },
+    "state": {
+      "default": "ENABLED",
+      "clear": "ENABLED"
+    }
+  },
+  "newKeyEvidence": "AWS assigns the ARN. The blueprint says that the name is unique in the account and Region, and lists ConflictException for CreateScheduledQuery, with the meaning that the operation attempted to create a resource that already exists."
+}
