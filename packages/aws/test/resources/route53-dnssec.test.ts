@@ -266,6 +266,27 @@ it("reports a key that lost its KMS key", async () => {
   expect(calls()).toEqual([]);
 });
 
+it.each(["ACTION_NEEDED", "INTERNAL_FAILURE"])(
+  "deletes a key with %s only when the zone isn't signing",
+  async (Status) => {
+    await deployKey();
+    keys[0]!.Status = Status;
+    calls();
+    // Signing that is broken can still have a DS record at the parent.
+    for (const ServeSignature of ["SIGNING", "ACTION_NEEDED"]) {
+      signing = { ServeSignature };
+      await expect(fake.destroy()).rejects.toThrow("Remove the DS record");
+    }
+    expect(keys).toHaveLength(1);
+    expect(calls()).toEqual([]);
+
+    signing = { ServeSignature: "NOT_SIGNING" };
+    await fake.destroy();
+    expect(keys).toEqual([]);
+    expect(calls()).toEqual(["DeleteKeySigningKey"]);
+  },
+);
+
 it("doesn't take over a key, or replace one", async () => {
   const other = { Name: "main", KmsArn: KMS, Status: "INACTIVE", DSRecord: "" };
   keys = [other];

@@ -666,7 +666,7 @@ The outputs are `SnapshotCreateTime`, and `DBSnapshotArn` or `DBClusterSnapshotA
 1. Set `AllowDeletion: true` and deploy.
 2. Remove the snapshot from your code and deploy again, or run `notation destroy`. Notation still asks you to approve the loss.
 
-Notation compares the creation time before it deletes or changes a snapshot. If someone deleted your snapshot and made another with the same name, deploy and destroy leave that one alone.
+Notation compares the creation time before it deletes or changes a snapshot. If someone deleted your snapshot and made another with the same name, deploy and destroy leave that one alone. A deploy that changes a setting then fails, also if it only sets `AllowDeletion`.
 
 **If someone deletes the snapshot outside Notation, the next deploy takes a new one with the data of today.** The old data is lost. Remove the resource from your code if you don't want a new snapshot.
 

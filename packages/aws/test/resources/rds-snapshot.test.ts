@@ -317,6 +317,24 @@ it("doesn't change or delete another snapshot with the name", async () => {
   expect(calls()).toEqual(["CreateDBSnapshot"]);
 });
 
+it.each(Object.entries(kinds))(
+  "doesn't adopt another snapshot of a %s when it allows the deletion",
+  async (_, { infix, take }) => {
+    const deploy = (config: Settings = {}) => fake.deploy(() => take(config));
+    await deploy();
+    snapshots.set("shop-v1", live("shop-v1", [], "2026-05-05T00:00:00.000Z"));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(deploy({ AllowDeletion: true })).rejects.toThrow(
+        "Someone deleted that one",
+      );
+    }
+    await expect(fake.destroy()).rejects.toThrow();
+    await expect(fake.deploy(() => {})).rejects.toThrow();
+    expect(snapshots.size).toBe(1);
+    expect(calls()).toEqual([`CreateDB${infix}Snapshot`]);
+  },
+);
+
 it("reports a failed snapshot, and a refused delete", async () => {
   await take({ AllowDeletion: true });
   failures.DeleteDBSnapshot = [

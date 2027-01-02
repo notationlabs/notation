@@ -375,7 +375,7 @@ Deploy waits until all name servers of Route 53 have a change. It takes over sig
 3. Set `ServeSignature: "NOT_SIGNING"` and deploy.
 4. Remove both resources and deploy again.
 
-Deploy and destroy refuse to delete `AmazonRoute53DNSSEC` while the zone is signing, and to delete an active key of a zone that is signing. Route 53 itself refuses to turn off the signing or a key when it finds the DS record in the parent zone. **It can't know that resolvers still have a removed DS record in their cache**, so the wait in step 2 is up to you.
+Deploy and destroy refuse to delete `AmazonRoute53DNSSEC` while the zone is signing, and to delete a key of a zone that is signing unless the key is `INACTIVE`. That includes a key with `ACTION_NEEDED` or `INTERNAL_FAILURE`. Route 53 itself refuses to turn off the signing or a key when it finds the DS record in the parent zone. **It can't know that resolvers still have a removed DS record in their cache**, so the wait in step 2 is up to you.
 
 ### Change the key
 

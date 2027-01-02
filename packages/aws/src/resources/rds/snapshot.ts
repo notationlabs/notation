@@ -314,10 +314,15 @@ export async function updateSnapshot(
   params: SnapshotSettings,
   recorded: string | undefined,
 ): Promise<void> {
-  if (!("SharedAccounts" in patch) && !("Tags" in patch)) return;
   const live = await requireSnapshot(calls, name);
+  // Also when only AllowDeletion changes. The read after this update records
+  // the creation time, so a delete would then take the other snapshot for ours.
   const other = otherSnapshot(name, live, recorded);
-  if (other) throw new Error(`${other} Deploy changed nothing.`);
+  if (other) {
+    throw new Error(
+      `${other} Deploy changed nothing. Delete it in RDS if nobody needs it.`,
+    );
+  }
   if ("SharedAccounts" in patch) {
     await share(calls, name, params.SharedAccounts);
   }

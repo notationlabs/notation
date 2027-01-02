@@ -131,8 +131,8 @@ const amazonRoute53KeySigningKeySchema =
 /**
  * Untested. Replacement is disabled. A key that signs the DNSSEC keys of a
  * public hosted zone, backed by a KMS key. Create fails if the zone has a key
- * with the name. While the zone is signing, deploy deletes the key only after
- * `Status` was `INACTIVE`.
+ * with the name. Unless the signing of the zone is off, deploy deletes the key
+ * only after `Status` was `INACTIVE`.
  *
  * Follows the blueprint `aws/route53/key-signing-key` at version 1.0.1.
  */
@@ -236,12 +236,18 @@ export const AmazonRoute53KeySigningKey =
             context,
           );
         }
+        // The DS record can also name a key that is broken.
+        if (
+          live.Status !== "INACTIVE" &&
+          dnssec.Status?.ServeSignature !== "NOT_SIGNING"
+        ) {
+          throw new ResourceDeletionRefusedError(
+            live.Status === "ACTIVE"
+              ? `The hosted zone ${key.HostedZoneId} signs its answers with ${nameOf(key)}. ${DS_RECORD} Then set Status to INACTIVE, or turn off the signing of the zone, and deploy. After that, remove the key.`
+              : `Route 53 reports ${live.Status} for ${nameOf(key)}, and the signing of the zone isn't off. ${DS_RECORD} Then turn off the signing of the zone and deploy, or repair the key in Route 53, set Status to INACTIVE and deploy. After that, remove the key.`,
+          );
+        }
         if (live.Status === "ACTIVE") {
-          if (dnssec.Status?.ServeSignature !== "NOT_SIGNING") {
-            throw new ResourceDeletionRefusedError(
-              `The hosted zone ${key.HostedZoneId} signs its answers with ${nameOf(key)}. ${DS_RECORD} Then set Status to INACTIVE, or turn off the signing of the zone, and deploy. After that, remove the key.`,
-            );
-          }
           throw await setStatus(
             key,
             "INACTIVE",
