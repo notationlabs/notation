@@ -355,6 +355,23 @@ function readRules(live: LiveRuleset, params: unknown): RulesetRule[] {
 const deployedRules = (state: unknown) =>
   rulesOf(state).filter(({ expression }) => expression !== NOT_IN_CODE);
 
+/**
+ * Returns the value with a text in place of each `false`. `lostSettings` takes
+ * `false` for a missing setting, but in a rule it has a meaning. For example,
+ * `cache: false` keeps an answer out of the cache.
+ */
+function withFalseAsText(value: unknown): unknown {
+  if (value === false) return "false";
+  if (Array.isArray(value)) return value.map(withFalseAsText);
+  if (!isMembers(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, member]) => [
+      name,
+      withFalseAsText(member),
+    ]),
+  );
+}
+
 const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
 
 async function orMissing<T>(call: Promise<T>): Promise<T | undefined> {
@@ -508,7 +525,10 @@ export const rulesetOperations = <Key extends { RulesetId: string }>(
         rules.map(refOf).map((ref) => {
           const found = findRule(from, ref);
           const isInCode = Boolean(findRule(params.Rules, ref));
-          return [ref, isInCode ? found : found && "a whole rule"];
+          return [
+            ref,
+            isInCode ? withFalseAsText(found) : found && "a whole rule",
+          ];
         }),
       );
     refuseLostSettings(

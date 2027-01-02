@@ -53,7 +53,7 @@ Write an expression as the dashboard shows it. If Cloudflare saves it in another
 **A zone has one ruleset for each phase, so keep all rules of a phase in your code.** Deploy never removes a rule that it didn't make:
 
 - **Create** fails if the phase has rules already. Move them to your code, delete them in the dashboard, and deploy again. The rules don't apply in between. If a deploy stops while it creates the ruleset, the next one refuses it too. Don't add rules in the dashboard during the first deploy, which could replace them.
-- **Update** fails if someone added a rule, or a setting such as `ratelimit` to one of your rules. The error names it. Add it to your code, or remove it in the dashboard. Deploy overwrites a change to a setting that your code has.
+- **Update** fails if someone added a rule, or a setting such as `ratelimit` to one of your rules. The error names it. Add it to your code, or remove it in the dashboard. This includes a setting that is `false`. For example, if someone turned off a rule and your code has no `enabled`, add `enabled: false` to keep it off, or `enabled: true` to turn it on again. Deploy overwrites a change to a setting that your code has. If that setting is a list, such as `overrides.rules`, deploy also removes the entries that someone added to it.
 - **Delete** and [`notation destroy`](../../cli/destroy.md) fail if someone added a rule.
 
 An update keeps a description or the `logging` that someone added, and settings that Notation doesn't know. Plan doesn't show these.

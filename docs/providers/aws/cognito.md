@@ -2,21 +2,26 @@
 
 An Amazon Cognito user pool stores the users of your app and signs them in. It gives an app tokens, which your API can check. An identity pool exchanges such a token for temporary AWS credentials.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`CognitoUserPool`](#user-pool) | The users, and the rules for passwords and sign-ins | |
-| [`CognitoUserPoolClient`](#app-client) | An app that signs users in | |
-| [`CognitoGroup`](#group) | A group of users | |
-| [`CognitoResourceServer`](#resource-server) | The scopes of an API | |
-| [`CognitoIdentityProvider`](#identity-provider) | Sign-ins through a service such as Google | **Untested** |
-| [`CognitoUserPoolDomain`](#domain) | The domain of the sign-in pages | **Untested** |
-| [`CognitoUser`](#user) | A user of a user pool | **Untested** |
-| [`CognitoGroupMembership`](#group-membership) | A user in a group | **Untested** |
-| [`CognitoManagedLoginBranding`](#managed-login-branding) | The style of the sign-in pages | **Untested** |
-| [`CognitoIdentityPool`](#identity-pool) | AWS credentials for the users of an app | **Untested** |
-| [`CognitoIdentityPoolRoles`](#identity-pool-roles) | The IAM roles of those users | **Untested** |
+| Class                                                    | Manages                                             | Status |
+| :------------------------------------------------------- | :-------------------------------------------------- | :----- |
+| [`CognitoUserPool`](#user-pool)                          | The users, and the rules for passwords and sign-ins |        |
+| [`CognitoUserPoolClient`](#app-client)                   | An app that signs users in                          |        |
+| [`CognitoGroup`](#group)                                 | A group of users                                    |        |
+| [`CognitoResourceServer`](#resource-server)              | The scopes of an API                                |        |
+| [`CognitoIdentityProvider`](#identity-provider)          | Sign-ins through a service such as Google           |        |
+| [`CognitoUserPoolDomain`](#domain)                       | The domain of the sign-in pages                     |        |
+| [`CognitoUser`](#user)                                   | A user of a user pool                               |        |
+| [`CognitoGroupMembership`](#group-membership)            | A user in a group                                   |        |
+| [`CognitoManagedLoginBranding`](#managed-login-branding) | The style of the sign-in pages                      |        |
+| [`CognitoIdentityPool`](#identity-pool)                  | AWS credentials for the users of an app             |        |
+| [`CognitoIdentityPoolRoles`](#identity-pool-roles)       | The IAM roles of those users                        |        |
 
-> **Untested resources only follow AWS's documentation.** Try them on a stage without real users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
+Each class was tested on AWS: deploy created the resource, changed it, repaired a change from outside, and destroyed it. A group membership can't change, so its test checked that deploy refuses the change. These parts are untested, and only follow AWS's documentation:
+
+- Identity providers of another type than Google, and a sign-in through any provider
+- A domain of your own, and a failover to a second region
+- Invitations to new users, and users who sign up with a phone number
+- OpenID Connect and SAML providers of an identity pool, and the credentials that users get from it
 
 Cognito user pools are an [optional service](./overview.md#optional-services), so install their package first:
 
@@ -91,28 +96,28 @@ If users can start a sign-in with a passkey or a code, also set `Policies.SignIn
 
 ### User pool reference
 
-| Parameter | Description |
-| :--- | :--- |
-| `PoolName` | Required. 1 to 128 letters, digits, spaces and `_+=,.@-` |
-| `Policies` | `PasswordPolicy` with the rules above, and optionally `PasswordHistorySize` and `TemporaryPasswordValidityDays`. `SignInPolicy` with `AllowedFirstAuthFactors` |
-| `DeletionProtection` | `"ACTIVE"` or `"INACTIVE"` |
-| `UsernameAttributes` | `"email"` or `"phone_number"`, with which users sign up instead of a username |
-| `AliasAttributes` | `"email"`, `"phone_number"` or `"preferred_username"`, with which users can also sign in |
-| `UsernameConfiguration` | `CaseSensitive` |
-| `Schema` | Up to 50 attributes. Each has a `Name` and an `AttributeDataType`, and can have `Mutable`, `Required`, `StringAttributeConstraints` or `NumberAttributeConstraints` |
-| `AutoVerifiedAttributes` | `"email"` or `"phone_number"`, to which Cognito sends a code |
-| `UserAttributeUpdateSettings` | The attributes that a user must verify before a change |
-| `AccountRecoverySetting` | Up to 2 `RecoveryMechanisms` for a lost password |
-| `AdminCreateUserConfig` | `AllowAdminCreateUserOnly`, and the message that invites a user |
-| `LambdaConfig` | The ARNs of the functions that Cognito calls, such as `PreSignUp`. Each function also needs a [`LambdaPermission`](./lambda.md) for Cognito |
-| `EmailConfiguration`, `SmsConfiguration` | How Cognito sends messages |
-| `VerificationMessageTemplate`, `SmsAuthenticationMessage` | The messages with a code. `{####}` stands for the code |
-| `MfaConfiguration`, `DeviceConfiguration` | Multi-factor authentication and remembered devices |
-| `UserPoolTier` | `"LITE"`, `"ESSENTIALS"` or `"PLUS"`, which decides the features and the price |
-| `UserPoolAddOns` | `AdvancedSecurityMode` for threat protection |
-| `DcrConfiguration` | Whether apps can register their own clients |
-| `KeyConfiguration`, `IssuerConfiguration`, `AcrConfiguration` | The encryption key, the issuer of the tokens, and names for authentication levels |
-| `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
+| Parameter                                                     | Description                                                                                                                                                         |
+| :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PoolName`                                                    | Required. 1 to 128 letters, digits, spaces and `_+=,.@-`                                                                                                            |
+| `Policies`                                                    | `PasswordPolicy` with the rules above, and optionally `PasswordHistorySize` and `TemporaryPasswordValidityDays`. `SignInPolicy` with `AllowedFirstAuthFactors`      |
+| `DeletionProtection`                                          | `"ACTIVE"` or `"INACTIVE"`                                                                                                                                          |
+| `UsernameAttributes`                                          | `"email"` or `"phone_number"`, with which users sign up instead of a username                                                                                       |
+| `AliasAttributes`                                             | `"email"`, `"phone_number"` or `"preferred_username"`, with which users can also sign in                                                                            |
+| `UsernameConfiguration`                                       | `CaseSensitive`                                                                                                                                                     |
+| `Schema`                                                      | Up to 50 attributes. Each has a `Name` and an `AttributeDataType`, and can have `Mutable`, `Required`, `StringAttributeConstraints` or `NumberAttributeConstraints` |
+| `AutoVerifiedAttributes`                                      | `"email"` or `"phone_number"`, to which Cognito sends a code                                                                                                        |
+| `UserAttributeUpdateSettings`                                 | The attributes that a user must verify before a change                                                                                                              |
+| `AccountRecoverySetting`                                      | Up to 2 `RecoveryMechanisms` for a lost password                                                                                                                    |
+| `AdminCreateUserConfig`                                       | `AllowAdminCreateUserOnly`, and the message that invites a user                                                                                                     |
+| `LambdaConfig`                                                | The ARNs of the functions that Cognito calls, such as `PreSignUp`. Each function also needs a [`LambdaPermission`](./lambda.md) for Cognito                         |
+| `EmailConfiguration`, `SmsConfiguration`                      | How Cognito sends messages                                                                                                                                          |
+| `VerificationMessageTemplate`, `SmsAuthenticationMessage`     | The messages with a code. `{####}` stands for the code                                                                                                              |
+| `MfaConfiguration`, `DeviceConfiguration`                     | Multi-factor authentication and remembered devices                                                                                                                  |
+| `UserPoolTier`                                                | `"LITE"`, `"ESSENTIALS"` or `"PLUS"`, which decides the features and the price                                                                                      |
+| `UserPoolAddOns`                                              | `AdvancedSecurityMode` for threat protection                                                                                                                        |
+| `DcrConfiguration`                                            | Whether apps can register their own clients                                                                                                                         |
+| `KeyConfiguration`, `IssuerConfiguration`, `AcrConfiguration` | The encryption key, the issuer of the tokens, and names for authentication levels                                                                                   |
+| `Tags`                                                        | Up to 50 tags as an object. A key can't start with `aws:`                                                                                                           |
 
 ## App client
 
@@ -139,22 +144,22 @@ A change of `GenerateSecret` or `UserPoolId` replaces the client, which then has
 
 The other settings work as they do for the pool. Deploy leaves a setting alone if your code never set it.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserPoolId`, `ClientName` | Required |
-| `GenerateSecret` | Whether the client has a secret. Defaults to `false` |
-| `ExplicitAuthFlows` | The ways to sign in with the AWS SDK, such as `"ALLOW_USER_SRP_AUTH"` |
-| `SupportedIdentityProviders` | `"COGNITO"` for the users of the pool, and the names of [other providers](#identity-provider) |
-| `AllowedOAuthFlowsUserPoolClient` | Whether the client can use the OAuth settings |
-| `AllowedOAuthFlows` | `"code"` and `"implicit"`, or only `"client_credentials"` |
-| `AllowedOAuthScopes` | Up to 50 scopes, such as `"openid"` |
-| `CallbackURLs`, `LogoutURLs`, `DefaultRedirectURI` | Where Cognito can send the user. The default must be one of the `CallbackURLs` |
-| `AccessTokenValidity`, `IdTokenValidity`, `RefreshTokenValidity`, `TokenValidityUnits` | How long the tokens are valid, and the unit of each |
-| `RefreshTokenRotation`, `EnableTokenRevocation` | Whether a refresh token is used once, and whether it can be revoked |
-| `ReadAttributes`, `WriteAttributes` | The user attributes that the app can read and change |
-| `PreventUserExistenceErrors` | `"ENABLED"` hides from a sign-in whether the user exists |
-| `AuthSessionValidity` | 3 to 15 minutes for each step of a sign-in |
-| `EnablePropagateAdditionalUserContextData`, `AnalyticsConfiguration` | Data for threat protection and Amazon Pinpoint |
+| Parameter                                                                              | Description                                                                                   |
+| :------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| `UserPoolId`, `ClientName`                                                             | Required                                                                                      |
+| `GenerateSecret`                                                                       | Whether the client has a secret. Defaults to `false`                                          |
+| `ExplicitAuthFlows`                                                                    | The ways to sign in with the AWS SDK, such as `"ALLOW_USER_SRP_AUTH"`                         |
+| `SupportedIdentityProviders`                                                           | `"COGNITO"` for the users of the pool, and the names of [other providers](#identity-provider) |
+| `AllowedOAuthFlowsUserPoolClient`                                                      | Whether the client can use the OAuth settings                                                 |
+| `AllowedOAuthFlows`                                                                    | `"code"` and `"implicit"`, or only `"client_credentials"`                                     |
+| `AllowedOAuthScopes`                                                                   | Up to 50 scopes, such as `"openid"`                                                           |
+| `CallbackURLs`, `LogoutURLs`, `DefaultRedirectURI`                                     | Where Cognito can send the user. The default must be one of the `CallbackURLs`                |
+| `AccessTokenValidity`, `IdTokenValidity`, `RefreshTokenValidity`, `TokenValidityUnits` | How long the tokens are valid, and the unit of each                                           |
+| `RefreshTokenRotation`, `EnableTokenRevocation`                                        | Whether a refresh token is used once, and whether it can be revoked                           |
+| `ReadAttributes`, `WriteAttributes`                                                    | The user attributes that the app can read and change                                          |
+| `PreventUserExistenceErrors`                                                           | `"ENABLED"` hides from a sign-in whether the user exists                                      |
+| `AuthSessionValidity`                                                                  | 3 to 15 minutes for each step of a sign-in                                                    |
+| `EnablePropagateAdditionalUserContextData`, `AnalyticsConfiguration`                   | Data for threat protection and Amazon Pinpoint                                                |
 
 Notation doesn't manage a secret of your own or secrets in AWS Secrets Manager.
 
@@ -232,6 +237,10 @@ export const google = new CognitoIdentityProvider("google", {
 
 `ProviderType` is `"Google"`, `"Facebook"`, `"LoginWithAmazon"`, `"SignInWithApple"`, `"OIDC"` or `"SAML"`, and decides the keys of `ProviderDetails`. Optional parameters are `AttributeMapping`, `IdpIdentifiers` and `AcrMapping`.
 
+Cognito adds a mapping for `username` to `AttributeMapping`. Deploy keeps it, also when you remove `AttributeMapping` from your code.
+
+Deploy refuses to replace an identity provider, which a change of `ProviderName`, `ProviderType` or `UserPoolId` would do. **Until the new provider exists, users couldn't sign in through the service, and under another name they would get new accounts.** To add another provider, declare it with its own ID.
+
 State has a [hash](../../core/state.md#secret-values) of each value of `ProviderDetails` that isn't a credential. Plans and logs hide them all. Deploy can't see a change to `ProviderDetails` that was made outside Notation.
 
 ## Domain
@@ -254,9 +263,9 @@ For a domain of your own, set `Domain` to the whole name and `CustomDomainConfig
 
 Deploy waits until the domain is active, which can take minutes. A new certificate can take up to an hour, so deploy can stop before the domain is ready. Run it again later.
 
-`Routing` sets a second region to fail over to. Deploy refuses to remove `ManagedLoginVersion`, `CustomDomainConfig` or `Routing`, because AWS's documentation doesn't say that Cognito then clears it.
+`Routing` sets a second region to fail over to. Deploy refuses to remove `ManagedLoginVersion`, because Cognito keeps the old version. It also refuses to remove `CustomDomainConfig` or `Routing`, because AWS's documentation doesn't say that Cognito then clears it.
 
-**If you delete the domain, the sign-in pages and the OAuth endpoints stop working.**
+**If you delete the domain, the sign-in pages and the OAuth endpoints stop working.** A change of `Domain` or `UserPoolId` would replace the domain, so deploy refuses it. To change the domain anyway, remove the resource from your code and deploy, then declare the new domain and deploy again.
 
 ## User
 
@@ -276,16 +285,16 @@ export const admin = new CognitoUser("admin", {
 
 Cognito sends the user an invitation with a temporary password. The output `Id` is the username in Cognito. In a pool whose users sign up with an email address, Cognito makes up that username, so use `Id` wherever another resource needs the user.
 
-**Destroying a user permanently deletes the account, its password and its attributes.** Deploy asks for approval first. `Username` and `UserPoolId` can't change.
+**Destroying a user permanently deletes the account, its password and its attributes.** Deploy asks for approval first. It refuses a change of `Username` or `UserPoolId`, because a new user would have none of these.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserPoolId`, `Username` | Required |
-| `Attributes` | The attributes by name. A custom attribute starts with `custom:` |
-| `Enabled` | Whether the user can sign in. Deploy leaves it alone if your code doesn't set it |
-| `TemporaryPassword` | The password for the first sign-in, as a credential |
-| `MessageAction` | `"SUPPRESS"` sends no invitation |
-| `DesiredDeliveryMediums` | `"EMAIL"` or `"SMS"` for the invitation. Cognito's default is SMS |
+| Parameter                | Description                                                                      |
+| :----------------------- | :------------------------------------------------------------------------------- |
+| `UserPoolId`, `Username` | Required                                                                         |
+| `Attributes`             | The attributes by name. A custom attribute starts with `custom:`                 |
+| `Enabled`                | Whether the user can sign in. Deploy leaves it alone if your code doesn't set it |
+| `TemporaryPassword`      | The password for the first sign-in, as a credential                              |
+| `MessageAction`          | `"SUPPRESS"` sends no invitation                                                 |
+| `DesiredDeliveryMediums` | `"EMAIL"` or `"SMS"` for the invitation. Cognito's default is SMS                |
 
 Cognito uses the last three only when it creates the user. A later change to them does nothing in Cognito.
 
@@ -315,6 +324,7 @@ TemporaryPassword: password.credentials.value,
 ### Limits of a user
 
 - Cognito counts each user that deploy reads as an active user of the month, which can cost money.
+- In a pool whose users sign up with an email address, a new user's `email` must be the same as `Username`. You can change `email` later, but not remove it. If someone then deletes the user in Cognito, deploy can't create it again until you set `email` back to `Username`.
 - If another user already has the email address or phone number, deploy fails. Notation doesn't take the address from that user, so it has no `ForceAliasCreation`.
 - Notation leaves out `ValidationData` and `ClientMetadata`, because they go to your Lambda triggers and can hold secrets. It can't send an invitation again.
 
@@ -334,7 +344,7 @@ export const adminIsStaff = new CognitoGroupMembership("admin:staff", {
 });
 ```
 
-All three parameters are required and can't change. To move a user to another group, declare another membership with its own ID, and remove the old one.
+All three parameters are required. Deploy refuses to change them, because that would take the user out of the old group, and take away the access that the group gives. To move a user to another group, declare another membership with its own ID, and remove the old one. Do the same if someone deleted the user in Cognito and deploy created it again with a new `Id`.
 
 If someone removes the user from the group, the next deploy adds them again. A user gets or loses the group in their tokens at the next sign-in or refresh.
 
@@ -372,7 +382,7 @@ Deploy also refuses these changes, because Cognito keeps the old value:
 - To remove an image. Set another one for the same `Category` and `ColorMode`.
 - To remove `ManagedLoginBrandingName`. Set another name.
 
-Deploy doesn't show an image that someone else added. `UserPoolId` and `ClientId` can't change, and a client can have one style. **If you destroy the style, the managed sign-in pages of the client don't work until it has a new one.** Deploy asks for approval first.
+Deploy doesn't show an image that someone else added. A client can have one style, and deploy refuses a change of `UserPoolId` or `ClientId`, which would delete it. **If you destroy the style, the managed sign-in pages of the client don't work until it has a new one.** Deploy asks for approval first.
 
 ## Identity pool
 
@@ -406,18 +416,18 @@ export const identities = new CognitoIdentityPool("identities", {
 
 The output is `IdentityPoolId`. Cognito allows several pools with the same name, and deploy never takes over one that it didn't create.
 
-**Destroying an identity pool permanently deletes the identities of its users**, and the data that they stored with Cognito Sync. In another pool they get new identity IDs, so an app can't find what it stored under the old ones. Deploy asks for approval first.
+**Destroying an identity pool permanently deletes the identities of its users**, and the data that they stored with Cognito Sync. In another pool they get new identity IDs, so an app can't find what it stored under the old ones. Deploy asks for approval before it deletes the pool, and refuses to replace it.
 
-| Parameter | Description |
-| :--- | :--- |
-| `IdentityPoolName` | Required |
-| `AllowUnauthenticatedIdentities` | Required. `true` gives AWS credentials to anyone who knows the ID of the pool |
-| `CognitoIdentityProviders` | User pools and their app clients. `ServerSideTokenCheck` refuses users who signed out |
-| `SupportedLoginProviders` | The ID of your app at each public provider, such as `{ "graph.facebook.com": "1234" }` |
-| `OpenIdConnectProviderARNs`, `SamlProviderARNs` | Providers in IAM |
-| `DeveloperProviderName` | The name under which your own backend signs users in. You can add it, but not change or remove it |
-| `AllowClassicFlow` | Whether an app can use the older flow, which calls AWS STS itself |
-| `Tags` | Tags as an object |
+| Parameter                                       | Description                                                                                       |
+| :---------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| `IdentityPoolName`                              | Required                                                                                          |
+| `AllowUnauthenticatedIdentities`                | Required. `true` gives AWS credentials to anyone who knows the ID of the pool                     |
+| `CognitoIdentityProviders`                      | User pools and their app clients. `ServerSideTokenCheck` refuses users who signed out             |
+| `SupportedLoginProviders`                       | The ID of your app at each public provider, such as `{ "graph.facebook.com": "1234" }`            |
+| `OpenIdConnectProviderARNs`, `SamlProviderARNs` | Providers in IAM                                                                                  |
+| `DeveloperProviderName`                         | The name under which your own backend signs users in. You can add it, but not change or remove it |
+| `AllowClassicFlow`                              | Whether an app can use the older flow, which calls AWS STS itself                                 |
+| `Tags`                                          | Tags as an object                                                                                 |
 
 Deploy leaves a setting alone if your code never set it. If you remove a setting, deploy removes it in Cognito too. `SupportedLoginProviders` takes the IDs of your apps, and never their secrets.
 
@@ -438,9 +448,9 @@ export const customerRoles = new CognitoIdentityPoolRoles("customer-roles", {
 
 The trust policy of the role must allow `cognito-identity.amazonaws.com` to assume it, and only for this pool. Compare `cognito-identity.amazonaws.com:aud` with the ID of the pool.
 
-`Roles` has the role of `authenticated` users, of `unauthenticated` guests, or both. `RoleMappings` chooses another role by the token of the user. Its keys are providers. For a user pool, the key is the `ProviderName` above, a colon and the `ClientId`. Each mapping has the `Type` `"Token"` or `"Rules"`, and an `AmbiguousRoleResolution`, which is `"AuthenticatedRole"` or `"Deny"`. `"Rules"` also needs a `RulesConfiguration`.
+`Roles` has the role of `authenticated` users, of `unauthenticated` guests, or both. `RoleMappings` chooses another role by the token of the user. Its keys are providers. For a user pool, the key is the `ProviderName` above, a colon and the `ClientId`. Each mapping has the `Type` `"Token"` or `"Rules"`, and an `AmbiguousRoleResolution`, which is `"AuthenticatedRole"` or `"Deny"`. Cognito accepts `"Token"` only for a user pool. `"Rules"` also needs a `RulesConfiguration`.
 
-A pool has one set of roles, so deploy removes a role or a mapping that isn't in your code. Destroying the resource removes them all, and the users get no new credentials.
+A pool has one set of roles, so deploy removes a role or a mapping that isn't in your code. Destroying the resource removes them all, and the users get no new credentials. For the same reason, deploy refuses to change `IdentityPoolId`. To give roles to another pool, declare them with their own ID.
 
 ## Resources that already exist
 
@@ -454,18 +464,18 @@ If a deploy stops while it creates a resource, Notation can't tell whether Cogni
 
 The identity that deploys needs these actions for each resource that you use. Those of the identity pool and its roles start with `cognito-identity:`, and all others with `cognito-idp:`.
 
-| Resource | Actions |
-| :--- | :--- |
-| User pool | `CreateUserPool`, `DescribeUserPool`, `UpdateUserPool`, `AddCustomAttributes`, `DeleteUserPool`, `TagResource`, `UntagResource` |
-| App client | `CreateUserPoolClient`, `DescribeUserPoolClient`, `UpdateUserPoolClient`, `DeleteUserPoolClient` |
-| Group | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup` |
-| Resource server | `CreateResourceServer`, `DescribeResourceServer`, `UpdateResourceServer`, `DeleteResourceServer` |
-| Identity provider | `CreateIdentityProvider`, `DescribeIdentityProvider`, `UpdateIdentityProvider`, `DeleteIdentityProvider` |
-| Domain | `CreateUserPoolDomain`, `DescribeUserPoolDomain`, `UpdateUserPoolDomain`, `DeleteUserPoolDomain` |
-| User | `AdminCreateUser`, `AdminGetUser`, `AdminUpdateUserAttributes`, `AdminDeleteUserAttributes`, `AdminEnableUser`, `AdminDisableUser`, `AdminDeleteUser` |
-| Group membership | `AdminAddUserToGroup`, `AdminListGroupsForUser`, `AdminRemoveUserFromGroup` |
-| Managed login branding | `CreateManagedLoginBranding`, `DescribeManagedLoginBranding`, `UpdateManagedLoginBranding`, `DeleteManagedLoginBranding` |
-| Identity pool | `CreateIdentityPool`, `DescribeIdentityPool`, `UpdateIdentityPool`, `DeleteIdentityPool`, `TagResource`, `UntagResource` |
-| Identity pool roles | `GetIdentityPoolRoles`, `SetIdentityPoolRoles` |
+| Resource               | Actions                                                                                                                                               |
+| :--------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User pool              | `CreateUserPool`, `DescribeUserPool`, `UpdateUserPool`, `AddCustomAttributes`, `DeleteUserPool`, `TagResource`, `UntagResource`                       |
+| App client             | `CreateUserPoolClient`, `DescribeUserPoolClient`, `UpdateUserPoolClient`, `DeleteUserPoolClient`                                                      |
+| Group                  | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup`                                                                                               |
+| Resource server        | `CreateResourceServer`, `DescribeResourceServer`, `UpdateResourceServer`, `DeleteResourceServer`                                                      |
+| Identity provider      | `CreateIdentityProvider`, `DescribeIdentityProvider`, `UpdateIdentityProvider`, `DeleteIdentityProvider`                                              |
+| Domain                 | `CreateUserPoolDomain`, `DescribeUserPoolDomain`, `UpdateUserPoolDomain`, `DeleteUserPoolDomain`                                                      |
+| User                   | `AdminCreateUser`, `AdminGetUser`, `AdminUpdateUserAttributes`, `AdminDeleteUserAttributes`, `AdminEnableUser`, `AdminDisableUser`, `AdminDeleteUser` |
+| Group membership       | `AdminAddUserToGroup`, `AdminListGroupsForUser`, `AdminRemoveUserFromGroup`                                                                           |
+| Managed login branding | `CreateManagedLoginBranding`, `DescribeManagedLoginBranding`, `UpdateManagedLoginBranding`, `DeleteManagedLoginBranding`                              |
+| Identity pool          | `CreateIdentityPool`, `DescribeIdentityPool`, `UpdateIdentityPool`, `DeleteIdentityPool`, `TagResource`, `UntagResource`                              |
+| Identity pool roles    | `GetIdentityPoolRoles`, `SetIdentityPoolRoles`                                                                                                        |
 
 Deploy also needs `iam:PassRole` for a role in `SmsConfiguration`, `AnalyticsConfiguration`, the `RoleArn` of a group, or the roles of an identity pool.

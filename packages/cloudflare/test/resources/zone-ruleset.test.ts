@@ -153,6 +153,75 @@ describe("update", () => {
     );
   });
 
+  it.each([
+    [
+      "action_parameters.cache",
+      {
+        action: "set_cache_settings",
+        action_parameters: { edge_ttl: { mode: "respect_origin" } },
+      },
+      {
+        action_parameters: {
+          edge_ttl: { mode: "respect_origin" },
+          cache: false,
+        },
+      },
+    ],
+    [
+      "action_parameters.overrides.enabled",
+      { action: "execute", action_parameters: { id: "a".repeat(32) } },
+      {
+        action_parameters: {
+          id: "a".repeat(32),
+          overrides: { enabled: false },
+        },
+      },
+    ],
+    ["enabled", {}, { enabled: false }],
+  ])(
+    "refuses to remove %s if someone else set it to false",
+    async (name, members, added) => {
+      const rule = { ...block, ...members };
+      await run({ Rules: [rule] });
+      Object.assign(live.rules[0], added);
+      const before = structuredClone(live);
+      await expect(run({ Rules: [rule] })).rejects.toThrow(
+        `Rules.admin.${name}`,
+      );
+      await expect(run({ Rules: [rule, office] })).rejects.toThrow(
+        `Rules.admin.${name}`,
+      );
+      expect(live).toEqual(before);
+    },
+  );
+
+  it("turns a rule on again if the code says so", async () => {
+    await run();
+    live.rules[0].enabled = false;
+    await run({ Rules: [{ ...block, enabled: true }] });
+    expect(live.rules[0].enabled).toBe(true);
+  });
+
+  it("removes a false that the code had", async () => {
+    const cache = {
+      ...block,
+      action: "set_cache_settings",
+      action_parameters: { edge_ttl: { mode: "bypass_by_default" } },
+    };
+    await run({
+      Rules: [
+        {
+          ...cache,
+          enabled: false,
+          action_parameters: { ...cache.action_parameters, cache: false },
+        },
+      ],
+    });
+    await run({ Rules: [cache] });
+    expect(live.rules[0].enabled).toBe(true);
+    expect(live.rules[0].action_parameters).toEqual(cache.action_parameters);
+  });
+
   it("keeps the description, the logging and unknown members of a rule", async () => {
     await run();
     Object.assign(live.rules[0], {
