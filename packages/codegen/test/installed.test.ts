@@ -142,11 +142,21 @@ const refused: Record<string, string> = {
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/inspector2/filter":
     "ListFilters sends arns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/kafka/replicator":
+    "UpdateReplicationInfo sends CurrentVersion, which the request can't set",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/kms/grant": "The blueprint has no read operation",
+  "aws/lakeformation/data-cells-filter":
+    "UpdateDataCellsFilter sends VersionId, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateDataCellsFilter leaves VersionId unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateDataCellsFilter would",
+  "aws/lakeformation/data-lake-settings":
+    "The blueprint has no create operation",
+  "aws/lakeformation/lf-tag-assignment":
+    "RemoveLFTagsFromResource sends LFTags, which the request can't set",
+  "aws/lakeformation/permission-grant":
+    "RevokePermissions sends Permissions, which the request can't set",
   "aws/lambda/version": "The blueprint has no read operation",
   "aws/lightsail/instance":
     "CreateInstances sends instanceNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",

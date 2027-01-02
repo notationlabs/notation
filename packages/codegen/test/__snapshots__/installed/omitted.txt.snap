@@ -692,6 +692,8 @@ aws/identitystore/user update: UpdateUser leaves out Revision, since Revision is
 aws/kafka/cluster-policy create: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster-policy update: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster delete: DeleteCluster leaves out CurrentVersion, since the request is built from the key
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps, which no field maps
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps.status, which no field maps, though UpdateKeyspace requires it. Shows how to enable client-side timestamps settings for the specified table.
 aws/kinesis/resource-policy create: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy read: GetResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy update: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
