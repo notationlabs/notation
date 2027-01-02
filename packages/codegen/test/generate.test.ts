@@ -1857,8 +1857,6 @@ describe("what an AWS service does without a word", () => {
     ).toThrow("AddZone and RemoveZone can change it");
   });
 
-  it("repeats a fixed field that the update takes", () => {
-
   it("reads a field with another call if the main read doesn't return it", () => {
     const b = withField({});
     const main = called(b, "GetScheduleGroup");
@@ -1951,7 +1949,7 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
-  it("repeats a fixed field that the update requires", () => {
+  it("repeats a fixed field that the update takes", () => {
     const b = withField({});
     const kind = {
       ...named(b, "Config"),
