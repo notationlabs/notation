@@ -10,6 +10,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { iamClient } from "src/resources/utils/aws-clients";
+import {
+  IAMPolicy,
+  type IAMPolicyInstance,
+} from "src/resources/iam/iam-policy";
 
 export type IAMAttachedPolicyKey = {
   RoleName: string;
@@ -34,13 +38,22 @@ export type IAMAttachedPolicySchema = {
   ReadResult: IAMAttachedPolicyReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMAttachedPolicyDependencies = {
+  policy: IAMPolicyInstance;
+};
+
 // TODO: depend on aws/iam/role, which has no resource in the package yet.
-// TODO: depend on aws/iam/policy, which has no resource in the package yet.
 const iamAttachedPolicy = resource<IAMAttachedPolicySchema>({
   type: "aws/iam/IAMAttachedPolicy",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // A customer managed policy can't be deleted while it is attached.
+  // DeletePolicy is refused with `DeleteConflictException` (409) and the
+  // message `Cannot delete a policy attached to entities.`, and the attachment
+  // remains. After DetachRolePolicy, the policy can be deleted.
+  blocksDeleteOf: [IAMPolicy.type],
 });
 
 const iamAttachedPolicyItems = {
@@ -186,6 +199,10 @@ export const IAMAttachedPolicy = iamAttachedPolicy
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<IAMAttachedPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    PolicyArn: deps.policy.output.Arn,
+  }));
 
 export type IAMAttachedPolicyInstance = InstanceType<typeof IAMAttachedPolicy>;

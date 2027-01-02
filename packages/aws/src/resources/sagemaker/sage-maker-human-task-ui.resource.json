@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/sagemaker/human-task-ui",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "outputs": ["HumanTaskUiArn"]
+}

@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/redshift-serverless/usage-limit",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "resourceArn": { "external": true },
+    "breachAction": { "default": "log", "clear": "log" }
+  }
+}
