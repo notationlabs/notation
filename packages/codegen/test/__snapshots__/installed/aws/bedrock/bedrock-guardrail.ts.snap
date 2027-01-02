@@ -1,0 +1,814 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateGuardrailInput,
+  UpdateGuardrailInput,
+  GetGuardrailOutput,
+} from "@notation/blueprints-aws-bedrock";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { bedrockClient } from "src/resources/bedrock/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "bedrock",
+    () => import("@notation/blueprints-aws-bedrock/guardrail"),
+  )
+).values;
+
+export type BedrockGuardrailKey = {
+  GuardrailArn: string;
+};
+
+export type BedrockGuardrailCreateParams = {
+  GuardrailName: string;
+  Description?: string;
+  TopicPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["TopicPolicyConfig"]["value"]
+  >;
+  ContentPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["ContentPolicyConfig"]["value"]
+  >;
+  WordPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["WordPolicyConfig"]["value"]
+  >;
+  SensitiveInformationPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["SensitiveInformationPolicyConfig"]["value"]
+  >;
+  ContextualGroundingPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["ContextualGroundingPolicyConfig"]["value"]
+  >;
+  AutomatedReasoningPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["AutomatedReasoningPolicyConfig"]["value"]
+  >;
+  CrossRegionConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["CrossRegionConfig"]["value"]
+  >;
+  BlockedInputMessaging: string;
+  BlockedOutputsMessaging: string;
+  KmsKeyId?: string;
+  TagsConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["TagsConfig"]["value"]
+  >;
+};
+
+export type BedrockGuardrailUpdateParams = {
+  GuardrailName: string;
+  Description?: string;
+  TopicPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["TopicPolicyConfig"]["value"]
+  >;
+  ContentPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["ContentPolicyConfig"]["value"]
+  >;
+  WordPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["WordPolicyConfig"]["value"]
+  >;
+  SensitiveInformationPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["SensitiveInformationPolicyConfig"]["value"]
+  >;
+  ContextualGroundingPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["ContextualGroundingPolicyConfig"]["value"]
+  >;
+  AutomatedReasoningPolicyConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["AutomatedReasoningPolicyConfig"]["value"]
+  >;
+  CrossRegionConfig?: v.InferOutput<
+    (typeof bedrockGuardrailItems)["CrossRegionConfig"]["value"]
+  >;
+  BlockedInputMessaging: string;
+  BlockedOutputsMessaging: string;
+  KmsKeyId?: string;
+};
+
+export type BedrockGuardrailReadResult = {
+  GuardrailId?: string;
+  Version?: string;
+  CreatedAt?: Date;
+  Status?: (typeof values)["status"][number];
+  UpdatedAt?: Date;
+  StatusReasons?: Array<string>;
+  FailureRecommendations?: Array<string>;
+};
+
+export type BedrockGuardrailSchema = {
+  Key: BedrockGuardrailKey;
+  CreateParams: BedrockGuardrailCreateParams;
+  UpdateParams: BedrockGuardrailUpdateParams;
+  ReadResult: BedrockGuardrailReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BedrockGuardrailDependencies = {
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns GuardrailArn.
+// TODO: depend on aws/bedrock/automated-reasoning-policy-version, which has no
+//   resource in the package yet.
+// TODO: depend on aws/bedrock/guardrail-profile, which has no resource in the
+//   package yet.
+const bedrockGuardrail = resource<BedrockGuardrailSchema>({
+  type: "aws/bedrock/BedrockGuardrail",
+  provider: "@notation/aws/resources/bedrock",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const bedrockGuardrailItems = {
+  /** The ARN of the guardrail. */
+  GuardrailArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 50 characters, matching ^[0-9a-zA-Z-_]+$.
+  /**
+   * The name to give the guardrail.
+   *
+   * Constraint: 1 to 50 characters, matching ^[0-9a-zA-Z-_]+$
+   */
+  GuardrailName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 200 characters.
+  /**
+   * A description of the guardrail.
+   *
+   * Constraint: 1 to 200 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: topicPolicyConfig.topicsConfig: check: 1 to 30 entries.
+  // TODO: topicPolicyConfig.topicsConfig[].name: check: 1 to 100 characters,
+  //   matching ^[0-9a-zA-Z-_ !?.]+$.
+  // TODO: topicPolicyConfig.topicsConfig[].definition: check: 1 to 200
+  //   characters.
+  // TODO: topicPolicyConfig.topicsConfig[].examples: check: 0 to 5 entries,
+  //   each entry 1 to 100 characters.
+  // TODO: GetGuardrail doesn't return it.
+  /** The topic policies to configure for the guardrail. */
+  TopicPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A list of policies related to topics that the guardrail should deny.
+       *
+       * Constraint: 1 to 30 entries
+       */
+      topicsConfig: v.array(
+        v.object({
+          /**
+           * The name of the topic to deny.
+           *
+           * Constraint: 1 to 100 characters, matching ^[0-9a-zA-Z-_ !?.]+$
+           */
+          name: v.string(),
+          /**
+           * A definition of the topic to deny.
+           *
+           * Constraint: 1 to 200 characters
+           */
+          definition: v.string(),
+          /**
+           * A list of prompts, each of which is an example of a prompt that can be categorized as belonging to the topic.
+           *
+           * Constraint: 0 to 5 entries, each entry 1 to 100 characters
+           */
+          examples: v.optional(v.array(v.string())),
+          /** Specifies to deny the topic. */
+          type: v.picklist(values["topicPolicyConfig.topicsConfig[].type"]),
+          /** Specifies the action to take when harmful content is detected in the input. */
+          inputAction: v.optional(
+            v.picklist(values["topicPolicyConfig.topicsConfig[].inputAction"]),
+          ),
+          /** Specifies the action to take when harmful content is detected in the output. */
+          outputAction: v.optional(
+            v.picklist(values["topicPolicyConfig.topicsConfig[].outputAction"]),
+          ),
+          /** Specifies whether to enable guardrail evaluation on the input. */
+          inputEnabled: v.optional(v.boolean()),
+          /** Specifies whether to enable guardrail evaluation on the output. */
+          outputEnabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** The tier that your guardrail uses for denied topic filters. */
+      tierConfig: v.optional(
+        v.object({
+          /** The tier that your guardrail uses for denied topic filters. */
+          tierName: v.picklist(values["topicPolicyConfig.tierConfig.tierName"]),
+        }),
+      ),
+    }),
+  },
+  // TODO: contentPolicyConfig.filtersConfig: check: 1 to 6 entries.
+  // TODO: contentPolicyConfig.filtersConfig[].inputModalities: check: 1 to 2
+  //   entries.
+  // TODO: contentPolicyConfig.filtersConfig[].outputModalities: check: 1 to 2
+  //   entries.
+  // TODO: GetGuardrail doesn't return it.
+  /** The content filter policies to configure for the guardrail. */
+  ContentPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Contains the type of the content filter and how strongly it should apply to prompts and model responses.
+       *
+       * Constraint: 1 to 6 entries
+       */
+      filtersConfig: v.array(
+        v.object({
+          /** The harmful category that the content filter is applied to. */
+          type: v.picklist(values["contentPolicyConfig.filtersConfig[].type"]),
+          /** The strength of the content filter to apply to prompts. */
+          inputStrength: v.picklist(
+            values["contentPolicyConfig.filtersConfig[].inputStrength"],
+          ),
+          /** The strength of the content filter to apply to model responses. */
+          outputStrength: v.picklist(
+            values["contentPolicyConfig.filtersConfig[].outputStrength"],
+          ),
+          /**
+           * The input modalities selected for the guardrail content filter configuration.
+           *
+           * Constraint: 1 to 2 entries
+           */
+          inputModalities: v.optional(
+            v.array(
+              v.picklist(
+                values["contentPolicyConfig.filtersConfig[].inputModalities"],
+              ),
+            ),
+          ),
+          /**
+           * The output modalities selected for the guardrail content filter configuration.
+           *
+           * Constraint: 1 to 2 entries
+           */
+          outputModalities: v.optional(
+            v.array(
+              v.picklist(
+                values["contentPolicyConfig.filtersConfig[].outputModalities"],
+              ),
+            ),
+          ),
+          /** Specifies the action to take when harmful content is detected. */
+          inputAction: v.optional(
+            v.picklist(
+              values["contentPolicyConfig.filtersConfig[].inputAction"],
+            ),
+          ),
+          /** Specifies the action to take when harmful content is detected in the output. */
+          outputAction: v.optional(
+            v.picklist(
+              values["contentPolicyConfig.filtersConfig[].outputAction"],
+            ),
+          ),
+          /** Specifies whether to enable guardrail evaluation on the input. */
+          inputEnabled: v.optional(v.boolean()),
+          /** Specifies whether to enable guardrail evaluation on the output. */
+          outputEnabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** The tier that your guardrail uses for content filters. */
+      tierConfig: v.optional(
+        v.object({
+          /** The tier that your guardrail uses for content filters. */
+          tierName: v.picklist(
+            values["contentPolicyConfig.tierConfig.tierName"],
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: wordPolicyConfig.wordsConfig: check: 1 to 10000 entries.
+  // TODO: wordPolicyConfig.wordsConfig[].text: check: 1 to 100 characters.
+  // TODO: GetGuardrail doesn't return it.
+  /** The word policy you configure for the guardrail. */
+  WordPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A list of words to configure for the guardrail.
+       *
+       * Constraint: 1 to 10000 entries
+       */
+      wordsConfig: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Text of the word configured for the guardrail to block.
+             *
+             * Constraint: 1 to 100 characters
+             */
+            text: v.string(),
+            /** Specifies the action to take when harmful content is detected in the input. */
+            inputAction: v.optional(
+              v.picklist(values["wordPolicyConfig.wordsConfig[].inputAction"]),
+            ),
+            /** Specifies the action to take when harmful content is detected in the output. */
+            outputAction: v.optional(
+              v.picklist(values["wordPolicyConfig.wordsConfig[].outputAction"]),
+            ),
+            /** Specifies whether to enable guardrail evaluation on the intput. */
+            inputEnabled: v.optional(v.boolean()),
+            /** Specifies whether to enable guardrail evaluation on the output. */
+            outputEnabled: v.optional(v.boolean()),
+          }),
+        ),
+      ),
+      /** A list of managed words to configure for the guardrail. */
+      managedWordListsConfig: v.optional(
+        v.array(
+          v.object({
+            /** The managed word type to configure for the guardrail. */
+            type: v.picklist(
+              values["wordPolicyConfig.managedWordListsConfig[].type"],
+            ),
+            /** Specifies the action to take when harmful content is detected in the input. */
+            inputAction: v.optional(
+              v.picklist(
+                values["wordPolicyConfig.managedWordListsConfig[].inputAction"],
+              ),
+            ),
+            /** Specifies the action to take when harmful content is detected in the output. */
+            outputAction: v.optional(
+              v.picklist(
+                values[
+                  "wordPolicyConfig.managedWordListsConfig[].outputAction"
+                ],
+              ),
+            ),
+            /** Specifies whether to enable guardrail evaluation on the input. */
+            inputEnabled: v.optional(v.boolean()),
+            /** Specifies whether to enable guardrail evaluation on the output. */
+            outputEnabled: v.optional(v.boolean()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: sensitiveInformationPolicyConfig.piiEntitiesConfig: check: at least 1
+  //   entries.
+  // TODO: sensitiveInformationPolicyConfig.regexesConfig: check: 1 to 30
+  //   entries.
+  // TODO: sensitiveInformationPolicyConfig.regexesConfig[].name: check: 1 to
+  //   100 characters.
+  // TODO: sensitiveInformationPolicyConfig.regexesConfig[].description: check:
+  //   1 to 1000 characters.
+  // TODO: sensitiveInformationPolicyConfig.regexesConfig[].pattern: check: 1 to
+  //   500 characters.
+  // TODO: GetGuardrail doesn't return it.
+  /** The sensitive information policy to configure for the guardrail. */
+  SensitiveInformationPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A list of PII entities to configure to the guardrail.
+       *
+       * Constraint: at least 1 entries
+       */
+      piiEntitiesConfig: v.optional(
+        v.array(
+          v.object({
+            /** Configure guardrail type when the PII entity is detected. */
+            type: v.picklist(
+              values[
+                "sensitiveInformationPolicyConfig.piiEntitiesConfig[].type"
+              ],
+            ),
+            /** Configure guardrail action when the PII entity is detected. */
+            action: v.picklist(
+              values[
+                "sensitiveInformationPolicyConfig.piiEntitiesConfig[].action"
+              ],
+            ),
+            /** Specifies the action to take when harmful content is detected in the input. */
+            inputAction: v.optional(
+              v.picklist(
+                values[
+                  "sensitiveInformationPolicyConfig.piiEntitiesConfig[].inputAction"
+                ],
+              ),
+            ),
+            /** Specifies the action to take when harmful content is detected in the output. */
+            outputAction: v.optional(
+              v.picklist(
+                values[
+                  "sensitiveInformationPolicyConfig.piiEntitiesConfig[].outputAction"
+                ],
+              ),
+            ),
+            /** Specifies whether to enable guardrail evaluation on the input. */
+            inputEnabled: v.optional(v.boolean()),
+            /** Specifies whether to enable guardrail evaluation on the output. */
+            outputEnabled: v.optional(v.boolean()),
+          }),
+        ),
+      ),
+      /**
+       * A list of regular expressions to configure to the guardrail.
+       *
+       * Constraint: 1 to 30 entries
+       */
+      regexesConfig: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The name of the regular expression to configure for the guardrail.
+             *
+             * Constraint: 1 to 100 characters
+             */
+            name: v.string(),
+            /**
+             * The description of the regular expression to configure for the guardrail.
+             *
+             * Constraint: 1 to 1000 characters
+             */
+            description: v.optional(v.string()),
+            /**
+             * The regular expression pattern to configure for the guardrail.
+             *
+             * Constraint: 1 to 500 characters
+             */
+            pattern: v.string(),
+            /** The guardrail action to configure when matching regular expression is detected. */
+            action: v.picklist(
+              values["sensitiveInformationPolicyConfig.regexesConfig[].action"],
+            ),
+            /** Specifies the action to take when harmful content is detected in the input. */
+            inputAction: v.optional(
+              v.picklist(
+                values[
+                  "sensitiveInformationPolicyConfig.regexesConfig[].inputAction"
+                ],
+              ),
+            ),
+            /** Specifies the action to take when harmful content is detected in the output. */
+            outputAction: v.optional(
+              v.picklist(
+                values[
+                  "sensitiveInformationPolicyConfig.regexesConfig[].outputAction"
+                ],
+              ),
+            ),
+            /** Specifies whether to enable guardrail evaluation on the input. */
+            inputEnabled: v.optional(v.boolean()),
+            /** Specifies whether to enable guardrail evaluation on the output. */
+            outputEnabled: v.optional(v.boolean()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: contextualGroundingPolicyConfig.filtersConfig: check: at least 1
+  //   entries.
+  // TODO: contextualGroundingPolicyConfig.filtersConfig[].threshold: check: at
+  //   least 0.
+  // TODO: GetGuardrail doesn't return it.
+  /** The contextual grounding policy configuration used to create a guardrail. */
+  ContextualGroundingPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The filter configuration details for the guardrails contextual grounding policy.
+       *
+       * Constraint: at least 1 entries
+       */
+      filtersConfig: v.array(
+        v.object({
+          /** The filter details for the guardrails contextual grounding filter. */
+          type: v.picklist(
+            values["contextualGroundingPolicyConfig.filtersConfig[].type"],
+          ),
+          /**
+           * The threshold details for the guardrails contextual grounding filter.
+           *
+           * Constraint: at least 0
+           */
+          threshold: v.number(),
+          /** Specifies the action to take when content fails the contextual grounding evaluation. */
+          action: v.optional(
+            v.picklist(
+              values["contextualGroundingPolicyConfig.filtersConfig[].action"],
+            ),
+          ),
+          /** Specifies whether to enable contextual grounding evaluation. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** The tier that your guardrail uses for contextual grounding. */
+      tierConfig: v.optional(
+        v.object({
+          /** The tier that your guardrail uses for contextual grounding. */
+          tierName: v.picklist(
+            values["contextualGroundingPolicyConfig.tierConfig.tierName"],
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: automatedReasoningPolicyConfig.policies: check: 1 to 2 characters,
+  //   each entry 1 to 2048 characters, each entry matching
+  //   ^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:automated-reasoning-policy/[a-z0-9]{12}(:([1-9][0-9]{0,11}))?$.
+  // TODO: automatedReasoningPolicyConfig.confidenceThreshold: check: 0 to 1.
+  /** Optional configuration for integrating Automated Reasoning policies with the new guardrail. */
+  AutomatedReasoningPolicyConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The list of Automated Reasoning policy ARNs to include in the guardrail configuration.
+       *
+       * Constraint: 1 to 2 characters, each entry 1 to 2048 characters, each entry matching ^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:automated-reasoning-policy/[a-z0-9]{12}(:([1-9][0-9]{0,11}))?$
+       */
+      policies: v.array(v.string()),
+      /**
+       * The confidence threshold for triggering guardrail actions based on Automated Reasoning policy violations.
+       *
+       * Constraint: 0 to 1
+       */
+      confidenceThreshold: v.optional(v.number()),
+    }),
+  },
+  // TODO: crossRegionConfig.guardrailProfileIdentifier: check: 15 to 2048
+  //   characters, matching
+  //   ^[a-z0-9-]+[.]{1}guardrail[.]{1}v[0-9:]+|arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:guardrail-profile/[a-z0-9-]+[.]{1}guardrail[.]{1}v[0-9:]+$.
+  // TODO: crossRegionConfig.guardrailProfileId: an output inside an input
+  //   value, left out.
+  // TODO: crossRegionConfig.guardrailProfileArn: an output inside an input
+  //   value, left out.
+  /** The system-defined guardrail profile that you're using with your guardrail. */
+  CrossRegionConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ID or Amazon Resource Name (ARN) of the guardrail profile that your guardrail is using.
+       *
+       * Constraint: 15 to 2048 characters, matching ^[a-z0-9-]+[.]{1}guardrail[.]{1}v[0-9:]+|arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:guardrail-profile/[a-z0-9-]+[.]{1}guardrail[.]{1}v[0-9:]+$
+       */
+      guardrailProfileIdentifier: v.string(),
+    }),
+  },
+  // TODO: check: 1 to 500 characters.
+  /**
+   * The message to return when the guardrail blocks a prompt.
+   *
+   * Constraint: 1 to 500 characters
+   */
+  BlockedInputMessaging: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 500 characters.
+  /**
+   * The message to return when the guardrail blocks a model response.
+   *
+   * Constraint: 1 to 500 characters
+   */
+  BlockedOutputsMessaging: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^(arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)$.
+  /**
+   * The ARN of the KMS key that you use to encrypt the guardrail.
+   *
+   * Constraint: 1 to 2048 characters, matching ^(arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: tagsConfig.tags: check: 0 to 200 entries.
+  // TODO: tagsConfig.tags[].key: check: 1 to 128 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: tagsConfig.tags[].value: check: 0 to 256 characters, matching
+  //   ^[a-zA-Z0-9\s._:/=+@-]*$.
+  // TODO: GetGuardrail doesn't return it.
+  /** Tags for the resource identified by the mapped ARN. */
+  TagsConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The tags that you want to attach to the guardrail.
+       *
+       * Constraint: 0 to 200 entries
+       */
+      tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Key for the tag.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            key: v.string(),
+            /**
+             * Value for the tag.
+             *
+             * Constraint: 0 to 256 characters, matching ^[a-zA-Z0-9\s._:/=+@-]*$
+             */
+            value: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The unique identifier of the guardrail that was created. */
+  GuardrailId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The version of the guardrail that was created. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time at which the guardrail was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The status of the guardrail. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** The date and time at which the guardrail was updated. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Appears if the status is FAILED. */
+  StatusReasons: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Appears if the status of the guardrail is FAILED. */
+  FailureRecommendations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: BedrockGuardrailCreateParams,
+): CreateGuardrailInput => ({
+  name: params.GuardrailName,
+  description: params.Description,
+  topicPolicyConfig: params.TopicPolicyConfig,
+  contentPolicyConfig: params.ContentPolicyConfig,
+  wordPolicyConfig: params.WordPolicyConfig,
+  sensitiveInformationPolicyConfig: params.SensitiveInformationPolicyConfig,
+  contextualGroundingPolicyConfig: params.ContextualGroundingPolicyConfig,
+  automatedReasoningPolicyConfig: params.AutomatedReasoningPolicyConfig,
+  crossRegionConfig: params.CrossRegionConfig,
+  blockedInputMessaging: params.BlockedInputMessaging,
+  blockedOutputsMessaging: params.BlockedOutputsMessaging,
+  kmsKeyId: params.KmsKeyId,
+  tags: params.TagsConfig?.tags,
+});
+
+const updateRequest = (
+  key: BedrockGuardrailKey,
+  params: BedrockGuardrailUpdateParams,
+): UpdateGuardrailInput => ({
+  guardrailIdentifier: key.GuardrailArn,
+  name: params.GuardrailName,
+  description: params.Description,
+  topicPolicyConfig: params.TopicPolicyConfig,
+  contentPolicyConfig: params.ContentPolicyConfig,
+  wordPolicyConfig: params.WordPolicyConfig,
+  sensitiveInformationPolicyConfig: params.SensitiveInformationPolicyConfig,
+  contextualGroundingPolicyConfig: params.ContextualGroundingPolicyConfig,
+  automatedReasoningPolicyConfig: params.AutomatedReasoningPolicyConfig,
+  crossRegionConfig: params.CrossRegionConfig,
+  blockedInputMessaging: params.BlockedInputMessaging,
+  blockedOutputsMessaging: params.BlockedOutputsMessaging,
+  kmsKeyId: params.KmsKeyId,
+});
+
+const keyRequest = (key: BedrockGuardrailKey) => ({
+  guardrailIdentifier: key.GuardrailArn,
+});
+
+const readParams = (output: GetGuardrailOutput) => ({
+  GuardrailName: output.name,
+  Description: output.description,
+  AutomatedReasoningPolicyConfig: output.automatedReasoningPolicy,
+  CrossRegionConfig: output.crossRegionDetails,
+  BlockedInputMessaging: output.blockedInputMessaging,
+  BlockedOutputsMessaging: output.blockedOutputsMessaging,
+  KmsKeyId: output.kmsKeyArn,
+  GuardrailId: output.guardrailId,
+  Version: output.version,
+  CreatedAt: output.createdAt,
+  Status: output.status,
+  UpdatedAt: output.updatedAt,
+  StatusReasons: output.statusReasons,
+  FailureRecommendations: output.failureRecommendations,
+});
+
+/**
+ * Creates a guardrail to block topics and to implement safeguards for your
+ * generative AI applications.
+ *
+ * Follows the blueprint `aws/bedrock/guardrail` at version 1.0.0.
+ */
+export const BedrockGuardrail = bedrockGuardrail
+  .defineSchema(bedrockGuardrailItems)
+  .defineOperations({
+    // TODO: the request of CreateGuardrail leaves out clientRequestToken, which
+    //   no field maps. A unique, case-sensitive identifier to ensure that the API
+    //   request completes no more than once.
+    create: async (params) => {
+      const bedrock = bedrockClient();
+      try {
+        const output = await bedrock.createGuardrail(createRequest(params));
+        return { GuardrailArn: output.guardrailArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetGuardrail leaves out guardrailVersion, which no
+    //   field maps. The version of the guardrail for which to get details.
+    read: async (key) => {
+      let output: GetGuardrailOutput | undefined;
+      const bedrock = bedrockClient();
+      try {
+        output = await bedrock.getGuardrail(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.getGuardrail);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("BedrockGuardrail was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.updateGuardrail(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteGuardrail leaves out guardrailVersion, which
+    //   no field maps. The version of the guardrail.
+    delete: async (key) => {
+      const bedrock = bedrockClient();
+      try {
+        await bedrock.deleteGuardrail(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, bedrock.deleteGuardrail);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<BedrockGuardrailDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyId: deps.key.output.Arn,
+  }));
+
+export type BedrockGuardrailInstance = InstanceType<typeof BedrockGuardrail>;

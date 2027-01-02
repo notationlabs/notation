@@ -1,0 +1,324 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateManagedPrefixListInput,
+  DescribeManagedPrefixListsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2IpamPrefixListResolverTargetInstance } from "src/resources/ec2/ec2-ipam-prefix-list-resolver-target";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/managed-prefix-list"),
+  )
+).values;
+
+export type EC2ManagedPrefixListKey = {
+  PrefixListId: string;
+};
+
+export type EC2ManagedPrefixListCreateParams = {
+  PrefixListName: string;
+  Entries?: v.InferOutput<
+    (typeof ec2ManagedPrefixListItems)["Entries"]["value"]
+  >;
+  MaxEntries: number;
+  AddressFamily: (typeof values)["AddressFamily"][number];
+};
+
+export type EC2ManagedPrefixListUpdateParams = {};
+
+export type EC2ManagedPrefixListReadResult = {
+  State?: (typeof values)["State"][number];
+  StateMessage?: string;
+  PrefixListArn?: string;
+  Version?: number;
+  OwnerId?: string;
+  IpamPrefixListResolverTargetId?: string;
+};
+
+export type EC2ManagedPrefixListSchema = {
+  Key: EC2ManagedPrefixListKey;
+  CreateParams: EC2ManagedPrefixListCreateParams;
+  UpdateParams: EC2ManagedPrefixListUpdateParams;
+  ReadResult: EC2ManagedPrefixListReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2ManagedPrefixListDependencies = {
+  iPAMPrefixListResolverTarget: EC2IpamPrefixListResolverTargetInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyManagedPrefixList, RestoreManagedPrefixListVersion.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns PrefixListId.
+// TODO: IpamPrefixListResolverSyncEnabled is not a param, since
+//   CreateManagedPrefixList doesn't send it. It is set by
+//   ModifyManagedPrefixList.
+// TODO: Tags is not a param, since CreateManagedPrefixList doesn't send it. It
+//   is set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+// TODO: depend on aws/ec2/byoip-cidr, which has no resource in the package yet.
+// TODO: depend on aws/ec2/spot-datafeed-subscription, which has no resource in
+//   the package yet.
+const ec2ManagedPrefixList = resource<EC2ManagedPrefixListSchema>({
+  type: "aws/ec2/EC2ManagedPrefixList",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2ManagedPrefixListItems = {
+  /** The ID of the prefix list. */
+  PrefixListId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyManagedPrefixList, which the
+  //   update doesn't make.
+  // TODO: check: Up to 255 characters in length. The name cannot start with
+  //   com.amazonaws.
+  /**
+   * A name for the prefix list.
+   *
+   * Constraint: Up to 255 characters in length. The name cannot start with com.amazonaws.
+   */
+  PrefixListName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyManagedPrefixList,
+  //   RestoreManagedPrefixListVersion, which the update doesn't make.
+  // TODO: check: 0 to 100 entries.
+  // TODO: Entries[].Description: check: Up to 255 characters in length.
+  // TODO: DescribeManagedPrefixLists doesn't return it.
+  /**
+   * One or more entries for the prefix list.
+   *
+   * Constraint: 0 to 100 entries
+   */
+  Entries: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The CIDR block. */
+        Cidr: v.string(),
+        /**
+         * A description for the entry.
+         *
+         * Constraint: Up to 255 characters in length.
+         */
+        Description: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by ModifyManagedPrefixList, which the
+  //   update doesn't make.
+  /** The maximum number of entries for the prefix list. */
+  MaxEntries: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The IP address type. */
+  AddressFamily: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.AddressFamily),
+  },
+  /** The current state of the prefix list. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The state message. */
+  StateMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) for the prefix list. */
+  PrefixListArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The version of the prefix list. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The ID of the owner of the prefix list. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the IPAM prefix list resolver target associated with this managed prefix list. */
+  IpamPrefixListResolverTargetId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2ManagedPrefixListCreateParams,
+): CreateManagedPrefixListInput => ({
+  PrefixListName: params.PrefixListName,
+  Entries: params.Entries,
+  MaxEntries: params.MaxEntries,
+  AddressFamily: params.AddressFamily,
+});
+
+const readRequest = (key: EC2ManagedPrefixListKey) => ({});
+
+const deleteRequest = (key: EC2ManagedPrefixListKey) => ({
+  PrefixListId: key.PrefixListId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeManagedPrefixListsOutput["PrefixLists"]>[number],
+) => ({
+  PrefixListName: output.PrefixListName,
+  MaxEntries: output.MaxEntries,
+  AddressFamily: output.AddressFamily,
+  State: output.State,
+  StateMessage: output.StateMessage,
+  PrefixListArn: output.PrefixListArn,
+  Version: output.Version,
+  OwnerId: output.OwnerId,
+  IpamPrefixListResolverTargetId: output.IpamPrefixListResolverTargetId,
+});
+
+/**
+ * Manages managed prefix list in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/managed-prefix-list` at version 1.0.0.
+ */
+export const EC2ManagedPrefixList = ec2ManagedPrefixList
+  .defineSchema(ec2ManagedPrefixListItems)
+  .defineOperations({
+    // TODO: Choose IPv4 or IPv6 at creation. References to a prefix list
+    //   consume quota based on its maximum entry count.
+    // TODO: the request of CreateManagedPrefixList leaves out ClientToken,
+    //   which no field maps. Unique, case-sensitive identifier you provide to
+    //   ensure the idempotency of the request.
+    // TODO: the request of CreateManagedPrefixList leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: the request of CreateManagedPrefixList leaves out
+    //   TagSpecifications, which no field maps. The tags to apply to the prefix
+    //   list during creation.
+    // TODO: the request of CreateManagedPrefixList leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateManagedPrefixList leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateManagedPrefixList leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateManagedPrefixList leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createManagedPrefixList(createRequest(params));
+        return { PrefixListId: output.PrefixList.PrefixListId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match PrefixListId in the results. Follow pagination when the
+    //   request can return more than one page.
+    // TODO: the request of DescribeManagedPrefixLists leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeManagedPrefixLists leaves out Filters, which
+    //   no field maps. One or more filters.
+    // TODO: the request of DescribeManagedPrefixLists leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of DescribeManagedPrefixLists leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeManagedPrefixLists leaves out MaxResults,
+    //   which no field maps. The maximum number of results to return with a
+    //   single call.
+    // TODO: the request of DescribeManagedPrefixLists leaves out NextToken,
+    //   which no field maps. The token for the next page of results.
+    // TODO: the request of DescribeManagedPrefixLists leaves out PrefixListIds,
+    //   which no field maps. One or more prefix list IDs.
+    // TODO: DescribeManagedPrefixLists sends no field of the key, so the
+    //   request doesn't name the resource.
+    // TODO: DescribeManagedPrefixLists returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeManagedPrefixListsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeManagedPrefixLists(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeManagedPrefixLists);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.PrefixLists?.find(
+        (entry) => entry.PrefixListId === key.PrefixListId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2ManagedPrefixList was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Remove resource references to the prefix list before deleting it.
+    // TODO: the request of DeleteManagedPrefixList leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteManagedPrefixList(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteManagedPrefixList);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2ManagedPrefixListDependencies>()
+  .deriveParams(async () => ({}));
+
+export type EC2ManagedPrefixListInstance = InstanceType<
+  typeof EC2ManagedPrefixList
+>;

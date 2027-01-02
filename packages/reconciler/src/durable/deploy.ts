@@ -31,6 +31,7 @@ import { recordHider } from "../sensitive";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
 import { readRecordedOutputs } from "../recorded-outputs";
 import { assertOverrides, findReplaceOverride } from "../overrides";
+import { forgetLostOutputs } from "../sensitive-outputs";
 import { workflowRegistry, type ResourceRegistry } from "../resource-registry";
 import {
   mintedCredentials,
@@ -214,7 +215,9 @@ function checkOverrides(
  * A param can be unknown here because the last create or update of a
  * dependency was not read back. Only this deploy can finish that read, so a
  * replace that depends only on such params is not refused here. The decide
- * node checks it again with the values that the read returns.
+ * node checks it again with the values that the read returns. A param can also
+ * be unknown because it takes a sensitive output that this deploy changes, as
+ * state has only a hash of the value from before.
  */
 async function validateKnownParams(
   opts: DurableDeployOptions,
@@ -264,6 +267,7 @@ async function validateKnownParams(
             ? replaceOrder(resource, isRequestedOnly(action.replaceFields))
             : "create",
         );
+        forgetLostOutputs(resource);
       }
       renewed.set(
         resource.id,

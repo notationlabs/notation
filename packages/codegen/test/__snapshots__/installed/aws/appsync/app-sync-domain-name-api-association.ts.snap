@@ -1,0 +1,190 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AssociateApiInput,
+  GetApiAssociationOutput,
+} from "@notation/blueprints-aws-appsync";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { appSyncClient } from "src/resources/appsync/client";
+import type { AppSyncDomainNameInstance } from "src/resources/appsync/app-sync-domain-name";
+
+const values = (
+  await optionalPackage(
+    "appsync",
+    () =>
+      import("@notation/blueprints-aws-appsync/domain-name-api-association"),
+  )
+).values;
+
+export type AppSyncDomainNameApiAssociationKey = {
+  DomainName: string;
+};
+
+export type AppSyncDomainNameApiAssociationCreateParams = {
+  DomainName: string;
+  ApiId: string;
+};
+
+export type AppSyncDomainNameApiAssociationUpdateParams = {
+  ApiId: string;
+};
+
+export type AppSyncDomainNameApiAssociationReadResult = {
+  AssociationStatus?: (typeof values)["associationStatus"][number];
+  DeploymentDetail?: string;
+};
+
+export type AppSyncDomainNameApiAssociationSchema = {
+  Key: AppSyncDomainNameApiAssociationKey;
+  CreateParams: AppSyncDomainNameApiAssociationCreateParams;
+  UpdateParams: AppSyncDomainNameApiAssociationUpdateParams;
+  ReadResult: AppSyncDomainNameApiAssociationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AppSyncDomainNameApiAssociationDependencies = {
+  domainName: AppSyncDomainNameInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const appSyncDomainNameApiAssociation =
+  resource<AppSyncDomainNameApiAssociationSchema>({
+    type: "aws/appsync/AppSyncDomainNameApiAssociation",
+    provider: "@notation/aws/resources/appsync",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const appSyncDomainNameApiAssociationItems = {
+  // TODO: check: 1 to 253 characters, matching
+  //   ^(\*[\w\d-]*\.)?([\w\d-]+\.)+[\w\d-]+$.
+  /**
+   * The domain name.
+   *
+   * Constraint: 1 to 253 characters, matching ^(\*[\w\d-]*\.)?([\w\d-]+\.)+[\w\d-]+$
+   */
+  DomainName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The API ID. */
+  ApiId: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Identifies the status of an association. */
+  AssociationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.associationStatus),
+  },
+  /** Details about the last deployment status. */
+  DeploymentDetail: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AppSyncDomainNameApiAssociationCreateParams,
+): AssociateApiInput => ({
+  domainName: params.DomainName,
+  apiId: params.ApiId,
+});
+
+const updateRequest = (
+  key: AppSyncDomainNameApiAssociationKey,
+  params: AppSyncDomainNameApiAssociationUpdateParams,
+): AssociateApiInput => ({ domainName: key.DomainName, apiId: params.ApiId });
+
+const keyRequest = (key: AppSyncDomainNameApiAssociationKey) => ({
+  domainName: key.DomainName,
+});
+
+const readParams = (output: GetApiAssociationOutput) => ({
+  ApiId: output.apiAssociation?.apiId,
+  AssociationStatus: output.apiAssociation?.associationStatus,
+  DeploymentDetail: output.apiAssociation?.deploymentDetail,
+});
+
+/**
+ * The API endpoint mapped to an AppSync custom domain.
+ *
+ * Follows the blueprint `aws/appsync/domain-name-api-association` at version 1.0.0.
+ */
+export const AppSyncDomainNameApiAssociation = appSyncDomainNameApiAssociation
+  .defineSchema(appSyncDomainNameApiAssociationItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: AppSync prevents changes to the association while deployment is
+    //   processing. Changes are allowed after success or failure.
+    create: async (params) => {
+      const appSync = appSyncClient();
+      try {
+        await appSync.associateApi(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetApiAssociationOutput | undefined;
+      const appSync = appSyncClient();
+      try {
+        output = await appSync.getApiAssociation(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, appSync.getApiAssociation);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AppSyncDomainNameApiAssociation was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: AppSync prevents changes to the association while deployment is
+    //   processing. Changes are allowed after success or failure.
+    update: async (key, _patch, params) => {
+      const appSync = appSyncClient();
+      try {
+        await appSync.associateApi(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const appSync = appSyncClient();
+      try {
+        await appSync.disassociateApi(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, appSync.disassociateApi);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AppSyncDomainNameApiAssociationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DomainName: deps.domainName.output.DomainName,
+  }));
+
+export type AppSyncDomainNameApiAssociationInstance = InstanceType<
+  typeof AppSyncDomainNameApiAssociation
+>;

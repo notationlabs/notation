@@ -490,6 +490,14 @@ The update also sends the settings that the class doesn't manage again, such as 
 
 Cloudflare can answer a delete with status 500 and code `10001` when it fails to delete the application's certificate authority. `delete` then tries again.
 
+### Identity providers
+
+`AccessIdentityProvider` (`packages/cloudflare/src/resources/access/access-identity-provider.ts`) is hand-written, because Cloudflare takes the client secret inside `config`, and the generator can't make a param of its own from it. Its Blood version is hand-written too.
+
+- `deriveParams` refuses a `ClientSecret` in plain text. A credential is a getter in the config that it receives, so it checks the property descriptor.
+- The blueprint doesn't say if a `PUT` without the secret keeps it. `update` therefore throws if the engine left the value out, unless the live provider already matches the config. That check can't be in `rejectChange`, because plan doesn't know yet if the credential gets a new version.
+- When something else differs from the config, `read` returns a placeholder for the secret. The engine then takes the secret for lost, and gives its value to the update that repairs the drift.
+
 ## Gateway
 
 `GatewayList` (`packages/cloudflare/src/resources/gateway/gateway-list.ts`) is hand-written, because the generator supports only a single read call. `read` gets the name and description from `getList`, and the items from each page of `getListItems`.
@@ -501,6 +509,16 @@ Cloudflare can answer a delete with status 500 and code `10001` when it fails to
 - `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow, because policies use the list's ID. `read` leaves out `Type`, which can't be updated, so drift in it can't start a replace.
 
 The class has no `find`, because a list with the same name can belong to something else.
+
+`GatewayRule` (`packages/cloudflare/src/resources/gateway/gateway-rule.ts`) is hand-written, because its update has to read the rule first. The `PUT` removes what the request leaves out.
+
+- `unmanagedSettings` (`packages/cloudflare/src/resources/utils/settings.ts`) finds the members of `rule_settings` that the schema doesn't have, such as `add_headers`. `update` sends them back. They can hold secrets, so `read` never returns them, and `hideSentBack` removes their text from an error of the `PUT`.
+- `update` sends back the live precedence if config has none, because the blueprint doesn't say what Cloudflare does without one. `read` returns it only if config sets it.
+- `Enabled` is required, because Cloudflare turns a rule off when a request leaves it out.
+- `readSettings` leaves out a member that is empty or `false` if config doesn't set it. It shows any other default that Cloudflare adds as drift.
+- `read` returns the expressions as Cloudflare stores them, because the blueprint doesn't describe that form.
+
+The class has no `find`, because rules can share a name.
 
 ## Turnstile
 
@@ -539,6 +557,14 @@ The class has no `find`, because a list with the same name can belong to somethi
 - `Comment` of `TunnelVirtualNetwork` is required, because Cloudflare refuses a create without it.
 - `VirtualNetworkId` of `TunnelRoute` is required. Cloudflare chooses the default network for a route without one, and a `PATCH` keeps the network that it leaves out, so an update couldn't clear it.
 - `TunnelRoute` and `TunnelHostnameRoute` check `Network` and `Hostname` against a pattern, because the blueprints don't say how Cloudflare rewrites other forms. The pattern can't check that a range starts at its first address.
+
+`TunnelConfiguration` (`packages/cloudflare/src/resources/tunnels/tunnel-configuration.ts`) is hand-written, because its create is a `PUT` that would replace the configuration of someone else.
+
+- `create` reads the tunnel and its configuration first. It refuses a configuration with a setting in it. A new tunnel already has an empty one, and so has a tunnel after the `DELETE`, so `read` counts an empty configuration as missing.
+- `create` also refuses a tunnel without `remote_config`, because the `PUT` changes a locally managed tunnel for good.
+- After a create with an unknown outcome, the next deploy finds the configuration and refuses it. The error names the request that resets it.
+- The schema refuses a `service` with a user name or password in its URL, which would get into the state. `read` replaces one that someone set outside Notation with `hidden`, so deploy still repairs the rule.
+- The class doesn't manage `warp-routing`, which the blueprint lists only as an output.
 
 ## Infrastructure Targets
 

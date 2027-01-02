@@ -9,6 +9,7 @@ export * from "./resource-operation";
 export * from "./create-request";
 export * from "./check-failures";
 export * from "./find-entry";
+export * from "./hide-sent-back";
 export * from "./wait";
 export * from "./without-outputs";
 export * from "./resource-group";

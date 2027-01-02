@@ -1,0 +1,231 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateKeyPairInput,
+  GetKeyPairOutput,
+} from "@notation/blueprints-aws-lightsail";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lightsailClient } from "src/resources/lightsail/client";
+
+const values = (
+  await optionalPackage(
+    "lightsail",
+    () => import("@notation/blueprints-aws-lightsail/key-pair"),
+  )
+).values;
+
+export type LightsailKeyPairKey = {
+  KeyPairName: string;
+};
+
+export type LightsailKeyPairCreateParams = {
+  KeyPairName: string;
+  Tags?: v.InferOutput<(typeof lightsailKeyPairItems)["Tags"]["value"]>;
+};
+
+export type LightsailKeyPairUpdateParams = {};
+
+export type LightsailKeyPairReadResult = {
+  PrivateKeyBase64?: string;
+  Arn?: string;
+  SupportCode?: string;
+  CreatedAt?: Date;
+  Location?: v.InferOutput<(typeof lightsailKeyPairItems)["Location"]["value"]>;
+  ResourceType?: (typeof values)["resourceType"][number];
+  Fingerprint?: string;
+};
+
+export type LightsailKeyPairSchema = {
+  Key: LightsailKeyPairKey;
+  CreateParams: LightsailKeyPairCreateParams;
+  UpdateParams: LightsailKeyPairUpdateParams;
+  ReadResult: LightsailKeyPairReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: publicKeyBase64 is not a param, since CreateKeyPair doesn't send it. It
+//   is set by ImportKeyPair.
+const lightsailKeyPair = resource<LightsailKeyPairSchema>({
+  type: "aws/lightsail/LightsailKeyPair",
+  provider: "@notation/aws/resources/lightsail",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lightsailKeyPairItems = {
+  // TODO: check: matching ^\w[\w\-]*\w$.
+  /**
+   * The name for your new key pair.
+   *
+   * Constraint: matching ^\w[\w\-]*\w$
+   */
+  KeyPairName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/lightsail/tags,
+  //   UntagResource of aws/lightsail/tags, which the update doesn't make.
+  // TODO: tags[].key: check: Tag keys accept a maximum of 128 letters, numbers,
+  //   spaces in UTF-8, or the following characters: + - = . _ : / @.
+  // TODO: tags[].value: check: Tag values accept a maximum of 256 letters,
+  //   numbers, spaces in UTF-8, or the following characters: + - = . _ : / @.
+  /** The tag keys and optional values to add to the resource during create. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key of the tag.
+         *
+         * Constraint: Tag keys accept a maximum of 128 letters, numbers, spaces in UTF-8, or the following characters: + - = . _ : / @
+         */
+        key: v.optional(v.string()),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: Tag values accept a maximum of 256 letters, numbers, spaces in UTF-8, or the following characters: + - = . _ : / @
+         */
+        value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: The private key is sensitive. Capture it from CreateKeyPair.
+  /** A base64-encoded RSA private key. */
+  PrivateKeyBase64: {
+    propertyType: "computed",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the key pair (arn:aws:lightsail:us-east-2:123456789101:KeyPair/05859e3d-331d-48ba-9034-12345EXAMPLE). */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The support code. */
+  SupportCode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The timestamp when the key pair was created (1479816991.349). */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The region name and Availability Zone where the key pair was created. */
+  Location: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Availability Zone. */
+      availabilityZone: v.optional(v.string()),
+      /** The Amazon Web Services Region name. */
+      regionName: v.optional(v.picklist(values["location.regionName"])),
+    }),
+  },
+  /** The resource type (usually KeyPair). */
+  ResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.resourceType),
+  },
+  /** The RSA fingerprint of the key pair. */
+  Fingerprint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LightsailKeyPairCreateParams,
+): CreateKeyPairInput => ({
+  keyPairName: params.KeyPairName,
+  tags: params.Tags,
+});
+
+const keyRequest = (key: LightsailKeyPairKey) => ({
+  keyPairName: key.KeyPairName,
+});
+
+const readParams = (output: GetKeyPairOutput) => ({
+  Tags: output.keyPair?.tags,
+  Arn: output.keyPair?.arn,
+  SupportCode: output.keyPair?.supportCode,
+  CreatedAt: output.keyPair?.createdAt,
+  Location: output.keyPair?.location,
+  ResourceType: output.keyPair?.resourceType,
+  Fingerprint: output.keyPair?.fingerprint,
+});
+
+/**
+ * Creates a custom SSH key pair that you can use with an Amazon Lightsail
+ * instance.
+ *
+ * Follows the blueprint `aws/lightsail/key-pair` at version 1.0.0.
+ */
+export const LightsailKeyPair = lightsailKeyPair
+  .defineSchema(lightsailKeyPairItems)
+  .defineOperations({
+    // TODO: ImportKeyPair can make the step instead of CreateKeyPair.
+    // TODO: CreateKeyPair returns the private key material at creation.
+    //   ImportKeyPair registers an existing public key. Keep the private key
+    //   client-side.
+    create: async (params) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.createKeyPair(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetKeyPairOutput | undefined;
+      const lightsail = lightsailClient();
+      try {
+        output = await lightsail.getKeyPair(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.getKeyPair);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LightsailKeyPair was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: When deleting the Lightsail default key pair, send its expected RSA
+    //   fingerprint.
+    // TODO: the request of DeleteKeyPair leaves out expectedFingerprint, which
+    //   no field maps. The RSA fingerprint of the Lightsail default key pair to
+    //   delete.
+    delete: async (key) => {
+      const lightsail = lightsailClient();
+      try {
+        await lightsail.deleteKeyPair(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lightsail.deleteKeyPair);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LightsailKeyPairInstance = InstanceType<typeof LightsailKeyPair>;

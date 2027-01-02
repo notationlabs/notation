@@ -599,13 +599,24 @@ export const deployLookup: OutputLookup = (token) => {
 };
 
 /**
+ * Whether plan must treat an output as unknown although the resource's output
+ * has it, such as a sensitive value that state has only as a hash, and that
+ * deploy is about to change.
+ */
+export type IsUnknownOutput = (resource: BaseResource, key: string) => boolean;
+
+/**
  * Finds output refs in the resource's output when it has one, such as the
  * output a plan reads from state, and leaves the rest unknown. A required
  * output that the output lacks is unknown too.
  */
-export const planLookup: OutputLookup = (token) => {
+export const planLookup = (
+  token: AnyOutputRef,
+  isUnknown?: IsUnknownOutput,
+): ReturnType<OutputLookup> => {
   const output = token.resource.output as Record<string, unknown> | null;
   if (output == null) return { known: false };
+  if (isUnknown?.(token.resource, token.path[0]!)) return { known: false };
   if (isMissingRequiredOutput(token.resource.schema, output, token.path[0])) {
     return { known: false };
   }
@@ -719,7 +730,10 @@ export class PendingOutput extends Error {
  * the code has returned, outside `tryAtPlan`, so a ref that named the view
  * would throw `PendingOutput` there instead of planning as unknown.
  */
-export function createPlanViews(onOutputRead?: OutputReadListener) {
+export function createPlanViews(
+  onOutputRead?: OutputReadListener,
+  isUnknown?: IsUnknownOutput,
+) {
   const views = {
     readPending: false,
     of<Deps extends Record<string, BaseResource | void>>(deps: Deps): Deps {
@@ -756,7 +770,7 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
   // and `Object.keys` give the answers they will give at deploy, and only
   // a read of its value throws.
   const planOutput = (dep: BaseResource): unknown => {
-    const output = dep.output as Record<string, unknown> | null;
+    let output = dep.output as Record<string, unknown> | null;
     if (output == null) {
       // Report the key of the first read to the listener before the read
       // throws.
@@ -770,6 +784,12 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
           },
         },
       );
+    }
+    if (isUnknown) {
+      output = { ...output };
+      for (const key of Object.keys(output)) {
+        if (isUnknown(dep, key)) setEntry(output, key, UNKNOWN_AFTER_APPLY);
+      }
     }
     const missing = missingRequiredOutputs(dep, output);
     // A planned update can leave an output present with an unknown value.
@@ -798,7 +818,9 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
       config: () =>
         deriveParamsConfigView(
           dep,
-          resolveOutputRefs(dep.config, planLookup),
+          resolveOutputRefs(dep.config, (token) =>
+            planLookup(token, isUnknown),
+          ),
           views.pending,
         ),
     });

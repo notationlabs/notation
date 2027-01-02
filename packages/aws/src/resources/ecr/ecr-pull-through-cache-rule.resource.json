@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/ecr/pull-through-cache-rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ecrRepositoryPrefixes"],
+  "fields": {
+    "ecrRepositoryPrefix": {
+      "pattern": "^([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*|ROOT)$"
+    },
+    "credentialArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove CredentialArn from a pull-through cache rule. Set it to the value that you want instead. To remove it, remove this resource and deploy, then declare it again without CredentialArn. ECR can't cache new images through the rule in between."
+    },
+    "customRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove CustomRoleArn from a pull-through cache rule. Set it to the value that you want instead. To remove it, remove this resource and deploy, then declare it again without CustomRoleArn. ECR can't cache new images through the rule in between."
+    },
+    "upstreamRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove UpstreamRoleArn from a pull-through cache rule. Set it to the value that you want instead. To remove it, remove this resource and deploy, then declare it again without UpstreamRoleArn. ECR can't cache new images through the rule in between."
+    }
+  }
+}

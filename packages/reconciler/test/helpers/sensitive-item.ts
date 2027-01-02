@@ -8,6 +8,7 @@ type Params = {
   Env?: Record<string, string>;
   Pin?: string;
   Mode?: string;
+  Peers?: string[];
 };
 
 /**
@@ -23,7 +24,10 @@ export function sensitiveCloud(R: typeof Resource) {
   const hooks: {
     afterCreate?: () => void;
     afterUpdate?: () => void;
+    beforeRead?: () => void;
     hidesToken?: boolean;
+    /** The params that a read leaves out, as a provider does with a password. */
+    hides?: (keyof Params)[];
   } = {};
   const text = { presence: "optional", value: v.string() } as const;
 
@@ -66,6 +70,12 @@ export function sensitiveCloud(R: typeof Resource) {
           default: "private-default",
           ...text,
         },
+        Peers: {
+          propertyType: "param",
+          presence: "optional",
+          value: v.array(v.string()),
+          collect: (items: string[][]) => items.flat(),
+        },
         Token: { propertyType: "computed", sensitive: true, ...text },
       } as const)
       .defineOperations({
@@ -85,13 +95,16 @@ export function sensitiveCloud(R: typeof Resource) {
           },
         }),
         read: async ({ name }) => {
+          hooks.beforeRead?.();
           const found = live.get(name);
           if (!found) throw new R.ResourceNotFoundError(`No ${name}`);
-          return {
+          const result = {
             ...found,
             Mode: found.Mode ?? "private-default",
             ...(hooks.hidesToken ? {} : { Token: `private-token-${name}` }),
           };
+          for (const field of hooks.hides ?? []) delete result[field];
+          return result;
         },
         update: async ({ name }, patch, params, state) => {
           calls.push(["update", name, patch, state]);

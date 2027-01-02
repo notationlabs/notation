@@ -62,6 +62,7 @@ import {
   stateOutputRef,
   type AnyOutputRef,
   type Derived,
+  type IsUnknownOutput,
   type OutputReadListener,
   type CredentialRef,
   type DeepInputWith,
@@ -372,6 +373,8 @@ export interface BaseResource {
     recordedOutputs?: RecordedOutputs;
     /** See `OutputReadListener`. */
     onOutputRead?: OutputReadListener;
+    /** See `IsUnknownOutput`. */
+    isUnknownOutput?: IsUnknownOutput;
   }): Promise<Record<string, unknown>>;
   /** See `Resource.outputRef`. */
   outputRef(key: string): unknown;
@@ -812,15 +815,17 @@ export abstract class Resource<
   async planParams({
     recordedOutputs,
     onOutputRead,
+    isUnknownOutput,
   }: {
     recordedOutputs?: RecordedOutputs;
     onOutputRead?: OutputReadListener;
+    isUnknownOutput?: IsUnknownOutput;
   } = {}): Promise<Record<string, unknown>> {
     this.#sealed = true;
     this.protectSensitiveRefs();
-    const reads = { recordedOutputs, onOutputRead };
+    const reads = { recordedOutputs, onOutputRead, isUnknownOutput };
     const config = this.#resolveRefs(this.config, true, reads);
-    const views = createPlanViews(onOutputRead);
+    const views = createPlanViews(onOutputRead, isUnknownOutput);
     const derivedParams = await tryAtPlan(views, () =>
       this.deriveParams({
         id: this.qualifiedId,
@@ -869,7 +874,7 @@ export abstract class Resource<
     const contributions = await this.#evaluateContributions(
       true,
       undefined,
-      reads.onOutputRead,
+      reads,
     );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param") continue;
@@ -907,7 +912,7 @@ export abstract class Resource<
     const contributions = await this.#evaluateContributions(
       plan,
       excludeContributionsFrom,
-      reads.onOutputRead,
+      reads,
     );
     for (const [key, item] of Object.entries(this.schema)) {
       if (item.propertyType !== "param" || !item.collect) continue;
@@ -933,9 +938,11 @@ export abstract class Resource<
   #resolveRefs(
     value: unknown,
     plan: boolean,
-    { recordedOutputs, onOutputRead }: OutputReads,
+    { recordedOutputs, onOutputRead, isUnknownOutput }: OutputReads,
   ): unknown {
-    const lookup: OutputLookup = plan ? planLookup : deployLookup;
+    const lookup: OutputLookup = plan
+      ? (token) => planLookup(token, isUnknownOutput)
+      : deployLookup;
     const lookupRecorded = recordedLookup(recordedOutputs, { plan });
     return resolveOutputRefs(value, (token) => {
       if (isStateRef(token)) return lookupRecorded(token);
@@ -956,7 +963,7 @@ export abstract class Resource<
   async #evaluateContributions(
     plan: boolean,
     exclude?: ReadonlySet<BaseResource>,
-    onOutputRead?: OutputReadListener,
+    { onOutputRead, isUnknownOutput }: OutputReads = {},
   ): Promise<EvaluatedContributions> {
     const evaluated: EvaluatedContributions = { items: [], unknown: false };
     for (const contribution of this.#contributions) {
@@ -975,7 +982,7 @@ export abstract class Resource<
         });
         continue;
       }
-      const views = createPlanViews(onOutputRead);
+      const views = createPlanViews(onOutputRead, isUnknownOutput);
       const values = await tryAtPlan(views, () =>
         contribution.compute({ deps: views.of(contribution.deps) }),
       );
@@ -1088,6 +1095,7 @@ function dependsOnAny(
 type OutputReads = {
   recordedOutputs?: RecordedOutputs;
   onOutputRead?: OutputReadListener;
+  isUnknownOutput?: IsUnknownOutput;
 };
 
 type EvaluatedContributions = {

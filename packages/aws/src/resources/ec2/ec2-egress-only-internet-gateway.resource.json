@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/ec2/egress-only-internet-gateway",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "EgressOnlyInternetGatewayIds"],
+  "replayToken": "ClientToken",
+  "newKeyEvidence": "AWS assigns EgressOnlyInternetGatewayId. The blueprint records that a repeated client token with the same parameters creates no second gateway, and a limit of one gateway for each VPC, which can't be raised. It records no create that returns or changes a gateway for a new token.",
+  "blocksDeleteOf": {
+    "aws/ec2/EC2Vpc": "AWS refuses to delete a VPC that has an egress-only internet gateway, as the user guide of Amazon VPC says. The blueprint lists DependencyViolation for VPC resources that depend on each other."
+  },
+  "fields": {
+    "VpcId": {
+      "external": true
+    }
+  }
+}
