@@ -45,8 +45,13 @@ const refused: Record<string, string> = {
     "DescribeAlarms sends AlarmNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cloudwatch/anomaly-detector":
     "PutAnomalyDetector sends MetricCharacteristics, which the update can't send, since the param is immutable. The blueprint doesn't record that PutAnomalyDetector leaves MetricCharacteristics unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutAnomalyDetector would",
+  "aws/cloudwatch/dashboard":
+    "DeleteDashboards sends DashboardNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudwatch/insight-rule": "The blueprint has no read operation",
   "aws/cloudwatch/tags":
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudfront/key-value-store":
+    "DescribeKeyValueStore sends Name, which the request can't set",
   "aws/codebuild/project":
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/source-credential": "The blueprint has no read operation",
@@ -67,6 +72,12 @@ const refused: Record<string, string> = {
     "DescribeDeliveryChannels sends DeliveryChannelNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/conformance-pack":
     "PutConformancePack sends Source, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConformancePack leaves Source unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConformancePack would",
+  "aws/config-service/organization-config-rule":
+    "PutOrganizationConfigRule sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutOrganizationConfigRule leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutOrganizationConfigRule would",
+  "aws/config-service/organization-conformance-pack":
+    "PutOrganizationConformancePack sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutOrganizationConformancePack leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutOrganizationConformancePack would",
+  "aws/config-service/retention-configuration":
+    "DescribeRetentionConfigurations sends RetentionConfigurationNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/remediation-configuration":
     "PutRemediationConfigurations sends RemediationConfigurations[].ConfigRuleName, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dax/cluster":
@@ -104,6 +115,9 @@ const refused: Record<string, string> = {
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/vpc-endpoint-service":
     "DeleteVpcEndpointServiceConfigurations sends ServiceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecr/registry-scanning-configuration":
+    "The blueprint has no create operation",
+  "aws/ecr/replication-configuration": "The blueprint has no create operation",
   "aws/ecs/capacity-provider":
     "UpdateCapacityProvider sends name, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateCapacityProvider leaves name unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateCapacityProvider would",
   "aws/ecs/service":

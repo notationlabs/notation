@@ -163,6 +163,11 @@ aws/cognito-identity-provider/user create: AdminCreateUser leaves out MessageAct
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out DesiredDeliveryMediums, which no field maps. Specify EMAIL if email will be used to send the welcome message.
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
 aws/cognito-identity-provider/user update: AdminUpdateUserAttributes leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
+aws/config-service/stored-query create: PutStoredQuery leaves out StoredQuery.QueryId, since QueryId is an output, which the params don't have
+aws/config-service/stored-query create: PutStoredQuery leaves out StoredQuery.QueryArn, since QueryArn is an output, which the params don't have
+aws/config-service/stored-query update: PutStoredQuery leaves out StoredQuery.QueryId, since QueryId is an output, which the params don't have
+aws/config-service/stored-query update: PutStoredQuery leaves out StoredQuery.QueryArn, since QueryArn is an output, which the params don't have
+aws/config-service/stored-query update: PutStoredQuery leaves out Tags, since the param is immutable, and PutStoredQuery doesn't change it
 aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters, which no field maps. Filters applied to the replication configs.
 aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Name, which no field maps, though DescribeReplicationConfigs requires it. The name of the filter as specified for a Describe* or similar operation.
 aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Values, which no field maps, though DescribeReplicationConfigs requires it. The filter value, which can specify one or more values used to narrow the returned results.
