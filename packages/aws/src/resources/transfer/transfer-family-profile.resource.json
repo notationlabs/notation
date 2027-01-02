@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/transfer/profile",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CertificateIds": {
+      "external": true,
+      "required": true
+    }
+  }
+}

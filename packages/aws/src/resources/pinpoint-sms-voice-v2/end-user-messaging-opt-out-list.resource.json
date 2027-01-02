@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/opt-out-list",
+  "level": "untested",
+  "deletes": "list of phone numbers that opted out",
+  "omitRequests": ["ClientToken", "OptOutListNames", "Owner"],
+  "name": "EndUserMessagingOptOutList"
+}

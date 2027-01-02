@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/rcs-agent",
+  "level": "untested",
+  "deletes": "agent ID and registrations",
+  "waitStates": {},
+  "deletedStates": {
+    "Status": ["DELETED"]
+  },
+  "omitRequests": [
+    "ClientToken",
+    "RcsAgentIds",
+    "Owner",
+    "SelfManagedOptOutsEnabled",
+    "TwoWayChannelArn",
+    "TwoWayChannelRole",
+    "TwoWayEnabled",
+    "TwoWayMediaS3BucketName",
+    "TwoWayMediaS3KeyPrefix",
+    "TwoWayMediaS3Role",
+    "TwoWayRcsEventsEnabled"
+  ],
+  "fields": {
+    "DeletionProtectionEnabled": {
+      "required": true
+    },
+    "OptOutListName": {
+      "external": true,
+      "required": true
+    }
+  },
+  "name": "EndUserMessagingRcsAgent"
+}
