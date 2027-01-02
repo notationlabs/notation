@@ -296,11 +296,12 @@ export const orders = new QuickSightDataSet("quicksight:orders", {
 
 **Destroying a dataset deletes the data that it imported and its refresh schedules.** The analyses and dashboards that use it stop working. The source database keeps its data.
 
-**An update replaces the whole dataset definition.** AWS doesn't support partial updates, so a deploy that changes the dataset can reset settings that only exist in QuickSight. That includes the settings that this resource can't manage:
+**An update replaces the whole dataset definition.** AWS doesn't support partial updates, so a deploy that changes the dataset can reset settings that only exist in QuickSight. That includes settings that this resource can't manage:
 
-- `DataPrepConfiguration` and `SemanticModelConfiguration`, which the new data preparation experience uses. Don't edit a dataset from Notation with that experience.
 - In `RowLevelPermissionTagConfiguration`, `TagRuleConfigurations` and the `MatchAllValue` of a rule. If you set these in QuickSight, a deploy can remove them, which changes who can see which rows.
 - In `LogicalTableMap`, the filter conditions with their own type, the `ColumnIdMappings` of a source, and column descriptions. Write a filter as a `ConditionExpression` instead.
+
+Deploy refuses to update a dataset that has a `DataPrepConfiguration` or a `SemanticModelConfiguration`, because the update would remove them. The new data preparation experience of QuickSight adds them. Change such a dataset in QuickSight, and then make the same change in the code. Its tags can still change.
 
 An optional setting, such as `LogicalTableMap` or `ColumnLevelPermissionRules`, can change but not be removed once it is set. `FolderArns` and `UseAs` can't change.
 

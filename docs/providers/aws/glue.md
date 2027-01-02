@@ -17,6 +17,7 @@ AWS Glue finds the structure of data in S3 and other stores, and runs the jobs t
 | [`GlueTrigger`](#trigger)                                     | What starts a job or a crawler                    | **Untested** |
 | [`GlueWorkflow`](#workflow)                                   | Triggers, jobs and crawlers that run together     | **Untested** |
 | [`GlueBlueprint`](#blueprint)                                 | A template of workflows                           | **Untested** |
+| [`GlueDevEndpoint`](#development-endpoint)                    | A server to develop jobs on                       | **Untested** |
 | [`GlueSecurityConfiguration`](#security-configuration)        | How Glue encrypts what jobs and crawlers write    | **Untested** |
 | [`GlueUsageProfile`](#usage-profile)                          | Limits for the jobs and sessions of your users    | **Untested** |
 | [`GlueDataQualityRuleset`](#data-quality-ruleset)             | Rules that the data of a table must follow        | **Untested** |
@@ -352,6 +353,31 @@ export const importTable = new GlueBlueprint("glue:import-table", {
 
 Deploy waits until Glue has registered the blueprint, and fails if Glue can't read it. To change the template, upload the ZIP file under a new name, because deploy doesn't notice a change of the file itself.
 
+## Development endpoint
+
+A development endpoint runs Spark, so that you can try the code of a job before you deploy it:
+
+```ts [infra/lake.ts]
+import { GlueDevEndpoint } from "@notation/aws/resources/glue";
+
+export const sandbox = new GlueDevEndpoint("glue:sandbox", {
+  config: {
+    EndpointName: `${app}-${stage}-sandbox`,
+    RoleArn: "arn:aws:iam::123456789012:role/glue-dev",
+    PublicKey: "ssh-rsa AAAAB3NzaC1yc2E... ana@example.com",
+    GlueVersion: "1.0",
+    WorkerType: "G.1X",
+    NumberOfWorkers: 2,
+  },
+});
+```
+
+**AWS charges for the endpoint until you destroy it**, also while nobody uses it.
+
+Deploy changes `PublicKey`, `ExtraPythonLibsS3Path` and `ExtraJarsS3Path` in place, but can't remove them. Everything else is fixed, including `PublicKeys` and `Arguments`. To change it, declare an endpoint with a new ID and name, then remove the old one.
+
+Deploy doesn't wait until the endpoint is ready, and doesn't notice if AWS fails to start it. Check its status in the Glue console.
+
 ## Security configuration
 
 A security configuration sets the encryption of what jobs and crawlers write:
@@ -558,11 +584,11 @@ For a target, use the ARN of the database with `TargetProcessingProperties` and 
 
 Deploy needs the permissions of `glue` to create, get, update and delete each resource that you declare, such as `glue:CreateJob`, `glue:GetJob`, `glue:UpdateJob` and `glue:DeleteJob`. The names follow the API, so those of a partition index are `glue:CreatePartitionIndex`, `glue:GetPartitionIndexes` and `glue:DeletePartitionIndex`. These are the additions:
 
-| Resource                                                                                                               | Permissions                                                                                     |
-| :--------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
-| Job, crawler, ML transform, table optimizer, column statistics, data quality evaluation, integration resource property | `iam:PassRole` for the role                                                                     |
-| Job                                                                                                                    | `glue:GetUsageProfile` if you use a usage profile                                               |
-| Table optimizer with `vpcConfiguration`, database with `FederatedDatabase`                                             | `glue:PassConnection`                                                                           |
-| Resources in the Data Catalog, such as a database or partition                                                         | The permissions also apply to the catalog, the database and the table that contain the resource |
+| Resource                                                                                                                                     | Permissions                                                                                     |
+| :------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Job, crawler, development endpoint, ML transform, table optimizer, column statistics, data quality evaluation, integration resource property | `iam:PassRole` for the role                                                                     |
+| Job                                                                                                                                          | `glue:GetUsageProfile` if you use a usage profile                                               |
+| Table optimizer with `vpcConfiguration`, database with `FederatedDatabase`                                                                   | `glue:PassConnection`                                                                           |
+| Resources in the Data Catalog, such as a database or partition                                                                               | The permissions also apply to the catalog, the database and the table that contain the resource |
 
 If Lake Formation manages your catalog, the role that deploys also needs its permissions there.

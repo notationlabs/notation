@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/lightsail/load-balancer",
+  "level": "untested",
+  "outputs": [
+    "dnsName"
+  ],
+  "updateCalls": [],
+  "tags": false,
+  "deletes": false,
+  "fields": {
+    "healthCheckPath": {
+      "rejectReplace": "Deploy can't change the health check path of a load balancer."
+    },
+    "tlsPolicyName": {
+      "rejectReplace": "Deploy can't change the TLS policy of a load balancer."
+    },
+    "ipAddressType": {
+      "rejectReplace": "Deploy can't change the IP address type of a load balancer."
+    }
+  }
+}

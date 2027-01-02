@@ -7,8 +7,10 @@ Amazon DocumentDB is a database that works with MongoDB drivers. The data is in 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`DocDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
+| [`DocDBCluster`](#cluster) | The data of a database, and its settings | **Untested** |
 | [`DocDBInstance`](#instance) | A server in a cluster | **Untested** |
 | [`DocDBClusterSnapshot`](#cluster-snapshot) | A backup of a cluster | **Untested** |
+| [`DocDBEventSubscription`](#event-subscription) | Messages to an SNS topic | **Untested** |
 | [`DocDBElasticClusterSnapshot`](#elastic-cluster-snapshot) | A backup of an elastic cluster | **Untested** |
 
 DocumentDB is an [optional service](./overview.md#optional-services), so install its package first. Elastic clusters have a package of their own:
@@ -18,7 +20,7 @@ DocumentDB is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-docdb-elastic")
 ```
 
-Notation doesn't manage clusters. Create them outside Notation and use their names or ARNs in your code.
+Notation doesn't manage elastic clusters, global clusters or parameter groups. Create them outside Notation and use their names or ARNs in your code.
 
 ## What the resources have in common
 
@@ -48,6 +50,47 @@ export const subnets = new DocDBSubnetGroup("docdb:subnets", {
 
 Deploy updates the subnets when your code changes, but it doesn't notice if someone changes them in AWS. AWS refuses to remove a subnet, or to delete a group, that is in use.
 
+## Cluster
+
+A cluster holds the data. It has no instances at first, so declare an [instance](#instance) too:
+
+```ts [infra/database.ts]
+import { DocDBCluster } from "@notation/aws/resources/docdb";
+
+export const shop = new DocDBCluster("docdb:shop", {
+  config: {
+    DBClusterIdentifier: "shop",
+    Engine: "docdb",
+    EngineVersion: "5.0.0",
+    DBSubnetGroupName: subnets.outputRef("DBSubnetGroupName"),
+    VpcSecurityGroupIds: ["sg-0a1b2c3d4e5f60001"],
+    MasterUsername: "shop",
+    ManageMasterUserPassword: true,
+    StorageEncrypted: true,
+    BackupRetentionPeriod: 7,
+    DeletionProtection: true,
+  },
+});
+```
+
+The outputs are `DBClusterArn`, `Endpoint` and `ReaderEndpoint`. With `ManageMasterUserPassword`, AWS makes the password and keeps it in Secrets Manager. You can set `MasterUserPassword` instead, which Notation treats as a secret.
+
+**A delete loses the data and the automatic backups, and doesn't make a final snapshot.** AWS keeps manual snapshots, so make a [cluster snapshot](#cluster-snapshot) first if you need the data. To destroy a cluster:
+
+1. Set `DeletionProtection` to `false` and deploy. AWS refuses to delete a protected cluster.
+2. Delete its instances, and start the cluster if it's stopped.
+3. If the cluster belongs to a global cluster, remove it from there.
+
+These settings can't change: `DBClusterIdentifier`, `Engine`, `AvailabilityZones`, `DBSubnetGroupName`, `MasterUsername`, `StorageEncrypted`, `KmsKeyId`, `EnableCloudwatchLogsExports` and `GlobalClusterIdentifier`.
+
+- **Deploy makes the other changes at once**, and doesn't wait for the maintenance window. It also applies changes that were waiting for the window. A new `EngineVersion` can interrupt the cluster. Deploy can't make an upgrade to another major version.
+- Use the full `EngineVersion`, such as `5.0.0`. For a shorter one, AWS picks the rest, and each deploy can plan the same change.
+- Deploy refuses to remove a setting that you have set, because AWS doesn't say what an update then does. Give it another value instead.
+- Deploy doesn't notice if someone changes the password, `ManageMasterUserPassword`, `MasterUserSecretKmsKeyId` or `VpcSecurityGroupIds` in AWS.
+- Set `MasterUserSecretKmsKeyId` only when you need it. AWS can't change the key of a secret that exists, and doesn't say whether it accepts the same key again in a later update.
+
+Notation can't restore a cluster from a snapshot.
+
 ## Instance
 
 The first instance of a cluster handles the writes, and the others are replicas:
@@ -58,7 +101,7 @@ import { DocDBInstance } from "@notation/aws/resources/docdb";
 export const writer = new DocDBInstance("docdb:writer", {
   config: {
     DBInstanceIdentifier: `${app}-${stage}-docdb-1`,
-    DBClusterIdentifier: "shop",
+    DBClusterIdentifier: shop.outputRef("DBClusterIdentifier"),
     DBInstanceClass: "db.r6g.large",
     Engine: "docdb",
     PreferredMaintenanceWindow: "sun:03:00-sun:04:00",
@@ -88,7 +131,7 @@ import { DocDBClusterSnapshot } from "@notation/aws/resources/docdb";
 export const beforeUpgrade = new DocDBClusterSnapshot("docdb:before-upgrade", {
   config: {
     DBClusterSnapshotIdentifier: `${app}-${stage}-before-upgrade`,
-    DBClusterIdentifier: "shop",
+    DBClusterIdentifier: shop.outputRef("DBClusterIdentifier"),
   },
 });
 ```
@@ -96,6 +139,29 @@ export const beforeUpgrade = new DocDBClusterSnapshot("docdb:before-upgrade", {
 **If you remove the snapshot from your code, deploy deletes the backup.** Later deploys don't update it, so declare another snapshot for a newer backup. Only `Tags` can change.
 
 Notation can't copy a snapshot or share it with another account.
+
+## Event subscription
+
+An event subscription sends DocumentDB's events to an SNS topic, such as a failover of a cluster:
+
+```ts [infra/database.ts]
+import { DocDBEventSubscription } from "@notation/aws/resources/docdb";
+
+export const events = new DocDBEventSubscription("docdb:events", {
+  config: {
+    SubscriptionName: `${app}-${stage}-docdb`,
+    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
+    SourceType: "db-cluster",
+    SourceIds: ["shop"],
+    EventCategories: ["failover", "failure"],
+    Enabled: true,
+  },
+});
+```
+
+Without `EventCategories`, AWS sends every category. Without `SourceIds`, it sends the events of every source of the type.
+
+**The name and `SourceIds` can't change.** Declare another subscription for other sources. Deploy doesn't notice if someone changes the sources in AWS. The other settings can change, but deploy refuses to remove `SourceType`, `EventCategories` or `Enabled`, because AWS doesn't say how. A deploy fails if DocumentDB can't publish to the topic, or if the topic is gone.
 
 ## Elastic cluster snapshot
 
@@ -122,7 +188,9 @@ DocumentDB uses the permissions of `rds`, except for elastic clusters:
 | Resource | Permissions |
 | :--- | :--- |
 | Subnet group | `rds:CreateDBSubnetGroup`, `rds:DescribeDBSubnetGroups`, `rds:ModifyDBSubnetGroup`, `rds:DeleteDBSubnetGroup` |
+| Cluster | `rds:CreateDBCluster`, `rds:DescribeDBClusters`, `rds:ModifyDBCluster`, `rds:DeleteDBCluster` |
 | Instance | `rds:CreateDBInstance`, `rds:DescribeDBInstances`, `rds:ModifyDBInstance`, `rds:DeleteDBInstance` |
 | Cluster snapshot | `rds:CreateDBClusterSnapshot`, `rds:DescribeDBClusterSnapshots`, `rds:DeleteDBClusterSnapshot` |
+| Event subscription | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription` |
 | Tags of these resources | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource` |
 | Elastic cluster snapshot | `docdb-elastic:CreateClusterSnapshot`, `docdb-elastic:GetClusterSnapshot`, `docdb-elastic:DeleteClusterSnapshot`, `docdb-elastic:ListTagsForResource`, `docdb-elastic:TagResource`, `docdb-elastic:UntagResource` |
