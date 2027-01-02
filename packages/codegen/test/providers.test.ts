@@ -415,6 +415,68 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain('if ("State" in patch)');
   });
 
+  describe("when a call returns before the service has finished", () => {
+    const states = ["provisioning", "ready", "error", "deleting"];
+    const poll = {
+      call: calls.read,
+      field: "state",
+      succeedsWhen: ["ready"],
+      failsWhen: ["error"],
+    };
+    const withState = (polled: string[], values = states) => {
+      const source = withCall(milestone, calls.read, {
+        returns: [map("number"), map("title"), map("state")],
+      });
+      source.fields.push(field("state", "output", "enum", { values }) as never);
+      for (const { name, steps } of source.operations) {
+        if (polled.includes(name)) Object.assign(steps[0]!, { poll });
+      }
+      return source;
+    };
+    const decisions = { blueprint: milestone.id, deletes: false };
+
+    it("waits for the create, the update and the delete", () => {
+      const { code } = generate(withState(["create", "update"]), {
+        ...decisions,
+        waitForDelete: true,
+      });
+      expect(code).toMatch(
+        /import \{[^}]*\bcheckState,[^}]*\bkeepContext,[^}]*\bwaiting\b[^}]*\} from "@notation\/resource"/,
+      );
+      expect(code).not.toContain("utils/wait");
+      expect(code).toContain("read: async (key, context) =>");
+      expect(code).toContain(
+        '{"changing":["provisioning","deleting"],"failed":["error"]}',
+      );
+      expect(code).toContain("{ updated: true }");
+      expect(code).toContain("{ deleting: true }");
+    });
+
+    it("asks which states to wait for if the blueprint doesn't say", () => {
+      const source = withState([]);
+      expect(() =>
+        generate(source, { ...decisions, waitForDelete: false }),
+      ).toThrow(/still creating\. Set waitStates/);
+      const { code } = generate(source, {
+        ...decisions,
+        waitStates: {},
+        waitForDelete: false,
+      });
+      expect(code).not.toContain("checkState");
+    });
+
+    it("asks whether a delete finishes later", () => {
+      expect(() => generate(withState(["create"]), decisions)).toThrow(
+        /state can be deleting\. Set waitForDelete/,
+      );
+    });
+
+    it("doesn't ask about states that the service stays in", () => {
+      const source = withState([], ["running", "stopped"]);
+      expect(generate(source, decisions).code).not.toContain("checkState");
+    });
+  });
+
   it("reads the body of an answer that has a mapped header", () => {
     const returns = [
       map("number"),

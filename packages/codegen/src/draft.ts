@@ -198,6 +198,11 @@ function layoutOf(provider: string): Layout {
   );
 }
 
+/** Whether the provider has no layout of its own, as AWS and Cloudflare do. */
+function isSharedLayout(layout: Layout): boolean {
+  return layout.errorsModule === "@notation/resource";
+}
+
 const OPTIONAL_AWS: Layout = {
   ...LAYOUTS.aws!,
   clientModule: (service) => `src/resources/${service}/client`,
@@ -923,7 +928,7 @@ export function generate(
   ) {
     unsupported(`Read lacks ${tags.target}, which the tag calls take`);
   }
-  if (blueprint.provider === "AWS") {
+  if (blueprint.provider === "AWS" || isSharedLayout(context.layout)) {
     shape.waits = waitsOf(context, spec, shape, operations, unsupported);
   }
   const client = clientWriter(
@@ -2821,13 +2826,14 @@ function waitsOf(
           !entry.path.includes("[") &&
           /(state|status)$/i.test(entry.field) &&
           index.get(entry.field).role === "output" &&
-          index
-            .get(entry.field)
-            .values?.some((value) =>
-              /^(creating|creat(e|ion) in progress)$/.test(
-                stateWords(value).join(" "),
-              ),
-            ),
+          index.get(entry.field).values?.some((value) =>
+            blueprint.provider === "AWS"
+              ? /^(creating|creat(e|ion) in progress)$/.test(
+                  stateWords(value).join(" "),
+                )
+              : // Such as `provisioning` or `queued`.
+                isChanging(value) && !isDeleting(value),
+          ),
       );
       if (member) {
         unsupported(
@@ -3390,7 +3396,7 @@ type ImportedNames = {
   /** Whether the read leaves out the outputs inside an input. */
   leavesOutputs: boolean;
 
-  /** The functions of `src/resources/utils/wait`. */
+  /** The functions that make deploy wait. */
   waits: string[];
 
   /** Whether a call can list failures in its answer. */
@@ -3418,7 +3424,7 @@ function resourceImports(
   const blocks = input.dependencies.filter(
     (dependency) => dependency.blocksDelete,
   );
-  const sharedLayout = context.layout.errorsModule === "@notation/resource";
+  const sharedLayout = isSharedLayout(context.layout);
   return importLines([
     ...(names.makesToken
       ? [{ from: "node:crypto", names: ["randomUUID"] }]
@@ -3469,10 +3475,11 @@ function resourceImports(
       names: [
         ...names.mappers,
         ...(names.findsEntry && sharedLayout ? ["findEntry"] : []),
+        ...(sharedLayout ? names.waits : []),
       ].sort(),
     },
     { from: client.clientModule, names: [client.clientName] },
-    ...(names.waits.length
+    ...(names.waits.length && !sharedLayout
       ? [{ from: "src/resources/utils/wait", names: names.waits }]
       : []),
     ...(names.checksFailures
@@ -5090,7 +5097,7 @@ function createdKey(
   const oneEntry = sendsOneEntry(blueprint, create.call);
   let inList = false;
   // The call succeeded, so the resource may exist.
-  const shared = context.layout.errorsModule === "@notation/resource";
+  const shared = isSharedLayout(context.layout);
   const unknownOutcome = (error: string) =>
     shared ? `mapToCreatedError(${error})` : error;
   const toOutput = outputPath(blueprint, create.call);
