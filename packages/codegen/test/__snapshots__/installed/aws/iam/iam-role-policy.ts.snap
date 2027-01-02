@@ -10,6 +10,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { iamClient } from "src/resources/utils/aws-clients";
+import { IAMRole, type IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type IAMRolePolicyKey = {
   RoleName: string;
@@ -35,6 +36,11 @@ export type IAMRolePolicySchema = {
   ReadResult: IAMRolePolicyReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMRolePolicyDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: A policy name is unique within its role, and names are compared without
 //   letter case. Putting `P1` on a role that has `p1` replaces the document of
 //   `p1`, and the role keeps the name `p1`. Two roles can each have an inline
@@ -43,19 +49,22 @@ export type IAMRolePolicySchema = {
 //   case, and returns `RoleName` and `PolicyName` in the case that the request
 //   sent, not in the case that IAM stores. DeleteRolePolicy finds the policy by
 //   its name in any letter case.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const iamRolePolicy = resource<IAMRolePolicySchema>({
   type: "aws/iam/IAMRolePolicy",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // The role can't be deleted while it has an inline policy. DeleteRole is
+  // refused with `DeleteConflictException` (409) and the message `Cannot delete
+  // entity, must delete policies first.`, and the role remains. So an inline
+  // policy never outlives its role.
+  blocksDeleteOf: [IAMRole.type],
 });
 
 const iamRolePolicyItems = {
   // TODO: check: 1 to 64 characters of a-z, A-Z, 0-9 and _ + = , . @ -.
   // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
   //   NoSuchEntityException invalid input.
-  // TODO: derive RoleName, or leave it a param that the user sets.
   /**
    * The name of the role that the policy is embedded in.
    *
@@ -216,6 +225,10 @@ export const IAMRolePolicy = iamRolePolicy
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<IAMRolePolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleName: deps.role.output.RoleName,
+  }));
 
 export type IAMRolePolicyInstance = InstanceType<typeof IAMRolePolicy>;

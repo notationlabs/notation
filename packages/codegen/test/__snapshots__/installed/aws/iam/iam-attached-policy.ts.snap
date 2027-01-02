@@ -10,6 +10,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { iamClient } from "src/resources/utils/aws-clients";
+import { IAMRole, type IAMRoleInstance } from "src/resources/iam/iam-role";
 import {
   IAMPolicy,
   type IAMPolicyInstance,
@@ -40,20 +41,24 @@ export type IAMAttachedPolicySchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type IAMAttachedPolicyDependencies = {
+  role: IAMRoleInstance;
   policy: IAMPolicyInstance;
 };
 
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const iamAttachedPolicy = resource<IAMAttachedPolicySchema>({
   type: "aws/iam/IAMAttachedPolicy",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // The role can't be deleted while a managed policy is attached to it.
+  // DeleteRole is refused with `DeleteConflictException` (409) and the message
+  // `Cannot delete entity, must detach all policies first.`, and the role and
+  // the attachment remain.
   // A customer managed policy can't be deleted while it is attached.
   // DeletePolicy is refused with `DeleteConflictException` (409) and the
   // message `Cannot delete a policy attached to entities.`, and the attachment
   // remains. After DetachRolePolicy, the policy can be deleted.
-  blocksDeleteOf: [IAMPolicy.type],
+  blocksDeleteOf: [IAMRole.type, IAMPolicy.type],
 });
 
 const iamAttachedPolicyItems = {
@@ -67,7 +72,6 @@ const iamAttachedPolicyItems = {
   //   NoSuchEntityException invalid input.
   // TODO: When neither the role nor the policy exists, AttachRolePolicy returns
   //   the error for the missing role.
-  // TODO: derive RoleName, or leave it a param that the user sets.
   /**
    * The name of the role that the policy is attached to.
    *
@@ -202,6 +206,7 @@ export const IAMAttachedPolicy = iamAttachedPolicy
   })
   .requireDependencies<IAMAttachedPolicyDependencies>()
   .deriveParams(async ({ deps }) => ({
+    RoleName: deps.role.output.RoleName,
     PolicyArn: deps.policy.output.Arn,
   }));
 

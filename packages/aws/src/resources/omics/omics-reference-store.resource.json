@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/omics/reference-store",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"To ensure that requests don't run multiple times, specify a unique token for each request.\" The resource never sends it. An account can have one reference store in each Region. The quota is fixed, and the create lists ServiceQuotaExceededException.",
+  "tags": {
+    "resource": "arn"
+  },
+  "outputs": ["arn"],
+  "fields": {
+    "sseConfig": {
+      "external": true
+    }
+  }
+}

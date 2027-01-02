@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/iot/thing-group-membership",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["thingGroupArn", "thingArn"],
+  "acceptCreateRace": {
+    "createEvidence": "AddThingToThingGroup takes one group and one thing, which are the whole key. A thing can be in up to 10 groups, so a membership doesn't replace another one. Only overrideDynamicGroups, which is off unless the config sets it, can remove the membership of a dynamic group. AWS makes those memberships itself, from the query of the group.",
+    "readEvidence": "ListThingGroupsForThing takes the same thing and returns the names of its groups, page by page. The read compares the group name."
+  },
+  "fields": {
+    "thingGroupName": {
+      "external": true
+    },
+    "thingName": {
+      "external": true
+    },
+    "thingGroupArn": {
+      "external": true
+    },
+    "thingArn": {
+      "external": true
+    }
+  }
+}
