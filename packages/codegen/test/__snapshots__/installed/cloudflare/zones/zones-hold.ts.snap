@@ -1,0 +1,164 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateHoldInput,
+  UpdateHoldInput,
+  GetHoldOutput,
+} from "@notation/blueprints-cloudflare/zones";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { zones } from "src/api/zones";
+
+export type ZonesHoldKey = {
+  ZoneId: string;
+};
+
+export type ZonesHoldCreateParams = {
+  ZoneId: string;
+  IncludeSubdomains?: boolean;
+};
+
+export type ZonesHoldUpdateParams = {
+  IncludeSubdomains?: boolean;
+};
+
+export type ZonesHoldReadResult = {
+  Hold?: boolean;
+};
+
+export type ZonesHoldSchema = {
+  Key: ZonesHoldKey;
+  CreateParams: ZonesHoldCreateParams;
+  UpdateParams: ZonesHoldUpdateParams;
+  ReadResult: ZonesHoldReadResult;
+};
+
+// TODO: hold_after is not a param, since POST /zones/{zone_id}/hold doesn't
+//   send it. It is set by PATCH /zones/{zone_id}/hold, DELETE
+//   /zones/{zone_id}/hold.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
+const zonesHold = resource<ZonesHoldSchema>({
+  type: "cloudflare/zones/ZonesHold",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const zonesHoldItems = {
+  /** The zone. It is a path parameter of every call. */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Whether the hold is on.
+   *
+   * Default: `false`.
+   */
+  Hold: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /**
+   * Whether the hold also covers the names below the zone's name, and custom host names.
+   *
+   * Default: `false`.
+   */
+  IncludeSubdomains: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (params: ZonesHoldCreateParams): CreateHoldInput => ({
+  zone_id: params.ZoneId,
+  include_subdomains: params.IncludeSubdomains,
+});
+
+const updateRequest = (
+  key: ZonesHoldKey,
+  params: ZonesHoldUpdateParams,
+): UpdateHoldInput => ({
+  zone_id: key.ZoneId,
+  include_subdomains: params.IncludeSubdomains,
+});
+
+const keyRequest = (key: ZonesHoldKey) => ({ zone_id: key.ZoneId });
+
+const readParams = (output: GetHoldOutput) => ({
+  Hold: output.hold,
+  IncludeSubdomains: output.include_subdomains,
+});
+
+/**
+ * A hold on a zone, which stops other accounts from adding a zone with its
+ * name. Every zone has the settings, and a hold is on or off.
+ *
+ * Follows the blueprint `cloudflare/zones/hold` at version 1.0.1.
+ */
+export const ZonesHold = zonesHold
+  .defineSchema(zonesHoldItems)
+  .defineOperations({
+    // TODO: Only an Enterprise zone can have a hold, and it has one from the
+    //   start. While the hold is on, the zone's own account can't add a Workers
+    //   custom domain, a Pages custom domain or a custom host name under it
+    //   either.
+    // TODO: No call that turns a hold on or off was tested, so neither were
+    //   their errors.
+    create: async (params) => {
+      try {
+        await zones.createHold(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: An unknown zone can look like a permission failure. Check the zone
+    //   ID as well as the token if you get HTTP 403 with code 10000.
+    read: async (key) => {
+      let output: GetHoldOutput | undefined;
+      try {
+        output = await zones.getHold(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ZonesHold was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A zone that has only the proxy can't turn a hold on. A PATCH with
+    //   `hold_after` null removes one that it still has. A change of a zone to
+    //   that mode turns its hold off.
+    // TODO: the request of PATCH /zones/{zone_id}/hold leaves out hold_after,
+    //   since the create doesn't send hold_after. The blueprint doesn't record
+    //   whether PATCH /zones/{zone_id}/hold keeps the value of a field that it
+    //   leaves out.
+    update: async (key, _patch, params) => {
+      try {
+        await zones.updateHold(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: With `hold_after`, the DELETE releases the hold until that time.
+    //   Without it, the hold stays off.
+    // TODO: the request of DELETE /zones/{zone_id}/hold leaves out hold_after,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      try {
+        await zones.deleteHold(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type ZonesHoldInstance = InstanceType<typeof ZonesHold>;

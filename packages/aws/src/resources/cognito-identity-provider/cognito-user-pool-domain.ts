@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -61,7 +61,6 @@ const cognitoUserPoolDomain = resource<CognitoUserPoolDomainSchema>({
   type: "aws/cognito-identity-provider/CognitoUserPoolDomain",
   provider: "@notation/aws/resources/cognito-identity-provider",
   deletes: false,
-  untested: true,
   requireCreateResult: true,
   blocksDeleteOf: [CognitoUserPool.type],
 });
@@ -115,16 +114,15 @@ const SETTINGS = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. The domain of the sign-in pages and the
- * OAuth endpoints of a user pool. Create fails when the domain exists, and
- * deploy doesn't take it over. Deploy waits until the domain is active, and
- * after a delete until it is gone.
+ * The domain of the sign-in pages and the OAuth endpoints of a user pool. Create
+ * fails when the domain exists, and deploy doesn't take it over. Deploy waits
+ * until the domain is active, and after a delete until it is gone.
  *
  * Follows the blueprint `aws/cognito-identity-provider/user-pool-domain` at version 1.0.0.
  */
 export const CognitoUserPoolDomain =
   cognitoUserPoolDomainSchema.defineOperations({
-    // The blueprint doesn't say what a create does if the domain is taken.
+    // Cognito refuses a domain that is taken, but only as an invalid parameter.
     create: async (params) => {
       if (await find(params.Domain)) {
         throw new Error(
@@ -160,8 +158,8 @@ export const CognitoUserPoolDomain =
       };
     },
 
-    // The blueprint doesn't say what an update does to a field that it leaves
-    // out, so each one that has a value is sent.
+    // An update keeps the ManagedLoginVersion that it leaves out. The blueprint
+    // doesn't say so of the other fields, so each one that has a value is sent.
     update: ({ Domain }, patch, params, _state, context) =>
       keepContext(context, async () => {
         const live = await describe(Domain);
@@ -205,12 +203,15 @@ export const CognitoUserPoolDomain =
       }),
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace || !desired) return undefined;
+      if (replace) {
+        return "Replacing this CognitoUserPoolDomain deletes the domain, so its sign-in pages and OAuth endpoints stop working.";
+      }
+      if (!desired) return undefined;
       const removed = SETTINGS.find(
         (name) => previous[name] !== undefined && desired[name] === undefined,
       );
       return removed
-        ? `Notation can't confirm that Cognito removes the ${removed} of a domain, so the domain could keep it. Set ${removed} back or to another value.`
+        ? `Cognito can keep the ${removed} of a domain when an update leaves it out. Set ${removed} back or to another value.`
         : undefined;
     },
   });

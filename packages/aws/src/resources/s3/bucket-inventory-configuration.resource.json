@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/s3/inventory-configuration",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "name": "BucketInventoryConfiguration",
   "acceptCreateRace": {

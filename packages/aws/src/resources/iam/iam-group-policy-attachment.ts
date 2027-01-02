@@ -39,7 +39,6 @@ const iamGroupPolicyAttachment = resource<IAMGroupPolicyAttachmentSchema>({
   provider: "@notation/aws/resources",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
   readLagsCreate: true,
   blocksDeleteOf: [
     // IAM refuses to delete a group that has managed policies attached. The
@@ -136,11 +135,10 @@ const readOutput = async (key: IAMGroupPolicyAttachmentKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A managed policy attached to an IAM group.
- * Deploy reads the resource before it creates it, and refuses one that exists.
- * If someone else creates it between the read and the create, deploy overwrites
- * it or takes it over. A read can also miss a resource that was created a short
- * time before.
+ * A managed policy attached to an IAM group. Deploy reads the resource before
+ * it creates it, and refuses one that exists. If someone else creates it
+ * between the read and the create, deploy overwrites it or takes it over. A
+ * read can also miss a resource that was created a short time before.
  *
  * Follows the blueprint `aws/iam/group-policy-attachment` at version 1.0.0.
  */
@@ -182,6 +180,11 @@ export const IAMGroupPolicyAttachment = iamGroupPolicyAttachment
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this IAMGroupPolicyAttachment would take the permissions of the policy away from the group. Declare another attachment with a new ID, deploy, and then remove this one."
+        : undefined,
   });
 
 export type IAMGroupPolicyAttachmentInstance = InstanceType<
