@@ -39,17 +39,27 @@ const jobs: Job[] = [
       },
     ),
   ),
-  ...[1000, 2000, 3000].map((seed) =>
-    randomJob(`deploys-${seed}`, ["converges", "plans every delete"], {
-      APPLY_GRAPH_RANDOM_SEED: String(seed),
-      APPLY_GRAPH_RANDOM: "1500",
-      APPLY_GRAPH_RANDOM_FAILURES: "150",
-      APPLY_GRAPH_RANDOM_AFTER_FAILURE: "3000",
-    }),
+  ...[1000, 2000, 3000].flatMap((seed) =>
+    Object.entries({
+      once: "converges in one deploy",
+      deletes: "plans every delete",
+      failure: "after a failure of any operation",
+      "three-deploys": "within three deploys",
+    }).map(([name, filter]) =>
+      randomJob(`deploys-${seed}-${name}`, [filter], {
+        APPLY_GRAPH_RANDOM_SEED: String(seed),
+        APPLY_GRAPH_RANDOM: "1500",
+        APPLY_GRAPH_RANDOM_FAILURES: "150",
+        APPLY_GRAPH_RANDOM_AFTER_FAILURE: "3000",
+      }),
+    ),
   ),
 ];
 
-/** Runs the slow tests that deploy to no provider account. */
+/**
+ * Runs the slow tests that deploy to no provider account. With SLOW_ONLY, it
+ * runs only the jobs whose name starts with it, such as `deploys-2000`.
+ */
 export async function runSlowLocal(): Promise<void> {
   mkdirSync(out, { recursive: true });
   const size = Number(process.env.SLOW_JOBS ?? 3);
@@ -58,7 +68,9 @@ export async function runSlowLocal(): Promise<void> {
       `SLOW_JOBS must be a whole number of at least 1, not ${process.env.SLOW_JOBS}`,
     );
   }
-  const queue = [...jobs];
+  const only = process.env.SLOW_ONLY ?? "";
+  const queue = jobs.filter(({ name }) => name.startsWith(only));
+  if (queue.length === 0) throw new Error(`No slow job starts with ${only}`);
   const failed: string[] = [];
   // Each job is a Vitest process of its own, as the seed and counts are
   // read from the environment when the test file loads.
