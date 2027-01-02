@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/docdb/db-cluster-snapshot",
+  "level": "untested",
+  "deletes": "backup",
+  "omitRequests": [
+    "DBClusterIdentifier",
+    "SnapshotType",
+    "IncludeShared",
+    "IncludePublic"
+  ],
+  "name": "DocDBClusterSnapshot",
+  "waitStates": {
+    "Status": ["creating"]
+  },
+  "createCall": "CreateDBClusterSnapshot",
+  "readCall": "DescribeDBClusterSnapshots",
+  "fields": {
+    "DBClusterSnapshotIdentifier": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,62}$"
+    },
+    "DBClusterIdentifier": {
+      "external": true
+    }
+  }
+}

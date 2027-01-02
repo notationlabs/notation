@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/database-migration-service/instance-profile",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "AvailabilityZone": {
+      "required": true
+    },
+    "KmsKeyArn": {
+      "external": true,
+      "required": true
+    },
+    "PubliclyAccessible": {
+      "required": true
+    },
+    "NetworkType": {
+      "required": true
+    },
+    "InstanceProfileName": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "SubnetGroupIdentifier": {
+      "external": true,
+      "required": true
+    },
+    "VpcSecurityGroups": {
+      "external": true,
+      "required": true
+    }
+  }
+}
