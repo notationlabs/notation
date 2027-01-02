@@ -515,6 +515,7 @@ export async function* decideResource(
       maxOperationAttempts: opts.maxOperationAttempts,
       prior: session.node,
       recordedParams: comparedParams,
+      answer: opts.answer,
       outputsInUse: Boolean(options.pinned),
     },
   };
