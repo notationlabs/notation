@@ -1896,6 +1896,11 @@ describe("an AWS resource whose calls need more than its key", () => {
     expect(() => generate(b, { ...listed, fields, keyFields })).toThrow(
       "ListScheduleGroups neither takes nor returns Cluster",
     );
+    const nested = { path: "ScheduleGroups[].Targets[].Cluster" };
+    list.returns.push({ ...nested, field: "Cluster" });
+    expect(() => generate(b, { ...listed, fields, keyFields })).toThrow(
+      "ListScheduleGroups neither takes nor returns Cluster",
+    );
   });
 
   it("accepts only a fixed input that a later call sends", () => {

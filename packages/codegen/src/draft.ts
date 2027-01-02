@@ -837,7 +837,9 @@ export function generate(
     const unseen = spec.keyFields.find(
       (path) =>
         !sentFields(index, read.call).includes(path) &&
-        !shape.members.some((entry) => entry.field === path),
+        !shape.members.some(
+          (entry) => entry.field === path && !entry.path.includes("["),
+        ),
     );
     const problem = unseen
       ? `${read.call.name} neither takes nor returns ${unseen}, so deploy could take another resource for this one`
