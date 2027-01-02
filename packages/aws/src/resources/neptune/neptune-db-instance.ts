@@ -339,8 +339,12 @@ export const NeptuneDBInstance = neptuneDBInstanceSchema.defineOperations({
       );
     }),
 
-  rejectChange: (previous, desired) =>
-    desired && rejectDatabaseChange(KIND, previous, desired, RESETS),
+  rejectChange: (previous, desired, { replace }) => {
+    if (replace) {
+      return "Replacing this DB instance would cut off its clients. Declare another one with its own ID and name, deploy, then remove this one.";
+    }
+    return desired && rejectDatabaseChange(KIND, previous, desired, RESETS);
+  },
 
   deriveParams: ({ config }) => {
     const on = (value: unknown) => Number(value) > 0;

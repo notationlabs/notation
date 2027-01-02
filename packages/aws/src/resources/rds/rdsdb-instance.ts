@@ -40,6 +40,7 @@ import {
   readVersion,
   settled,
   withoutUndefined,
+  replacement,
 } from "src/resources/utils/database/database";
 import { rdsClient } from "./client";
 import {
@@ -725,7 +726,8 @@ export const RDSDBInstance = rdsDBInstanceSchema.defineOperations({
       });
     }),
 
-  rejectChange: (previous, desired) => {
+  rejectChange: (previous, desired, { replace }) => {
+    if (replace) return replacement(KIND);
     const rejected = rejectDatabaseChange(
       KIND,
       previous,

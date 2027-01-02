@@ -33,6 +33,7 @@ import {
   rejectDatabaseChange,
   settled,
   type DeletionParams,
+  replacement,
 } from "src/resources/utils/database/database";
 import { knownError } from "src/resources/utils/database/errors";
 import { databaseName } from "src/resources/utils/database/names";
@@ -468,10 +469,13 @@ export const NeptuneDBCluster = neptuneDBClusterSchema.defineOperations({
       );
     }),
 
-  rejectChange: (previous, desired) =>
-    rejectDatabaseChange(KIND, previous, desired, RESETS, {
-      EnableCloudwatchLogsExports: "Set it to an empty list to export none.",
-    }),
+  rejectChange: (previous, desired, { replace }) =>
+    replace
+      ? replacement(KIND)
+      : rejectDatabaseChange(KIND, previous, desired, RESETS, {
+          EnableCloudwatchLogsExports:
+            "Set it to an empty list to export none.",
+        }),
 
   deriveParams: ({ config }) => {
     assertDeletion(KIND, config);

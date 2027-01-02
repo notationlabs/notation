@@ -2,11 +2,13 @@
 
 A KMS key encrypts data or signs it. An alias gives the key a name that you can keep when you move to another key. A grant lets someone use the key. A custom key store keeps keys in a cluster of your own.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and change all of them except a grant in place.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and change all of them except a grant in place.
+
+`KMSKey` was tested on AWS with a symmetric key and changes of its description, policy and tags.
 
 | Class                                    | Manages                                                      | Status       |
 | :--------------------------------------- | :----------------------------------------------------------- | :----------- |
-| [`KMSKey`](#key)                         | A customer managed key and its policy                        | **Untested** |
+| [`KMSKey`](#key)                         | A customer managed key and its policy                        | Tested |
 | [`KMSAlias`](#alias)                     | A name for a customer managed key                            | **Untested** |
 | [`KMSGrant`](#grant)                     | Who can use a key, apart from its policy                     | **Untested** |
 | [`KMSCustomKeyStore`](#custom-key-store) | A key store that keeps KMS keys in your AWS CloudHSM cluster | **Untested** |

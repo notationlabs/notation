@@ -20,6 +20,7 @@ const field = z.strictObject({
   membersEvidence: text.optional(),
   urlEncoded: z.union([z.literal(false), text]).optional(),
   reformatted: text.optional(),
+  filledIn: text.optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,

@@ -1,0 +1,5 @@
+---
+"@notation/aws": minor
+---
+
+PLACEHOLDER

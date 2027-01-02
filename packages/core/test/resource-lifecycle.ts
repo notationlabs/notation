@@ -10,6 +10,7 @@ import {
 } from "@notation/reconciler";
 import {
   collectResourceGraph,
+  diffParams,
   isCredentialSource,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
@@ -304,10 +305,17 @@ export async function runLifecycle<T extends Options>(
         }
       }
       const patch = observable(drifted, params);
+      // As in a deploy, an update gets only the params that differ.
+      const { patch: changes } = diffParams(
+        subject.schema,
+        updated.params,
+        params,
+        { canUpdate: true },
+      );
       const state = getOperationState(subject);
       await settle(
         (context) =>
-          subject.update!(updated.key, patch, params, state, context),
+          subject.update!(updated.key, changes, params, state, context),
         timeout,
       );
       // A read can return a value in the form of the config it gets.

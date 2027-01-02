@@ -4,11 +4,13 @@ A Kinesis data stream keeps records in order for a day or longer, so that severa
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`KinesisStream`](#declare-a-stream) | A stream with its capacity, retention, encryption, shard metrics and tags | **Untested** |
-| [`KinesisStreamConsumer`](#stream-consumer) | A reader with its own share of a stream's throughput | **Untested** |
+| [`KinesisStream`](#declare-a-stream) | A stream with its capacity, retention, encryption, shard metrics and tags | Tested |
+| [`KinesisStreamConsumer`](#stream-consumer) | A reader with its own share of a stream's throughput | Tested |
 | [`KinesisResourcePolicy`](#resource-policy) | Which other accounts can use a stream or a consumer | **Untested** |
 
-> **These resources are Untested.** They only follow AWS's documentation, because a stream costs money while it is idle. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
+
+`KinesisStream` and `KinesisStreamConsumer` were tested on AWS with provisioned streams. A stream with the mode `ON_DEMAND` is untested.
 
 Kinesis is an [optional service](./overview.md#optional-services), so install its package first:
 

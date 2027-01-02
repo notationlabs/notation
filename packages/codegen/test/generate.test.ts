@@ -2037,6 +2037,28 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
+it("leaves out the members that AWS fills in", () => {
+  const proxy = loadBlueprint(join(repo, `${awsInstalled}rds/db-proxy.json`));
+  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
+  const related = new Map([[tags.id, tags]]);
+  const file = "packages/aws/src/resources/rds/rdsdb-proxy.resource.json";
+  const proxySpec = JSON.parse(readFileSync(join(repo, file), "utf8"));
+  const choose = (name: string, choice: object) => ({
+    ...proxySpec,
+    fields: {
+      ...proxySpec.fields,
+      [name]: { ...proxySpec.fields[name], ...choice },
+    },
+  });
+  const filledIn = "The live test.";
+  expect(generate(proxy, choose("Auth", { filledIn }), related).code).toMatch(
+    /withoutFilledIn\(\{[^]+\}, params, \["Auth"\]\)/,
+  );
+  expect(() =>
+    generate(proxy, choose("RequireTLS", { filledIn }), related),
+  ).toThrow("Leave out filledIn for RequireTLS");
+});
+
 describe("an IAM role", () => {
   const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
   const encoded = { urlEncoded: "GetRole returns it URL-encoded." };

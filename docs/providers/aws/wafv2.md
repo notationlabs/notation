@@ -4,13 +4,15 @@ AWS WAF checks the requests to a CloudFront distribution, a load balancer or ano
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`WAFV2WebACL`](#web-acl) | The rules, and what to do with all other requests | **Untested** |
-| [`WAFV2WebACLAssociation`](#protect-a-resource) | The web ACL of a load balancer or another regional resource | **Untested** |
+| [`WAFV2WebACL`](#web-acl) | The rules, and what to do with all other requests | Tested |
+| [`WAFV2WebACLAssociation`](#protect-a-resource) | The web ACL of a load balancer or another regional resource | Tested |
 | [`WAFV2IPSet`](#ip-set) | A list of IP address ranges | **Untested** |
 | [`WAFV2RegexPatternSet`](#regex-pattern-set) | A list of regular expressions | **Untested** |
 | [`WAFV2APIKey`](#api-key) | A key for the CAPTCHA JavaScript API | **Untested** |
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them, and change a web ACL or a set in place.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them, and change a web ACL or a set in place.
+
+`WAFV2WebACL` and `WAFV2WebACLAssociation` were tested on AWS with a regional web ACL and a load balancer. A web ACL for CloudFront is untested.
 
 AWS WAF is an [optional service](./overview.md#optional-services), so install its package first:
 

@@ -12,6 +12,22 @@ export function onlyConfigured<T>(read: T, config: unknown): T {
   return filtered(read, config) as T;
 }
 
+/** Does the same for the params in `names` of a whole read. */
+export function withoutFilledIn<T extends object>(
+  read: T,
+  config: object | undefined,
+  names: (keyof T & string)[],
+): T {
+  const kept = { ...read };
+  for (const name of names) {
+    kept[name] = onlyConfigured(
+      read[name],
+      (config as Record<string, unknown> | undefined)?.[name],
+    );
+  }
+  return kept;
+}
+
 function filtered(read: unknown, config: unknown): unknown {
   if (Array.isArray(read) && Array.isArray(config)) {
     return read.length === config.length

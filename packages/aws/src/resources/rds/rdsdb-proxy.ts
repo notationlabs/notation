@@ -15,6 +15,7 @@ import {
 import { rdsClient } from "src/resources/rds/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
+import { withoutFilledIn } from "src/resources/utils/only-configured";
 import {
   replaceTags,
   tagList,
@@ -341,7 +342,7 @@ export const RDSDBProxy = rdsdbProxy
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "RDSDBProxy",
@@ -358,11 +359,15 @@ export const RDSDBProxy = rdsdbProxy
         },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(tagTarget(output.DBProxyArn, "DBProxyArn")),
-      };
+      return withoutFilledIn(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(tagTarget(output.DBProxyArn, "DBProxyArn")),
+        },
+        params,
+        ["Auth"],
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

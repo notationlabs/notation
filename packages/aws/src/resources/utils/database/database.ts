@@ -179,6 +179,10 @@ export function lostData(
 export const fixed = (name: string) => () =>
   `AWS can't change ${name} of a database, and a replacement would lose its data. Keep the value. To change it, declare a database with another ID and name, and move the data to it.`;
 
+/** The message for a replacement that the user asks for. */
+export const replacement = (kind: string) =>
+  `Replacing this ${kind} would delete it and its data first. Declare another one with its own ID and name, move the data to it, then remove this one.`;
+
 /**
  * Checks a change that the params of a database don't show by themselves.
  * `resets` has the params that config can stop setting.

@@ -230,16 +230,24 @@ The Cloudflare `ContainerImage` test and the container test of `$durableObject`
 build an image with Docker, and are skipped unless the Docker daemon is running.
 
 A test with the tag `cost` uses a resource that the provider bills for
-outside its free tier, and no command runs it. Today it is the `R2Bucket` test
-of a change to the storage class, which makes an InfrequentAccess bucket.
-InfrequentAccess has no free tier, and R2 rounds its operations up to a
-million, so one run costs about $10 in each billing period. To run the file
-with it, build, then pass a filter that admits `cost`:
+outside its free tier, and no command runs it. On Cloudflare, it is the
+`R2Bucket` test of a change to the storage class, which makes an
+InfrequentAccess bucket. InfrequentAccess has no free tier, and R2 rounds its
+operations up to a million, so one run costs about $10 in each billing period.
+On AWS, they are the tests of resources with an hourly price, such as
+databases, caches and load balancers. Most of them cost less than $0.20 and
+take up to an hour. To run a file with such a test, build, then pass a filter
+that admits `cost`:
 
 ```
 pok build
-pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!slow && !bench' packages/cloudflare/test/resources/r2-bucket.e2e.test.ts
+pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!slow && !bench' packages/aws/test/resources/rdsdb-instance.e2e.test.ts
 ```
+
+Use it only in an account where you can pay for what a failed test leaves
+behind, and check the account afterwards. AWS charges for a database or a
+cluster until you delete it. The policy `e2e-user.json` below doesn't cover
+the AWS tests with this tag.
 
 The accounts need:
 

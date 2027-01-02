@@ -2,14 +2,16 @@
 
 Amazon Managed Streaming for Apache Kafka (MSK) runs Kafka clusters. Notation manages the clusters and their topics, who can sign in, and private connections from other networks.
 
-> **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+The cluster, the topic and the cluster policy were tested on AWS with two provisioned brokers and sign-in with IAM. Serverless clusters, Express brokers and an upgrade of Kafka are untested.
 
 | Class                                   | Manages                                                   | Status       |
 | :-------------------------------------- | :-------------------------------------------------------- | :----------- |
-| [`KafkaCluster`](#cluster) | A cluster, with brokers that you choose or serverless | **Untested** |
-| [`KafkaTopic`](#topic) | A topic of a cluster | **Untested** |
+| [`KafkaCluster`](#cluster) | A cluster, with brokers that you choose or serverless | Tested |
+| [`KafkaTopic`](#topic) | A topic of a cluster | Tested |
 | [`KafkaScramSecretAssociation`](#sign-in-with-a-password) | The secrets with the user names and passwords that clients use | **Untested** |
-| [`KafkaClusterPolicy`](#cluster-policy) | Which other accounts and services can connect to a cluster | **Untested** |
+| [`KafkaClusterPolicy`](#cluster-policy) | Which other accounts and services can connect to a cluster | Tested |
 | [`KafkaVpcConnection`](#vpc-connection) | A private connection from a VPC to a cluster              | **Untested** |
 | [`KafkaAssessment`](#assessment)        | A report on whether a cluster can move to Express brokers | **Untested** |
 
@@ -25,7 +27,7 @@ A **fixed** parameter can't change after the resource is created. Deploy refuses
 
 ## Cluster
 
-`KafkaCluster` is **Untested**, and deploy never replaces it. A **broker** is a server that stores messages. This cluster has one broker in each of two Availability Zones, and clients sign in with IAM:
+Deploy never replaces `KafkaCluster`. A **broker** is a server that stores messages. This cluster has one broker in each of two Availability Zones, and clients sign in with IAM:
 
 ```ts [infra/events.ts]
 import { KafkaCluster } from "@notation/aws/resources/kafka";
@@ -140,7 +142,7 @@ Notation can't set `ZookeeperAccess`, `ZoneIds`, or the connectivity of a server
 
 ## Topic
 
-`KafkaTopic` is **Untested**, and deploy never replaces it. The cluster must have brokers that you choose, and run Kafka 3.6.0 or later:
+Deploy never replaces `KafkaTopic`. The cluster must have brokers that you choose, and run Kafka 3.6.0 or later:
 
 ```ts [infra/events.ts]
 import { KafkaTopic } from "@notation/aws/resources/kafka";

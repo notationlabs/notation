@@ -4,22 +4,24 @@ RDS runs relational databases, including Aurora clusters. Notation manages the d
 
 | Class                                             | Manages                                                             | Status       |
 | :------------------------------------------------ | :------------------------------------------------------------------ | :----------- |
-| [`RDSDBInstance`](#db-instance)                   | A MySQL or PostgreSQL database, or an instance of an Aurora cluster | **Untested** |
-| [`RDSDBCluster`](#db-cluster)                     | An Aurora cluster or a Multi-AZ cluster                             | **Untested** |
+| [`RDSDBInstance`](#db-instance)                   | A MySQL or PostgreSQL database, or an instance of an Aurora cluster | Tested |
+| [`RDSDBCluster`](#db-cluster)                     | An Aurora cluster or a Multi-AZ cluster                             | Tested |
 | [`RDSDBSubnetGroup`](#subnet-group)               | The subnets that a database can be placed in                        |              |
 | [`RDSDBParameterGroup`](#parameter-groups)        | The engine's settings for DB instances                              |              |
 | [`RDSDBClusterParameterGroup`](#parameter-groups) | The engine's settings for a whole cluster                           |              |
 | [`RDSOptionGroup`](#option-group)                 | Optional features of the engine, such as audit logs                 |              |
-| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | **Untested** |
+| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | Tested |
 | [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC            | **Untested** |
-| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | **Untested** |
+| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | Tested |
 | [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database              | **Untested** |
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions                 | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it             | **Untested** |
 | [`RDSBranch`](#branch)                            | A temporary copy of an Aurora PostgreSQL cluster                    | **Untested** |
 | [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases             | **Untested** |
 
-> **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
+
+The instance was tested on AWS with PostgreSQL, the cluster and its endpoint with Aurora PostgreSQL, and the proxy without a database behind it. MySQL, MariaDB, other engines and Multi-AZ clusters are untested.
 
 RDS is an [optional service](./overview.md#optional-services), so install its package first:
 

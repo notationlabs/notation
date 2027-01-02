@@ -2,13 +2,15 @@
 
 Amazon DocumentDB is a database that works with MongoDB drivers. The data is in a cluster, and instances in the cluster run the queries. An elastic cluster has shards in place of instances.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`DocDBCluster` and `DocDBInstance` were tested on AWS, without log exports and Performance Insights.
 
 | Class                                                      | Manages                                  | Status       |
 | :--------------------------------------------------------- | :--------------------------------------- | :----------- |
 | [`DocDBSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use       | **Untested** |
-| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | **Untested** |
-| [`DocDBInstance`](#instance)                               | A server in a cluster                    | **Untested** |
+| [`DocDBCluster`](#cluster)                                 | The data of a database, and its settings | Tested |
+| [`DocDBInstance`](#instance)                               | A server in a cluster                    | Tested |
 | [`DocDBClusterParameterGroup`](#parameter-group)           | The engine's settings for clusters       | **Untested** |
 | [`DocDBClusterSnapshot`](#cluster-snapshot)                | A backup of a cluster                    | **Untested** |
 | [`DocDBEventSubscription`](#event-subscription)            | Messages to an SNS topic                 | **Untested** |

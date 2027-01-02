@@ -16,7 +16,8 @@
     },
     "Auth": {
       "external": true,
-      "required": true
+      "required": true,
+      "filledIn": "The live test shows that DescribeDBProxies returns ClientPasswordAuthType for a proxy that was created without it."
     },
     "DefaultAuthScheme": {
       "required": true

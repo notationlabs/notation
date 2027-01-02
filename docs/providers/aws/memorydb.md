@@ -2,12 +2,14 @@
 
 Amazon MemoryDB is a database that keeps its data in memory and works with Valkey and Redis OSS clients.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`MemoryDBCluster` was tested on AWS with Valkey and a single shard.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`MemoryDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
-| [`MemoryDBCluster`](#cluster) | A database in one region | **Untested** |
+| [`MemoryDBCluster`](#cluster) | A database in one region | Tested |
 | [`MemoryDBParameterGroup`](#parameter-group) | Settings of the engine for clusters | **Untested** |
 | [`MemoryDBACL`](#access-control-list) | Which users can connect to a cluster | **Untested** |
 | [`MemoryDBMultiRegionCluster`](#multi-region-cluster) | A group of clusters that copy data between regions | **Untested** |
