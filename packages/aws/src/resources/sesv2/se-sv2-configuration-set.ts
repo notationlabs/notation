@@ -349,7 +349,7 @@ async function putOptions(
     wanted: T | undefined,
     call: (merged: T) => Promise<unknown>,
   ) => {
-    const merged = { ...current, ...defined(wanted) } as T;
+    const merged = mergeMembers(current, wanted) as T;
     if (sameValue(merged, { ...current })) return;
     await change(() => call(merged));
   };
@@ -409,7 +409,17 @@ async function putOptions(
   }
 }
 
-const defined = (value: object | undefined) =>
-  Object.fromEntries(
-    Object.entries(value ?? {}).filter(([, member]) => member !== undefined),
-  );
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `current` with the members of `wanted`, also inside nested objects. */
+function mergeMembers(current: object = {}, wanted: object = {}): object {
+  const merged: Record<string, unknown> = { ...current };
+  for (const [name, value] of Object.entries(wanted)) {
+    if (value === undefined) continue;
+    const before = merged[name];
+    merged[name] =
+      isObject(before) && isObject(value) ? mergeMembers(before, value) : value;
+  }
+  return merged;
+}

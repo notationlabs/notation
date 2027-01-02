@@ -355,7 +355,7 @@ The outputs are `SnapshotArn` and `SnapshotCreateTime`. Deploy waits until the s
 1. Set `AllowDeletion` to `true` and deploy.
 2. Remove the snapshot from your code and deploy, or run `notation destroy`.
 
-Deploy also refuses a shorter `ManualSnapshotRetentionPeriod` without `AllowDeletion`. If someone deleted the snapshot and another one has its name now, deploy keeps that one.
+Deploy also refuses to shorten `ManualSnapshotRetentionPeriod` without `AllowDeletion`. If someone made the period longer outside Notation, deploy fails until you set that period in your code. If someone deleted the snapshot and another one has its name now, deploy keeps that one.
 
 **With a limited retention, the next deploy takes a new snapshot after Redshift deletes the old one.** The new one has the data of that day. Remove the resource from your code before then.
 

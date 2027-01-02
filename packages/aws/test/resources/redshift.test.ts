@@ -426,6 +426,32 @@ describe("RedshiftClusterSnapshot", () => {
     expect(snapshots.size).toBe(0);
   });
 
+  it("keeps a longer period that someone set", async () => {
+    await deploy({ ManualSnapshotRetentionPeriod: 30 });
+    for (const days of [-1, 90]) {
+      live().days = days;
+      takeWrites();
+      await expect(
+        deploy({ ManualSnapshotRetentionPeriod: 30 }),
+      ).rejects.toThrow(`30 instead of ${days}, Redshift would delete`);
+      // Longer than in the last deploy, but still shorter than the live one.
+      await expect(
+        deploy({ ManualSnapshotRetentionPeriod: 60, Tags: { team: "data" } }),
+      ).rejects.toThrow(`60 instead of ${days}, Redshift would delete`);
+      expect(takeWrites()).toEqual([]);
+      expect(live().days).toBe(days);
+    }
+
+    await deploy({ ManualSnapshotRetentionPeriod: 90 });
+    live().days = 7;
+    await deploy({ ManualSnapshotRetentionPeriod: 90 });
+    expect(live().days).toBe(90);
+
+    live().days = -1;
+    await deploy({ ManualSnapshotRetentionPeriod: 30, AllowDeletion: true });
+    expect(live().days).toBe(30);
+  });
+
   it("keeps another snapshot that has the name now", async () => {
     await deploy({ AllowDeletion: true });
     live().time = "2027-01-02T00:00:00.000Z";

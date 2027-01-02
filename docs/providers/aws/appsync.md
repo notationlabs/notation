@@ -391,7 +391,7 @@ Deploy needs these permissions of `appsync`:
 | :--- | :--- |
 | GraphQL API | `CreateGraphqlApi`, `GetGraphqlApi`, `UpdateGraphqlApi` and `DeleteGraphqlApi`, with `iam:PassRole` for the roles |
 | GraphQL schema | `StartSchemaCreation` and `GetSchemaCreationStatus` |
-| Source API association | `AssociateSourceGraphqlApi`, `GetSourceApiAssociation`, `ListSourceApiAssociations`, `UpdateSourceApiAssociation`, `StartSchemaMerge` and `DisassociateSourceGraphqlApi` |
+| Source API association | `AssociateSourceGraphqlApi`, `GetSourceApiAssociation`, `ListSourceApiAssociations`, `UpdateSourceApiAssociation`, `StartSchemaMerge` and `DisassociateSourceGraphqlApi`. Some requests also need `AssociateMergedGraphqlApi` |
 | Event API | `CreateApi`, `GetApi`, `UpdateApi` and `DeleteApi`, with `iam:PassRole` for the log role |
 | Function | `CreateFunction`, `GetFunction`, `UpdateFunction` and `DeleteFunction` |
 | Access key | `CreateApiKey`, `ListApiKeys`, `UpdateApiKey` and `DeleteApiKey` |

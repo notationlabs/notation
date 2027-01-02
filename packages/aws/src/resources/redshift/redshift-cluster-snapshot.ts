@@ -206,6 +206,9 @@ export const RedshiftClusterSnapshot = clusterSnapshot
         );
       }
       if ("ManualSnapshotRetentionPeriod" in patch) {
+        // Someone can have made the live period longer, to keep the backup.
+        const reason = shortens(live.ManualSnapshotRetentionPeriod, params);
+        if (reason) throw new Error(`${reason} Deploy changed nothing.`);
         // Without Force, Redshift refuses a period that has already passed.
         // With it, Redshift would delete the snapshot at once.
         try {
@@ -274,12 +277,7 @@ export const RedshiftClusterSnapshot = clusterSnapshot
           : `This snapshot is no longer in your code. ${KEEPS}`;
       }
       if (isUnknownAfterApply(desired)) return undefined;
-      const [before, after] = [previous, desired].map(
-        (params) => params.ManualSnapshotRetentionPeriod ?? FOREVER,
-      );
-      return lasts(after) < lasts(before) && desired.AllowDeletion !== true
-        ? `With a ManualSnapshotRetentionPeriod of ${after} instead of ${before}, Redshift would delete this backup sooner. Set AllowDeletion to true as well if you want that.`
-        : undefined;
+      return shortens(previous.ManualSnapshotRetentionPeriod, desired);
     },
 
     deriveParams: ({ config }) => {
@@ -310,6 +308,17 @@ const CHANGING = ["creating"];
 /** The days of a retention period, to compare two of them. */
 const lasts = (days: unknown) =>
   typeof days !== "number" ? NaN : days === FOREVER ? Infinity : days;
+
+/** Why a change from the period `before` is refused, if it is. */
+function shortens(
+  before: number = FOREVER,
+  wanted: RedshiftClusterSnapshotUpdateParams,
+): string | undefined {
+  const after = wanted.ManualSnapshotRetentionPeriod ?? FOREVER;
+  return lasts(after) < lasts(before) && wanted.AllowDeletion !== true
+    ? `With a ManualSnapshotRetentionPeriod of ${after} instead of ${before}, Redshift would delete this backup sooner. Set AllowDeletion to true as well if you want that.`
+    : undefined;
+}
 
 type LiveSnapshot = NonNullable<
   DescribeClusterSnapshotsOutput["Snapshots"]

@@ -264,6 +264,32 @@ describe("SESv2ConfigurationSet", () => {
     ]);
   });
 
+  it("sends back nested members that config never had", async () => {
+    const ValidationOptions = {
+      ConditionThreshold: { ConditionThresholdEnabled: "ENABLED" },
+    };
+    const SuppressionOptions = { SuppressedReasons: ["BOUNCE", "COMPLAINT"] };
+    await deploy({
+      SuppressionOptions: { ...SuppressionOptions, ValidationOptions },
+    });
+    const theirs = {
+      OverallConfidenceThreshold: { ConfidenceVerdictThreshold: "HIGH" },
+    };
+    Object.assign(
+      live().SuppressionOptions.ValidationOptions.ConditionThreshold,
+      theirs,
+    );
+    await deploy({
+      SuppressionOptions: { SuppressedReasons: ["BOUNCE"], ValidationOptions },
+    });
+    expect(live().SuppressionOptions).toEqual({
+      SuppressedReasons: ["BOUNCE"],
+      ValidationOptions: {
+        ConditionThreshold: { ConditionThresholdEnabled: "ENABLED", ...theirs },
+      },
+    });
+  });
+
   it("sets back what someone else changed", async () => {
     await deploy(all);
     live().ArchivingOptions = undefined;

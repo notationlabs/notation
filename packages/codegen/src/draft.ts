@@ -5484,7 +5484,7 @@ function todoLines(todos: string[], indent: string): string {
   return todos
     .map((todo) => (/[.!?]$/.test(todo) ? todo : `${todo}.`))
     .flatMap((todo) =>
-      wrap(`TODO: ${todo}`, 77 - indent.length).map(
+      wrap(`TODO: ${onOneLine(todo)}`, 77 - indent.length).map(
         (line, j) => `${indent}// ${j === 0 ? "" : "  "}${line}`,
       ),
     )
@@ -6775,6 +6775,12 @@ function binaryAs(
   const value = /^[\w$.?]+$/.test(expression) ? expression : `(${expression})`;
   return wrap(value, 0);
 }
+
+/** Escapes the line breaks and tabs of a pattern, which would end a comment. */
+const onOneLine = (text: string) =>
+  text.replace(/[\n\r\t]/g, (character) =>
+    JSON.stringify(character).slice(1, -1),
+  );
 
 /** The helpers that `binaryAs` calls in the code, with a TODO. */
 function binaryHelpers(code: string, generated: boolean): string {
