@@ -67,7 +67,7 @@ function hashValue(salt: readonly string[], value: unknown): SensitiveMarker {
 }
 
 /** The values that are filled in later, or that never hold the value. */
-function isPlaceholder(value: unknown): boolean {
+export function isPlaceholder(value: unknown): boolean {
   return (
     isUnknownAfterApply(value) ||
     isCredentialMarker(value) ||

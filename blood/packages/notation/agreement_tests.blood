@@ -95,3 +95,16 @@ test "both languages see the same changes" {
         }?
     }
 }
+
+test "sensitive values get the same hashes" {
+    provide { std.sys.Host } {
+        compare("hidden") { item =>
+            let held = SensitiveValues.new()
+            let rules = std.json.decode<Vec<SensitivePath>>(at(item, "paths").encode()) ?? return .Some("no paths")
+            let id = at(item, "id").as_str() ?? ""
+            let hidden = (try held.hide(id, "Field", rules, at(item, "value"))).ok() ?? .Null
+            let again = (try held.hide(id, "Field", rules, hidden)).ok() ?? .Null
+            unless(same(hidden, at(item, "hidden")) && same(again, hidden), hidden.encode())
+        }?
+    }
+}

@@ -133,6 +133,10 @@ pub struct Resource {
     /// The app checks these params after deploy resolves their dependencies.
     @std.Json(omit_empty)
     pub checks: Vec<str> = []
+    /// The params that take a sensitive output of another resource. A TypeScript
+    /// app names them, because its manifest has no params.
+    @std.Json(omit_empty)
+    pub protected: Vec<str> = []
     /// Named dependencies for provider classes with a deriveParams operation.
     @std.Json(omit_empty)
     pub dependencies: Map<str, str> = Map.new()

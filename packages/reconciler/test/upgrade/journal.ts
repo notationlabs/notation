@@ -22,6 +22,7 @@ export type Journal = {
 };
 
 const journals = path.join(import.meta.dirname, "journals");
+const repo = path.join(import.meta.dirname, "../../../..");
 
 export function writeJournal(
   dir: string,
@@ -38,17 +39,19 @@ export function writeJournal(
   fs.mkdirSync(journals, { recursive: true });
   fs.writeFileSync(
     path.join(journals, `${journal.name.replace("/", "--")}.json`),
-    JSON.stringify(content, null, 2) + "\n",
+    // A recorded stack trace has the path of this checkout.
+    JSON.stringify(content, null, 2).replaceAll(repo, "") + "\n",
   );
 }
 
-export function readJournals(): Journal[] {
+/** The journals of the last release, or of an older `release`. */
+export function readJournals(release = ""): Journal[] {
+  const dir = path.join(journals, release);
   return fs
-    .readdirSync(journals)
+    .readdirSync(dir)
+    .filter((file) => file.endsWith(".json"))
     .sort()
-    .map((file) =>
-      JSON.parse(fs.readFileSync(path.join(journals, file), "utf8")),
-    );
+    .map((file) => JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")));
 }
 
 /** Writes the files of `journal` to `dir`, for the next process. */

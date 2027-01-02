@@ -40,8 +40,8 @@ import { writeJournal } from "./journal";
 const OLD_REV = "8dbd32af";
 /** v0.34.0, the release before the consumers of a credential shared batches. */
 const CHAIN_REV = "d9eb85f2";
-/** v0.40.0, the last release. Update it with each release. */
-const LAST_REV = "a4ce9e10";
+/** v0.45.0, the last release. Update it with each release. */
+const LAST_REV = "e7325737";
 const here = import.meta.dirname;
 const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: here,
@@ -339,18 +339,18 @@ const EXPECTED: Record<
       name.startsWith("delete-failed/") || point === "a-created";
     // The execution had done its last step in the state and the cloud, or the
     // fresh one had nothing left to do.
-    const newStaleCompletes =
+    const staleCompletes =
       (point === "before-result" && !name.startsWith("rotate/")) ||
       name === "delete-orphan/b-removed" ||
       name === "delete-destroy/a-removed";
     return [
       name,
       {
+        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${staleCompletes ? "completed" : "failed"}`,
         // The fresh run gave the records their new IDs, so the old one stops.
-        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
-        "new->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        "new->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${staleCompletes ? "completed" : "failed"}`,
       },
     ];
   }),
