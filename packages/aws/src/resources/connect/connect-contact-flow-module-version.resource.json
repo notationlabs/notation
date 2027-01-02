@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/connect/contact-flow-module-version",
+  "level": "untested",
+  "deletes": "snapshot of the flow module",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "ContactFlowModuleId": {
+      "external": true
+    }
+  }
+}

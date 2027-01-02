@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/customer-profiles/segment-definition",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["SegmentDefinitionArn"],
+  "fields": {
+    "DomainName": {
+      "external": true
+    }
+  }
+}
