@@ -81,6 +81,8 @@ The `package.json` of `@notation/aws` decides whether a service is included or [
 
 Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
 
+The request and the entries can each have a part of the key. For example, `ListGroupsForUser` takes the user and returns the groups. The entries can also be the keys themselves, such as the URLs that `ListApprovedOrigins` returns.
+
 Codegen refuses a list whose entries lack the key, or whose next page it can't find. Options of a read that don't decide which resource it finds, such as `MaxResults` and `Filters`, need no entry in `omitRequests`. If a request can send a field at two paths, `omitRequests` can name all but one of them.
 
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
