@@ -1,0 +1,26 @@
+{
+  "blueprint": "cloudflare/web-analytics/rule",
+  "level": "untested",
+  "deletes": false,
+  "completeList": "Cloudflare's API reference says that the call \"Lists all the rules in a Web Analytics ruleset\". It has no parameter for pages, and a ruleset can have at most 100 custom rules.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A Web Analytics rule can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "ruleset_id": {
+      "external": true
+    },
+    "host": {
+      "required": true
+    },
+    "inclusive": {
+      "required": true
+    },
+    "is_paused": {
+      "required": true
+    },
+    "paths": {
+      "required": true
+    }
+  }
+}

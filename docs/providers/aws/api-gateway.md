@@ -2,6 +2,8 @@
 
 Expose public or JWT-authenticated HTTP endpoints backed by AWS API Gateway v2 HTTP APIs and Lambda proxy integrations.
 
+For API keys, usage plans, request validation and caches, see [REST APIs](./api-gateway-rest.md).
+
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
 This example uses `valibot`. Install it if your project doesn't have it:

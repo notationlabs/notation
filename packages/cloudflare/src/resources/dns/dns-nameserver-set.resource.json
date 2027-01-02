@@ -1,0 +1,11 @@
+{
+  "blueprint": "cloudflare/dns/nameserver-set",
+  "level": "untested",
+  "deletes": "name server addresses",
+  "blood": true,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A nameserver set can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

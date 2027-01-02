@@ -2,6 +2,7 @@ export * from "./ssl-account-custom-csr";
 export * from "./ssl-certificate-pack";
 export * from "./ssl-client-certificate";
 export * from "./ssl-hostname-origin-pull-certificate";
+export * from "./ssl-hostname-tls-setting";
 export * from "./ssl-keyless-certificate";
 export * from "./ssl-origin-ca-certificate";
 export * from "./ssl-origin-pull-certificate";

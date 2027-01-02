@@ -1,0 +1,334 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateAuthorizerInput,
+  UpdateAuthorizerInput,
+  GetAuthorizerOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/authorizer"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayAuthorizerKey = {
+  RestApiId: string;
+  AuthorizerId: string;
+};
+
+export type APIGatewayAuthorizerCreateParams = {
+  RestApiId: string;
+  AuthorizerName: string;
+  Type: (typeof values)["type"][number];
+  ProviderARNs?: Array<string>;
+  AuthType?: string;
+  AuthorizerUri?: string;
+  AuthorizerCredentials?: string;
+  IdentitySource?: string;
+  IdentityValidationExpression?: string;
+  AuthorizerResultTtlInSeconds?: number;
+  JwtConfiguration?: v.InferOutput<
+    (typeof apiGatewayAuthorizerItems)["JwtConfiguration"]["value"]
+  >;
+};
+
+export type APIGatewayAuthorizerUpdateParams = {
+  AuthorizerName: string;
+  Type: (typeof values)["type"][number];
+  ProviderARNs?: Array<string>;
+  AuthType?: string;
+  AuthorizerUri?: string;
+  AuthorizerCredentials?: string;
+  IdentitySource?: string;
+  IdentityValidationExpression?: string;
+  AuthorizerResultTtlInSeconds?: number;
+};
+
+export type APIGatewayAuthorizerReadResult = {};
+
+export type APIGatewayAuthorizerSchema = {
+  Key: APIGatewayAuthorizerKey;
+  CreateParams: APIGatewayAuthorizerCreateParams;
+  UpdateParams: APIGatewayAuthorizerUpdateParams;
+  ReadResult: APIGatewayAuthorizerReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayAuthorizerDependencies = {
+  role: IAMRoleInstance;
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns AuthorizerId.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+const apiGatewayAuthorizer = resource<APIGatewayAuthorizerSchema>({
+  type: "aws/apiGatewayRest/APIGatewayAuthorizer",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayAuthorizerItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier for the authorizer resource. */
+  AuthorizerId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the authorizer. */
+  AuthorizerName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The authorizer type. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.type),
+  },
+  // TODO: accepted only when type is COGNITO_USER_POOLS.
+  /** A list of the Amazon Cognito user pool ARNs for the COGNITO_USER_POOLS authorizer. */
+  ProviderARNs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Optional customer-defined field, used in OpenAPI imports and exports without functional impact. */
+  AuthType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is TOKEN or REQUEST.
+  /** Specifies the authorizer's Uniform Resource Identifier (URI). */
+  AuthorizerUri: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: accepted only when type is TOKEN or REQUEST.
+  /** Specifies the required credentials as an IAM role for API Gateway to invoke the authorizer. */
+  AuthorizerCredentials: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: TOKEN and COGNITO_USER_POOLS require a request header source. JWT
+  //   requires exactly one request header source. REQUEST requires a source if
+  //   authorizer result caching is enabled.
+  /** The identity source for which authorization is requested. */
+  IdentitySource: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A validation expression for the incoming identity token. */
+  IdentityValidationExpression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Set the TTL to 0 to disable authorizer result caching. JWT
+  //   authorizers do not support this field.
+  /**
+   * The TTL in seconds of cached authorizer results.
+   *
+   * Default: `300`.
+   */
+  AuthorizerResultTtlInSeconds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: required when type is JWT, which the schema may not check.
+  // TODO: jwtConfiguration.issuers[].jwksUri: an output inside an input value,
+  //   left out.
+  /** The configuration for a JWT authorizer. */
+  JwtConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The issuers that the authorizer trusts. */
+      issuers: v.array(
+        v.object({
+          /** The OpenID Connect (OIDC) issuer URL. */
+          issuer: v.string(),
+          /** The audiences that the issuer can issue tokens for. */
+          audiences: v.array(v.string()),
+          /** The additional claim rules for this issuer. */
+          additionalClaims: v.optional(
+            v.array(
+              v.object({
+                /** The name of the claim to check. */
+                claimName: v.string(),
+                /** The format of the claim value. */
+                format: v.picklist(
+                  values[
+                    "jwtConfiguration.issuers[].additionalClaims[].format"
+                  ],
+                ),
+                /** Specifies whether the claim must be present in the token. */
+                required: v.optional(v.boolean()),
+                /** The accepted value for the claim. */
+                expectedValues: v.optional(v.array(v.string())),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** The signing algorithms that the authorizer accepts, applied to every issuer. */
+      defaultAlgorithms: v.array(
+        v.picklist(values["jwtConfiguration.defaultAlgorithms"]),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayAuthorizerCreateParams,
+): CreateAuthorizerInput => ({
+  restApiId: params.RestApiId,
+  name: params.AuthorizerName,
+  type: params.Type,
+  providerARNs: params.ProviderARNs,
+  authType: params.AuthType,
+  authorizerUri: params.AuthorizerUri,
+  authorizerCredentials: params.AuthorizerCredentials,
+  identitySource: params.IdentitySource,
+  identityValidationExpression: params.IdentityValidationExpression,
+  authorizerResultTtlInSeconds: params.AuthorizerResultTtlInSeconds,
+  jwtConfiguration: params.JwtConfiguration,
+});
+
+const updateRequest = (
+  key: APIGatewayAuthorizerKey,
+  params: APIGatewayAuthorizerUpdateParams,
+): UpdateAuthorizerInput => ({
+  restApiId: key.RestApiId,
+  authorizerId: key.AuthorizerId,
+});
+
+const keyRequest = (key: APIGatewayAuthorizerKey) => ({
+  restApiId: key.RestApiId,
+  authorizerId: key.AuthorizerId,
+});
+
+const readParams = (output: GetAuthorizerOutput) => ({
+  AuthorizerName: output.name,
+  Type: output.type,
+  ProviderARNs: output.providerARNs,
+  AuthType: output.authType,
+  AuthorizerUri: output.authorizerUri,
+  AuthorizerCredentials: output.authorizerCredentials,
+  IdentitySource: output.identitySource,
+  IdentityValidationExpression: output.identityValidationExpression,
+  AuthorizerResultTtlInSeconds: output.authorizerResultTtlInSeconds,
+  JwtConfiguration: output.jwtConfiguration,
+});
+
+/**
+ * Authorization configuration that methods in a REST API can use.
+ *
+ * Follows the blueprint `aws/api-gateway/authorizer` at version 1.0.0.
+ */
+export const APIGatewayAuthorizer = apiGatewayAuthorizer
+  .defineSchema(apiGatewayAuthorizerItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createAuthorizer(createRequest(params));
+        return { AuthorizerId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetAuthorizerOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getAuthorizer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getAuthorizer);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayAuthorizer was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateAuthorizer leaves out patchOperations, which
+    //   no field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateAuthorizer leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateAuthorizer leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateAuthorizer leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateAuthorizer leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateAuthorizer(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteAuthorizer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteAuthorizer);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayAuthorizerDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AuthorizerCredentials: deps.role.output.Arn,
+    RestApiId: deps.restApi.output.RestApiId,
+  }));
+
+export type APIGatewayAuthorizerInstance = InstanceType<
+  typeof APIGatewayAuthorizer
+>;

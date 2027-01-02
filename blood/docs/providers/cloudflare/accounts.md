@@ -1,8 +1,8 @@
 # Accounts
 
-These functions declare OAuth clients that act for Cloudflare users, and the resource groups that permission policies apply to.
+These functions declare OAuth clients that act for Cloudflare users, the resource groups that permission policies apply to, and user groups.
 
-Both resources are **Untested**. They only follow Cloudflare's documentation, so try them on a stage without production traffic first. Plan and deploy refuse any change that would replace one of them. To make such a change, remove the resource from your code and deploy, then declare it again.
+These resources are **Untested**. They only follow Cloudflare's documentation, so try them on a stage without production traffic first. Plan and deploy refuse any change that would replace one of them. To make such a change, remove the resource from your code and deploy, then declare it again.
 
 Deploying them requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions on the account:
 
@@ -10,6 +10,7 @@ Deploying them requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (se
 | :--- | :--- | :--- |
 | `account_oauth_client` | **OAuth Client Write** | **Untested** |
 | `account_resource_group` | **Account Settings Write** | **Untested** |
+| `account_user_group` | **Account Settings Write** | **Untested** |
 
 ## Declare an OAuth client
 
@@ -58,6 +59,19 @@ let shop_zone = notation.cloudflare.account_resource_group(
 
 `shop_zone.resource_group_id()` is the ID that permission policies use. Deploy changes the name and the scope in place, and asks you to approve a delete. A wider scope gives more access to everyone with a policy that uses the group.
 
+## Declare a user group
+
+The members of a user group share its permissions:
+
+```blood [infra/account.blood]
+let support = notation.cloudflare.account_user_group(
+    id: "support",
+    name: "shop--prod--support",
+)
+```
+
+`support.user_group_id()` is the ID of the group. **Notation manages neither its permission policies nor its members**, so add both in Cloudflare. Check the policies after you rename the group, because Cloudflare doesn't document whether an update that leaves them out keeps them. When you delete a group, its members lose its permissions, so deploy asks you to approve it.
+
 ## Reference
 
 | Option of `account_oauth_client` | Description |
@@ -77,3 +91,8 @@ let shop_zone = notation.cloudflare.account_resource_group(
 | `id` | Required resource ID in state |
 | `name` | Required name |
 | `scope` | Required `key`, and `objects`, a list of at least one `key` |
+
+| Option of `account_user_group` | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state |
+| `name` | Required name |

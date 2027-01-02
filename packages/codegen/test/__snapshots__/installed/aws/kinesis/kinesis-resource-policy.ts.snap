@@ -1,0 +1,166 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutResourcePolicyInput,
+  GetResourcePolicyOutput,
+} from "@notation/blueprints-aws-kinesis";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kinesisClient } from "src/resources/kinesis/client";
+
+export type KinesisResourcePolicyKey = {
+  ResourceARN: string;
+};
+
+export type KinesisResourcePolicyCreateParams = {
+  ResourceARN: string;
+  Policy: string;
+};
+
+export type KinesisResourcePolicyUpdateParams = {
+  Policy: string;
+};
+
+export type KinesisResourcePolicyReadResult = {};
+
+export type KinesisResourcePolicySchema = {
+  Key: KinesisResourcePolicyKey;
+  CreateParams: KinesisResourcePolicyCreateParams;
+  UpdateParams: KinesisResourcePolicyUpdateParams;
+  ReadResult: KinesisResourcePolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const kinesisResourcePolicy = resource<KinesisResourcePolicySchema>({
+  type: "aws/kinesis/KinesisResourcePolicy",
+  provider: "@notation/aws/resources/kinesis",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kinesisResourcePolicyItems = {
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^arn:aws.*:kinesis:.*:\d{12}:.*(stream|channel|queue)/\S+$.
+  // TODO: Use the ARN of a Kinesis data stream, queue or enhanced fan-out
+  //   consumer as the policy target.
+  /**
+   * The Amazon Resource Name (ARN) of a data stream, a queue, or an enhanced fan-out consumer.
+   *
+   * Constraint: 1 to 2048 characters, matching ^arn:aws.*:kinesis:.*:\d{12}:.*(stream|channel|queue)/\S+$
+   */
+  ResourceARN: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Specify a principal. Kinesis resource policies disallow wildcards,
+  //   AWS service principals, federated principals and canonical user IDs.
+  /** Details of the resource policy. */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: KinesisResourcePolicyCreateParams,
+): PutResourcePolicyInput => ({
+  ResourceARN: params.ResourceARN,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: KinesisResourcePolicyKey,
+  params: KinesisResourcePolicyUpdateParams,
+): PutResourcePolicyInput => ({
+  ResourceARN: key.ResourceARN,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: KinesisResourcePolicyKey) => ({
+  ResourceARN: key.ResourceARN,
+});
+
+const readParams = (output: GetResourcePolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * A resource-based access policy attached to a data stream, queue or enhanced
+ * fan-out consumer.
+ *
+ * Follows the blueprint `aws/kinesis/resource-policy` at version 1.0.0.
+ */
+export const KinesisResourcePolicy = kinesisResourcePolicy
+  .defineSchema(kinesisResourcePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: the request of PutResourcePolicy leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    create: async (params) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.putResourcePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetResourcePolicy leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    read: async (key) => {
+      let output: GetResourcePolicyOutput | undefined;
+      const kinesis = kinesisClient();
+      try {
+        output = await kinesis.getResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.getResourcePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KinesisResourcePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Cross-account access also requires an identity policy that grants
+    //   the principal access. Sharing an enhanced fan-out consumer requires
+    //   policies on both the consumer and its stream.
+    // TODO: To share an encrypted data stream through a resource policy, use a
+    //   customer-managed KMS key and grant the principals access to it.
+    // TODO: the request of PutResourcePolicy leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    update: async (key, _patch, params) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.putResourcePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.deleteResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.deleteResourcePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type KinesisResourcePolicyInstance = InstanceType<
+  typeof KinesisResourcePolicy
+>;

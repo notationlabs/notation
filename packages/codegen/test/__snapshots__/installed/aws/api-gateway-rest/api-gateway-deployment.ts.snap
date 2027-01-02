@@ -1,0 +1,241 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDeploymentInput,
+  UpdateDeploymentInput,
+  GetDeploymentOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+export type APIGatewayDeploymentKey = {
+  RestApiId: string;
+  DeploymentId: string;
+};
+
+export type APIGatewayDeploymentCreateParams = {
+  RestApiId: string;
+  Description?: string;
+};
+
+export type APIGatewayDeploymentUpdateParams = {
+  Description?: string;
+};
+
+export type APIGatewayDeploymentReadResult = {
+  CreatedDate?: Date;
+  ApiSummary?: v.InferOutput<
+    (typeof apiGatewayDeploymentItems)["ApiSummary"]["value"]
+  >;
+};
+
+export type APIGatewayDeploymentSchema = {
+  Key: APIGatewayDeploymentKey;
+  CreateParams: APIGatewayDeploymentCreateParams;
+  UpdateParams: APIGatewayDeploymentUpdateParams;
+  ReadResult: APIGatewayDeploymentReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayDeploymentDependencies = {
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns DeploymentId.
+const apiGatewayDeployment = resource<APIGatewayDeploymentSchema>({
+  type: "aws/apiGatewayRest/APIGatewayDeployment",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayDeploymentItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier for the deployment resource. */
+  DeploymentId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The description for the Deployment resource to create. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time that the deployment resource was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A summary of the RestApi at the date and time that the deployment resource was created. */
+  ApiSummary: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.record(
+        v.string(),
+        v.object({
+          /** The method's authorization type. */
+          authorizationType: v.optional(v.string()),
+          /** Specifies whether the method requires a valid ApiKey. */
+          apiKeyRequired: v.optional(v.boolean()),
+        }),
+      ),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayDeploymentCreateParams,
+): CreateDeploymentInput => ({
+  restApiId: params.RestApiId,
+  description: params.Description,
+});
+
+const updateRequest = (
+  key: APIGatewayDeploymentKey,
+  params: APIGatewayDeploymentUpdateParams,
+): UpdateDeploymentInput => ({
+  restApiId: key.RestApiId,
+  deploymentId: key.DeploymentId,
+});
+
+const keyRequest = (key: APIGatewayDeploymentKey) => ({
+  restApiId: key.RestApiId,
+  deploymentId: key.DeploymentId,
+});
+
+const readParams = (output: GetDeploymentOutput) => ({
+  Description: output.description,
+  CreatedDate: output.createdDate,
+  ApiSummary: output.apiSummary,
+});
+
+/**
+ * A snapshot of a REST API configuration that a stage can serve.
+ *
+ * Follows the blueprint `aws/api-gateway/deployment` at version 1.0.0.
+ */
+export const APIGatewayDeployment = apiGatewayDeployment
+  .defineSchema(apiGatewayDeploymentItems)
+  .defineOperations({
+    // TODO: CreateDeployment snapshots the REST API. Supply stageName and the
+    //   optional stage settings to deploy to a stage in the same request.
+    // TODO: the request of CreateDeployment leaves out stageName, which no
+    //   field maps.
+    // TODO: the request of CreateDeployment leaves out stageDescription, which
+    //   no field maps.
+    // TODO: the request of CreateDeployment leaves out cacheClusterEnabled,
+    //   which no field maps.
+    // TODO: the request of CreateDeployment leaves out cacheClusterSize, which
+    //   no field maps.
+    // TODO: the request of CreateDeployment leaves out variables, which no
+    //   field maps.
+    // TODO: the request of CreateDeployment leaves out canarySettings, which no
+    //   field maps.
+    // TODO: the request of CreateDeployment leaves out tracingEnabled, which no
+    //   field maps.
+    // TODO: the request of CreateDeployment leaves out
+    //   canarySettings.percentTraffic, which no field maps. The percentage
+    //   (0.0-100.0) of traffic routed to the canary deployment.
+    // TODO: the request of CreateDeployment leaves out
+    //   canarySettings.stageVariableOverrides, which no field maps. A stage
+    //   variable overrides used for the canary release deployment.
+    // TODO: the request of CreateDeployment leaves out
+    //   canarySettings.useStageCache, which no field maps. A Boolean flag to
+    //   indicate whether the canary release deployment uses the stage cache or
+    //   not.
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createDeployment(createRequest(params));
+        return { DeploymentId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetDeployment leaves out embed, which no field maps.
+    //   A query parameter to retrieve the specified embedded resources of the
+    //   returned Deployment resource in the response.
+    read: async (key) => {
+      let output: GetDeploymentOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getDeployment);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayDeployment was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateDeployment leaves out patchOperations, which
+    //   no field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateDeployment leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateDeployment leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateDeployment leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateDeployment leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateDeployment(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteDeployment succeeds only when no stage is associated with the
+    //   deployment.
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteDeployment(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteDeployment);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayDeploymentDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.restApi.output.RestApiId,
+  }));
+
+export type APIGatewayDeploymentInstance = InstanceType<
+  typeof APIGatewayDeployment
+>;

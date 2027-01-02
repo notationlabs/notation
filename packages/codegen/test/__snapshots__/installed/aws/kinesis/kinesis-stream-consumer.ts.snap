@@ -1,0 +1,232 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  RegisterStreamConsumerInput,
+  DescribeStreamConsumerOutput,
+} from "@notation/blueprints-aws-kinesis";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { kinesisClient } from "src/resources/kinesis/client";
+import type { KinesisStreamInstance } from "src/resources/kinesis/kinesis-stream";
+
+const values = (
+  await optionalPackage(
+    "kinesis",
+    () => import("@notation/blueprints-aws-kinesis/stream-consumer"),
+  )
+).values;
+
+export type KinesisStreamConsumerKey = {
+  ConsumerARN: string;
+};
+
+export type KinesisStreamConsumerCreateParams = {
+  StreamARN: string;
+  ConsumerName: string;
+  Tags?: Record<string, string>;
+};
+
+export type KinesisStreamConsumerUpdateParams = {};
+
+export type KinesisStreamConsumerReadResult = {
+  ConsumerStatus?: (typeof values)["ConsumerStatus"][number];
+  ConsumerCreationTimestamp?: Date;
+  TagEntries?: v.InferOutput<
+    (typeof kinesisStreamConsumerItems)["TagEntries"]["value"]
+  >;
+};
+
+export type KinesisStreamConsumerSchema = {
+  Key: KinesisStreamConsumerKey;
+  CreateParams: KinesisStreamConsumerCreateParams;
+  UpdateParams: KinesisStreamConsumerUpdateParams;
+  ReadResult: KinesisStreamConsumerReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KinesisStreamConsumerDependencies = {
+  dataStream: KinesisStreamInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ConsumerARN.
+const kinesisStreamConsumer = resource<KinesisStreamConsumerSchema>({
+  type: "aws/kinesis/KinesisStreamConsumer",
+  provider: "@notation/aws/resources/kinesis",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const kinesisStreamConsumerItems = {
+  /** When you register a consumer, Kinesis Data Streams generates an ARN for it. */
+  ConsumerARN: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2048 characters, matching
+  //   ^arn:aws.*:kinesis:.*:\d{12}:stream/\S+$.
+  /**
+   * The ARN of the Kinesis data stream that you want to register the consumer with.
+   *
+   * Constraint: 1 to 2048 characters, matching ^arn:aws.*:kinesis:.*:\d{12}:stream/\S+$
+   */
+  StreamARN: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[a-zA-Z0-9_.-]+$.
+  /**
+   * For a given Kinesis data stream, each consumer must have a unique name.
+   *
+   * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9_.-]+$
+   */
+  ConsumerName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/kinesis/resource-tags, UntagResource of aws/kinesis/resource-tags,
+  //   which the update doesn't make.
+  // TODO: check: 1 to 200 entries.
+  // TODO: DescribeStreamConsumer doesn't return it.
+  /**
+   * A set of up to 50 key-value pairs.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** A consumer can't read data while in the CREATING or DELETING states. */
+  ConsumerStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ConsumerStatus),
+  },
+  ConsumerCreationTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: DescribeStreamConsumer doesn't return it.
+  /** Tag keys and values returned by ListTagsForResource. */
+  TagEntries: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        Key: v.optional(v.string()),
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: KinesisStreamConsumerCreateParams,
+): RegisterStreamConsumerInput => ({
+  StreamARN: params.StreamARN,
+  ConsumerName: params.ConsumerName,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: KinesisStreamConsumerKey) => ({
+  ConsumerARN: key.ConsumerARN,
+});
+
+const readParams = (output: DescribeStreamConsumerOutput) => ({
+  StreamARN: output.ConsumerDescription?.StreamARN,
+  ConsumerName: output.ConsumerDescription?.ConsumerName,
+  ConsumerStatus: output.ConsumerDescription?.ConsumerStatus,
+  ConsumerCreationTimestamp:
+    output.ConsumerDescription?.ConsumerCreationTimestamp,
+});
+
+/**
+ * An enhanced fan-out consumer registered with a Kinesis data stream.
+ *
+ * Follows the blueprint `aws/kinesis/stream-consumer` at version 1.0.0.
+ */
+export const KinesisStreamConsumer = kinesisStreamConsumer
+  .defineSchema(kinesisStreamConsumerItems)
+  .defineOperations({
+    // TODO: the request of RegisterStreamConsumer leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    create: async (params) => {
+      const kinesis = kinesisClient();
+      try {
+        const output = await kinesis.registerStreamConsumer(
+          createRequest(params),
+        );
+        return { ConsumerARN: output.Consumer.ConsumerARN };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeStreamConsumer leaves out StreamARN, which
+    //   no field maps. The ARN of the Kinesis data stream that the consumer is
+    //   registered with.
+    // TODO: the request of DescribeStreamConsumer leaves out ConsumerName,
+    //   which no field maps. The name that you gave to the consumer.
+    // TODO: the request of DescribeStreamConsumer leaves out StreamId, which no
+    //   field maps. Reserved for future use.
+    read: async (key) => {
+      let output: DescribeStreamConsumerOutput | undefined;
+      const kinesis = kinesisClient();
+      try {
+        output = await kinesis.describeStreamConsumer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.describeStreamConsumer);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KinesisStreamConsumer was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Deregister by consumer ARN or by stream ARN and consumer name. If
+    //   supplying both forms, they must identify the same consumer.
+    // TODO: the request of DeregisterStreamConsumer leaves out StreamId, which
+    //   no field maps. Reserved for future use.
+    // TODO: the request of DeregisterStreamConsumer leaves out StreamARN, since
+    //   the request is built from the key.
+    // TODO: the request of DeregisterStreamConsumer leaves out ConsumerName,
+    //   since the request is built from the key.
+    delete: async (key) => {
+      const kinesis = kinesisClient();
+      try {
+        await kinesis.deregisterStreamConsumer(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, kinesis.deregisterStreamConsumer);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KinesisStreamConsumerDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    StreamARN: deps.dataStream.output.StreamARN,
+  }));
+
+export type KinesisStreamConsumerInstance = InstanceType<
+  typeof KinesisStreamConsumer
+>;

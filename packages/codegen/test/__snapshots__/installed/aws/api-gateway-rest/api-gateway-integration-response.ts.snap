@@ -1,0 +1,269 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutIntegrationResponseInput,
+  UpdateIntegrationResponseInput,
+  GetIntegrationResponseOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayMethodResponseInstance } from "src/resources/api-gateway-rest/api-gateway-method-response";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+import type { APIGatewayResourceInstance } from "src/resources/api-gateway-rest/api-gateway-resource";
+import type { APIGatewayResourceMethodInstance } from "src/resources/api-gateway-rest/api-gateway-resource-method";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/integration-response"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayIntegrationResponseKey = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+  StatusCode: string;
+};
+
+export type APIGatewayIntegrationResponseCreateParams = {
+  RestApiId: string;
+  ResourceId: string;
+  HttpMethod: string;
+  StatusCode: string;
+  SelectionPattern?: string;
+  ResponseParameters?: Record<string, string>;
+  ResponseTemplates?: Record<string, string>;
+  ContentHandling?: (typeof values)["contentHandling"][number];
+};
+
+export type APIGatewayIntegrationResponseUpdateParams = {
+  SelectionPattern?: string;
+  ResponseParameters?: Record<string, string>;
+  ResponseTemplates?: Record<string, string>;
+  ContentHandling?: (typeof values)["contentHandling"][number];
+};
+
+export type APIGatewayIntegrationResponseReadResult = {};
+
+export type APIGatewayIntegrationResponseSchema = {
+  Key: APIGatewayIntegrationResponseKey;
+  CreateParams: APIGatewayIntegrationResponseCreateParams;
+  UpdateParams: APIGatewayIntegrationResponseUpdateParams;
+  ReadResult: APIGatewayIntegrationResponseReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayIntegrationResponseDependencies = {
+  methodResponse: APIGatewayMethodResponseInstance;
+  restApi: APIGatewayRestApiInstance;
+  resource: APIGatewayResourceInstance;
+  method: APIGatewayResourceMethodInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const apiGatewayIntegrationResponse =
+  resource<APIGatewayIntegrationResponseSchema>({
+    type: "aws/apiGatewayRest/APIGatewayIntegrationResponse",
+    provider: "@notation/aws/resources/api-gateway-rest",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const apiGatewayIntegrationResponseItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Specifies a put integration response request's resource identifier. */
+  ResourceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Specifies a put integration response request's HTTP method. */
+  HttpMethod: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: matching ^[1-5]\d\d$.
+  // TODO: The status must correspond to a method response code for the same
+  //   REST API resource and method.
+  /**
+   * Specifies the status code that is used to map the integration response to an existing MethodResponse.
+   *
+   * Constraint: matching ^[1-5]\d\d$
+   */
+  StatusCode: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A Lambda integration matches the Lambda error header. HTTP and other
+  //   AWS integrations match the backend HTTP status code.
+  /** Specifies the selection pattern of a put integration response. */
+  SelectionPattern: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A key-value map specifying response parameters that are passed to the method response from the back end. */
+  ResponseParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Specifies a put integration response's templates. */
+  ResponseTemplates: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Specifies how to handle response payload content type conversions. */
+  ContentHandling: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.contentHandling),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayIntegrationResponseCreateParams,
+): PutIntegrationResponseInput => ({
+  restApiId: params.RestApiId,
+  resourceId: params.ResourceId,
+  httpMethod: params.HttpMethod,
+  statusCode: params.StatusCode,
+  selectionPattern: params.SelectionPattern,
+  responseParameters: params.ResponseParameters,
+  responseTemplates: params.ResponseTemplates,
+  contentHandling: params.ContentHandling,
+});
+
+const updateRequest = (
+  key: APIGatewayIntegrationResponseKey,
+  params: APIGatewayIntegrationResponseUpdateParams,
+): UpdateIntegrationResponseInput => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+  statusCode: key.StatusCode,
+});
+
+const keyRequest = (key: APIGatewayIntegrationResponseKey) => ({
+  restApiId: key.RestApiId,
+  resourceId: key.ResourceId,
+  httpMethod: key.HttpMethod,
+  statusCode: key.StatusCode,
+});
+
+const readParams = (output: GetIntegrationResponseOutput) => ({
+  SelectionPattern: output.selectionPattern,
+  ResponseParameters: output.responseParameters,
+  ResponseTemplates: output.responseTemplates,
+  ContentHandling: output.contentHandling,
+});
+
+/**
+ * A mapping from a backend result to a status and response on a REST API
+ * method.
+ *
+ * Follows the blueprint `aws/api-gateway/integration-response` at version 1.0.0.
+ */
+export const APIGatewayIntegrationResponse = apiGatewayIntegrationResponse
+  .defineSchema(apiGatewayIntegrationResponseItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.putIntegrationResponse(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetIntegrationResponseOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getIntegrationResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getIntegrationResponse);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayIntegrationResponse was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateIntegrationResponse leaves out
+    //   patchOperations, which no field maps. For more information about
+    //   supported patch operations, see Patch Operations.
+    // TODO: the request of UpdateIntegrationResponse leaves out
+    //   patchOperations[].op, which no field maps. An update operation to be
+    //   performed with this PATCH request.
+    // TODO: the request of UpdateIntegrationResponse leaves out
+    //   patchOperations[].path, which no field maps. The op operation's target,
+    //   as identified by a JSON Pointer value that references a location within
+    //   the targeted resource.
+    // TODO: the request of UpdateIntegrationResponse leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateIntegrationResponse leaves out
+    //   patchOperations[].from, which no field maps. The copy update operation's
+    //   source as identified by a JSON-Pointer value referencing the location
+    //   within the targeted resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateIntegrationResponse(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteIntegrationResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteIntegrationResponse);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayIntegrationResponseDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.methodResponse.output.RestApiId,
+    ResourceId: deps.methodResponse.output.ResourceId,
+    HttpMethod: deps.methodResponse.output.HttpMethod,
+    StatusCode: deps.methodResponse.output.StatusCode,
+  }));
+
+export type APIGatewayIntegrationResponseInstance = InstanceType<
+  typeof APIGatewayIntegrationResponse
+>;

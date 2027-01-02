@@ -1,6 +1,6 @@
 # AWS ElastiCache
 
-ElastiCache runs caches that speak the protocol of Valkey, Redis OSS or Memcached. A serverless cache scales by itself. A node-based cluster runs on nodes that you choose. Notation manages both kinds, their backups, and the groups that a node-based cluster refers to.
+ElastiCache runs caches that speak the protocol of Valkey, Redis OSS or Memcached. A serverless cache scales by itself. A node-based cluster runs on nodes that you choose. Notation manages both kinds, their backups, the users that can sign in, and the groups that a node-based cluster refers to.
 
 | Class                                                                 | Manages                                            | Status       |
 | :-------------------------------------------------------------------- | :------------------------------------------------- | :----------- |
@@ -8,6 +8,8 @@ ElastiCache runs caches that speak the protocol of Valkey, Redis OSS or Memcache
 | [`ElastiCacheReplicationGroup`](#replication-group)                   | A Valkey or Redis OSS cache with replicas and shards | **Untested** |
 | [`ElastiCacheCacheCluster`](#cluster)                                 | A Memcached cluster, or one Valkey or Redis OSS node | **Untested** |
 | [`ElastiCacheCacheParameterGroup`](#parameter-group)                  | The engine parameters of a cluster | |
+| [`ElastiCacheUser`](#user)                                            | Who can sign in, and what they can do              | **Untested** |
+| [`ElastiCacheUserGroup`](#user-group)                                 | The users that can sign in to a cache              | **Untested** |
 | [`ElastiCacheServerlessCacheSnapshot`](#backup-of-a-serverless-cache) | A backup of a serverless cache                     | **Untested** |
 | [`ElastiCacheSnapshot`](#backup-of-a-cluster)                         | A backup of a cluster or a replication group       | **Untested** |
 | [`ElastiCacheCacheSubnetGroup`](#subnet-group)                        | The subnets that a cluster can use                 | **Untested** |
@@ -69,7 +71,7 @@ Deploy waits until the cache is available.
 | `MajorEngineVersion`     | Required. The version of the engine, such as `"8"`                                    |
 | `CacheUsageLimits`       | Required. `DataStorage` in GB and `ECPUPerSecond`, each with a `Maximum` or `Minimum` |
 | `SecurityGroupIds`       | Required. The VPC security groups                                                     |
-| `UserGroupId`            | Required. The ElastiCache user group whose users can sign in                          |
+| `UserGroupId`            | Required. The [user group](#user-group) whose users can sign in                       |
 | `SnapshotRetentionLimit` | Required. The number of days to keep the daily backups, at most `35`                  |
 | `DailySnapshotTime`      | Required. The time of the daily backup                                                |
 | `SubnetIds`              | Fixed. Defaults to subnets that ElastiCache chooses                                   |
@@ -170,7 +172,7 @@ Notation can't add a group to a global datastore, make a group from an existing 
 | `TransitEncryptionEnabled`, `TransitEncryptionMode` | Encryption of connections. The mode is `"preferred"` or `"required"` |
 | `AtRestEncryptionEnabled`, `KmsKeyId` | Fixed. Encryption of stored data |
 | `AuthToken`, `AuthTokenUpdateStrategy` | The password, and `"ROTATE"` or `"SET"` for a new one |
-| `UserGroupIds` | At most one user group |
+| `UserGroupIds` | At most one [user group](#user-group) |
 | `CacheParameterGroupName`, `SecurityGroupIds` | The parameter group and the VPC security groups |
 | `CacheSubnetGroupName`, `NetworkType`, `Port`, `PreferredCacheClusterAZs` | Fixed. Where the nodes run |
 | `IpDiscovery` | `"ipv4"` or `"ipv6"` |
@@ -240,6 +242,85 @@ Pass `parameters.outputRef("CacheParameterGroupName")` as `CacheParameterGroupNa
 Only `Parameters` and `Tags` can change in place. For a change of `CacheParameterGroupFamily` or `Description`, deploy replaces the group, and ElastiCache refuses to delete a group that a cache uses. Declare a new group with another name, move the caches to it, and then remove the old one.
 
 If ElastiCache refuses a parameter of a new group, deploy deletes the new group again.
+
+## User
+
+`ElastiCacheUser` is **Untested**, and deploy never replaces it. A user has a name, a way to sign in, and the commands and keys that it can use. Add it to a [user group](#user-group) to give it access to a cache:
+
+```ts [infra/cache.ts]
+import { sources } from "@notation/std/resources";
+import { ElastiCacheUser } from "@notation/aws/resources/elasticache";
+
+const password = new sources.Env("checkout-password", {
+  config: { key: "CHECKOUT_PASSWORD", version: "1" }, // <- raise it with each new password
+});
+
+export const checkout = new ElastiCacheUser("checkout", {
+  config: {
+    UserId: "shop-checkout",
+    UserName: "checkout",
+    Engine: "valkey",
+    AccessString: "on ~cart:* +@read +@write",
+    AuthenticationMode: { Type: "password" },
+    Passwords: [password.credentials.value],
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `UserId` | Required, fixed. At most 40 lowercase letters, digits and hyphens |
+| `UserName` | Required, fixed. The name that clients sign in with |
+| `Engine` | Required. `"valkey"` or `"redis"`. Deploy refuses a change from Valkey to Redis OSS |
+| `AccessString` | Required. The rules of the user in the syntax of Valkey's access control lists |
+| `AuthenticationMode` | Required. `Type` is `"password"`, `"iam"` or `"no-password-required"` |
+| `Passwords` | One or two passwords, only with `"password"` |
+| `Tags` | The tags as an object |
+
+The output is `ARN`.
+
+- **With `"iam"`, `UserName` must equal `UserId`.** Clients then sign in with a token of their IAM role.
+- **With `"no-password-required"`, everyone who can reach the cache can sign in as this user.**
+- **If each deploy plans the same change to `AccessString`**, ElastiCache stores your rules in another form. Copy the form that it shows into your code.
+
+**When you remove a user, its clients lose their access.** ElastiCache refuses to delete the user `default` of a group.
+
+### Passwords
+
+**Each password must come from a credential source**, so that it doesn't get into the state. Deploy refuses a plain string, and it refuses password rules such as `>secret` in `AccessString`.
+
+A user can have two passwords, so that clients can move to a new one. Make a second credential source, and **put the new password first**:
+
+```ts [infra/cache.ts]
+Passwords: [newPassword.credentials.value, password.credentials.value],
+```
+
+After all clients use the new password, remove the old one from the list and raise the `version` of the source that stays. ElastiCache needs all passwords in each update, and deploy only knows those that changed at their place in the list. It refuses an update if it doesn't know one.
+
+Deploy can't see if someone changed a password outside your code. It only sees how many there are. Clients that are already connected stay connected after a password changes.
+
+## User group
+
+`ElastiCacheUserGroup` is **Untested**, and deploy never replaces it. It holds the users that can sign in to a cache:
+
+```ts [infra/cache.ts]
+import { ElastiCacheUserGroup } from "@notation/aws/resources/elasticache";
+
+export const users = new ElastiCacheUserGroup("users", {
+  config: {
+    UserGroupId: "shop-users",
+    Engine: "valkey",
+    UserIds: [checkout.outputRef("UserId")],
+  },
+});
+```
+
+Use `users.outputRef("UserGroupId")` as the `UserGroupId` of a serverless cache, or in the `UserGroupIds` of a replication group. All three parameters are required, and `Tags` is optional. Only `UserGroupId` is fixed, but deploy refuses a change from Valkey to Redis OSS. The output is `ARN`.
+
+- **`UserIds` is the complete list.** Deploy removes every other user from the group, which cuts off its clients.
+- **A group for Redis OSS needs a user with the `UserName` `default`.** ElastiCache has a ready-made one with the ID `default`, which can do everything without a password. Make your own instead.
+- **A group for Valkey can't have the ready-made `default`**, and needs no user with that name.
+- **Deploy refuses to delete a group that a cache uses.** Give the cache another group first.
 
 ## Backup of a serverless cache
 
@@ -321,6 +402,8 @@ Deploy needs these permissions of `elasticache`, and `ListTagsForResource`, `Add
 | `ElastiCacheReplicationGroup`        | `CreateReplicationGroup`, `DescribeReplicationGroups`, `DescribeCacheClusters`, `ModifyReplicationGroup`, `IncreaseReplicaCount`, `DecreaseReplicaCount`, `ModifyReplicationGroupShardConfiguration`, `DeleteReplicationGroup`, and `CreateSnapshot` for a final backup |
 | `ElastiCacheCacheCluster`            | `CreateCacheCluster`, `DescribeCacheClusters`, `ModifyCacheCluster`, `DeleteCacheCluster`, and `CreateSnapshot` for a final backup |
 | `ElastiCacheCacheParameterGroup`     | `CreateCacheParameterGroup`, `DescribeCacheParameterGroups`, `DescribeCacheParameters`, `ModifyCacheParameterGroup`, `ResetCacheParameterGroup`, `DeleteCacheParameterGroup` |
+| `ElastiCacheUser`                    | `CreateUser`, `DescribeUsers`, `ModifyUser`, `DeleteUser`                                                 |
+| `ElastiCacheUserGroup`               | `CreateUserGroup`, `DescribeUserGroups`, `ModifyUserGroup`, `DeleteUserGroup`                             |
 | `ElastiCacheServerlessCacheSnapshot` | `CreateServerlessCacheSnapshot`, `DescribeServerlessCacheSnapshots`, `DeleteServerlessCacheSnapshot`      |
 | `ElastiCacheSnapshot`                | `CreateSnapshot`, `DescribeSnapshots`, `DeleteSnapshot`                                                   |
 | `ElastiCacheCacheSubnetGroup`        | `CreateCacheSubnetGroup`, `DescribeCacheSubnetGroups`, `ModifyCacheSubnetGroup`, `DeleteCacheSubnetGroup` |

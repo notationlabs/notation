@@ -1,10 +1,12 @@
 # AWS Systems Manager
 
-Systems Manager stores the configuration values that your apps read, and runs maintenance on servers.
+Systems Manager stores the configuration values that your apps read, and runs commands and maintenance on servers.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`SystemsManagerParameter`](#parameter) | A value in Parameter Store | |
+| [`SystemsManagerDocument`](#document) | The steps of a command or a runbook | **Untested** |
+| [`SystemsManagerAssociation`](#association) | Which servers run a document, and when | **Untested** |
 | [`SystemsManagerMaintenanceWindow`](#maintenance-window) | The hours in which Systems Manager can run tasks | **Untested** |
 | [`SystemsManagerMaintenanceWindowTarget`](#maintenance-window-target) | The servers that the tasks of a window run on | **Untested** |
 | [`SystemsManagerPatchBaseline`](#patch-baseline) | The rules for which patches a server gets | **Untested** |
@@ -93,6 +95,124 @@ AWS needs 30 seconds after a delete before you can use the name again. If a depl
 The outputs are `ARN` and `Version`, the number of the latest version.
 
 Notation doesn't manage parameter policies, such as an expiry date, or data types other than `text`. It also has no `"Intelligent-Tiering"`, because AWS then picks the tier itself.
+
+## Document
+
+A document holds the steps that Systems Manager runs, such as a command for your servers or an Automation runbook. Write the steps in a file:
+
+```json [infra/restart.json]
+{
+  "schemaVersion": "2.2",
+  "description": "Restarts the shop",
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "restart",
+      "inputs": { "runCommand": ["systemctl restart shop"] }
+    }
+  ]
+}
+```
+
+Then point `ContentFile` at the file:
+
+```ts [infra/restart.ts]
+import { SystemsManagerDocument } from "@notation/aws/resources/ssm";
+
+export const restart = new SystemsManagerDocument("restart", {
+  config: {
+    Name: "shop-restart",
+    DocumentType: "Command",
+    ContentFile: "infra/restart.json", // <- relative to the project root
+    TargetType: "/AWS::EC2::Instance",
+  },
+});
+```
+
+**State has no copy of the file, because a document can contain a secret.** It has the path and a SHA-256 hash of the text, with which deploy finds a change. Everyone who can read the document in AWS can still read the secret, so keep it in a [`SecureString`](#store-a-secret) and read it in a step.
+
+### Change a document
+
+AWS can't change a version of a document. So deploy makes a new version, waits until it is active, and then makes it the default one. Associations that use `$DEFAULT` run the new version from then on. If AWS can't make the new version, the old one stays the default.
+
+- **A new version needs new content.** AWS can refuse a version that only differs in a setting such as `DisplayName`. Change something in the file too, such as its `description`.
+- Each `VersionName` belongs to one version. If you go back to the name, content and settings of an older version, deploy makes that version the default one again.
+- Deploy refuses a change of `Name`, `DocumentType` or `Requires`, because a new document would lose all versions of this one.
+- Deploy refuses to remove `DisplayName`, `TargetType`, `CloudProviders` or `Attachments`, because AWS doesn't say what a version without them gets. Set another value instead.
+- Deploy reads the default version. If someone else makes another version the default one, the next deploy sets it back.
+- **Deploy can't see whether someone else changed the attachments.** If the document has attachments and your code has none, deploy refuses to make a new version, because it could lose them.
+
+### Delete a document
+
+**Deleting a document deletes all of its versions.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. They refuse to delete a document that an [association](#association) still uses, because AWS could delete the association with it. AWS also refuses to delete a document that you share with other accounts.
+
+Deploy fails if the account already has a document with the name. If a deploy stops while it creates a document, the next one refuses the name too. Delete the document only if that deploy made it.
+
+### Document reference
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. 3 to 128 letters, digits and `_-.`. It can't start with a prefix that AWS reserves, such as `aws` or `amazon` |
+| `DocumentType` | Required. Such as `"Command"`, `"Automation"` or `"Session"` |
+| `ContentFile` | Required. A file of up to 64 KB with the whole document |
+| `DocumentFormat` | `"JSON"`, `"YAML"` or `"TEXT"`. Defaults to `"JSON"` |
+| `DisplayName` | Up to 1,024 letters, digits, spaces and `_.-:/` |
+| `VersionName` | A name for the version, which no other version has |
+| `TargetType` | What the document can run on, such as `"/AWS::EC2::Instance"`, or `"/"` for everything |
+| `CloudProviders` | The clouds whose servers the document can run on |
+| `Requires` | The documents that this one needs |
+| `Attachments` | Up to 20 places where AWS finds the files of the document. Each has a `Key`, one entry in `Values`, and can have a `Name` |
+| `Tags` | Up to 50 tags as an object |
+
+The outputs are `DefaultVersion` and `LatestVersion`. Notation doesn't share documents, and refuses the type `ApplicationConfigurationSchema`, because AWS deletes such a document only by force.
+
+## Association
+
+An association runs a document on your servers, once or on a schedule. This one restarts the shop every night on each server with the tag `app: shop`:
+
+```ts [infra/restart.ts]
+import { SystemsManagerAssociation } from "@notation/aws/resources/ssm";
+
+export const nightly = new SystemsManagerAssociation("nightly-restart", {
+  config: {
+    AssociationName: "shop-nightly-restart",
+    Name: restart.outputRef("Name"), // <- the document
+    Targets: [{ Key: "tag:app", Values: ["shop"] }],
+    ScheduleExpression: "cron(0 2 * * ? *)",
+    ApplyOnlyAtCronInterval: true, // <- doesn't run as soon as you deploy
+    MaxErrors: "1",
+  },
+});
+```
+
+**Without `ApplyOnlyAtCronInterval: true`, AWS runs the document each time that deploy creates or changes the association.** AWS doesn't support the setting for a `rate()` expression.
+
+**Notation doesn't manage `Parameters` or `TargetMaps`**, because they can hold secrets that the state would store as plain text. Give the parameters default values in the document. If someone sets them outside Notation, an update keeps them, and nothing shows them in plans, logs or state. You lose them when you delete the association, so deploy and destroy ask you to approve that first.
+
+Deploy changes an association in place, also its name and its document. It keeps settings that someone else added, and removes a setting that you remove from your code. If someone else changes the association during the update, AWS refuses the update. Then deploy again.
+
+Deploy fails if an association with the name exists. If a deploy stops while it creates an association, the next one refuses the name too. Delete the association in State Manager only if that deploy made it.
+
+| Parameter | Description |
+| :--- | :--- |
+| `AssociationName` | Required. 3 to 128 letters, digits and `_-.` |
+| `Name` | Required. The name of the document, or the ARN of a document in another account |
+| `DocumentVersion` | `"$DEFAULT"`, `"$LATEST"` or the number of a version |
+| `Targets` | Up to 5 selectors, each with a `Key` and its `Values` |
+| `ScheduleExpression` | A `cron()` or `rate()` expression. Without it, the association runs once |
+| `ScheduleOffset` | 1 to 6 days to wait after the date of a `cron()` expression |
+| `ApplyOnlyAtCronInterval` | Whether to run only on the schedule |
+| `Duration` | The hours after which AWS cancels a run, from 1 to 24 |
+| `MaxConcurrency`, `MaxErrors` | How many servers run at once, and how many errors stop the run. A number or a percentage, such as `"10%"` |
+| `OutputLocation` | The S3 bucket for the output of the runs |
+| `ComplianceSeverity`, `SyncCompliance` | How the results count for compliance |
+| `CalendarNames` | The Change Calendars that decide when a run is allowed |
+| `AlarmConfiguration` | A CloudWatch alarm that stops a run |
+| `AutomationTargetParameterName`, `TargetLocations` | For a runbook. The parameter that gets each target, and the accounts and regions to run in |
+| `AssociationDispatchAssumeRole` | The ARN of the role with which Systems Manager starts the runs |
+| `Tags` | Up to 50 tags as an object |
+
+The output is `AssociationId`.
 
 ## Maintenance window
 
@@ -219,8 +339,10 @@ Deploy needs these `ssm` actions for each resource that you use:
 | :--- | :--- |
 | All except the maintenance window target | `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource` |
 | Parameter | `PutParameter`, `GetParameter`, `DescribeParameters`, `DeleteParameter` |
+| Document | `CreateDocument`, `DescribeDocument`, `GetDocument`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `DeleteDocument`, `ListAssociations` |
+| Association | `CreateAssociation`, `DescribeAssociation`, `ListAssociations`, `UpdateAssociation`, `DeleteAssociation` |
 | Maintenance window | `CreateMaintenanceWindow`, `GetMaintenanceWindow`, `UpdateMaintenanceWindow`, `DeleteMaintenanceWindow` |
 | Maintenance window target | `RegisterTargetWithMaintenanceWindow`, `DescribeMaintenanceWindowTargets`, `UpdateMaintenanceWindowTarget`, `DeregisterTargetFromMaintenanceWindow` |
 | Patch baseline | `CreatePatchBaseline`, `GetPatchBaseline`, `UpdatePatchBaseline`, `DeletePatchBaseline` |
 
-A `SecureString` with your own KMS key also needs permission to encrypt and decrypt with that key.
+The `AssociationDispatchAssumeRole` of an association needs `iam:PassRole` for that role. A `SecureString` with your own KMS key also needs permission to encrypt and decrypt with that key.

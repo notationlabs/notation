@@ -1,0 +1,36 @@
+{
+  "blueprint": "aws/cloudwatch/metric-stream",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": [
+    "PutMetricStream"
+  ],
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that a stream name is unique in the account and Region, and that PutMetricStream selects the stream to update by its name. The request changes no other stream.",
+    "readEvidence": "GetMetricStream takes the same Name as PutMetricStream, and answers ResourceNotFoundException if no stream has it."
+  },
+  "fields": {
+    "FirehoseArn": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "IncludeFilters": {
+      "rejectClear": "AWS doesn't document how to remove IncludeFilters. Set the value that you want instead."
+    },
+    "ExcludeFilters": {
+      "rejectClear": "AWS doesn't document how to remove ExcludeFilters. Set the value that you want instead."
+    },
+    "StatisticsConfigurations": {
+      "rejectClear": "AWS doesn't document how to remove StatisticsConfigurations. Set the value that you want instead."
+    },
+    "IncludeLinkedAccountsMetrics": {
+      "rejectClear": "AWS doesn't document how to remove IncludeLinkedAccountsMetrics. Set the value that you want instead."
+    }
+  },
+  "outputs": [
+    "Arn",
+    "State"
+  ]
+}

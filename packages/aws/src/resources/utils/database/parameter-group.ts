@@ -4,7 +4,6 @@ import {
   sameValue,
   type ResourceOperationContext,
 } from "@notation/resource";
-import type { DescribeDBParametersOutput } from "@notation/blueprints-aws-rds";
 import * as v from "valibot";
 import {
   mapToStandardCreateError,
@@ -14,11 +13,11 @@ import { tagTarget, type Tags } from "src/resources/utils/tags";
 import { keepContext, waiting } from "src/resources/utils/wait";
 import { knownError } from "./errors";
 import { createGroup, groupExists } from "./group";
-import { rdsName } from "./names";
-import { readTags, writeTags } from "./tags";
+import { databaseName } from "./names";
+import type { TagCalls } from "./tags";
 
-// What RDSDBParameterGroup and RDSDBClusterParameterGroup share. RDS has the
-// same calls for both, under other names.
+// What the parameter groups of RDS, Neptune and DocumentDB share. The services
+// have the same calls, and those for a cluster have other names.
 
 export type GroupParameter = {
   ParameterName: string;
@@ -26,24 +25,36 @@ export type GroupParameter = {
   ApplyMethod?: "immediate" | "pending-reboot";
 };
 
-/** The most parameters that RDS takes in one request. */
+/** The most parameters that AWS takes in one request. */
 const BATCH = 20;
 
 /** How often deploy waits for an earlier change, for about four minutes. */
 const MAX_WAITS = 8;
 
-type LiveParameter = DescribeDBParametersOutput["Parameters"][number];
+type LiveParameter = {
+  ParameterName?: string;
+  ParameterValue?: string;
+  Source?: string;
+  ApplyType?: string;
+};
+
+/**
+ * The sources of a value that someone has set. RDS returns `user`, and the docs
+ * of the services also name `customer`.
+ */
+const SET = ["user", "customer"];
 
 type ParameterRequest = {
   ParameterName: string;
-  ParameterValue?: string;
   ApplyMethod: "immediate" | "pending-reboot";
 };
+
+type ParameterValue = ParameterRequest & { ParameterValue: string };
 
 const sameName = (a: string | undefined, b: string) =>
   a?.toLowerCase() === b.toLowerCase();
 
-export const groupName = rdsName(255);
+export const groupName = databaseName(255);
 
 export const parametersValue = v.pipe(
   v.array(
@@ -67,18 +78,23 @@ export const parametersValue = v.pipe(
   ),
 );
 
+/** The message for a param that only a new group can have. */
+export const fixedGroup = (kind: string, name: string) => () =>
+  `AWS can't change ${name} of a ${kind}, and deploy doesn't replace an untested resource. Keep the value. To change it, declare a group with another ID and name, and use it in your databases. Remove the old group in a later deploy.`;
+
 /** The calls for one of the two kinds of group. */
 export type ParameterGroupApi = {
   /** The kind, such as `DB parameter group`. */
   kind: string;
   /** What uses such a group, such as `DB instance`. */
   user: string;
+  tags: TagCalls;
   find: (name: string) => Promise<{ ARN: string } | undefined>;
   parameters: (
     name: string,
     Marker: string | undefined,
   ) => Promise<{ Parameters?: LiveParameter[]; Marker?: string }>;
-  modify: (name: string, parameters: ParameterRequest[]) => Promise<unknown>;
+  modify: (name: string, parameters: ParameterValue[]) => Promise<unknown>;
   reset: (name: string, parameters: ParameterRequest[]) => Promise<unknown>;
   delete: (name: string) => Promise<unknown>;
 };
@@ -134,7 +150,7 @@ export async function readParameterGroup(
   if (!group) throw new ResourceNotFoundError(`The ${api.kind} was not found`);
   const [live, tags] = await Promise.all([
     liveParameters(api, name),
-    readTags(tagTarget(group.ARN, "ARN")),
+    api.tags.read(tagTarget(group.ARN, "ARN")),
   ]);
   return {
     ARN: group.ARN,
@@ -158,7 +174,7 @@ export async function updateParameterGroup(
     }
     if ("Tags" in patch) {
       const group = await findGroup(api, name);
-      await writeTags(tagTarget(group?.ARN, "ARN"), params.Tags ?? {});
+      await api.tags.write(tagTarget(group?.ARN, "ARN"), params.Tags ?? {});
     }
   });
 }
@@ -174,7 +190,7 @@ export async function deleteParameterGroup(
     if (known?.kind === "not found") return;
     if (known?.kind === "refused") {
       throw new ResourceDeletionRefusedError(
-        `${(error as Error).message} RDS only deletes a ${api.kind} that no ${api.user} uses. A stopped one counts too. Move each ${api.user} to another group first.`,
+        `${(error as Error).message} AWS only deletes a ${api.kind} that no ${api.user} uses. A stopped one counts too. Move each ${api.user} to another group first.`,
         { cause: error },
       );
     }
@@ -213,17 +229,17 @@ async function configure(
       reset: (parameters) => api.reset(name, parameters),
     });
   } catch (error) {
-    // For some seconds after a static parameter was changed, RDS refuses to
+    // For some seconds after a static parameter was changed, AWS refuses to
     // reset it.
     const waits = typeof context?.waits === "number" ? context.waits : 0;
     if (/pending changes/.test((error as Error).message) && waits < MAX_WAITS) {
-      throw waiting(`RDS to finish the last change of ${name}`, context);
+      throw waiting(`AWS to finish the last change of ${name}`, context);
     }
     throw mapToStandardError(error, { known: knownError(error) });
   }
 }
 
-/** Reads every page, because a value can be set without the source `user`. */
+/** Reads every page, because a value can be set without a source in `SET`. */
 async function allParameters(
   page: (Marker: string | undefined) => Promise<{
     Parameters?: LiveParameter[];
@@ -238,7 +254,7 @@ async function allParameters(
     parameters.push(...(result.Parameters ?? []));
     marker = result.Marker || undefined;
     if (marker && markers.has(marker)) {
-      throw new Error("RDS returned the same page of parameters again");
+      throw new Error("AWS returned the same page of parameters again");
     }
     if (marker) markers.add(marker);
   } while (marker);
@@ -248,7 +264,7 @@ async function allParameters(
 /**
  * Returns the parameters to compare with the config: each of `wanted` with its
  * live value, and then each other parameter that someone has set. An entry
- * whose value is live is returned as the config has it, because RDS doesn't
+ * whose value is live is returned as the config has it, because AWS doesn't
  * return the order or how a value was applied.
  */
 function readParameters(
@@ -267,7 +283,7 @@ function readParameters(
   const others = live
     .filter(
       ({ Source, ParameterName = "" }) =>
-        Source === "user" &&
+        SET.includes(Source ?? "") &&
         !wanted.some((entry) => sameName(ParameterName, entry.ParameterName)),
     )
     .map(({ ParameterName = "", ParameterValue = "" }) => ({
@@ -290,12 +306,12 @@ async function writeParameters(
   wanted: GroupParameter[],
   previous: GroupParameter[],
   calls: {
-    modify: (parameters: ParameterRequest[]) => Promise<unknown>;
+    modify: (parameters: ParameterValue[]) => Promise<unknown>;
     reset: (parameters: ParameterRequest[]) => Promise<unknown>;
   },
 ): Promise<void> {
   const current = readParameters(live, wanted);
-  /** The name as RDS has it, and how to apply a change of the parameter. */
+  /** The name as AWS has it, and how to apply a change of the parameter. */
   const described = (name: string): ParameterRequest => {
     const found = live.find(({ ParameterName }) =>
       sameName(ParameterName, name),

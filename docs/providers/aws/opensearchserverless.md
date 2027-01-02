@@ -10,6 +10,9 @@ Amazon OpenSearch Serverless runs search and vector search without servers to ma
 | [`OpenSearchServerlessCollectionGroup`](#collection-group)      | Capacity limits that several collections share     | **Untested** |
 | [`OpenSearchServerlessIndex`](#index)                           | An index and its schema                            | **Untested** |
 | [`OpenSearchServerlessIngestionStream`](#ingestion-stream)      | A stream that copies documents from S3 to an index | **Untested** |
+| [`OpenSearchServerlessAccessPolicy`](#data-access-policy)       | Who can read and write the data                    | **Untested** |
+| [`OpenSearchServerlessSecurityPolicy`](#security-policy)        | Network access and encryption keys                 | **Untested** |
+| [`OpenSearchServerlessLifecyclePolicy`](#lifecycle-policy)      | How long indexes keep their documents              | **Untested** |
 | [`OpenSearchServerlessSecurityConfig`](#security-configuration) | A SAML identity provider for OpenSearch Dashboards | **Untested** |
 | [`OpenSearchServerlessVpcEndpoint`](#vpc-endpoint)              | Private access to collections from a VPC           | **Untested** |
 
@@ -21,7 +24,7 @@ OpenSearch Serverless is an [optional service](./overview.md#optional-services),
 
 Import the classes from the path of the service, `@notation/aws/resources/opensearchserverless`.
 
-**Notation has no resource for the access policies and security policies yet.** A collection needs a network policy and a data access policy before you can use its endpoint, so create them with another tool.
+A collection needs a network policy and a data access policy before you can use its endpoint. See [policies](#policies).
 
 A **fixed** parameter can't change after the resource is created. Deploy refuses the change, and can't see one that was made outside your code.
 
@@ -135,6 +138,135 @@ Only `Tags` can change. AWS has no call that updates the other parameters. `Fail
 
 The scan of existing objects runs once and doesn't retry. Give the role access to the queue, the bucket and the index first. Destroying the stream stops the ingestion and keeps the documents, the bucket and the queue. AWS reserves the name for about 24 hours after that.
 
+## Policies
+
+The three policy classes have the same parameters. AWS applies a policy to every collection or index whose name matches its rules, including later ones.
+
+| Parameter     | Description                                                                                      |
+| :------------ | :----------------------------------------------------------------------------------------------- |
+| `Type`        | Required, fixed                                                                                  |
+| `PolicyName`  | Required, fixed. 3 to 32 lowercase letters, digits and hyphens                                   |
+| `Policy`      | Required. The document as an object or a list, and not as JSON text. Each update sends all of it |
+| `Description` | Optional. Deploy refuses to remove it, so set another text, or `""`                              |
+
+Deploy refuses a policy that already exists. If an interrupted deploy made it, delete it in AWS and deploy again. If someone changes a policy during a deploy, AWS refuses the update, and the next deploy tries again.
+
+Deploy repairs every change to the document that was made outside your code, except for the order of lists. AWS doesn't document whether it returns the document exactly as you wrote it. If plan shows a change on every deploy, copy what AWS returns into your code.
+
+Deploy never replaces a policy. To rename one, declare a second policy with a new ID and name, deploy, then remove the first.
+
+### Data access policy
+
+`OpenSearchServerlessAccessPolicy` is **Untested**. It says which identities can use the data of matching collections and indexes. IAM permissions alone aren't enough:
+
+```ts [infra/search-policies.ts]
+import { OpenSearchServerlessAccessPolicy } from "@notation/aws/resources/opensearchserverless";
+
+export const readers = new OpenSearchServerlessAccessPolicy("readers", {
+  config: {
+    Type: "data",
+    PolicyName: "shop-readers",
+    Policy: [
+      {
+        Rules: [
+          {
+            ResourceType: "index",
+            Resource: ["index/shop-products/*"],
+            Permission: ["aoss:DescribeIndex", "aoss:ReadDocument"],
+          },
+        ],
+        Principal: ["arn:aws:iam::123456789012:role/shop"],
+      },
+    ],
+  },
+});
+```
+
+Policies only add access, and none can deny it. **Destroying a policy takes away the access that only it grants.** A change can take several minutes to apply.
+
+### Security policy
+
+`OpenSearchServerlessSecurityPolicy` is **Untested**. The `Type` `"network"` says from where clients reach a collection:
+
+```ts [infra/search-policies.ts]
+import { OpenSearchServerlessSecurityPolicy } from "@notation/aws/resources/opensearchserverless";
+
+export const network = new OpenSearchServerlessSecurityPolicy("network", {
+  config: {
+    Type: "network",
+    PolicyName: "shop-network",
+    Policy: [
+      {
+        Rules: [
+          {
+            ResourceType: "collection",
+            Resource: ["collection/shop-products"],
+          },
+        ],
+        AllowFromPublic: false,
+        SourceVPCEs: ["vpce-0a1b2c3d4e5f60001"],
+      },
+    ],
+  },
+});
+```
+
+**If several policies match a collection and one allows public access, the collection is public.**
+
+The `Type` `"encryption"` chooses the key of new collections. Its document is an object:
+
+```ts [infra/search-policies.ts]
+export const encryption = new OpenSearchServerlessSecurityPolicy("encryption", {
+  config: {
+    Type: "encryption",
+    PolicyName: "shop-encryption",
+    Policy: {
+      Rules: [
+        { ResourceType: "collection", Resource: ["collection/shop-products"] },
+      ],
+      AWSOwnedKey: true,
+    },
+  },
+});
+```
+
+A collection that exists keeps its key when you change or destroy the policy.
+
+Only the names connect a policy to a collection, so deploy doesn't know that the collection needs it. Say so in your code. Deploy then creates the policies first, and destroy deletes them last:
+
+```ts [infra/search-policies.ts]
+import { products } from "./search";
+
+products.dependOn(encryption);
+products.dependOn(network);
+```
+
+### Lifecycle policy
+
+`OpenSearchServerlessLifecyclePolicy` is **Untested**. It says how long the indexes of a `TIMESERIES` collection keep their documents:
+
+```ts [infra/search-policies.ts]
+import { OpenSearchServerlessLifecyclePolicy } from "@notation/aws/resources/opensearchserverless";
+
+export const retention = new OpenSearchServerlessLifecyclePolicy("retention", {
+  config: {
+    Type: "retention",
+    PolicyName: "shop-logs",
+    Policy: {
+      Rules: [
+        {
+          ResourceType: "index",
+          Resource: ["index/shop-logs/*"],
+          MinIndexRetention: "30d",
+        },
+      ],
+    },
+  },
+});
+```
+
+**AWS can delete documents that are older than `MinIndexRetention`.** Deploy doesn't ask before it makes the time shorter or adds a rule. If several rules match an index, the most specific one counts. So the removal of a policy can also give an index the shorter time of another one.
+
 ## Security configuration
 
 A security configuration lets the users of a SAML identity provider sign in:
@@ -193,7 +325,10 @@ Deploy needs these permissions of `aoss`:
 | `OpenSearchServerlessCollectionGroup` | `CreateCollectionGroup`, `BatchGetCollectionGroup`, `UpdateCollectionGroup`, `DeleteCollectionGroup`                               |
 | `OpenSearchServerlessIndex`           | `CreateIndex`, `GetIndex`, `UpdateIndex`, `DeleteIndex`                                                                            |
 | `OpenSearchServerlessIngestionStream` | `CreateIngestionStream`, `GetIngestionStream`, `DeleteIngestionStream`, and `iam:PassRole` for the role                            |
+| `OpenSearchServerlessAccessPolicy`    | `CreateAccessPolicy`, `GetAccessPolicy`, `UpdateAccessPolicy`, `DeleteAccessPolicy`                                                |
+| `OpenSearchServerlessSecurityPolicy`  | `CreateSecurityPolicy`, `GetSecurityPolicy`, `UpdateSecurityPolicy`, `DeleteSecurityPolicy`                                        |
+| `OpenSearchServerlessLifecyclePolicy` | `CreateLifecyclePolicy`, `BatchGetLifecyclePolicy`, `ListLifecyclePolicies`, `UpdateLifecyclePolicy`, `DeleteLifecyclePolicy`      |
 | `OpenSearchServerlessSecurityConfig`  | `CreateSecurityConfig`, `GetSecurityConfig`, `UpdateSecurityConfig`, `DeleteSecurityConfig`                                        |
 | `OpenSearchServerlessVpcEndpoint`     | `CreateVpcEndpoint`, `BatchGetVpcEndpoint`, `DeleteVpcEndpoint`                                                                    |
 
-The first, second and fourth class also need `ListTagsForResource`, `TagResource` and `UntagResource`.
+Collections, collection groups and ingestion streams also need `ListTagsForResource`, `TagResource` and `UntagResource`.

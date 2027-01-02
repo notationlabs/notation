@@ -1,0 +1,24 @@
+{
+  "blueprint": "cloudflare/access/identity-provider",
+  "level": "untested",
+  "createCall": "POST /accounts/{account_id}/access/identity_providers",
+  "readCall": "GET /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+  "updateCall": "PUT /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/access/identity_providers/{identity_provider_id}",
+  "deletes": "ID, which policies use, and its users' way to log in",
+  "omitFields": ["config.client_secret", "scim_config.secret"],
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An identity provider can't move to another account. Replacing it would delete its ID, which policies use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "saml_certificate_set_id": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "scim_config": {
+      "clearByOmission": true
+    }
+  },
+  "omitRequests": ["id"],
+  "blood": true
+}

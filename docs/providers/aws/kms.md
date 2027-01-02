@@ -1,13 +1,14 @@
 # AWS KMS
 
-A KMS key encrypts data or signs it. An alias gives the key a name that you can keep when you move to another key. A custom key store keeps keys in a cluster of your own.
+A KMS key encrypts data or signs it. An alias gives the key a name that you can keep when you move to another key. A grant lets someone use the key. A custom key store keeps keys in a cluster of your own.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and change all of them except a grant in place.
 
 | Class                                    | Manages                                                      | Status       |
 | :--------------------------------------- | :----------------------------------------------------------- | :----------- |
 | [`KMSKey`](#key)                         | A customer managed key and its policy                        | **Untested** |
 | [`KMSAlias`](#alias)                     | A name for a customer managed key                            | **Untested** |
+| [`KMSGrant`](#grant)                     | Who can use a key, apart from its policy                     | **Untested** |
 | [`KMSCustomKeyStore`](#custom-key-store) | A key store that keeps KMS keys in your AWS CloudHSM cluster | **Untested** |
 
 AWS KMS is an [optional service](./overview.md#optional-services), so install its package first:
@@ -91,6 +92,44 @@ Deploy fails if the alias already exists in the account and region. AWS KMS only
 
 The outputs are `AliasName` and `AliasArn`.
 
+## Grant
+
+A grant lets one principal use a key, without a change of the key's policy. This one lets a role decrypt the orders, but not encrypt them:
+
+```ts [infra/keys.ts]
+import { KMSGrant } from "@notation/aws/resources/kms";
+
+export const readOrders = new KMSGrant("read-orders", {
+  config: {
+    KeyId: orders.outputRef("Arn").map((arn) => arn!),
+    Name: "shop-read-orders",
+    GranteePrincipal: "arn:aws:iam::123456789012:role/shop-reports",
+    Operations: ["Decrypt", "DescribeKey"],
+  },
+});
+```
+
+**AWS KMS can't change a grant, so deploy refuses every change of one.** To change the access, declare a second grant with another ID and `Name` and deploy it. Then remove the first one from your code.
+
+- **Deleting a grant takes the access away.** The role can't decrypt anything with it after that, which can take a few minutes. The key and the data stay.
+- A new grant can take up to 5 minutes to work everywhere. AWS KMS also returns a token with which the grant works at once. Notation doesn't keep it, because it is a secret.
+- Deploy refuses a `Name` that a grant of the key already has. If a deploy stops while it creates a grant, the next one refuses the name too. Revoke the grant only if that deploy made it.
+- If someone revokes the grant, the next deploy creates it again.
+
+### Grant parameters
+
+| Parameter | Description |
+| :--- | :--- |
+| `KeyId` | Required. The ID or ARN of the key, but not an alias. A key in another account needs the ARN |
+| `Name` | Required. 1 to 256 letters, digits and `:/_-` |
+| `Operations` | Required. What the grant allows, such as `["Decrypt"]`. The key must support each operation |
+| `GranteePrincipal` | The ARN of who gets the access |
+| `GranteeServicePrincipal` | The AWS service that gets the access, in place of `GranteePrincipal`. It needs `SourceArn` in `Constraints`, and who can retire the grant |
+| `RetiringPrincipal`, `RetiringServicePrincipal` | Who can end the grant |
+| `Constraints` | Limits the grant to requests with an encryption context, in `EncryptionContextSubset` or `EncryptionContextEquals`, or to those for the resource in `SourceArn` |
+
+The output is `GrantId`.
+
 ## Custom key store
 
 AWS KMS normally keeps keys in its own hardware. A custom key store keeps them in a CloudHSM cluster that you control:
@@ -131,5 +170,7 @@ Before you destroy a store, delete all the KMS keys in it and disconnect it. AWS
 For a key, deploy needs `CreateKey`, `DescribeKey`, `GetKeyPolicy`, `PutKeyPolicy`, `UpdateKeyDescription`, `ListResourceTags`, `TagResource`, `UntagResource` and `ScheduleKeyDeletion` of `kms`.
 
 For an alias, deploy needs `kms:ListAliases`. It also needs `kms:CreateAlias`, `kms:UpdateAlias` and `kms:DeleteAlias` on both the alias and its key. To move the alias, it needs `kms:UpdateAlias` on the old and the new key.
+
+For a grant, deploy needs `kms:CreateGrant`, `kms:ListGrants` and `kms:RevokeGrant` on the key.
 
 For a custom key store, deploy needs `kms:CreateCustomKeyStore`, `kms:DescribeCustomKeyStores`, `kms:UpdateCustomKeyStore` and `kms:DeleteCustomKeyStore`, and `cloudhsm:DescribeClusters`.
