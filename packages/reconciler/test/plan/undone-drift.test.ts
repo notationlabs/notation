@@ -4,7 +4,7 @@
  */
 import { resource, ResourceNotFoundError } from "../helpers/resources";
 import * as v from "valibot";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/in-memory-runtime";
@@ -15,6 +15,8 @@ function createWorld() {
   const world = {
     live: undefined as Params | undefined,
     calls: [] as string[],
+    unreadable: false,
+    failAfterUpdate: false,
   };
   const optional = (value: any) => ({
     propertyType: "param",
@@ -45,26 +47,46 @@ function createWorld() {
       },
       read: async () => {
         world.calls.push("read");
+        if (world.unreadable) throw new Error("cannot read");
         if (!world.live) throw new ResourceNotFoundError("gone");
         const { unread, ...read } = world.live;
         return read;
       },
       update: async (_key: unknown, patch: Params, params: Params) => {
         world.calls.push(`update ${Object.keys(patch).sort()}`);
+        if (world.failAfterUpdate) world.unreadable = true;
+        world.failAfterUpdate = false;
         world.live = { ...params };
       },
       delete: async () => void world.calls.push("delete"),
     } as any) as any;
   const registry = createResourceRegistry([Ruleset]);
-  const runtime = createRuntime({ registry, driftDetection: true } as any);
+  const options = { registry, driftDetection: true };
+  const runtime = createRuntime(options as any);
   const base = { name: "main", zone: "a", note: "1", rules: ["x"] };
   const declare = (params: Params) => [
     new Ruleset("main", { config: { ...base, ...params } }),
   ];
   let deploys = 0;
+  /** Stops a deploy between its update and the read after it. */
+  const stopAfterUpdate = async (params: Params) => {
+    world.failAfterUpdate = true;
+    const id = `deploy-${++deploys}`;
+    await expect(runtime.deploy(id, declare(params))).rejects.toThrow(
+      "cannot read",
+    );
+    await runtime.abandon(id);
+    world.unreadable = false;
+    expect(await runtime.state.get("main")).toMatchObject({ needsRead: true });
+    world.calls.length = 0;
+  };
   return Object.assign(world, {
-    deploy: (params: Params = {}) =>
-      runtime.deploy(`deploy-${++deploys}`, declare(params)),
+    stopAfterUpdate,
+    deploy: (params: Params = {}, driftDetection = true) => {
+      // The runtime reads the option at the start of each deploy.
+      options.driftDetection = driftDetection;
+      return runtime.deploy(`deploy-${++deploys}`, declare(params));
+    },
     plan: async (params: Params = {}, driftDetection = true) => {
       const { nodes } = await createPlan({
         resources: declare(params),
@@ -147,4 +169,44 @@ it("creates a resource again that someone deleted, when its code changed too", a
   expect((await world.plan({ note: "2" })).decision).toBe("drift-recreate");
   await world.deploy({ note: "2" });
   expect(world.live).toMatchObject({ note: "2" });
+});
+
+describe("a change made outside after a deploy that stopped before its read", () => {
+  async function start() {
+    const world = createWorld();
+    await world.deploy();
+    await world.stopAfterUpdate({ note: "2" });
+    world.live!.rules = ["x", "added outside"];
+    return world;
+  }
+
+  it("is shown by the plan when the code stays the same", async () => {
+    const world = await start();
+    const node = await world.plan({ note: "2" });
+    expect(node.decision).toBe("drift-update");
+    expect(JSON.stringify(node.changes)).toContain("added outside");
+  });
+
+  it("is shown by the plan when the code changes another setting", async () => {
+    const world = await start();
+    const node = await world.plan({ note: "3" });
+    expect(node.decision).toBe("drift-update");
+    expect(JSON.stringify(node.changes)).toContain("added outside");
+  });
+
+  it("is part of the update that the next deploy makes", async () => {
+    const world = await start();
+    await world.deploy({ note: "3" });
+    expect(world.calls).toContain("update note,rules");
+  });
+
+  it("is still shown after a deploy that finished the read without drift detection", async () => {
+    const world = await start();
+    await world.deploy({ note: "2" }, false);
+    expect(world.live!.rules).toContain("added outside");
+    for (const note of ["2", "3"]) {
+      const node = await world.plan({ note });
+      expect(JSON.stringify(node.changes)).toContain("added outside");
+    }
+  });
 });
