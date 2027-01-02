@@ -95,6 +95,14 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
 
+An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
+
+- If a delete lists a failure, it reads the resource, and doesn't throw if the resource is already gone. A delete that is repeated while the service still deletes the resource can throw, and a later deploy finishes it.
+- Codegen refuses a create that can return the ID of the new resource together with failures, unless the read returns the same list. Deploy would lose the resource if the create threw, and would otherwise report a failed input as made.
+- A create with a key from the config throws. If the service made the resource anyway, the next deploy refuses to take it over, so delete it yourself first.
+
+Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. Check the generated code if a call uses another name, puts the list inside another object, or reports a failure as `false`, such as `success` of `DeleteQueryDefinition`.
+
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 
 If an update requires a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource.

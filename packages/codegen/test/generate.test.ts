@@ -948,6 +948,64 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("fails if a call answers with a list of failures", () => {
+    const b = withField({});
+    for (const name of [
+      "CreateScheduleGroup",
+      "UpdateGroup",
+      "DeleteScheduleGroup",
+    ]) {
+      called(b, name).returns.push({ path: "Failures" } as never);
+    }
+    const code = choose(b, required);
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      expect(code).toContain(`checkFailures("${name}", output.Failures);`);
+    }
+    // A failed delete is fine if the resource is already gone.
+    expect(code).toMatch(
+      /checkFailures\("DeleteScheduleGroup", output.Failures\);\s+\} catch \(error\) \{\s+await readOutput\(key\);\s+throw error;[^]+if \(ResourceNotFoundError.is\(error\)\) return;/,
+    );
+
+    // A list that the read returns too is a part of the group's state.
+    const remove = called(b, "DeleteScheduleGroup");
+    const check = 'checkFailures("DeleteScheduleGroup"';
+    remove.returns = [{ path: "Failures", field: "Config" }];
+    expect(choose(b, required)).not.toContain(check);
+    b.fields.push({ ...named(b, "Arn"), name: "Failures" });
+    remove.returns = [{ path: "Failures", field: "Failures" }];
+    expect(choose(b, required)).toContain(check);
+    // The failures of the read aren't about the delete.
+    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
+    remove.returns = [{ path: "Failures" } as never];
+    expect(choose(b, required)).toContain(check);
+    // Some blueprints have only the members of the list's entries. One of them
+    // can be the key, which the read returns too.
+    remove.returns = [
+      { path: "Failures[].Name", field: "Name" },
+      { path: "Failures[].Reason" } as never,
+    ];
+    expect(choose(b, required)).toContain(`${check}, output.Failures);`);
+  });
+
+  it("refuses a create that can answer with a new ID and failures", () => {
+    const b = structuredClone(scheduleGroup);
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    const create = called(b, "CreateScheduleGroup");
+    create.returns = [{ path: "Arn", field: "Arn" }];
+    const choice = { newKeyEvidence: "A conflict is an error." };
+    expect(choose(b, choice)).toContain("Create did not return Arn");
+    for (const path of ["FailedItems[]", "FailedItems[].Reason"]) {
+      create.returns[1] = { path } as never;
+      expect(() => choose(b, choice)).toThrow(
+        "can make the resource and list what it failed for in FailedItems",
+      );
+    }
+  });
+
   it("asks whether an update finishes later", () => {
     const b = withField({});
     const create = b.operations.find((op) => op.name === "create")!;
