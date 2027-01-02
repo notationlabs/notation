@@ -71,12 +71,31 @@ Skipping drift detection still allows recovery reads. After an [interrupted dele
 
 ### Settings that your code leaves out
 
-Plan doesn't show a setting that someone changed outside Notation if your code doesn't have it and the resource has no default for it. Many AWS updates remove such a setting unless the request contains it. So for most AWS resources, deploy reads the resource before an update and sends these settings back.
+Plan doesn't show a setting that someone changed outside Notation if your code doesn't have it and the resource has no default for it. Many AWS updates remove such a setting unless the request contains it. So for most AWS resources, and for many Cloudflare resources, deploy reads the resource before an update and sends these settings back.
 
 - **You delete a setting from your code** – Deploy removes it from the resource too, or refuses if AWS can't remove it.
 - **AWS refuses a setting that deploy sends back** – The deploy fails, and the error names the settings. Set them in your code.
 - **A setting contains a secret, or AWS doesn't return all of it** – Deploy doesn't send it back, so an update might remove it. The description of the resource in your editor names these settings.
 - **Someone changes the setting while deploy makes the update** – Their change can be lost.
+
+### Changes that an update can undo
+
+An update can undo a change that someone made outside Notation. This matters most for a resource that controls access, because the update can let someone in again.
+
+**A setting that your code has.** Plan looks for changes outside Notation only if your code hasn't changed. If you change one setting in your code, many updates send all the settings in your code. For example:
+
+1. Your code allows two IP ranges, and someone removes one of them in the console.
+2. You change only the description in your code.
+3. Plan shows only the description, but the update allows both IP ranges again.
+
+**A setting that your code leaves out, after a failed deploy.** For example:
+
+1. Someone adds an IP range to block in the console.
+2. You add the same setting to your code, and the provider refuses the update.
+3. You remove the setting from your code again.
+4. Plan shows that the setting will be deleted, and the update removes the IP range that the other person added.
+
+To avoid both, change a resource that controls access in your code, not in the console. If someone had to change it in the console, make the same change in your code before the next deploy. If you don't know whether someone changed it, run `notation plan` before you edit your code. Plan then shows a changed setting that your code has.
 
 ## Replacement
 

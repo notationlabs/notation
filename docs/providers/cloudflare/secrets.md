@@ -254,4 +254,6 @@ Notation uses `resources` to disambiguate permission group names that exist at m
 
 #### Token drift
 
-External dashboard edits to the name, `Policies` or `Condition.requestIp` appear as drift and reconcile on deploy. Removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.
+**An update removes a limit that someone added to the token in the dashboard**, such as an expiry or an IP range, if your code doesn't have it. Plan doesn't show this, so set `ExpiresOn`, `NotBefore` and `Condition` in your code. An update also sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter limit that someone set.
+
+If your code hasn't changed, external dashboard edits to the name, `Policies` or `Condition.requestIp` appear as drift and reconcile on deploy. Removed `ExpiresOn` or `NotBefore` values and disabled token statuses are not checked as drift; deleted tokens recreate and rotate across every consumer. Replacement creates the new token, updates all consumers, and deletes the old token at the end of deploy.

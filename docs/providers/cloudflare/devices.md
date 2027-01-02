@@ -80,6 +80,8 @@ export const encryptedDisk = new devices.DevicesPostureRule("posture:disk", {
 
 Deploy changes a rule in place, and clears an optional parameter that you remove. If each deploy plans to update the same rule, Cloudflare stores `Input` in another form than you wrote it. Write it in your code as Cloudflare returns it.
 
+**An update can undo a limit that someone set in the dashboard.** Each update sends all the settings in your code, so it replaces a stricter `Input` that someone set. Plan doesn't show this. If someone added an optional setting that your code doesn't have, such as `Expiration`, an update keeps it. But if a deploy that adds the same setting fails, and you then remove it from your code, the next deploy removes the setting of the other person too. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 A delete loses the rule's ID, which your policies use. Remove the rule from them first. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
 
 ## Managed network

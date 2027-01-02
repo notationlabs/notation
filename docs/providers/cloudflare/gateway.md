@@ -128,6 +128,8 @@ An update replaces the whole policy. Deploy removes the settings that you remove
 - **The headers in `add_headers` and `set_headers`** aren't managed, because the value of a header can be a secret, and plan refuses them in `RuleSettings`. Set them in the dashboard. Each update reads them from Cloudflare and sends them back, without saving them. Don't change them in the dashboard during a deploy, which could undo the change.
 - **A setting that Notation doesn't know** is sent back in the same way.
 
+**An update removes a limit that someone added in the dashboard**, such as `Identity`, `DevicePosture` or `Schedule`, if your code doesn't have it. Without its `Identity`, a policy that allows traffic applies to everyone. Plan doesn't show this, so add these settings to your code. An update also sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter expression that someone set.
+
 Remove the headers in the dashboard before you change the policy to an action that can't have them.
 
 `Expiration` turns a DNS policy off at a given time. If someone resets the policy in the dashboard, it gets a new time, and the next deploy changes it back to the one in your code. Remove `Expiration` from your code when you no longer need it.

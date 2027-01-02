@@ -323,6 +323,8 @@ The role must trust `pods.eks.amazonaws.com`. A service account can have one ass
 - **Changes take effect after some seconds**, and a pod can keep its old credentials until they expire.
 - **If someone else creates an association for the same service account just before deploy does**, deploy can take it over, and a later destroy removes it.
 
+**An update can undo a limit that someone set in the console.** Each update sends the roles and the `Policy` in your code, so it replaces a stricter `Policy` or another role that someone set. Plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 **When you remove the association, the pods lose the role.**
 
 ## Add-on

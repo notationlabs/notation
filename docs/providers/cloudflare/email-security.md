@@ -85,6 +85,8 @@ Allow policies, blocked senders and content policies take an optional `ExpiresAt
 
 **Remove an expired policy from your code.** Otherwise, deploy tries to create it again after Cloudflare deletes it, and Cloudflare refuses a time in the past.
 
+**An update can undo a limit that someone set in the dashboard.** Each update sends all the settings in your code, so it replaces an earlier `ExpiresAt` or a narrower `Pattern` that someone set. Plan doesn't show this. If someone added an `ExpiresAt` that your code doesn't have, an update keeps it. But if a deploy that adds `ExpiresAt` fails, and you then remove it from your code, the next deploy removes the time that the other person set too. The policy then never ends. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 ## Blocked sender
 
 Every message from a blocked sender gets the Malicious verdict:
