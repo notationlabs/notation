@@ -69,7 +69,7 @@ On a fleet, `FarmId` can't change. `Configuration` has exactly one of `serviceMa
 
 Deploy doesn't manage these:
 
-- **The script that sets up the workers of a fleet**, because it can hold secrets and deploy can't hide it inside an object. Don't set it elsewhere either, because an update of the fleet might remove it.
+- **The script that sets up the workers of a fleet**, because it can hold secrets and deploy can't hide it inside an object. If you set it elsewhere, an update of the fleet reads it and sends it back. A change that someone makes during the update can be lost.
 - The tags of farms, fleets and monitors, because AWS only changes them by an ARN that it doesn't return.
 
 Plans and logs hide `Description` of a farm, fleet or limit, and deploy can't see whether someone else changed it. To remove it, set it to an empty string.

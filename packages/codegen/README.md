@@ -35,6 +35,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | The fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                                 |
 | `omitEvidence`                                       | For each whole field in `omitFields`, the evidence that an update keeps its value, if the blueprint doesn't say. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                      |
+| `sendBack`                                           | For AWS, each whole field in `omitFields` that an update reads and sends back, with the evidence that the read returns all of it. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                     |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
 | `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
@@ -296,6 +297,15 @@ If `omitFields` has a whole field, deploy never reads it, so nobody would notice
 "omitFields": ["DisplayContent"],
 "omitEvidence": { "DisplayContent": "The update is a PATCH, which keeps what a request leaves out." }
 ```
+
+If an AWS update removes the field, or might do so, use `sendBack` instead. Each update then reads the field and sends it back:
+
+```json
+"omitFields": ["environmentVariables"],
+"sendBack": { "environmentVariables": "AWS documents that GetProject returns the name and the value of each variable." }
+```
+
+Give the evidence that the read returns the whole value. Some services return a mask in place of a secret, and the update would then replace the secret with the mask. Codegen refuses a field that the read returns in another form than the update takes, such as with other names. The value never gets into the state, and deploy hides its text in the errors of the update. Document that a change that someone makes during the update can be lost.
 
 An update can send a field inside a value that only the create sends, such as `description` at `metadata.description`, where the create sends the field `metadata`. Codegen refuses it, because the update might overwrite the rest of the value.
 

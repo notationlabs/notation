@@ -24,7 +24,7 @@
     }
   },
   "omitFields": ["hostConfiguration"],
-  "omitEvidence": {
-    "hostConfiguration": "Not known. AWS doesn't say whether an update keeps the script, and nobody has tested it. The docs warn that an update might remove a script set outside Notation."
+  "sendBack": {
+    "hostConfiguration": "AWS documents that GetFleet returns the host configuration, with the text of its script and the timeout. UpdateFleet takes the same object."
   }
 }

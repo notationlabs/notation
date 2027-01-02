@@ -282,6 +282,21 @@ export type DraftOperation = {
   lifecycle: Lifecycle;
   call: Call;
   todos: string[];
+
+  /** What an update sends back to the service as it was read. */
+  sendsBack?: SentBack[];
+};
+
+/** A field that the resource leaves out, which an update would remove. */
+type SentBack = {
+  /** The expression of the value in the `output` of a read. */
+  value: string;
+
+  /** The expression that the update sends. */
+  sent: string;
+
+  /** The path in the update's request. */
+  path: string;
 };
 
 export type Param = {
@@ -1152,8 +1167,10 @@ export function generate(
       }
     }
   }
+  const withOmitted = new FieldIndex(marked);
+  addSentBack(withOmitted, spec, read.call, shape, needed, unsupported);
   checkOmittedValues(
-    new FieldIndex(marked),
+    withOmitted,
     spec,
     needed.map((op) => op.call),
     unsupported,
@@ -2638,21 +2655,110 @@ function checkOmittedFields(
 }
 
 /**
+ * Makes the updates send back the fields in `sendBack`, which the resource
+ * leaves out. Refuses a field that the read returns in another form than the
+ * update takes, because the service could then lose a part of it.
+ */
+function addSentBack(
+  index: FieldIndex,
+  { omitFields: omitted, sendBack }: Decisions,
+  read: Call,
+  { list }: ReadShape,
+  updates: DraftOperation[],
+  unsupported: (reason: string) => never,
+) {
+  const entriesOf = (entries: Call["sends"] | Call["returns"], path: string) =>
+    entries.filter(
+      (entry) => isMapped(entry) && topField(index, entry.field) === path,
+    );
+  for (const path of Object.keys(sendBack)) {
+    if (index.blueprint.provider !== "AWS") {
+      unsupported("sendBack is only for AWS resources");
+    }
+    if (!omitted.includes(path) || path !== topField(index, path)) {
+      unsupported(`sendBack.${path} needs the whole field in omitFields`);
+    }
+    const field = index.get(path);
+    const hidden = [path, ...membersInside(index, path)].find((member) => {
+      const { neverReturned, returnedBy } = index.get(member);
+      return neverReturned || !namesCall(returnedBy, read.name);
+    });
+    if (hidden) {
+      unsupported(
+        `${read.name} doesn't return ${hidden}, so sendBack can't have ${path}`,
+      );
+    }
+    const prefix = list ? `${list}[].` : "";
+    const returned = entriesOf(index.call(read.name).returns, path);
+    const at = returned[0]?.path.startsWith(prefix)
+      ? returned[0].path.slice(prefix.length)
+      : undefined;
+    const takers = updates.filter(
+      ({ call }) => entriesOf(index.call(call.name).sends, path).length,
+    );
+    if (!takers.length) {
+      unsupported(`No update takes ${path}. Leave out sendBack.${path}`);
+    }
+    for (const update of takers) {
+      const sent = entriesOf(index.call(update.call.name).sends, path);
+      const isWhole = (entries: typeof sent | typeof returned) =>
+        entries.length === 1 &&
+        isMapped(entries[0]!) &&
+        entries[0].field === path;
+      const fixed = membersInside(index, path).find(
+        (member) => !namesCall(index.get(member).updatedBy, update.call.name),
+      );
+      if (
+        !isWhole(returned) ||
+        !isWhole(sent) ||
+        !at ||
+        /[[\]]/.test(at + sent[0]!.path) ||
+        fixed
+      ) {
+        unsupported(
+          `${read.name} returns ${path} in another form than ${update.call.name} takes, so sendBack can't have it. Write the resource by hand`,
+        );
+      }
+      const value = `output.${at!.replace(/\./g, "?.")}`;
+      (update.sendsBack ??= []).push({
+        value,
+        // A call can refuse an empty list.
+        sent: field.type.startsWith("list")
+          ? `${value}?.length ? ${value} : undefined`
+          : value,
+        path: sent[0]!.path,
+      });
+    }
+  }
+}
+
+/** Returns the paths of all fields inside a field. */
+function membersInside(index: FieldIndex, path: string): string[] {
+  return index
+    .paths()
+    .filter((member) => index.ancestors(member).includes(path));
+}
+
+/**
  * Asks for evidence that an update keeps the value of a field in `omitFields`.
  * Deploy never reads such a field, so it would lose the value without a sign.
  */
 function checkOmittedValues(
   index: FieldIndex,
-  { omitEvidence, omitFields: omitted }: Decisions,
+  { omitEvidence, omitFields: omitted, sendBack }: Decisions,
   updates: Call[],
   unsupported: (reason: string) => never,
 ) {
   const unused = new Set(Object.keys(omitEvidence));
   for (const path of omitted) {
-    if (path !== topField(index, path)) continue;
+    if (path !== topField(index, path) || sendBack[path]) continue;
     for (const { name } of updates) {
       const call = index.call(name);
       const field = index.get(path);
+      const advice =
+        index.blueprint.provider === "AWS"
+          ? `, or sendBack.${path} to the evidence that a read returns all of it, so that the update can send it back`
+          : "";
       if (
         call.onOmittedFields === "kept" ||
         unchangedBy(field, call) ||
@@ -2665,12 +2771,12 @@ function checkOmittedValues(
         (field.clearRequest?.omit && namesCall(field.clearedBy, name))
       ) {
         unsupported(
-          `${name} removes ${path} when a request leaves it out, so omitFields can't have it`,
+          `${name} removes ${path} when a request leaves it out, so omitFields can't have it alone${advice.replace(", or", ". Set")}`,
         );
       }
       if (!omitEvidence[path]) {
         unsupported(
-          `${name} might remove ${path} when a request leaves it out, and deploy can't notice that. Set omitEvidence.${path} to the evidence that it keeps the value`,
+          `${name} might remove ${path} when a request leaves it out, and deploy can't notice that. Set omitEvidence.${path} to the evidence that it keeps the value${advice}`,
         );
       }
       unused.delete(path);
@@ -5597,6 +5703,7 @@ ${kept
         [...requests.code, ...body.helpers, ...body.code].join("\n"),
       ),
       arnHelpers: arnHelpers(body.code.join("\n")),
+      sendsBack: body.code.join("\n").includes("hideSentBack("),
     }).join("\n"),
     // Not destructured, because the build can't write types for that.
     usesValues && context.layout.optional
@@ -5719,6 +5826,9 @@ type ImportedNames = {
   /** The functions of `src/resources/utils/resource-arn`. */
   arnHelpers: string[];
 
+  /** Whether an update sends back what the resource leaves out. */
+  sendsBack: boolean;
+
   /** The functions of `src/resources/utils/tags`. */
   tagHelpers: string[];
 };
@@ -5837,6 +5947,9 @@ function resourceImports(
       : []),
     ...(names.arnHelpers.length > 0
       ? [{ from: "src/resources/utils/resource-arn", names: names.arnHelpers }]
+      : []),
+    ...(names.sendsBack
+      ? [{ from: "src/resources/utils/sent-back", names: ["hideSentBack"] }]
       : []),
     ...input.dependencies.map((dependency) => ({
       from: dependency.module,
@@ -6972,7 +7085,13 @@ function requestBuilders(
       Boolean(context.spec),
       current,
     );
-    updateEntries.push(...tokens(update));
+    updateEntries.push(
+      ...tokens(update),
+      ...(update.sendsBack ?? []).map(({ sent, path }): [string, string] => [
+        sent,
+        path,
+      ]),
+    );
     types.push(client.inputType(update.call));
     if (withOutput(updateEntries)) takesOutput.add(update.call.name);
     code.push(
@@ -7379,6 +7498,25 @@ function operationBodies(
         : "";
   const outputFor = ({ call }: DraftOperation) =>
     takesOutput.has(call.name) ? ", await readOutput(key)" : "";
+  // An update that sends something back reads it before the `try`, so that the
+  // catch can hide it.
+  const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
+    if (!op.sendsBack) {
+      return tryCall(
+        make(op, `${request}(key, params${outputFor(op)})`),
+        ["throw mapToStandardError(error);"],
+        "mapToStandardError",
+        setup,
+      );
+    }
+    const values = op.sendsBack.map(({ value }) => value).join(", ");
+    return `      const output = await readOutput(key);\n${tryCall(
+      make(op, `${request}(key, params, output)`),
+      [`throw hideSentBack(mapToStandardError(error), [${values}]);`],
+      "mapToStandardError",
+      setup,
+    )}`;
+  };
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key${outputFor(remove)})`;
   const inList = Boolean(spec) && shape.list !== undefined;
   const outputType = inList
@@ -7600,14 +7738,7 @@ ${
     }
     const wait = update && waits?.updates[0];
     const sent =
-      update &&
-      sameKind +
-        tryCall(
-          make(update, `updateRequest(key, params${outputFor(update)})`),
-          ["throw mapToStandardError(error);"],
-          "mapToStandardError",
-          !tags,
-        );
+      update && sameKind + sendUpdate(update, "updateRequest", !tags);
     const main = wait
       ? `      if (context?.updated) {
         const output = await readOutput(key);
@@ -7651,12 +7782,7 @@ ${sent}
       const cleared = params.find(
         (param) => param.clear && param.update?.call.name === op.call.name,
       );
-      const set = tryCall(
-        make(op, `${updateRequest(updates, op)}(key, params${outputFor(op)})`),
-        ["throw mapToStandardError(error);"],
-        "mapToStandardError",
-        false,
-      );
+      const set = sendUpdate(op, updateRequest(updates, op), false);
       const sent = cleared
         ? `if (params.${cleared.name} == null) {\n${removed(cleared)}\n} else {\n${set}\n}`
         : set;

@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { deadlineCloudClient } from "src/resources/deadline/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { hideSentBack } from "src/resources/utils/sent-back";
 
 const values = (
   await optionalPackage(
@@ -641,6 +642,7 @@ const createRequest = (
 const updateRequest = (
   key: DeadlineCloudFleetKey,
   params: DeadlineCloudFleetUpdateParams,
+  output: NonNullable<GetFleetOutput>,
 ): UpdateFleetInput => ({
   farmId: key.FarmId,
   fleetId: key.FleetId,
@@ -650,6 +652,7 @@ const updateRequest = (
   minWorkerCount: params.MinWorkerCount ?? 0,
   maxWorkerCount: params.MaxWorkerCount,
   configuration: params.Configuration,
+  hostConfiguration: output.hostConfiguration,
 });
 
 const keyRequest = (key: DeadlineCloudFleetKey) => ({
@@ -738,11 +741,14 @@ export const DeadlineCloudFleet = deadlineCloudFleet
             context,
           );
         } else {
+          const output = await readOutput(key);
           const deadlineCloud = deadlineCloudClient();
           try {
-            await deadlineCloud.updateFleet(updateRequest(key, params));
+            await deadlineCloud.updateFleet(updateRequest(key, params, output));
           } catch (error) {
-            throw mapToStandardError(error);
+            throw hideSentBack(mapToStandardError(error), [
+              output.hostConfiguration,
+            ]);
           }
           throw waiting("the service to update DeadlineCloudFleet", context, {
             updated: true,

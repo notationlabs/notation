@@ -3,11 +3,7 @@
   "level": "untested",
   "deletes": "notifications and their subscribers",
   "tags": false,
-  "omitRequests": [
-    "Budget.CostFilters",
-    "NewBudget.CostFilters",
-    "ShowFilterExpression"
-  ],
+  "omitRequests": ["Budget.CostFilters", "NewBudget.CostFilters"],
   "fields": {
     "BillingViewArn": {
       "external": true,
@@ -39,7 +35,15 @@
     }
   },
   "omitFields": ["FilterExpression", "NotificationsWithSubscribers"],
-  "omitEvidence": {
-    "FilterExpression": "Not known. AWS doesn't say whether UpdateBudget keeps a filter that the new budget leaves out, and nobody has tested it. The docs tell people not to add a filter in AWS."
-  }
+  "sendBack": {
+    "FilterExpression": "AWS documents that DescribeBudget returns the filter expression if the request sets ShowFilterExpression. UpdateBudget takes the same object."
+  },
+  "sendValues": [
+    {
+      "call": "DescribeBudget",
+      "path": "ShowFilterExpression",
+      "value": true,
+      "evidence": "AWS documents that it only adds the filter expression to the response."
+    }
+  ]
 }

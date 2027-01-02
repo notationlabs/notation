@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { budgetsClient } from "src/resources/budgets/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import { hideSentBack } from "src/resources/utils/sent-back";
 
 const values = (
   await optionalPackage(
@@ -312,6 +313,7 @@ const createRequest = (
 const updateRequest = (
   key: BudgetsBudgetKey,
   params: BudgetsBudgetUpdateParams,
+  output: NonNullable<DescribeBudgetOutput>,
 ): UpdateBudgetInput => ({
   AccountId: key.AccountId,
   NewBudget: {
@@ -327,10 +329,17 @@ const updateRequest = (
     AutoAdjustData: params.AutoAdjustData,
     Metrics: params.Metrics,
     BillingViewArn: params.BillingViewArn,
+    FilterExpression: output.Budget?.FilterExpression,
   },
 });
 
-const keyRequest = (key: BudgetsBudgetKey) => ({
+const readRequest = (key: BudgetsBudgetKey) => ({
+  AccountId: key.AccountId,
+  BudgetName: key.BudgetName,
+  ShowFilterExpression: true,
+});
+
+const deleteRequest = (key: BudgetsBudgetKey) => ({
   AccountId: key.AccountId,
   BudgetName: key.BudgetName,
 });
@@ -352,6 +361,23 @@ const readParams = (output: NonNullable<DescribeBudgetOutput>) => ({
   BillingViewArn: output.Budget?.BillingViewArn,
 });
 
+const readOutput = async (key: BudgetsBudgetKey) => {
+  let output: DescribeBudgetOutput | undefined;
+  const budgets = budgetsClient();
+  try {
+    output = await budgets.describeBudget(readRequest(key));
+  } catch (error) {
+    const known = matchError(error, budgets.describeBudget);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("BudgetsBudget was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Tracks costs, usage, or commitment
  * utilization and coverage over a configured period.
@@ -362,16 +388,14 @@ export const BudgetsBudget = budgetsBudget
   .defineSchema(budgetsBudgetItems)
   .defineOperations({
     create: async (params) => {
-      const budgets = budgetsClient();
-      try {
-        await budgets.describeBudget(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing BudgetsBudget.");
-      } catch (error) {
-        const known = matchError(error, budgets.describeBudget);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const budgets = budgetsClient();
       try {
         await budgets.createBudget(createRequest(params));
       } catch (error) {
@@ -382,19 +406,7 @@ export const BudgetsBudget = budgetsBudget
     },
 
     read: async (key) => {
-      let output: DescribeBudgetOutput | undefined;
-      const budgets = budgetsClient();
-      try {
-        output = await budgets.describeBudget(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, budgets.describeBudget);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("BudgetsBudget was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -444,18 +456,21 @@ export const BudgetsBudget = budgetsBudget
         throw new Error(
           "AWS doesn't document how an update removes the billing view. Set another value instead.",
         );
+      const output = await readOutput(key);
       const budgets = budgetsClient();
       try {
-        await budgets.updateBudget(updateRequest(key, params));
+        await budgets.updateBudget(updateRequest(key, params, output));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw hideSentBack(mapToStandardError(error), [
+          output.Budget?.FilterExpression,
+        ]);
       }
     },
 
     delete: async (key) => {
       const budgets = budgetsClient();
       try {
-        await budgets.deleteBudget(keyRequest(key));
+        await budgets.deleteBudget(deleteRequest(key));
       } catch (error) {
         const known = matchError(error, budgets.deleteBudget);
         if (known?.kind === "not found") return;

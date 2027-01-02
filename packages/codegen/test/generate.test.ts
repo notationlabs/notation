@@ -3465,5 +3465,71 @@ describe("what an AWS service does without a word", () => {
       update.onOmittedFields = "removed";
       expect(() => choose(b, proven)).toThrow("UpdateGroup removes Config");
     });
+
+    describe("sends back an object that is left out", () => {
+      const sendBack = { Config: "The docs say that the read returns it." };
+      const choices = {
+        omitFields: ["Config"],
+        sendBack,
+        fields: { Size: { required: true } },
+      };
+      const sized = (port: object = {}) => {
+        const updatedBy = ["UpdateGroup"];
+        const b = config({ sensitive: true, updatedBy, ...port }, [
+          { updatedBy },
+        ]);
+        b.fields.push({ ...member, name: "Size", updatedBy: ["UpdateGroup"] });
+        const size = { path: "Size", field: "Size" };
+        for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+          called(b, name).sends.push(size);
+        }
+        called(b, "GetScheduleGroup").returns.push(size);
+        return b;
+      };
+
+      it("reads it before the update, and hides it in errors", () => {
+        const b = sized();
+        // Also if the update is known to remove it.
+        called(b, "UpdateGroup").onOmittedFields = "removed";
+        const code = choose(b, choices);
+        expect(code).toContain("Config: output.Config");
+        expect(code).toMatch(
+          /const output = await readOutput\(key\);[^}]*updateRequest\(key, params, output\)/,
+        );
+        expect(code).toMatch(
+          /hideSentBack\(mapToStandardError\(error\), \[\s*output\.Config/,
+        );
+        expect(code).not.toMatch(/Config: v\./);
+        const readParams = /const readParams[^]*?\n\}\);/.exec(code)![0];
+        expect(readParams).not.toContain("Config");
+      });
+
+      it("refuses a read that doesn't return all of it", () => {
+        const hidden = sized({ returnedBy: [] });
+        expect(() => choose(hidden, choices)).toThrow(
+          "GetScheduleGroup doesn't return Config.Port",
+        );
+      });
+
+      it("refuses another form than the update takes", () => {
+        const b = sized();
+        const read = called(b, "GetScheduleGroup");
+        read.returns = read.returns.flatMap((entry) =>
+          "field" in entry && entry.field === "Config"
+            ? [
+                { path: "Config.ListenPort", field: "Config.Port" },
+                { path: "Config.Path", field: "Config.Path" },
+              ]
+            : [entry],
+        );
+        expect(() => choose(b, choices)).toThrow("in another form");
+      });
+
+      it("needs the field in omitFields", () => {
+        expect(() =>
+          choose(sized(), { ...choices, omitFields: ["Config.Port"] }),
+        ).toThrow("sendBack.Config needs the whole field in omitFields");
+      });
+    });
   });
 });
