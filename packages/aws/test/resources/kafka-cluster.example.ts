@@ -10,16 +10,17 @@ export function example(prefix: string) {
       EnhancedMonitoring: "DEFAULT" as const,
       Tags: { Name: prefix, stage: "one" },
     },
+    // MSK grows the storage by at least 10 GiB.
     changed: {
       ...settings,
-      BrokerNodeGroupInfo: brokers(2),
+      BrokerNodeGroupInfo: brokers(11),
       EnhancedMonitoring: "PER_BROKER" as const,
       Tags: { Name: prefix, stage: "two" },
     },
     // MSK changes the storage at most once in six hours.
     drift: {
       ...settings,
-      BrokerNodeGroupInfo: brokers(2),
+      BrokerNodeGroupInfo: brokers(11),
       EnhancedMonitoring: "PER_TOPIC_PER_BROKER" as const,
       Tags: { Name: prefix, added: "outside" },
     },

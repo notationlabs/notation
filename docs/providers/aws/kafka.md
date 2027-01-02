@@ -125,7 +125,7 @@ Serverless clusters take only `ClusterName`, `Serverless` and `Tags`.
 | Parameter | Description |
 | :--- | :--- |
 | `ClusterName` | Required, fixed. At most 64 characters |
-| `BrokerNodeGroupInfo` | Required. `InstanceType`, `ClientSubnets`, and optionally `SecurityGroups`, `BrokerAZDistribution` and `StorageInfo` with the size of the disks in GiB |
+| `BrokerNodeGroupInfo` | Required. `InstanceType`, `ClientSubnets`, and optionally `SecurityGroups`, `BrokerAZDistribution` and `StorageInfo` with the size of the disks in GiB. MSK grows them by at least 10 GiB, and at most once in six hours |
 | `NumberOfBrokerNodes` | Required. A multiple of the number of Availability Zones |
 | `KafkaVersion` | Required. Such as `"3.8.x"` |
 | `ClientAuthentication` | Required. How clients sign in. `Tls` needs `CertificateAuthorityArnList` when it is on |
