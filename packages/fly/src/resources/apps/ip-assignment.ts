@@ -71,7 +71,7 @@ const ipAssignmentItems = {
     immutable: true,
     value: v.string(),
   },
-  /** Only for `private_v6`: slug of the organization whose private network the Flycast address */
+  /** Only for `private_v6`: slug of the organization whose private network the Flycast address is allocated in, to make the app reachable from that organization. */
   OrgSlug: {
     propertyType: "param",
     presence: "optional",
@@ -153,7 +153,7 @@ const readOutput = async (key: IpAssignmentKey) => {
  * Untested. Replacement is disabled. An address assigned to an app, for
  * requests that reach it, private Flycast access or outbound traffic.
  *
- * Follows the blueprint `fly/apps/ip-assignment` at version 1.0.0.
+ * Follows the blueprint `fly/apps/ip-assignment` at version 1.0.1.
  */
 export const IpAssignment = ipAssignment
   .defineSchema(ipAssignmentItems)

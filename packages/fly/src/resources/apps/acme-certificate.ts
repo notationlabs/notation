@@ -68,7 +68,7 @@ const acmeCertificateItems = {
     primaryKey: true,
     value: v.string(),
   },
-  /** Key types for the Fly.io-issued certificates, at most one per certificate type (`ecdsa`, */
+  /** Key types for the Fly.io-issued certificates, at most one per certificate type (`ecdsa`, `rsa`). */
   KeyTypes: {
     propertyType: "param",
     presence: "required",
@@ -126,7 +126,7 @@ const readOutput = async (key: AcmeCertificateKey) => {
  * Untested. Replacement is disabled. TLS certificates for a hostname of an app,
  * either issued by Fly.io through ACME or uploaded.
  *
- * Follows the blueprint `fly/apps/certificate` at version 1.1.0.
+ * Follows the blueprint `fly/apps/certificate` at version 1.1.1.
  */
 export const AcmeCertificate = acmeCertificate
   .defineSchema(acmeCertificateItems)

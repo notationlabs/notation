@@ -1242,6 +1242,31 @@ importers:
         specifier: ^8.3.6
         version: 8.3.8(@types/node@22.20.5)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.1)(yaml@2.9.1)
 
+  packages/fly:
+    dependencies:
+      '@notation/blueprints-core':
+        specifier: ^0.3.0
+        version: 0.3.0
+      '@notation/blueprints-fly':
+        specifier: ^0.2.0
+        version: 0.2.0
+      '@notation/core':
+        specifier: workspace:*
+        version: link:../core
+      '@notation/resource':
+        specifier: workspace:*
+        version: link:../resource
+      valibot:
+        specifier: ^1.5.0
+        version: 1.5.0(typescript@7.1.2)
+    devDependencies:
+      '@notation/reconciler':
+        specifier: workspace:*
+        version: link:../reconciler
+      '@types/node':
+        specifier: ^22.20.5
+        version: 22.20.5
+
   packages/infisical:
     dependencies:
       '@notation/resource':
@@ -4206,11 +4231,20 @@ packages:
   '@notation/blueprints-core@0.2.2':
     resolution: {integrity: sha512-sRPnqMeti0tEIwCknbjpbdmZAkG6X6smic254snGiqdRAAZsBk7yeJSusrkHJyECW0WgdyN4Uq4v3msQ3NjMMw==}
 
+  '@notation/blueprints-core@0.3.0':
+    resolution: {integrity: sha512-uV0D4mouN+zaeAPr69AKs9j3yXgEzn3+tdzSgmzyrFe+VCJ1vrA6e04nGbHHTd3mE4zjhY/klXlo0Ch30WrpYw==}
+
+  '@notation/blueprints-fly@0.2.0':
+    resolution: {integrity: sha512-gO49TSXzzmhAwVEZTrVSKX5j0RzzRapMbIAJzw3gudu9WDX4VxwjQ3PDNZLknXJhLV49NkBipBIOurnRnQRFCQ==}
+
   '@notation/blueprints-schema@3.0.0':
     resolution: {integrity: sha512-D3cws0D52tBqwXrsQMIOm+FCyFcvWfienQpI8xo+NZJiXIES1TOzZO0+NH8NpRhlxKQqXm+LBNN/c7RU1FDQGA==}
 
   '@notation/blueprints-schema@3.2.0':
     resolution: {integrity: sha512-owp/HbThTDDVP9VeROs8c1qmMpML8NCTYmdeQjQ4btHN3LpKlvnMDT3s26OpDANpaPMcgORttTEW7T6NA3SY8A==}
+
+  '@notation/blueprints-schema@3.3.0':
+    resolution: {integrity: sha512-uH064Shtrbm1+Ulq0v2pt3UWKn0z1bl1/KwmXntzMiAw70Aj3tOxrXut4NrHwlPu8SwacMvfrHPYOiEyg2cZeg==}
 
   '@notation/blueprints-viewer@0.1.0':
     resolution: {integrity: sha512-7Aw5jimmd1Fud/wE041HbgzxYklEPaWZuEZs5i+SklL/LbQJCFIXWN5XCfK7A1vIcbrcmzsHFHZCqahEsP1exg==}
@@ -12712,12 +12746,25 @@ snapshots:
     dependencies:
       '@notation/blueprints-schema': 3.0.0
 
+  '@notation/blueprints-core@0.3.0':
+    dependencies:
+      '@notation/blueprints-schema': 3.3.0
+
+  '@notation/blueprints-fly@0.2.0':
+    dependencies:
+      '@notation/blueprints-core': 0.3.0
+
   '@notation/blueprints-schema@3.0.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
   '@notation/blueprints-schema@3.2.0':
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      zod: 4.6.7
+
+  '@notation/blueprints-schema@3.3.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
@@ -15591,6 +15638,10 @@ snapshots:
   valibot@1.5.0(typescript@7.0.2):
     optionalDependencies:
       typescript: 7.0.2
+
+  valibot@1.5.0(typescript@7.1.2):
+    optionalDependencies:
+      typescript: 7.1.2
 
   verkit@0.5.0: {}
 

@@ -85,7 +85,7 @@ const volumeItems = {
     presence: "required",
     value: v.boolean(),
   },
-  /** Requirements of the Machine that will use the volume, so that the volume is placed on a */
+  /** Requirements of the Machine that will use the volume, so that the volume is placed on a host that can run it. */
   Compute: {
     propertyType: "param",
     presence: "optional",
@@ -93,7 +93,7 @@ const volumeItems = {
     value: v.object({
       /** Kind of CPU: shared or performance. */
       cpu_kind: v.optional(v.string()),
-      /** Number of CPUs: 1, 2, 4, 6, 8, 10, 12, 14, 16, 32, 64 or 128, up to 8 for shared and 16 for */
+      /** Number of CPUs: 1, 2, 4, 6, 8, 10, 12, 14, 16, 32, 64 or 128, up to 8 for shared and 16 for performance CPUs unless the organization's limit is higher. */
       cpus: v.optional(v.pipe(v.number(), v.integer())),
       /** No longer supported. */
       gpu_kind: v.optional(v.string()),
@@ -103,7 +103,7 @@ const volumeItems = {
       host_dedication_id: v.optional(v.string()),
       /** Extra arguments appended to the guest kernel command line */
       kernel_args: v.optional(v.array(v.string())),
-      /** Memory in MiB that the Machine's memory limit can later be raised to without a restart, using */
+      /** Memory in MiB that the Machine's memory limit can later be raised to without a restart, using the memory endpoints. */
       max_memory_mb: v.optional(v.pipe(v.number(), v.integer())),
       /** Memory in MiB. */
       memory_mb: v.optional(v.pipe(v.number(), v.integer())),
@@ -161,7 +161,7 @@ const volumeItems = {
     immutable: true,
     value: v.string(),
   },
-  /** Place the volume on a host that has no other volume of the app with the same name in the */
+  /** Place the volume on a host that has no other volume of the app with the same name in the region, so that Machines using these volumes don't share a host. */
   RequireUniqueZone: {
     propertyType: "param",
     presence: "optional",
@@ -195,7 +195,7 @@ const volumeItems = {
     presence: "required",
     value: v.pipe(v.number(), v.integer()),
   },
-  /** With `require_unique_zone`, avoid hosts with any volume of the app in the region, not */
+  /** With `require_unique_zone`, avoid hosts with any volume of the app in the region, not just volumes with the same name. */
   UniqueZoneAppWide: {
     propertyType: "param",
     presence: "optional",
@@ -282,7 +282,7 @@ const readOutput = async (key: VolumeKey) => {
  * Untested. Replacement is disabled. Persistent disk on one host that one
  * Machine of an app can mount.
  *
- * Follows the blueprint `fly/volumes/volume` at version 1.1.0.
+ * Follows the blueprint `fly/volumes/volume` at version 1.1.1.
  */
 export const Volume = volume.defineSchema(volumeItems).defineOperations({
   create: async (params) => {

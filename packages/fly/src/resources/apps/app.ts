@@ -127,7 +127,7 @@ const readOutput = async (key: AppKey) => {
  * Untested. Replacement is disabled. Groups the Machines, volumes, addresses,
  * secrets and certificates of one application.
  *
- * Follows the blueprint `fly/apps/app` at version 1.1.0.
+ * Follows the blueprint `fly/apps/app` at version 1.1.1.
  */
 export const App = app.defineSchema(appItems).defineOperations({
   create: async (params) => {
