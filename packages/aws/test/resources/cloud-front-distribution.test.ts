@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as v from "valibot";
 import {
+  collectResourceGraph,
+  deferredOutputRef,
+  onEvaluationEnd,
   resource,
   ResourceOperationPendingError,
+  text,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { CloudFrontDistribution } from "src/resources/cloudfront";
@@ -521,6 +525,51 @@ describe("CloudFrontDistribution", () => {
     ).rejects.toThrow(`${name} of`);
     expect(fake.calls()).toEqual([]);
     expect(fake.reported()).not.toContain(secretText);
+  });
+
+  // The URL of a Worker is such a ref.
+  it.each([
+    ["whole", (host: any) => host, "late.example.com"],
+    [
+      "through map()",
+      (host: any) => host.map((name: string) => `www.${name}`),
+      "www.late.example.com",
+    ],
+    ["in text", (host: any) => text`api.${host}`, "api.late.example.com"],
+  ])(
+    "takes an origin from a resource that is built after the modules load, %s",
+    async (_name, place, expected) => {
+      await fake.deploy(() => {
+        let late: InstanceType<typeof Secret>;
+        onEvaluationEnd(() => {
+          late = new Secret("late", { config: { Name: "late.example.com" } });
+        });
+        const host = deferredOutputRef({
+          resourceId: Secret.resourceId("late"),
+          key: "Name",
+          resolve: () => late,
+        });
+        const [api, files] = config.Origins;
+        new CloudFrontDistribution("site", {
+          config: {
+            ...config,
+            Origins: [{ ...api!, DomainName: place(host) }, files!],
+          } as any,
+        });
+      });
+      expect(live!.config.Origins.Items[0].DomainName).toBe(expected);
+    },
+  );
+
+  it("doesn't check for credentials when the declaration checks are off, as in a destroy", async () => {
+    const declare = () => {
+      const secret = new Secret("secret", { config: { Name: "secret" } });
+      new CloudFrontDistribution("site", {
+        config: { ...config, Comment: secret.credentials.Value } as any,
+      });
+    };
+    await expect(collectResourceGraph(declare)).rejects.toThrow("Comment of");
+    await collectResourceGraph(declare, { declarationChecks: false });
   });
 
   it("disables, waits and then deletes", async () => {

@@ -1,19 +1,22 @@
 import {
   forEachOutputRef,
+  getActiveResourceCollection,
   isCredentialRef,
   isPlainObject,
+  onEvaluationEnd,
   type BaseResource,
 } from "@notation/resource";
 
 type AnyResourceClass = new (...args: any[]) => BaseResource;
 
 /**
- * Returns the class with a constructor that throws if a param takes a
+ * Returns the class with a check that fails the deploy if a param takes a
  * credential, except for the params in `allowed`. `reason` ends the message
  * and says why, and what to do instead.
  *
- * The constructor checks this because `rejectChange` doesn't run before the
- * first create, and the validators of a schema skip credentials.
+ * It runs before the first create, unlike `rejectChange`. The validators of a
+ * schema skip credentials. Destroy turns the check off, as it doesn't use
+ * config.
  */
 export function refuseCredentials<Class extends AnyResourceClass>(
   resourceClass: Class,
@@ -22,12 +25,19 @@ export function refuseCredentials<Class extends AnyResourceClass>(
   return class extends resourceClass {
     constructor(...args: any[]) {
       super(...args);
-      for (const [param, value] of Object.entries(this.config)) {
-        if (allowed.includes(param) || !takesCredential(value)) continue;
-        throw new Error(
-          `${param} of ${this.id} can't take a credential. ${reason}`,
-        );
-      }
+      const check = () => {
+        for (const [param, value] of Object.entries(this.config)) {
+          if (allowed.includes(param) || !takesCredential(value)) continue;
+          throw new Error(
+            `${param} of ${this.id} can't take a credential. ${reason}`,
+          );
+        }
+      };
+      const collection = getActiveResourceCollection();
+      if (!collection) check();
+      // A ref to a resource that is built once the infra modules have loaded,
+      // such as the URL of a Worker, can't be followed before that.
+      else if (collection.declarationChecks) onEvaluationEnd(check);
     }
   };
 }

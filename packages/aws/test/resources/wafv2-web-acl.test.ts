@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as v from "valibot";
 import {
   credentialMarker,
+  deferredOutputRef,
+  onEvaluationEnd,
   resource,
   ResourceDeletionRefusedError,
   ResourceOperationPendingError,
@@ -488,6 +490,24 @@ describe("WAFV2WebACL", () => {
             config: { Name: "copy", Note: source().credentials.Value as any },
           });
           return { Description: copy.outputRef("Note") };
+        },
+      ],
+      [
+        "a param of a resource that is built after the modules load",
+        () => {
+          let late: InstanceType<typeof Secret>;
+          onEvaluationEnd(() => {
+            late = new Secret("late", {
+              config: { Name: "late", Note: source().credentials.Value as any },
+            });
+          });
+          return {
+            Description: deferredOutputRef({
+              resourceId: Secret.resourceId("late"),
+              key: "Note",
+              resolve: () => late,
+            }),
+          };
         },
       ],
     ])(
