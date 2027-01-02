@@ -6,6 +6,8 @@ import {
   mapToCreatedError,
   mapToStandardCreateError,
   mapToStandardError,
+  explainUnsetSettings,
+  unsetSettings,
 } from "@notation/resource";
 import { matchError, errorMetadata } from "@notation/blueprints-core";
 import type {
@@ -14,10 +16,6 @@ import type {
   GetRegistryOutput,
 } from "@notation/blueprints-daytona/registries";
 import { registries } from "src/api/registries";
-import {
-  explainUnsetSettings,
-  unsetSettings,
-} from "src/resources/utils/unset-settings";
 
 export type RegistryKey = {
   DockerRegistryId: string;
