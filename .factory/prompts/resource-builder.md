@@ -22,7 +22,7 @@ For updates, change only what the changed facts affect. When only the followed v
 
 For any other title, fix the bug that the issue describes. Write a test that fails because of the bug before you change the code. Treat the cause and the fix in the issue as suggestions, and check them. Look for the same mistake in similar code, and fix it too if the fix is the same. Report other bugs that you find, but don't fix them. If you can't reproduce the bug, or the fix needs a decision about the design, reply `blocked` and say what you found.
 
-GitHub runs the whole test suite on the pull request, so don't run it yourself. Run only the typecheck of the package that you changed and the test files for what you changed. If GitHub Actions failed, find the error in the annotations of the failed check, and run only the test file that they name. The logs need a login, but the annotations don't:
+The whole test suite runs before each release, so don't run it yourself. Run only the typecheck of the package that you changed and the test files for what you changed. If GitHub Actions failed, find the error in the annotations of the failed check, and run only the test file that they name. The logs need a login, but the annotations don't:
 
 ```sh
 api=https://api.github.com/repos/notationlabs/notation
