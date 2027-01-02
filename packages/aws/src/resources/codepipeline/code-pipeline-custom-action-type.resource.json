@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/codepipeline/custom-action-type",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["actionOwnerFilter", "regionFilter"]
+}

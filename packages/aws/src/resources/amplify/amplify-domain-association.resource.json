@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/amplify/domain-association",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "appId": {
+      "external": true
+    },
+    "subDomainSettings": {
+      "external": true,
+      "writeOnly": true
+    },
+    "autoSubDomainIAMRole": {
+      "external": true,
+      "clear": ""
+    },
+    "certificateSettings": {
+      "external": true,
+      "required": true,
+      "writeOnly": true
+    },
+    "enableAutoSubDomain": {
+      "required": true
+    },
+    "autoSubDomainCreationPatterns": {
+      "clear": []
+    }
+  }
+}

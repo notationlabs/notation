@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/connect/contact-flow-version",
+  "level": "untested",
+  "deletes": "snapshot of the flow",
+  "omitRequests": [
+    "LastModifiedTime",
+    "LastModifiedRegion",
+    "ContactFlowVersion"
+  ],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "ContactFlowId": {
+      "external": true
+    }
+  }
+}

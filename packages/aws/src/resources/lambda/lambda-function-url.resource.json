@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/lambda/function-url",
+  "level": "untested",
+  "deletes": "address",
+  "fields": {
+    "FunctionName": {
+      "external": true
+    },
+    "Qualifier": {
+      "external": true
+    },
+    "InvokeMode": {
+      "clear": "BUFFERED"
+    }
+  }
+}

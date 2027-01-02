@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/customer-profiles/integration-workflow",
+  "level": "untested",
+  "deletes": "integration and the other resources of the workflow",
+  "tags": false,
+  "waitStates": {
+    "Status": ["NOT_STARTED", "IN_PROGRESS", "RETRY"]
+  },
+  "waitForDelete": true,
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "ObjectTypeName": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "IntegrationConfig": {
+      "external": true
+    }
+  }
+}

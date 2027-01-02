@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/apigatewayv2/product-page",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ResourceOwnerAccountId"],
+  "fields": {
+    "PortalProductId": {
+      "external": true
+    }
+  }
+}

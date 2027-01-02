@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/connect/workspace-page",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["NewPage"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "WorkspaceId": {
+      "external": true
+    },
+    "ResourceArn": {
+      "external": true
+    },
+    "Slug": {
+      "clear": ""
+    },
+    "InputData": {
+      "clear": ""
+    }
+  }
+}

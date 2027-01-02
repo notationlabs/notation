@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/connect/predefined-attribute",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Values": {
+      "required": true
+    },
+    "Purposes": {
+      "required": true
+    },
+    "AttributeConfiguration": {
+      "required": true
+    }
+  }
+}
