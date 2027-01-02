@@ -10,6 +10,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/email-routing/rule";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { emailRouting } from "src/api/email-routing";
+import { withOwnForm } from "src/resources/utils/own-form";
 
 export type EmailRoutingRuleKey = {
   ZoneId: string;
@@ -50,7 +51,6 @@ const emailRoutingRule = resource<EmailRoutingRuleSchema>({
   type: "cloudflare/email-routing/EmailRoutingRule",
   provider: "@notation/cloudflare/resources",
   deletes: false,
-  untested: true,
 });
 
 const emailRoutingRuleItems = {
@@ -197,11 +197,26 @@ const readParams = (output: NonNullable<GetRuleOutput>) => ({
   Matchers: output.matchers,
 });
 
+const readOutput = async (key: EmailRoutingRuleKey) => {
+  let output: GetRuleOutput | undefined;
+  try {
+    output = await emailRouting.getRule(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, emailRouting.getRule);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("EmailRoutingRule was not found");
+  }
+  return output;
+};
+
 /**
- * Untested. Replacement is disabled. A zone rule that matches an inbound
- * recipient and forwards, drops or routes the message to a Worker. An update
- * might remove a value that someone sets outside deploy for OwnerWorkerTag, if
- * the config leaves it out.
+ * A zone rule that matches an inbound recipient and forwards, drops or routes
+ * the message to a Worker. An update might remove a value that someone sets
+ * outside deploy for OwnerWorkerTag, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/email-routing/rule` at version 1.0.1.
  */
@@ -224,20 +239,11 @@ export const EmailRoutingRule = emailRoutingRule
       }
     },
 
-    read: async (key) => {
-      let output: GetRuleOutput | undefined;
-      try {
-        output = await emailRouting.getRule(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, emailRouting.getRule);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("EmailRoutingRule was not found");
-      }
-      return { ...key, ...readParams(output) };
+    read: async (key, _context, params) => {
+      const output = await readOutput(key);
+      return withOwnForm({ ...key, ...readParams(output) }, params, {
+        Matchers: "lowercase",
+      });
     },
 
     update: async (key, _patch, params) => {
@@ -257,6 +263,11 @@ export const EmailRoutingRule = emailRoutingRule
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EmailRoutingRule would delete it first. Until the new rule exists, Cloudflare can reject the mail for its address."
+        : undefined,
   });
 
 export type EmailRoutingRuleInstance = InstanceType<typeof EmailRoutingRule>;

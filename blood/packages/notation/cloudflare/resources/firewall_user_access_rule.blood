@@ -23,6 +23,19 @@ priv fn create_configuration(from: std.json.Value) -> blueprints.cloudflare.fire
     }
 }
 
+/// Cloudflare stores some characters as HTML, such as &amp;.
+priv fn plain_text(html: str) -> str {
+    html.replace("&lt;", "<").replace("&gt;", ">").replace("&#34;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Returns the text of the app if Cloudflare stores both as the same text.
+priv fn own_form(stored: Option<str>, own: Option<str>) -> Option<str> {
+    if stored is .Some(text) && own is .Some(wanted) && plain_text(text) == plain_text(wanted) {
+        return .Some(wanted.clone())
+    }
+    stored.clone()
+}
+
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints.cloudflare.Http } fails { notation.Fault } {
     let sent_configuration: blueprints.cloudflare.firewall.CreateUserAccessRuleInputConfiguration = create_configuration(notation.cloudflare.param(i, "Configuration"))?
     let reply = blueprints.cloudflare.firewall.create_user_access_rule(.{
@@ -48,7 +61,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprints
     let found = notation.cloudflare.found(reply, "FirewallUserAccessRule")?
     let out = notation.cloudflare.key_of(i, ["UserAccessRuleId"])
     out.insert("Mode", notation.value(found.mode.map { move x => x.text() }))
-    out.insert("Notes", notation.value(found.notes))
+    out.insert("Notes", notation.value(own_form(found.notes, notation.cloudflare.param(i, "Notes").as_str())))
     out
 }
 

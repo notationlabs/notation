@@ -1,6 +1,6 @@
 {
   "blueprint": "cloudflare/email-routing/rule",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "newKeyEvidence": "Cloudflare documents that several rules can use the same pattern, and that only the first of them handles the mail. So a create makes another rule, and doesn't return the one that exists. Only the ID that Cloudflare assigns identifies a rule.",
   "fields": {
@@ -31,6 +31,13 @@
     },
     "actions": {
       "external": true
+    },
+    "matchers": {
+      "storedAs": {
+        "form": "lowercase",
+        "evidence": "The live API returns the address of a matcher in lowercase."
+      }
     }
-  }
+  },
+  "rejectReplacement": "Replacing this EmailRoutingRule would delete it first. Until the new rule exists, Cloudflare can reject the mail for its address."
 }

@@ -73,6 +73,13 @@ An AWS field can hold bytes, such as a certificate. Set `text: true` if its valu
 
 Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. For providers other than AWS and Cloudflare, use it too for an object to which the provider adds its own defaults, because deploy would update the resource each time. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
 
+Cloudflare can return an input in another form than the request had, and deploy would then update the resource each time. If a live test shows this, use one of these, with the evidence:
+
+- `storedAs: { "form": "html", "evidence": "…" }` if Cloudflare stores characters such as `&` as HTML, or the form `"lowercase"` if it ignores the case. The read returns the value from the config if both have the same form. Blood supports only `"html"`.
+- `addedMembers: { "webhooks[].name": "<evidence>" }` if Cloudflare adds a member that the blueprint lacks to an object. The read leaves it out.
+
+Use `resetByUpdate` on a Cloudflare input that the resource's only update resets and can't send, such as `paused` of a Zone Lockdown rule. Its text is the evidence. Deploy then refuses an update if the config has a value other than the default, or if the live resource has one that the blueprint returns. Deploy can't see a value that the blueprint doesn't return, so say in the docs that an update loses it.
+
 ## 404 answers
 
 A 404 can mean that the resource is missing, but also that its parent is missing or that the token can't see it. If deploy takes the last two for a missing resource, it creates the resource again. So codegen asks for `notFoundEvidence` if the blueprint of another provider doesn't say what a 404 means.

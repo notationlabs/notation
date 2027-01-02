@@ -1,14 +1,17 @@
 {
   "blueprint": "cloudflare/pages/domain",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "fields": {
     "account_id": {
       "rejectReplace": "A custom domain can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
     },
-    "project_name": { "external": true },
+    "project_name": {
+      "external": true
+    },
     "name": {
       "pattern": "^([a-zA-Z0-9][\\-a-zA-Z0-9]*\\.)+[\\-a-zA-Z0-9]{2,20}$"
     }
-  }
+  },
+  "rejectReplacement": "Replacing this PagesDomain would detach the domain. The website isn't available at it until Cloudflare has checked the new one and issued a certificate."
 }
