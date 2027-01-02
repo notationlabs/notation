@@ -135,6 +135,8 @@ export const archive = new WorkMailImpersonationRole("mail:archive", {
 
 A rule with `"DENY"` wins over one with `"ALLOW"`, and a user without a matching rule can't be impersonated. **A rule without `TargetUsers` or `NotTargetUsers` covers every user.** Mailboxes can take 5 minutes to follow a change.
 
+**An update can undo a limit that someone set in the console.** Each update sends `Type` and all the `Rules` in your code, so a user that someone took out can be impersonated again. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
+
 ## Mobile device access rule
 
 ```ts [infra/mail.ts]
@@ -153,6 +155,8 @@ export const noAndroid = new WorkMailMobileDeviceAccessRule("mail:android", {
 The rule applies to phones that sync with ActiveSync. The conditions are `DeviceTypes`, `DeviceModels`, `DeviceOperatingSystems` and `DeviceUserAgents`, and each has a version that starts with `Not`. All conditions of a rule must match, and a value matches the start of the text.
 
 **An organization without any rule blocks every phone.** A new organization has a rule that allows all. Keep it, or another rule with the effect `"ALLOW"`. Phones can take 5 minutes to follow a change.
+
+**An update can undo a limit that someone set in the console.** Each update sends all the conditions in your code, so a device that someone took out of the rule can come back. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
 ## Availability configuration
 
@@ -198,6 +202,8 @@ export const imap = new WorkMailAccessControlRule("mail:imap", {
 ```
 
 `Actions`, `IpRanges`, `UserIds` and `ImpersonationRoleIds` say when the rule applies. `NotActions`, `NotIpRanges`, `NotUserIds` and `NotImpersonationRoleIds` say when it doesn't. Deploy removes a condition that you remove from your code, so the rule can then apply to more users. Mail clients can take 5 minutes to follow a change.
+
+**An update can undo a limit that someone set in the console.** Each update sends all the conditions in your code, so an IP range or a user that someone took out of the rule can come back. If you also changed the code of the resource, plan doesn't show this. If someone added a condition that your code doesn't have, an update keeps it. But if a deploy that adds the same condition fails, and you then remove it from your code, the next deploy also removes the condition that someone else added. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
 **An organization without any rule blocks every mailbox.** A new organization has a rule that allows everyone. Keep it, or another rule with the effect `"ALLOW"`, when you destroy a rule.
 

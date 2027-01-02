@@ -14,8 +14,14 @@ import {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { gateway } from "src/api/gateway";
+import {
+  lostSettings,
+  refuseLostSettings,
+  type Limits,
+} from "src/resources/utils/lost-limits";
 import { hideSentBack } from "src/resources/utils/sent-back";
 import {
+  lostUnmanaged,
   readSettings,
   unmanagedSettings,
   withUnmanaged,
@@ -379,6 +385,27 @@ const keyRequest = (key: GatewayRuleKey) => ({
   rule_id: key.RuleId,
 });
 
+const limits: Limits<GatewayRuleUpdateParams> = {
+  names: [
+    "Traffic",
+    "Identity",
+    "DevicePosture",
+    "RuleSettings",
+    "Schedule",
+    "Expiration",
+  ],
+  isLooser: (path, value) =>
+    [
+      "RuleSettings.allow_child_bypass",
+      "RuleSettings.bypass_parent_rule",
+      "RuleSettings.insecure_disable_dnssec_validation",
+    ].includes(path) ||
+    (path === "RuleSettings.untrusted_cert.action" &&
+      value === "pass_through") ||
+    // The default. Without `v2`, Cloudflare ignores members such as `copy`.
+    (path === "RuleSettings.biso_admin_controls.version" && value === "v1"),
+};
+
 const ruleRequest = (
   params: GatewayRuleUpdateParams,
 ): Omit<CreateRuleInput, "account_id"> => ({
@@ -408,6 +435,40 @@ function readExpiration(
     return { ...expiration, expires_at: desired!.expires_at };
   }
   return expiration;
+}
+
+const readLimits = (
+  rule: GetRuleOutput,
+  params?: Partial<GatewayRuleUpdateParams>,
+) => ({
+  Traffic: rule.traffic || undefined,
+  Identity: rule.identity || undefined,
+  DevicePosture: rule.device_posture || undefined,
+  RuleSettings: readSettings(
+    settingsSchema,
+    rule.rule_settings,
+    params?.RuleSettings,
+  ),
+  Schedule: readSettings(scheduleSchema, rule.schedule, params?.Schedule),
+  Expiration: readExpiration(rule.expiration, params?.Expiration),
+});
+
+function readRule(
+  key: GatewayRuleKey,
+  rule: GetRuleOutput,
+  params?: GatewayRuleUpdateParams,
+) {
+  return {
+    ...key,
+    RuleName: rule.name,
+    Action: rule.action,
+    Enabled: rule.enabled ?? false,
+    Filters: rule.filters,
+    ...readLimits(rule, params),
+    Description: rule.description || undefined,
+    // Cloudflare chooses one if config has none.
+    Precedence: params?.Precedence === undefined ? undefined : rule.precedence,
+  };
 }
 
 // The blueprint has no error for a missing rule.
@@ -457,42 +518,41 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
     if (!rule || rule.deleted_at) {
       throw new ResourceNotFoundError("Gateway rule was not found");
     }
-    return {
-      ...key,
-      RuleName: rule.name,
-      Action: rule.action,
-      Enabled: rule.enabled ?? false,
-      Filters: rule.filters,
-      Traffic: rule.traffic || undefined,
-      Identity: rule.identity || undefined,
-      DevicePosture: rule.device_posture || undefined,
-      Description: rule.description || undefined,
-      // Cloudflare chooses one if config has none.
-      Precedence:
-        params?.Precedence === undefined ? undefined : rule.precedence,
-      RuleSettings: readSettings(
-        settingsSchema,
-        rule.rule_settings,
-        params?.RuleSettings,
-      ),
-      Schedule: readSettings(scheduleSchema, rule.schedule, params?.Schedule),
-      Expiration: readExpiration(rule.expiration, params?.Expiration),
-    };
+    return readRule(key, rule, params);
   },
 
   // The PUT removes what the request leaves out. So it also sends the settings
   // that only Cloudflare has, and the precedence if config has none.
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params, state) => {
     let kept: Record<string, unknown> = {};
     try {
       const rule = await gateway.getRule(keyRequest(key));
       kept = unmanagedSettings(settingsSchema, rule.rule_settings);
       const settings = withUnmanaged(settingsSchema, params.RuleSettings, kept);
+      const schedule = withUnmanaged(
+        scheduleSchema,
+        params.Schedule,
+        unmanagedSettings(scheduleSchema, rule.schedule),
+      );
+      // Without an expression, for example, an allow rule matches everyone.
+      const change = { patch, params, state };
+      // The code can have removed a time that it wrote in another form.
+      const written = {
+        Schedule: params.Schedule ?? state.Schedule,
+        Expiration: params.Expiration ?? state.Expiration,
+        RuleSettings: params.RuleSettings,
+      };
+      const names = [
+        ...lostSettings(readLimits(rule, written), change, limits),
+        ...lostUnmanaged(kept, settings, "RuleSettings"),
+      ];
+      refuseLostSettings(`The Gateway rule ${rule.name}`, names);
       await gateway.replaceRule({
         ...keyRequest(key),
         ...ruleRequest(params),
         precedence: params.Precedence ?? rule.precedence,
         rule_settings: Object.keys(settings).length ? settings : undefined,
+        schedule: Object.keys(schedule).length ? schedule : undefined,
       });
     } catch (error) {
       throw hideSentBack(mapToStandardError(error), kept);

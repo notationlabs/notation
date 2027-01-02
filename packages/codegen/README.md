@@ -365,6 +365,14 @@ The meaning of a setting can depend on another one. For example, the method of a
 }
 ```
 
+If the setting has a `default`, the plan compares it, and the update sends the default instead of what someone else has set. For a setting of Cloudflare that limits access, set `refuseLoss`. An update then fails if it would remove the setting, or an entry of its list, that the config never had. The error names the setting:
+
+```json
+"fields": {
+  "require": { "default": [], "clear": [], "refuseLoss": true }
+}
+```
+
 ## Lists without an order
 
 Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:

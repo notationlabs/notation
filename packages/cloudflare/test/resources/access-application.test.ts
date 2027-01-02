@@ -45,10 +45,14 @@ const bodyOf = (index: number) => JSON.parse(calls[index]!.body as string);
 const methods = () => calls.map(({ method }) => method);
 
 /** Updates the application that Cloudflare returns as `current`. */
-async function update(current: object, overrides: object = {}) {
+async function update(
+  current: object,
+  overrides: object = {},
+  state: object = {},
+) {
   mockFetch(() => ok({ ...stored, ...current }));
   const params = await paramsOf(overrides);
-  await appWith().update!(key, params, params, {} as never);
+  await appWith().update!(key, params, params, state as never);
 }
 
 beforeEach(() => {
@@ -191,6 +195,7 @@ describe("update", () => {
     await update(
       { policies: [linked("p1", 1), linked("p2", 2)] },
       { Policies: ids },
+      { Policies: ["p1", "p2"] },
     );
 
     expect(bodyOf(1).policies).toEqual(ids.map((id) => ({ id })));
@@ -198,7 +203,11 @@ describe("update", () => {
 
   it("refuses to change the list when the application has its own policies", async () => {
     await expect(
-      update({ policies: [linked("p1", 1), own] }, { Policies: [] }),
+      update(
+        { policies: [linked("p1", 1), own] },
+        { Policies: [] },
+        { Policies: ["p1"] },
+      ),
     ).rejects.toThrow("also has policies of its own: Ops (own)");
     expect(methods()).toEqual(["GET"]);
   });

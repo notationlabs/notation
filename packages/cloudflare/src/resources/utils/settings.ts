@@ -111,3 +111,24 @@ function merge(schema: Shape, config: Settings, rest: Settings): Settings {
   }
   return merged;
 }
+
+/**
+ * Returns the names of the unmanaged members that an update doesn't send back,
+ * because they are inside an object that config doesn't have.
+ */
+export function lostUnmanaged(
+  rest: Settings,
+  sent: Settings,
+  path: string,
+): string[] {
+  return Object.entries(rest).flatMap(([name, value]) => {
+    if (isUnset(value)) return [];
+    const inner = `${path}.${name}`;
+    if (!Object.hasOwn(sent, name)) {
+      return isSettings(value) ? lostUnmanaged(value, {}, inner) : [inner];
+    }
+    return isSettings(value) && isSettings(sent[name])
+      ? lostUnmanaged(value, sent[name], inner)
+      : [];
+  });
+}

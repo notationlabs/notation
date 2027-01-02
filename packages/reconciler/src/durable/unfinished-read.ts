@@ -70,7 +70,11 @@ export async function* finishRead(
   assertRequiredOutputs(resource, output);
   resource.setOutput(output);
   const { needsRead: _, pendingDelete: _deleted, ...settled } = node;
-  const observed = { ...settled, output: resource.toState(output) };
+  const observed = {
+    ...settled,
+    output: resource.toState(output),
+    hasLateOutput: true,
+  };
   if (!opts.dryRun) {
     yield* session.persist(
       toPersistedState(observed, node.dependsOn ?? []),
