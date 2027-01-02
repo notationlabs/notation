@@ -12,7 +12,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
-import { checkGenerated, generateFile } from "../src/generate.ts";
+import {
+  checkGenerated,
+  generateFile,
+  resourceTypes,
+} from "../src/generate.ts";
 import {
   awsClientClass,
   isOptionalService,
@@ -2285,6 +2289,56 @@ describe("a list whose order has no meaning", () => {
         new Map([[eksTags.id, eksTags]]),
       ),
     ).toThrow("deploy doesn't compare it with a read");
+  });
+});
+
+describe("a resource that has to go before another one", () => {
+  const gateway = loadBlueprint(
+    join(repo, `${awsInstalled}ec2/egress-only-internet-gateway.json`),
+  );
+  const ec2Tags = loadBlueprint(join(repo, `${awsInstalled}ec2/tag.json`));
+  const types = resourceTypes(join(repo, "packages/aws"));
+  const evidence =
+    "AWS refuses to delete a VPC that has an egress-only internet gateway, as the user guide of Amazon VPC says.";
+  const code = (blocksDeleteOf?: Record<string, string>, known = types) =>
+    generate(
+      gateway,
+      {
+        blueprint: gateway.id,
+        deletes: false,
+        replayToken: "ClientToken",
+        newKeyEvidence: "A new token makes a new gateway.",
+        omitRequests: ["DryRun", "EgressOnlyInternetGatewayIds"],
+        fields: { VpcId: { external: true } },
+        blocksDeleteOf,
+      },
+      new Map([[ec2Tags.id, ec2Tags]]),
+      true,
+      known,
+    ).code;
+
+  it("names the type, without an import of its service", () => {
+    expect(code()).not.toContain("blocksDeleteOf");
+    const named = code({ "aws/ec2/EC2Vpc": evidence });
+    expect(named).toMatch(
+      /blocksDeleteOf: \[\n    \/\/ AWS refuses [^]+?\n    "aws\/ec2\/EC2Vpc",\n  \],/,
+    );
+    expect(named).not.toContain("EC2Vpc }");
+  });
+
+  it("needs evidence, a type of the package, and a reference to it", () => {
+    expect(() => code({ "aws/ec2/EC2Vpc": " " })).toThrow();
+    expect(() => code({ "aws/ec2/Vpc": evidence })).toThrow(
+      "aws/ec2/Vpc, which isn't the type of a resource in the package",
+    );
+    expect(() => code({ "aws/ec2/EC2Subnet": evidence })).toThrow(
+      "Remove aws/ec2/EC2Subnet from blocksDeleteOf, because the blueprint has no input that refers to it",
+    );
+  });
+
+  it("finds the blueprints of a class with another name", () => {
+    expect(types.get("aws/s3/Bucket")).toContain("aws/s3/bucket");
+    expect(types.get("aws/ec2/EC2Vpc")).toEqual(["aws/ec2/vpc"]);
   });
 });
 

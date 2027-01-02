@@ -154,6 +154,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     unordered: {},
     secrets: {},
     sendValues: [],
+    blocksDeleteOf: {},
     laterReadEvidence: {},
     outputs: [],
     fields,
@@ -281,6 +282,10 @@ it("refuses an object whose members the SDK can't send", () => {
 
 it.each<[string, (b: Blueprint, s: Decisions) => void]>([
   ["deletionRefused", (_, s) => (s.deletionRefused = "Remove its clients.")],
+  [
+    "blocksDeleteOf",
+    (_, s) => (s.blocksDeleteOf = { "cloudflare/r2/R2Bucket": "It does." }),
+  ],
   ["outputs other than the key", (_, s) => (s.outputs = ["created_at"])],
   ["null as the default", (_, s) => (s.fields.comment = { default: null })],
   [

@@ -43,6 +43,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
 | `beforeDelete`                                       | A call that an AWS delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                                     |
+| `blocksDeleteOf`                                     | The types of the resources that can't be deleted while this one exists, each with the evidence. See [deletes in order](#deletes-in-order)                                                                                                                                                 |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
 | `completeList`                                       | For providers other than AWS, the evidence that deploy sees every entry of a list without pages that codegen can follow. See [lists](#reads-that-find-the-resource-in-a-list)                                                                                                             |
@@ -217,6 +218,25 @@ The delete reads the resource, and makes the call if the field in `when` has one
 The resource still exists after the call, so its state then, such as `INACTIVE`, can't be in `deletedStates`. Codegen checks this only if the blueprint says how to poll the call. With the wrong state there, an interrupted delete would leave the resource behind.
 
 Use `false` if the call would stop or remove something that a person should decide about. The delete then fails in these states. Codegen refuses a call that turns off a protection against deletion, because the protection is there to make a delete fail. For a Cloudflare resource, `false` is the only answer.
+
+## Deletes in order
+
+Some resources can't be deleted while another resource uses them. For example, AWS refuses to delete a VPC that has an egress-only internet gateway. Destroy always deletes the gateway first, because its config refers to the VPC. But if a change replaces the VPC, deploy leaves the gateway in place, and AWS refuses to delete the VPC. Name the type of the VPC in the decisions of the gateway, with the evidence:
+
+```json
+"blocksDeleteOf": {
+  "aws/ec2/EC2Vpc": "AWS refuses to delete a VPC that has an egress-only internet gateway, as the user guide of Amazon VPC says."
+}
+```
+
+Deploy then deletes the gateway before the VPC, and creates it again after the new VPC. So name only a resource
+
+- that the provider refuses to delete while this one exists, or
+- whose delete also removes this one, so that it has to be created again.
+
+Without such evidence, leave it out, because deploy would delete this resource for no reason. That can lose data or interrupt traffic. A reference alone isn't evidence, and neither is a `whenDeleted` in the blueprint that says something else, such as that this resource keeps the ID of the deleted one. Loss protection still applies. If this resource can't be replaced, deploy refuses to replace the other one too, before it deletes anything.
+
+The name is the `type` in the other resource's module. Codegen refuses a type that the package doesn't have. It also refuses one that no input refers to, because deploy finds the resources by the references in the config. For example, a load balancer names its subnets and security groups, but not the VPC, which AWS derives from the subnets.
 
 ## Secrets
 
@@ -400,6 +420,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - A secret inside another value
 - AWS resources, because the Blood SDK has only Cloudflare calls
 - `deletionRefused`
+- `blocksDeleteOf`
 - `rejectClear`
 - A key that the provider doesn't assign, a key inside another value, and `outputs`
 - `null` as a `default` or `clear`
