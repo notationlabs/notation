@@ -6,3 +6,6 @@ export * from "./amazon-route53-traffic-policy-instance";
 export * from "./amazon-route53-vpc-association-authorization";
 export * from "./route53-traffic-policy-version";
 export * from "./amazon-route53-reusable-delegation-set";
+export * from "./amazon-route53-cidr-collection";
+export * from "./amazon-route53-dnssec";
+export * from "./amazon-route53-key-signing-key";

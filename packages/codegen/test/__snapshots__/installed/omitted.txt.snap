@@ -529,6 +529,16 @@ aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Marker, which no field maps
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out MaxRecords, which no field maps. 20 to 100. The default is 100.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out IncludeShared, which no field maps. Also return snapshots shared with this account.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out IncludePublic, which no field maps. Also return public snapshots.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out Filters, which no field maps. Filters on the results.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out Filters[].Name, which no field maps, though DescribeDBClusterSnapshots requires it
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out Filters[].Values, which no field maps, though DescribeDBClusterSnapshots requires it
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out MaxRecords, which no field maps. Page size.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out Marker, which no field maps. Token of the next page.
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out DBClusterIdentifier, since the request is built from the key
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out DbClusterResourceId, since the request is built from the key
+aws/rds/db-cluster-snapshot read: DescribeDBClusterSnapshots leaves out SnapshotType, since the request is built from the key
 aws/rds/db-cluster create: CreateDBCluster leaves out PreSignedUrl, which no field maps. A pre-signed URL for a cross-Region replica of an encrypted source in AWS GovCloud.
 aws/rds/db-cluster create: CreateDBCluster leaves out EnableLimitlessDatabase, which no field maps. No longer used.
 aws/rds/db-cluster create: CreateDBCluster leaves out DBSystemId, which no field maps. Reserved for future use.
@@ -583,6 +593,16 @@ aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Filters[].
 aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBParameterGroups requires it
 aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out Marker, which no field maps
 aws/rds/db-parameter-group read: DescribeDBParameterGroups leaves out MaxRecords, which no field maps. 20 to 100. The default is 100.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out IncludeShared, which no field maps. Also return snapshots shared with this account.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out IncludePublic, which no field maps. Also return public snapshots.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out Filters, which no field maps. Filters on the results.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out Filters[].Name, which no field maps, though DescribeDBSnapshots requires it
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out Filters[].Values, which no field maps, though DescribeDBSnapshots requires it
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out MaxRecords, which no field maps. Page size.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out Marker, which no field maps. Token of the next page.
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out DBInstanceIdentifier, since the request is built from the key
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out DbiResourceId, since the request is built from the key
+aws/rds/db-snapshot read: DescribeDBSnapshots leaves out SnapshotType, since the request is built from the key
 aws/redshift-serverless/namespace delete: DeleteNamespace leaves out finalSnapshotName, which no field maps. The name of the snapshot to be created before the namespace is deleted.
 aws/redshift-serverless/namespace delete: DeleteNamespace leaves out finalSnapshotRetentionPeriod, which no field maps. How long to retain the final snapshot.
 aws/redshift-serverless/namespace update: UpdateNamespace leaves out logDestinationType, which no field maps. The destination for the log data.

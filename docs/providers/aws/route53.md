@@ -14,6 +14,9 @@ Route 53 answers DNS queries for your domains. A hosted zone holds the DNS recor
 | [`AmazonRoute53TrafficPolicyInstance`](#traffic-policy-instance) | The records that a traffic policy makes for a name | **Untested** |
 | [`AmazonRoute53VPCAssociationAuthorization`](#vpc-association-authorization) | Lets a VPC of another account use a private zone | **Untested** |
 | [`AmazonRoute53ReusableDelegationSet`](#reusable-delegation-set) | Name servers that several zones share | **Untested** |
+| [`AmazonRoute53KeySigningKey`](#dnssec) | A key that DNSSEC needs to sign a zone | **Untested** |
+| [`AmazonRoute53DNSSEC`](#dnssec) | Whether Route 53 signs the answers of a zone | **Untested** |
+| [`AmazonRoute53CidrCollection`](#cidr-collection) | A named list of IP ranges for IP-based routing | **Untested** |
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -303,6 +306,105 @@ export const shopZone = new AmazonRoute53HostedZone("shop-zone", {
 
 Deploy refuses a change of both parameters. Route 53 refuses to delete a set that a zone uses. If you delete the set, a new one gets other name servers.
 
+## DNSSEC
+
+DNSSEC lets resolvers check that the answers for your domain are genuine. Three things work together:
+
+1. A **key-signing key** of the zone, which uses a KMS key of yours.
+2. The **signing** of the zone, which adds a signature to every answer.
+3. A **DS record** in the parent zone, such as `com`, which tells resolvers to trust the key. You add it at your registrar.
+
+**While the DS record exists, resolvers that check DNSSEC refuse every answer that the key didn't sign.** So if the signing or the key goes away first, your domain is unreachable for their users until the DS record has expired everywhere. Notation can't see the DS record, and can't add or remove it for you.
+
+This creates a key and signs the public zone of `example.com`:
+
+```ts [infra/dns.ts]
+import {
+  AmazonRoute53DNSSEC,
+  AmazonRoute53KeySigningKey,
+} from "@notation/aws/resources/route53";
+
+export const signingKey = new AmazonRoute53KeySigningKey("signing-key", {
+  config: {
+    HostedZoneId: zone.outputRef("Id"),
+    Name: "main",
+    KmsArn:
+      "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+  },
+});
+
+export const signing = new AmazonRoute53DNSSEC("signing", {
+  config: {
+    // From the key, not from the zone, so that deploy creates the key first
+    HostedZoneId: signingKey.outputRef("HostedZoneId"),
+  },
+});
+```
+
+`AmazonRoute53KeySigningKey` has these parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required, can't change. A public zone |
+| `Name` | Required, can't change. 3 to 128 letters, digits and underscores |
+| `KmsArn` | Required, can't change. A KMS key in `us-east-1` with the key spec `ECC_NIST_P256` and the usage `SIGN_VERIFY`. Its policy must let `dnssec-route53.amazonaws.com` use it. Each key-signing key needs its own |
+| `Status` | `"ACTIVE"`, which is the default, or `"INACTIVE"` |
+
+The output `DSRecord` is the record to add at the registrar. Some registrars ask for its parts, which are the outputs `KeyTag`, `SigningAlgorithmType`, `DigestAlgorithmType` and `DigestValue`, or for the `PublicKey`. `DNSKEYRecord` is the record of the key in your own zone.
+
+`AmazonRoute53DNSSEC` has these parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required, can't change |
+| `ServeSignature` | `"SIGNING"`, which is the default, or `"NOT_SIGNING"` |
+
+Deploy waits until all name servers of Route 53 have a change. It takes over signing that is already on, but never a key that it didn't create.
+
+### Turn DNSSEC on
+
+1. Lower the TTLs of your records, and wait until the old TTLs are over. If something goes wrong, resolvers then forget it sooner.
+2. Deploy the key and the signing.
+3. Wait until the longest TTL of the zone is over, so that no resolver has an answer without a signature.
+4. Add the `DSRecord` at the registrar.
+
+### Turn DNSSEC off
+
+1. **Remove the DS record at the registrar first.**
+2. Wait until the TTL of the DS record is over.
+3. Set `ServeSignature: "NOT_SIGNING"` and deploy.
+4. Remove both resources and deploy again.
+
+Deploy and destroy refuse to delete `AmazonRoute53DNSSEC` while the zone is signing, and to delete an active key of a zone that is signing. Route 53 itself refuses to turn off the signing or a key when it finds the DS record in the parent zone. **It can't know that resolvers still have a removed DS record in their cache**, so the wait in step 2 is up to you.
+
+### Change the key
+
+Use a separate deploy for each step that changes your code:
+
+1. Declare a second key with its own ID, `Name` and `KmsArn`, and deploy.
+2. Add its `DSRecord` at the registrar, next to the old one. Wait until the TTL of the DS record is over.
+3. Remove the old DS record at the registrar, and wait for its TTL again.
+4. Set the old key to `Status: "INACTIVE"` and deploy. If `AmazonRoute53DNSSEC` takes its `HostedZoneId` from the old key, take it from the new one.
+5. Remove the old key and deploy.
+
+**Don't disable or delete the KMS key of a key that is in use.** Route 53 then can't sign, and reports `ACTION_NEEDED` or `INTERNAL_FAILURE`. Deploy fails with the message of Route 53 and changes nothing. Repair the key in Route 53, then deploy again. AWS bills the KMS key.
+
+## CIDR collection
+
+IP-based routing answers a query by the address of the client. A CIDR collection has a name and a list of locations, each with its IP ranges, which record sets can use:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53CidrCollection } from "@notation/aws/resources/route53";
+
+export const offices = new AmazonRoute53CidrCollection("offices", {
+  config: { Name: "offices" },
+});
+```
+
+`Name` is required, and has up to 64 letters, digits, `-` and `_`. Deploy refuses to change it, and refuses a name that a collection of the account already has. The outputs are `Id` and `Arn`.
+
+**Notation doesn't manage the locations and IP ranges yet.** A new collection is empty, so add them with another tool, such as the AWS console. Deploy leaves them as they are. Route 53 refuses to delete a collection that still has IP ranges, so delete them yourself before you destroy the collection.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -317,3 +419,6 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Traffic policy instance | `CreateTrafficPolicyInstance`, `GetTrafficPolicyInstance`, `UpdateTrafficPolicyInstance`, `DeleteTrafficPolicyInstance` |
 | VPC association authorization | `CreateVPCAssociationAuthorization`, `ListVPCAssociationAuthorizations`, `DeleteVPCAssociationAuthorization` |
 | Reusable delegation set | `CreateReusableDelegationSet`, `GetReusableDelegationSet`, `DeleteReusableDelegationSet` |
+| DNSSEC key | `CreateKeySigningKey`, `GetDNSSEC`, `ActivateKeySigningKey`, `DeactivateKeySigningKey`, `DeleteKeySigningKey`, `GetChange` |
+| DNSSEC signing | `EnableHostedZoneDNSSEC`, `DisableHostedZoneDNSSEC`, `GetDNSSEC`, `GetChange` |
+| CIDR collection | `CreateCidrCollection`, `ListCidrCollections`, `DeleteCidrCollection` |
