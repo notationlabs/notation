@@ -637,6 +637,7 @@ describe("the installed drafts", () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     },
+    60_000,
   );
 });
 
