@@ -68,6 +68,8 @@ const projectItems = {
     presence: "required",
     immutable: true,
     secondaryKey: true,
+    rejectReplace: () =>
+      "Notation can't move a Railway project to another workspace. Put WorkspaceId back, or add a Project with another ID",
     value: v.string(),
   },
   ProjectId: {
@@ -212,7 +214,7 @@ const readOutput = async (key: ProjectKey) => {
  * Untested. Replacement is disabled. A container for the environments,
  * services, volumes and buckets of an application.
  *
- * Follows the blueprint `railway/projects/project` at version 1.0.0.
+ * Follows the blueprint `railway/projects/project` at version 1.1.0.
  */
 export const Project = project.defineSchema(projectItems).defineOperations({
   create: async (params) => {

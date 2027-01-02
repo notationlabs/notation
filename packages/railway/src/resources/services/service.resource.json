@@ -1,0 +1,38 @@
+{
+  "blueprint": "railway/services/service",
+  "level": "untested",
+  "name": "Service",
+  "deletes": false,
+  "secrets": {
+    "hasHiddenRegistryCredentialsFromTemplate": false
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "source": {
+      "rejectClear": "Notation can't disconnect a Railway service from its source yet. Disconnect it in Railway",
+      "membersEvidence": "Railway's API schema describes serviceConnect as \"Connect a service to a source\". A service has one source, which is an image or a repository, so the call replaces it.",
+      "writeOnly": true
+    },
+    "name": {
+      "required": true
+    },
+    "icon": {
+      "rejectClear": "Notation can't remove Icon yet. Set a value instead of removing it"
+    },
+    "branch": {
+      "rejectClear": "Notation can't remove Branch yet. Set a value instead of removing it",
+      "writeOnly": true
+    }
+  },
+  "updateCalls": ["Mutation.serviceUpdate", "Mutation.serviceConnect"],
+  "readCall": "Query.project",
+  "keyFields": ["projectId"],
+  "omitFields": ["kind", "variables", "registryCredentials"],
+  "newKeyEvidence": "Railway's API schema describes serviceCreate as \"Creates a new service.\"",
+  "omitRequests": ["environmentId"]
+}

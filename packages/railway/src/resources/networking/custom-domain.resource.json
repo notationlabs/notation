@@ -1,0 +1,37 @@
+{
+  "blueprint": "railway/networking/custom-domain",
+  "level": "untested",
+  "name": "CustomDomain",
+  "deletes": false,
+  "secrets": {
+    "status.verificationToken": false
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    },
+    "targetPort": {
+      "rejectClear": "Notation can't remove TargetPort yet. Set a value instead of removing it"
+    }
+  },
+  "deletedStates": {
+    "syncStatus": ["DELETED"]
+  },
+  "waitStates": {
+    "syncStatus": ["CREATING", "UPDATING", "DELETING", "UNSPECIFIED"]
+  },
+  "failedStates": {
+    "syncStatus": []
+  },
+  "readCall": "Query.domains.customDomains",
+  "keyFields": ["environmentId", "serviceId"],
+  "completeList": "Railway's API schema describes the query as \"All domains for a service instance\", and it takes no paging parameters.",
+  "waitForDelete": true,
+  "outputs": ["status"]
+}
