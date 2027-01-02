@@ -893,6 +893,15 @@ function generatedParams(
       ({ call }) =>
         call.onOmittedFields !== "kept" && !unchangedBy(field, call),
     );
+  // An update can require a field that the config leaves out. It then sends the
+  // value that clears the field, or is made only when this field changes.
+  const alwaysSent = (path: string, call: Call) =>
+    spec.fields[path]?.clear !== undefined ||
+    (spec.fields[path]?.rejectClear !== undefined &&
+      sentFields(index, call).every(
+        (other) =>
+          other === path || keys.includes(other) || !inputs.includes(other),
+      ));
   const steps = context.operations.get("update")?.steps ?? [];
   const updateCalls = blueprint.calls.filter((call) =>
     steps.some((step) => namesCall(step.oneOfCalls, call.name)),
@@ -1056,7 +1065,11 @@ function generatedParams(
       propertyType: "param",
       required:
         isRequiredBy(field, create.call.name) ||
-        updates.some((op) => isRequiredBy(field, op.call.name)),
+        updates.some(
+          (op) =>
+            isRequiredBy(field, op.call.name) &&
+            !(changes.includes(op) && alwaysSent(path, op.call)),
+        ),
       immutable,
       update: changes[0],
       todos: [],
@@ -3900,6 +3913,9 @@ function updateSource(
       const choice = spec.fields[param.path];
       if (choice?.clear !== undefined) {
         return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
+      }
+      if (choice?.rejectClear && isRequiredBy(param.field, update.call.name)) {
+        return `params.${param.name}!`;
       }
       return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
     }

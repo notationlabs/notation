@@ -1233,6 +1233,24 @@ describe("what an AWS service does without a word", () => {
     expect(change({ Config: "a" }, unknown)).toBeUndefined();
     expect(change({ Config: "a" }, {}, true)).toContain("would delete its");
 
+    // The update is made only when Config changes, so it always has a value.
+    const requires = structuredClone(b);
+    named(requires, "Config").requiredBy = [{ call: "UpdateGroup" }] as never;
+    expect(choose(requires, choice(keep))).toMatch(
+      /presence: "optional"[^]+Config: params\.Config!/,
+    );
+    expect(choose(requires, choice({ clear: "" }))).toMatch(
+      /presence: "optional"[^]+Config: params\.Config \?\? ""/,
+    );
+    const other = { ...named(requires, "Config"), name: "Color" };
+    requires.fields.push({ ...other, requiredBy: undefined } as never);
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(requires, name).sends.push({ path: "Color", field: "Color" });
+    }
+    expect(() => choose(requires, choice(keep))).toThrow(
+      "Leave out rejectClear for Config",
+    );
+
     const needless = "Leave out rejectClear for Config";
     for (const other of [{ required: true }, { clear: "" }, { default: "" }]) {
       expect(() => choose(b, choice({ ...keep, ...other }))).toThrow(needless);
