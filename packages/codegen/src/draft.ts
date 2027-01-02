@@ -721,7 +721,7 @@ export function generate(
   }
   if (valueOnCreate && chosenKey && !spec.acceptCreateRace) {
     unsupported(
-      `With ${valueOnCreate.path}, ${create.call.name} might overwrite or return an existing resource${raceAdvice(chosenKey)}`,
+      `With ${valueOnCreate.path}, ${create.call.name} might overwrite or return an existing resource${raceAdvice(chosenKey, blueprint)}`,
     );
   }
   // The service assigns the key, so the read before the create looks for
