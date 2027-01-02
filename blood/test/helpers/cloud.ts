@@ -797,6 +797,22 @@ export class FakeCloud {
           : [],
       });
     }
+    // Cloudflare deploys a new version that also has the secret.
+    if (api === "scripts" && part === "secrets" && method === "PUT") {
+      const secrets = new Map(this.workerSecrets.get(version!.id));
+      secrets.set(input.name, input.text);
+      worker.version = {
+        ...version!,
+        id: `version-${++this.#ids}`,
+        bindings: [...version!.bindings, input],
+      };
+      this.versions.set(name, [
+        worker.version,
+        ...(this.versions.get(name) ?? []),
+      ]);
+      this.workerSecrets.set(worker.version.id, secrets);
+      return result({ name: input.name, type: input.type });
+    }
     if (api === "workers" && part === "versions") {
       // A new deployment leaves the older versions addressable. Code is
       // returned only when the caller asks for the modules.

@@ -86,8 +86,8 @@ A version holds every binding of the Worker, so a binding that it leaves out, a 
 | Phase   | Behaviour                                                                                                                                                                                                            |
 | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Create  | The version sends every `Secrets` entry as a `secret_text` binding                                                                                                                                                  |
-| Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has |
-| Removal | A secret absent from `Secrets` is left out of the version, which removes it                                                                                                                                         |
+| Update  | The version sends a `secret_text` binding for each secret whose credential has a new version, and an `inherit` binding with the deployed version's `version_id` for each other secret that the deployed version has, also one that was never in `Secrets` |
+| Removal | A secret that is in the state but no longer in `Secrets` is left out of the version, which removes it |
 | Read    | `Secrets` holds only the entries whose name is a `secret_text` binding of the deployed version                                                                                                                      |
 
 During updates, the reconciler passes `undefined` for unchanged credential versions. A secret without a value that the deployed version lacks is left out of the version, so Cloudflare never refuses the `inherit` binding, and the next read shows it as drift.

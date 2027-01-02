@@ -61,8 +61,11 @@ priv fn inherited_binding(name: str, from: str) -> std.json.Value {
 
 /// The secrets that a new version gets. The engine gives `null` for a secret
 /// whose value didn't change and that it doesn't have. The new version inherits
-/// such a secret from the version `from`, if that has it.
-priv fn secret_bindings(
+/// such a secret from the version `from`, if that has it. It also inherits each
+/// secret that deploy doesn't manage, such as one from the dashboard, as its
+/// value can't be read. A secret that state has was in the code before, so it is
+/// left out, which removes it.
+pub fn secret_bindings(
     i: notation.Instance,
     from: str,
 ) -> Vec<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
@@ -77,15 +80,35 @@ priv fn secret_bindings(
         }
         out.push(secret_binding(name, value))
     }
-    if kept.is_empty() || from.is_empty() {
+    if from.is_empty() {
         return out
     }
-    let there = secret_names(version(i, from)?)
+    let live = version(i, from)?
+    let there = secret_names(live)
     for name in kept {
         // Cloudflare refuses to inherit a secret that isn't there. The next read
         // shows that it is missing.
         if there.contains(name) {
             out.push(inherited_binding(name, from))
+        }
+    }
+    for name in unmanaged_secrets(i, live) {
+        out.push(inherited_binding(name, from))
+    }
+    out
+}
+
+/// The names of the version's secrets that are neither in the code nor in state.
+priv fn unmanaged_secrets(i: notation.Instance, version: std.json.Value) -> Vec<str> {
+    let wanted = notation.members(notation.cloudflare.param(i, "Secrets"))
+    let recorded = notation.members(i.outputs.get_cloned("Secrets") ?? .Null)
+    let bound = [notation.at(binding, "name").as_str() ?? "" for binding in notation.items(notation.cloudflare.param(i, "Bindings"))]
+    let out: Vec<str> = []
+    for binding in notation.items(notation.at(version, "bindings")) {
+        let kind = notation.at(binding, "type").as_str() ?? ""
+        let name = notation.at(binding, "name").as_str() ?? ""
+        if (kind == "secret_text" || kind == "secret_key") && !wanted.contains(name) && !recorded.contains(name) && !bound.contains(name) {
+            out.push(name)
         }
     }
     out

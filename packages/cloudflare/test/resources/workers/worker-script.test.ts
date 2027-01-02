@@ -121,6 +121,7 @@ function mockWorkers(routes: Routes = {}) {
     "DELETE /workers/app--dev--api": () => ok(),
     "POST /workers/app--dev--api/versions": () => ok(version({ id: "v2" })),
     "GET /workers/app--dev--api/versions/v1": () => ok(version()),
+    "GET /workers/app--dev--api/versions/v2": () => ok(version({ id: "v2" })),
     "GET /scripts/app--dev--api/deployments": () => ok(deployed()),
     "GET /durable_objects/namespaces": () => ok([]),
     ...routes,
@@ -1933,12 +1934,70 @@ describe("WorkerScript secrets", () => {
     expect(calls.some(isVersionRead)).toBe(false);
   });
 
-  it("doesn't read the deployed version when every secret has a value", async () => {
-    mockWorkers();
+  it("keeps a secret that the code never had, and deletes one that left the code", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(
+          version({
+            bindings: [
+              secretText("API_KEY"),
+              secretText("ADMIN"),
+              secretText("FROM_DASHBOARD"),
+              { type: "secret_key", name: "SIGNING" },
+              { type: "plain_text", name: "MODE", text: "from the dashboard" },
+            ],
+          }),
+        ),
+    });
 
-    await script.update!(key, {} as any, withSecrets, params);
+    await script.update!(
+      key,
+      {} as any,
+      { ...params, Secrets: { API_KEY: "sk_live" } },
+      withSecrets,
+    );
 
-    expect(calls.some(isVersionRead)).toBe(false);
+    expect(secretBindings()).toEqual([
+      { type: "secret_text", name: "API_KEY", text: "sk_live" },
+      { type: "inherit", name: "FROM_DASHBOARD", version_id: "v1" },
+      { type: "inherit", name: "SIGNING", version_id: "v1" },
+    ]);
+  });
+
+  it("keeps the secrets of a Worker whose code has none", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(version({ bindings: [secretText("FROM_DASHBOARD")] })),
+    });
+
+    await script.update!(key, {} as any, params, params);
+
+    expect(secretBindings()).toEqual([
+      { type: "inherit", name: "FROM_DASHBOARD", version_id: "v1" },
+    ]);
+  });
+
+  it("takes a name from the code when a secret in Cloudflare has the same name", async () => {
+    mockWorkers({
+      "GET /workers/app--dev--api/versions/v1": () =>
+        ok(version({ bindings: [secretText("API_KEY"), secretText("MODE")] })),
+    });
+
+    await script.update!(
+      key,
+      {} as any,
+      {
+        ...params,
+        Secrets: { API_KEY: "sk_live" },
+        Bindings: [{ type: "plain_text", name: "MODE", text: "live" }],
+      },
+      params,
+    );
+
+    expect(lastVersion().bindings).toEqual([
+      { type: "plain_text", name: "MODE", text: "live" },
+      { type: "secret_text", name: "API_KEY", text: "sk_live" },
+    ]);
   });
 
   it("leaves a secret that the params no longer list out of the version", async () => {
@@ -2028,6 +2087,7 @@ describe("WorkerScript during a gradual rollout", () => {
             { version_id: "3c9e", percentage: 0 },
           ]),
         ),
+      "GET /workers/app--dev--api/versions/81fa": () => ok(version()),
     });
 
     await script.update!(key, {} as any, params, params);

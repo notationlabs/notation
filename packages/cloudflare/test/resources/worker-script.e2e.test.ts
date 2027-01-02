@@ -46,6 +46,45 @@ const workerModule = (reply: string) => `
   } satisfies WorkerHandler<typeof worker>;
 `;
 
+const workerWithSecret = (reply: string) => `
+  import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+
+  export const worker = $worker({ id: "secrets", compatibilityDate: "2026-10-12" });
+
+  export default {
+    async fetch(_request, env) {
+      const value = (env as { FROM_DASHBOARD?: string }).FROM_DASHBOARD;
+      return new Response("${reply}: " + (value ?? "no secret"));
+    },
+  } satisfies WorkerHandler<typeof worker>;
+`;
+
+describeE2e("WorkerScript with a secret from the dashboard", () => {
+  const project = useProject({ stage: "secrets" });
+
+  it("keeps the secret when deploy updates the code", async () => {
+    project.write("runtime/worker.ts", workerWithSecret("v1"));
+    await project.notation("deploy");
+    const [name] = await project.workerNames();
+    // `wrangler secret put` makes the same call.
+    const added = await api("PUT", `/workers/scripts/${name}/secrets`, {
+      type: "secret_text",
+      name: "FROM_DASHBOARD",
+      text: "hunter2",
+    });
+    expect(added).toMatchObject({ success: true });
+
+    project.write("runtime/worker.ts", workerWithSecret("v2"));
+    await project.notation("deploy");
+
+    expect(
+      await poll(`${project.url(name!)}/`, {
+        done: ({ body }) => body?.startsWith("v2") ?? false,
+      }),
+    ).toMatchObject({ body: "v2: hunter2" });
+  });
+});
+
 describeE2e("WorkerScript", () => {
   // The shared test deploys to the stage "e2e".
   const project = useProject({ stage: "cli" });
