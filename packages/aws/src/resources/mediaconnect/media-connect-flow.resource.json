@@ -1,0 +1,69 @@
+{
+  "blueprint": "aws/mediaconnect/flow",
+  "level": "untested",
+  "deletes": false,
+  "beforeDelete": false,
+  "fields": {
+    "Entitlements": {
+      "external": true,
+      "rejectReplace": "Deploy can set Entitlements only on create. Keep the old value, and make the change in AWS."
+    },
+    "MediaStreams": {
+      "rejectReplace": "Deploy can set MediaStreams only on create. Keep the old value, and make the change in AWS."
+    },
+    "Outputs": {
+      "external": true,
+      "rejectReplace": "Deploy can set Outputs only on create. Keep the old value, and make the change in AWS."
+    },
+    "Source": {
+      "external": true,
+      "rejectReplace": "Deploy can set Source only on create. Keep the old value, and make the change in AWS."
+    },
+    "Sources": {
+      "external": true,
+      "rejectReplace": "Deploy can set Sources only on create. Keep the old value, and make the change in AWS."
+    },
+    "VpcInterfaces": {
+      "external": true,
+      "rejectReplace": "Deploy can set VpcInterfaces only on create. Keep the old value, and make the change in AWS."
+    },
+    "Maintenance": {
+      "rejectClear": "AWS doesn't document how an update removes Maintenance. Set the value that you want instead."
+    },
+    "SourceFailoverConfig": {
+      "rejectClear": "AWS doesn't document how an update removes SourceFailoverConfig. Set the value that you want instead."
+    },
+    "SourceMonitoringConfig": {
+      "rejectClear": "AWS doesn't document how an update removes SourceMonitoringConfig. Set the value that you want instead."
+    },
+    "NdiConfig": {
+      "rejectClear": "AWS doesn't document how an update removes NdiConfig. Set the value that you want instead."
+    },
+    "FlowSize": {
+      "rejectClear": "AWS doesn't document how an update removes FlowSize. Set the value that you want instead."
+    },
+    "EncodingConfig": {
+      "rejectClear": "AWS doesn't document how an update removes EncodingConfig. Set the value that you want instead."
+    }
+  },
+  "updateCalls": ["UpdateFlow"],
+  "newKeyEvidence": "The blueprint says that CreateFlow creates a new flow, and that AWS assigns FlowArn to identify it for its lifetime. CreateFlow takes no idempotency token, and the blueprint lists ConflictException with status 409 as a refusal.",
+  "deleteCall": "DeleteFlow",
+  "secrets": {
+    "Outputs[].RtmpPushSettings.StreamName": true,
+    "Source.RtmpPushSettings.NamingConfiguration.Manual.StreamName": true,
+    "Sources[].RtmpPushSettings.NamingConfiguration.Manual.StreamName": true,
+    "Outputs[].StreamId": true,
+    "Source.StreamId": true,
+    "Sources[].StreamId": true
+  },
+  "omitFields": [
+    "Outputs[].RtmpPushSettings",
+    "Source.RtmpPushSettings.NamingConfiguration.Manual",
+    "Sources[].RtmpPushSettings.NamingConfiguration.Manual",
+    "Maintenance.MaintenanceScheduledDate",
+    "Outputs[].StreamId",
+    "Source.StreamId",
+    "Sources[].StreamId"
+  ]
+}
