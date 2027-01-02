@@ -24,11 +24,11 @@
     "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --passWithNoTests --dir ."
   },
   "dependencies": {
-    "@notation/blueprints-core": "^0.2.2",
+    "@notation/blueprints-core": "^0.3.0",
     "@notation/core": "workspace:*",
     "@notation/resource": "workspace:*",
     "valibot": "^1.5.0",
-    "@notation/blueprints-daytona": "^0.1.0"
+    "@notation/blueprints-daytona": "^0.2.0"
   },
   "devDependencies": {
     "@notation/reconciler": "workspace:*",

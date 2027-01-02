@@ -14,6 +14,10 @@ import type {
   GetRegistryOutput,
 } from "@notation/blueprints-daytona/registries";
 import { registries } from "src/api/registries";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type RegistryKey = {
   DockerRegistryId: string;
@@ -143,6 +147,26 @@ const readParams = (output: NonNullable<GetRegistryOutput>) => ({
   Project: output.project,
 });
 
+const readOutput = async (key: RegistryKey) => {
+  let output: GetRegistryOutput | undefined;
+  try {
+    output = await registries.getRegistry(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, registries.getRegistry) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("Registry was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. The credentials of a private container
  * registry that Daytona pulls images from.
@@ -169,30 +193,22 @@ export const Registry = registry.defineSchema(registryItems).defineOperations({
   },
 
   read: async (key) => {
-    let output: GetRegistryOutput | undefined;
-    try {
-      output = await registries.getRegistry(keyRequest(key));
-    } catch (error) {
-      const known =
-        matchError(error, registries.getRegistry) ??
-        (errorMetadata(error)?.status === 404
-          ? { kind: "not found" as const }
-          : undefined);
-      if (known?.kind !== "not found") {
-        throw mapToStandardError(error, { known });
-      }
-    }
-    if (!output) {
-      throw new ResourceNotFoundError("Registry was not found");
-    }
+    const output = await readOutput(key);
     return { ...key, ...readParams(output) };
   },
 
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params) => {
+    const current = await readOutput(key);
+    const unset = unsetSettings(patch, params, readParams(current), [
+      "MtlsRoleArn",
+      "MtlsSecretArn",
+    ]);
     try {
-      await registries.updateRegistry(updateRequest(key, params));
+      await registries.updateRegistry(
+        updateRequest(key, { ...params, ...unset }),
+      );
     } catch (error) {
-      throw mapToStandardError(error);
+      throw explainUnsetSettings(mapToStandardError(error), unset);
     }
   },
 
