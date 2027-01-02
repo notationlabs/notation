@@ -63,8 +63,12 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/dhcp-options-association": "The blueprint has no read operation",
+  "aws/ec2/elastic-ip-association": "The blueprint has no read operation",
   "aws/ec2/flow-log":
     "CreateFlowLogs sends ResourceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/image":
+    "DescribeImages sends ImageIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/instance":
     "DescribeInstances sends InstanceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
