@@ -1,0 +1,52 @@
+{
+  "blueprint": "aws/docdb/db-instance",
+  "level": "untested",
+  "deletes": false,
+  "name": "DocDBInstance",
+  "updateCalls": ["ModifyDBInstance"],
+  "omitRequests": [
+    "AutoMinorVersionUpgrade",
+    "NewDBInstanceIdentifier",
+    "CertificateRotationRestart"
+  ],
+  "applyImmediately": true,
+  "waitStates": {
+    "DBInstanceStatus": [
+      "creating",
+      "modifying",
+      "rebooting",
+      "resetting-master-credentials"
+    ]
+  },
+  "fields": {
+    "DBInstanceIdentifier": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,62}$"
+    },
+    "Engine": {
+      "pattern": "^docdb$"
+    },
+    "DBClusterIdentifier": {
+      "external": true
+    },
+    "PreferredMaintenanceWindow": {
+      "required": true
+    },
+    "CopyTagsToSnapshot": {
+      "required": true
+    },
+    "PromotionTier": {
+      "required": true
+    },
+    "EnablePerformanceInsights": {
+      "required": true
+    },
+    "PerformanceInsightsKMSKeyId": {
+      "external": true,
+      "required": true
+    },
+    "CACertificateIdentifier": {
+      "external": true,
+      "required": true
+    }
+  }
+}

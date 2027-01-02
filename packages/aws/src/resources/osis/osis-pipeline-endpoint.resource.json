@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/osis/pipeline-endpoint",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "ListPipelineEndpoints",
+  "fields": {
+    "PipelineArn": {
+      "external": true
+    },
+    "VpcOptions": {
+      "external": true
+    }
+  },
+  "outputs": ["IngestEndpointUrl"]
+}

@@ -1,6 +1,6 @@
 # AWS Route 53
 
-Route 53 answers DNS queries for your domains. A hosted zone holds the DNS records of a domain, and a health check lets Route 53 leave out a server that is down.
+Route 53 answers DNS queries for your domains. A hosted zone holds the DNS records of a domain, and a health check lets Route 53 leave out a server that is down. A traffic policy describes how Route 53 answers queries, such as by location or weight.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them with a domain that no production traffic uses first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still update and destroy them.
 
@@ -10,6 +10,7 @@ Route 53 answers DNS queries for your domains. A hosted zone holds the DNS recor
 | [`AmazonRoute53ResourceRecordSet`](#record-set) | The records with the same name and type | **Untested** |
 | [`AmazonRoute53HealthCheck`](#health-check) | A check that records can follow | **Untested** |
 | [`AmazonRoute53QueryLoggingConfig`](#query-logging) | The log of the DNS queries of a zone | **Untested** |
+| [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | **Untested** |
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -184,6 +185,41 @@ Create these outside Notation first:
 
 A zone can have one configuration, and deploy fails if it already has one. Deploy refuses to change the zone or the log group. To use another log group, remove the resource and deploy, then add it again with the new ARN. Delete stops the log and keeps the logs that exist.
 
+## Traffic policy version
+
+Each version of a traffic policy has its own document. Create the traffic policy outside Notation, and use its ID:
+
+```ts [infra/dns.ts]
+import { Route53TrafficPolicyVersion } from "@notation/aws/resources/route53";
+
+export const weighted = new Route53TrafficPolicyVersion("weighted-v2", {
+  config: {
+    Id: "12345678-1234-1234-1234-123456789012",
+    Comment: "Send traffic to the new server",
+    Document: JSON.stringify({
+      AWSPolicyFormatVersion: "2015-10-01",
+      RecordType: "A",
+      StartEndpoint: "server",
+      Endpoints: { server: { Type: "value", Value: "192.0.2.10" } },
+    }),
+  },
+});
+```
+
+**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your traffic policy instances at its `Version`, then remove the old one. Notation doesn't manage the instances, and Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
+
+Route 53 can still return a version after it is deleted. If someone deletes the version outside Notation, deploy might not notice. Deploy also can't see whether the document differs from your code.
+
+If a deploy stops while it creates a version, Route 53 might have made it although Notation has no record of it. Look at the versions of the policy before you deploy again, and delete the one that you don't need.
+
+| Parameter | Description |
+| :--- | :--- |
+| `Id` | Required. The ID of the traffic policy. Can't change |
+| `Document` | Required. The policy as JSON text, up to 102,400 characters. Can't change |
+| `Comment` | Required. Up to 1,024 characters |
+
+The output `Version` is the number that Route 53 gave the version.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -194,3 +230,4 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Record set | `ListResourceRecordSets`, `ChangeResourceRecordSets` |
 | Health check | `CreateHealthCheck`, `GetHealthCheck`, `UpdateHealthCheck`, `DeleteHealthCheck`, `ListTagsForResource`, `ChangeTagsForResource` |
 | Query logging | `CreateQueryLoggingConfig`, `GetQueryLoggingConfig`, `DeleteQueryLoggingConfig` |
+| Traffic policy version | `CreateTrafficPolicyVersion`, `GetTrafficPolicy`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |

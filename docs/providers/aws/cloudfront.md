@@ -7,6 +7,7 @@ A CloudFront distribution serves your site from AWS's edge locations. It refers 
 | [`CloudFrontCachePolicy`](#cache-policy)                                | The cache key, and how long objects stay in the cache                |              |
 | [`CloudFrontOriginRequestPolicy`](#origin-request-policy)               | The headers, cookies and query strings that go to the origin         |              |
 | [`CloudFrontOriginAccessControl`](#origin-access-control)               | How CloudFront signs its requests to an origin, such as an S3 bucket |              |
+| [`CloudFrontPublicKey`](#public-key)                                    | A public key that checks signed URLs and cookies                     |              |
 | [`CloudFrontKeyGroup`](#key-group)                                      | The public keys that signed URLs and cookies are checked with        | **Untested** |
 | [`CloudFrontMonitoringSubscription`](#monitoring-subscription)          | Additional CloudWatch metrics for a distribution                     | **Untested** |
 | [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)           | Logs of requests that go to a Kinesis data stream                    | **Untested** |
@@ -24,11 +25,11 @@ Import the classes from the path of the service, `@notation/aws/resources/cloudf
 
 ## Changes and deletes
 
-Deploy changes these resources in place, except for the monitoring subscription and the name of a real-time log configuration. **A change applies to every distribution that uses the resource.**
+Deploy changes these resources in place, except for the monitoring subscription, the name of a real-time log configuration and [all but the comment of a public key](#public-key). **A change applies to every distribution that uses the resource.**
 
 Each name must be unique in the account for its kind of resource. Deploy fails if the name already exists, and never takes over a resource that it didn't create.
 
-Deleting one of these resources deletes only settings. CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again.
+Deleting one of these resources deletes only settings. CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
 
 ### Lists in another order
 
@@ -136,9 +137,46 @@ Use the output `Id` as the `OriginAccessControlId` of the distribution's origin.
 
 CloudFront refuses to change `SigningProtocol` and `OriginAccessControlOriginType` while a distribution uses the origin access control.
 
+## Public key
+
+CloudFront checks a signed URL or cookie with a public key, and you sign with the private key. Create the pair yourself, and keep the private key out of your code:
+
+```sh [Terminal]
+openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
+openssl ec -in private-key.pem -pubout -out infra/public-key.pem
+```
+
+Then declare the public key:
+
+```ts [infra/downloads.ts]
+import { readFileSync } from "node:fs";
+import { CloudFrontPublicKey } from "@notation/aws/resources/cloudfront";
+
+export const signer = new CloudFrontPublicKey("signer-2027", {
+  config: {
+    CallerReference: "shop-signer-2027",
+    Name: "shop-signer-2027",
+    EncodedKey: readFileSync("infra/public-key.pem", "utf8"),
+  },
+});
+```
+
+Use the output `Id` in the `Items` of a [key group](#key-group).
+
+| Parameter         | Description                                                                                                                                                                 |
+| :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CallerReference` | Required and fixed. 1 to 128 characters, such as the name. Must be unique in the account                                                                                    |
+| `Name`            | Required and fixed. 1 to 128 letters, digits, `-` and `_`                                                                                                                   |
+| `EncodedKey`      | Required and fixed. An RSA 2048-bit or ECDSA P-256 key that starts with `-----BEGIN PUBLIC KEY-----`. Notation refuses the older form `BEGIN RSA PUBLIC KEY`, so convert it |
+| `Comment`         | At most 128 characters. Defaults to `""`                                                                                                                                    |
+
+**To rotate a key, declare a second public key with another ID, name and caller reference.** Add it to the key group, and remove the old key after its signatures have expired. If you change a fixed parameter instead, deploy deletes the key before it creates the new one. CloudFront refuses this while a key group uses the key, and the deploy stops.
+
+Deploy doesn't notice a change of a fixed parameter outside Notation, but CloudFront doesn't allow one. An account can have 10 public keys by default.
+
 ## Key group
 
-A key group makes a cache behavior serve only requests whose URL or cookie is signed with one of your private keys. Notation has no resource for the public keys yet, so create them outside Notation:
+A key group makes a cache behavior serve only requests whose URL or cookie is signed with one of your private keys. This group uses the public key from above:
 
 ```ts [infra/downloads.ts]
 import { CloudFrontKeyGroup } from "@notation/aws/resources/cloudfront";
@@ -146,7 +184,7 @@ import { CloudFrontKeyGroup } from "@notation/aws/resources/cloudfront";
 export const downloads = new CloudFrontKeyGroup("downloads", {
   config: {
     Name: "shop-downloads",
-    Items: ["K2JCJMDEHXQW5F"], // <- the IDs of public keys
+    Items: [signer.outputRef("Id")], // <- the IDs of public keys
   },
 });
 ```
@@ -258,6 +296,7 @@ The identity that deploys needs the `cloudfront` actions of each resource that y
 | Cache policy                 | `CreateCachePolicy`, `GetCachePolicy`, `UpdateCachePolicy`, `DeleteCachePolicy`                                                             |
 | Origin request policy        | `CreateOriginRequestPolicy`, `GetOriginRequestPolicy`, `UpdateOriginRequestPolicy`, `DeleteOriginRequestPolicy`                             |
 | Origin access control        | `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`                             |
+| Public key                   | `CreatePublicKey`, `GetPublicKey`, `UpdatePublicKey`, `DeletePublicKey`                                                                     |
 | Key group                    | `CreateKeyGroup`, `GetKeyGroup`, `UpdateKeyGroup`, `DeleteKeyGroup`                                                                         |
 | Monitoring subscription      | `CreateMonitoringSubscription`, `GetMonitoringSubscription`, `DeleteMonitoringSubscription`                                                 |
 | Real-time log configuration  | `CreateRealtimeLogConfig`, `GetRealtimeLogConfig`, `UpdateRealtimeLogConfig`, `DeleteRealtimeLogConfig`, and `iam:PassRole` on the role     |

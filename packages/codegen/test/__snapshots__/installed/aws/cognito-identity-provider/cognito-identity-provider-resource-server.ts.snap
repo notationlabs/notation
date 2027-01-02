@@ -1,0 +1,250 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateResourceServerInput,
+  UpdateResourceServerInput,
+  DescribeResourceServerOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () =>
+      import("@notation/blueprints-aws-cognito-identity-provider/resource-server"),
+  )
+).values;
+
+export type CognitoIdentityProviderResourceServerKey = {
+  UserPoolId: string;
+  Identifier: string;
+};
+
+export type CognitoIdentityProviderResourceServerCreateParams = {
+  UserPoolId: string;
+  Identifier: string;
+  Name: string;
+  Scopes?: v.InferOutput<
+    (typeof cognitoIdentityProviderResourceServerItems)["Scopes"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderResourceServerUpdateParams = {
+  Name: string;
+  Scopes?: v.InferOutput<
+    (typeof cognitoIdentityProviderResourceServerItems)["Scopes"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderResourceServerReadResult = {
+  ManagedBy?: (typeof values)["ManagedBy"][number];
+};
+
+export type CognitoIdentityProviderResourceServerSchema = {
+  Key: CognitoIdentityProviderResourceServerKey;
+  CreateParams: CognitoIdentityProviderResourceServerCreateParams;
+  UpdateParams: CognitoIdentityProviderResourceServerUpdateParams;
+  ReadResult: CognitoIdentityProviderResourceServerReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+const cognitoIdentityProviderResourceServer =
+  resource<CognitoIdentityProviderResourceServerSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderResourceServer",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderResourceServerItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The ID of the user pool where you want to create a resource server.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters, matching ^[\x21\x23-\x5B\x5D-\x7E]+$.
+  /**
+   * A unique resource server identifier for the resource server.
+   *
+   * Constraint: 1 to 256 characters, matching ^[\x21\x23-\x5B\x5D-\x7E]+$
+   */
+  Identifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters, matching ^[\w\s+=,.@-]+$.
+  /**
+   * A friendly name for the resource server.
+   *
+   * Constraint: 1 to 256 characters, matching ^[\w\s+=,.@-]+$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 100 entries.
+  // TODO: Apps request a custom scope as the resource server identifier
+  //   followed by a slash and the scope name.
+  // TODO: Scopes[].ScopeName: check: 1 to 256 characters, matching
+  //   ^[\x21\x23-\x2E\x30-\x5B\x5D-\x7E]+$.
+  // TODO: Scopes[].ScopeDescription: check: 1 to 256 characters.
+  /**
+   * A list of custom scopes.
+   *
+   * Constraint: 0 to 100 entries
+   */
+  Scopes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The name of the scope.
+         *
+         * Constraint: 1 to 256 characters, matching ^[\x21\x23-\x2E\x30-\x5B\x5D-\x7E]+$
+         */
+        ScopeName: v.string(),
+        /**
+         * A friendly description of a custom scope.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        ScopeDescription: v.string(),
+      }),
+    ),
+  },
+  /** This value is reserved for resource servers that Amazon Cognito manages. */
+  ManagedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ManagedBy),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderResourceServerCreateParams,
+): CreateResourceServerInput => ({
+  UserPoolId: params.UserPoolId,
+  Identifier: params.Identifier,
+  Name: params.Name,
+  Scopes: params.Scopes,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderResourceServerKey,
+  params: CognitoIdentityProviderResourceServerUpdateParams,
+): UpdateResourceServerInput => ({
+  UserPoolId: key.UserPoolId,
+  Identifier: key.Identifier,
+  Name: params.Name,
+  Scopes: params.Scopes,
+});
+
+const keyRequest = (key: CognitoIdentityProviderResourceServerKey) => ({
+  UserPoolId: key.UserPoolId,
+  Identifier: key.Identifier,
+});
+
+const readParams = (output: DescribeResourceServerOutput) => ({
+  Name: output.ResourceServer?.Name,
+  Scopes: output.ResourceServer?.Scopes,
+  ManagedBy: output.ResourceServer?.ManagedBy,
+});
+
+/**
+ * OAuth resource server and its custom scopes in a user pool.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/resource-server` at version 1.0.0.
+ */
+export const CognitoIdentityProviderResourceServer =
+  cognitoIdentityProviderResourceServer
+    .defineSchema(cognitoIdentityProviderResourceServerItems)
+    .defineOperations({
+      create: async (params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.createResourceServer(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: DescribeResourceServerOutput | undefined;
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          output = await cognitoIdentityProvider.describeResourceServer(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.describeResourceServer,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "CognitoIdentityProviderResourceServer was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.updateResourceServer(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: After deleting the resource server, clients can no longer get new
+      //   access tokens with its scopes.
+      delete: async (key) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.deleteResourceServer(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.deleteResourceServer,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type CognitoIdentityProviderResourceServerInstance = InstanceType<
+  typeof CognitoIdentityProviderResourceServer
+>;

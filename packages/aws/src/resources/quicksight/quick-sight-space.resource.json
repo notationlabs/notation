@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/quicksight/space",
+  "level": "untested",
+  "deletes": "files and links to resources",
+  "readCall": "DescribeSpace",
+  "updateCalls": ["UpdateSpace"],
+  "omitRequests": ["MaxContributors"],
+  "fields": {
+    "Description": {
+      "required": true
+    }
+  }
+}

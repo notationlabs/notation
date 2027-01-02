@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/lex-models-v2/bot-replica",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "fields": {
+    "botId": {
+      "external": true
+    }
+  }
+}
