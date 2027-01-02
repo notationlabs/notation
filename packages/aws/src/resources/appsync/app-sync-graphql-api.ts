@@ -17,6 +17,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appSyncClient } from "src/resources/appsync/client";
+import { withoutFilledIn } from "src/resources/utils/only-configured";
 import {
   replaceTags,
   tagMap,
@@ -118,7 +119,6 @@ const appSyncGraphqlApi = resource<AppSyncGraphqlApiSchema>({
   type: "aws/appsync/AppSyncGraphqlApi",
   provider: "@notation/aws/resources/appsync",
   deletes: "schema, resolvers, data sources and API keys",
-  untested: true,
 });
 
 const appSyncGraphqlApiItems = {
@@ -462,8 +462,8 @@ const readOutput = async (key: AppSyncGraphqlApiKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. An AppSync endpoint for a GraphQL schema
- * or for a schema merged from source APIs.
+ * An AppSync endpoint for a GraphQL schema or for a schema merged from source
+ * APIs.
  *
  * Follows the blueprint `aws/appsync/graphql-api` at version 1.0.0.
  */
@@ -491,81 +491,56 @@ export const AppSyncGraphqlApi = appSyncGraphqlApi
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: tagsOfMap(output.graphqlApi?.tags),
-      };
+      return withoutFilledIn(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: tagsOfMap(output.graphqlApi?.tags),
+        },
+        params,
+        [
+          "LogConfig",
+          "OpenIDConnectConfig",
+          "AdditionalAuthenticationProviders",
+          "LambdaAuthorizerConfig",
+        ],
+      );
     },
 
     update: async (key, patch, params) => {
-      if ("LogConfig" in patch && params.LogConfig === undefined)
-        throw new Error(
-          "AWS doesn't say how to remove logConfig. Set it to another value instead.",
-        );
-      if ("UserPoolConfig" in patch && params.UserPoolConfig === undefined)
-        throw new Error(
-          "AWS doesn't say how to remove userPoolConfig. Set it to another value instead.",
-        );
-      if (
-        "OpenIDConnectConfig" in patch &&
-        params.OpenIDConnectConfig === undefined
-      )
-        throw new Error(
-          "AWS doesn't say how to remove openIDConnectConfig. Set it to another value instead.",
-        );
-      if (
-        "AdditionalAuthenticationProviders" in patch &&
-        params.AdditionalAuthenticationProviders === undefined
-      )
-        throw new Error(
-          "AWS doesn't say how to remove additionalAuthenticationProviders. Set it to another value instead.",
-        );
-      if ("XrayEnabled" in patch && params.XrayEnabled === undefined)
-        throw new Error(
-          "AWS doesn't say how to remove xrayEnabled. Set it to another value instead.",
-        );
-      if (
-        "LambdaAuthorizerConfig" in patch &&
-        params.LambdaAuthorizerConfig === undefined
-      )
-        throw new Error(
-          "AWS doesn't say how to remove lambdaAuthorizerConfig. Set it to another value instead.",
-        );
       if (
         "MergedApiExecutionRoleArn" in patch &&
         params.MergedApiExecutionRoleArn === undefined
       )
         throw new Error(
-          "AWS doesn't say how to remove mergedApiExecutionRoleArn. Set it to another value instead.",
-        );
-      if ("OwnerContact" in patch && params.OwnerContact === undefined)
-        throw new Error(
-          "AWS doesn't say how to remove ownerContact. Set it to another value instead.",
-        );
-      if (
-        "EnhancedMetricsConfig" in patch &&
-        params.EnhancedMetricsConfig === undefined
-      )
-        throw new Error(
-          "AWS doesn't say how to remove enhancedMetricsConfig. Set it to another value instead.",
+          "A merged API needs an execution role, and AppSync keeps the old one. Set MergedApiExecutionRoleArn to another role instead.",
         );
       const appSync = appSyncClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
         const current = await readOutput(key);
-        const unset = unsetSettings(patch, params, readParams(current), [
-          "LogConfig",
-          "UserPoolConfig",
-          "OpenIDConnectConfig",
-          "AdditionalAuthenticationProviders",
-          "XrayEnabled",
-          "LambdaAuthorizerConfig",
-          "MergedApiExecutionRoleArn",
-          "OwnerContact",
-          "EnhancedMetricsConfig",
-        ]);
+        const unset = unsetSettings(
+          patch,
+          params,
+          withoutFilledIn(readParams(current), params, [
+            "LogConfig",
+            "OpenIDConnectConfig",
+            "AdditionalAuthenticationProviders",
+            "LambdaAuthorizerConfig",
+          ]),
+          [
+            "LogConfig",
+            "UserPoolConfig",
+            "OpenIDConnectConfig",
+            "AdditionalAuthenticationProviders",
+            "XrayEnabled",
+            "LambdaAuthorizerConfig",
+            "MergedApiExecutionRoleArn",
+            "OwnerContact",
+            "EnhancedMetricsConfig",
+          ],
+        );
         try {
           await appSync.updateGraphqlApi(
             updateRequest(key, { ...params, ...unset }),
@@ -603,50 +578,13 @@ export const AppSyncGraphqlApi = appSyncGraphqlApi
 
     rejectChange: (previous, desired, { replace }) => {
       if (replace)
-        return "Replacing this AppSyncGraphqlApi would delete its schema, resolvers, data sources and API keys.";
+        return "Replacing this AppSyncGraphqlApi would delete its schema, resolvers, data sources and API keys, and clients would need the new address. Declare another one with its own ID, move the clients to it, then remove this one.";
       if (!desired || isUnknownAfterApply(desired)) return undefined;
-      if (previous.LogConfig !== undefined && desired.LogConfig === undefined)
-        return "AWS doesn't say how to remove logConfig. Set it to another value instead.";
-      if (
-        previous.UserPoolConfig !== undefined &&
-        desired.UserPoolConfig === undefined
-      )
-        return "AWS doesn't say how to remove userPoolConfig. Set it to another value instead.";
-      if (
-        previous.OpenIDConnectConfig !== undefined &&
-        desired.OpenIDConnectConfig === undefined
-      )
-        return "AWS doesn't say how to remove openIDConnectConfig. Set it to another value instead.";
-      if (
-        previous.AdditionalAuthenticationProviders !== undefined &&
-        desired.AdditionalAuthenticationProviders === undefined
-      )
-        return "AWS doesn't say how to remove additionalAuthenticationProviders. Set it to another value instead.";
-      if (
-        previous.XrayEnabled !== undefined &&
-        desired.XrayEnabled === undefined
-      )
-        return "AWS doesn't say how to remove xrayEnabled. Set it to another value instead.";
-      if (
-        previous.LambdaAuthorizerConfig !== undefined &&
-        desired.LambdaAuthorizerConfig === undefined
-      )
-        return "AWS doesn't say how to remove lambdaAuthorizerConfig. Set it to another value instead.";
       if (
         previous.MergedApiExecutionRoleArn !== undefined &&
         desired.MergedApiExecutionRoleArn === undefined
       )
-        return "AWS doesn't say how to remove mergedApiExecutionRoleArn. Set it to another value instead.";
-      if (
-        previous.OwnerContact !== undefined &&
-        desired.OwnerContact === undefined
-      )
-        return "AWS doesn't say how to remove ownerContact. Set it to another value instead.";
-      if (
-        previous.EnhancedMetricsConfig !== undefined &&
-        desired.EnhancedMetricsConfig === undefined
-      )
-        return "AWS doesn't say how to remove enhancedMetricsConfig. Set it to another value instead.";
+        return "A merged API needs an execution role, and AppSync keeps the old one. Set MergedApiExecutionRoleArn to another role instead.";
       return undefined;
     },
   });

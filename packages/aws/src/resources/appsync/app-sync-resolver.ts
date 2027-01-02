@@ -51,7 +51,7 @@ export type AppSyncResolverCreateParams = {
   MaxBatchSize?: number;
   Runtime?: v.InferOutput<(typeof appSyncResolverItems)["Runtime"]["value"]>;
   Code?: string;
-  MetricsConfig: (typeof values)["metricsConfig"][number];
+  MetricsConfig?: (typeof values)["metricsConfig"][number];
 };
 
 export type AppSyncResolverUpdateParams = {
@@ -71,7 +71,7 @@ export type AppSyncResolverUpdateParams = {
   MaxBatchSize?: number;
   Runtime?: v.InferOutput<(typeof appSyncResolverItems)["Runtime"]["value"]>;
   Code?: string;
-  MetricsConfig: (typeof values)["metricsConfig"][number];
+  MetricsConfig?: (typeof values)["metricsConfig"][number];
 };
 
 export type AppSyncResolverReadResult = {};
@@ -88,7 +88,17 @@ const appSyncResolver = resource<AppSyncResolverSchema>({
   provider: "@notation/aws/resources/appsync",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
+  blocksDeleteOf: [
+    // DeleteGraphqlApi deletes the resolvers too. A read then answers that the
+    // API isn't found.
+    "aws/appsync/AppSyncGraphqlApi",
+    // DeleteDataSource answers that a resolver is associated with the data
+    // source while one uses it.
+    "aws/appsync/AppSyncDataSource",
+    // DeleteFunction answers 'Cannot delete a function which is currently used
+    // by a resolver'.
+    "aws/appsync/AppSyncFunction",
+  ],
 });
 
 const appSyncResolverItems = {
@@ -240,7 +250,7 @@ const appSyncResolverItems = {
   /** Enables or disables enhanced resolver metrics for specified resolvers. */
   MetricsConfig: {
     propertyType: "param",
-    presence: "required",
+    presence: "optional",
     value: v.picklist(values.metricsConfig),
   },
 } as const;
@@ -322,8 +332,9 @@ const readOutput = async (key: AppSyncResolverKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. The logic AppSync runs for a field in a
- * GraphQL schema.
+ * The logic AppSync runs for a field in a GraphQL schema. An update that
+ * changes DataSourceName removes a value that someone sets outside deploy for
+ * SyncConfig, MaxBatchSize, if the config leaves it out.
  *
  * Follows the blueprint `aws/appsync/resolver` at version 1.0.0.
  */
@@ -355,17 +366,34 @@ export const AppSyncResolver = appSyncResolver
 
     update: async (key, patch, params) => {
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "DataSourceName",
-        "RequestMappingTemplate",
-        "ResponseMappingTemplate",
-        "PipelineConfig",
-        "SyncConfig",
-        "CachingConfig",
-        "MaxBatchSize",
-        "Runtime",
-        "Code",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "DataSourceName",
+          "RequestMappingTemplate",
+          "ResponseMappingTemplate",
+          "PipelineConfig",
+          "SyncConfig",
+          "CachingConfig",
+          "MaxBatchSize",
+          "Runtime",
+          "Code",
+          "MetricsConfig",
+        ],
+        [
+          ["Code", "RequestMappingTemplate"],
+          ["Code", "ResponseMappingTemplate"],
+          ["Runtime", "RequestMappingTemplate"],
+          ["Runtime", "ResponseMappingTemplate"],
+          ["DataSourceName", "PipelineConfig"],
+        ],
+        {
+          SyncConfig: ["DataSourceName", null],
+          MaxBatchSize: ["DataSourceName", null],
+        },
+      );
       const appSync = appSyncClient();
       try {
         await appSync.updateResolver(
@@ -386,6 +414,11 @@ export const AppSyncResolver = appSyncResolver
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this AppSyncResolver would leave its field without an answer. Declare another one with its own ID for the new field, move the clients to it, then remove this one."
+        : undefined,
   });
 
 export type AppSyncResolverInstance = InstanceType<typeof AppSyncResolver>;
