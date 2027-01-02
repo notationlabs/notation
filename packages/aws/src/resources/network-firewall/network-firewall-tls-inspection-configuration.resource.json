@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/network-firewall/tls-inspection-configuration",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that TLSInspectionConfigurationName is unique in the account and Region, and CreateTLSInspectionConfiguration names no other configuration.",
+    "readEvidence": "ListTLSInspectionConfigurations returns the name of each configuration in the account and Region. The resource sends no filter, and goes through every page. A name has only letters, digits and hyphens, so there is no second form of it such as an ARN."
+  },
+  "keyFields": ["TLSInspectionConfigurationName"],
+  "waitForDelete": true,
+  "fields": {
+    "ServerCertificateConfigurations": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes ServerCertificateConfigurations. Set it to another value instead."
+    },
+    "EncryptionConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes EncryptionConfiguration. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}

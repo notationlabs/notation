@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/capacity-provider",
+  "level": "untested",
+  "deletes": "capacity provider, with its volumes",
+  "newKeyEvidence": "The blueprint records capacityProviderId as the unique identifier that CreateCapacityProvider returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "capacityProviderArn"
+  },
+  "waitForDelete": true,
+  "fields": {
+    "description": {
+      "required": true
+    }
+  }
+}

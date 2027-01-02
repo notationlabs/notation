@@ -1,6 +1,6 @@
 # AWS SNS
 
-Publish a message once and let Amazon SNS deliver it to every subscriber of a topic. Notation manages standard and FIFO topics with the low-level resource `sns.Topic`.
+Publish a message once and let Amazon SNS deliver it to every subscriber of a topic. Notation manages standard and FIFO topics with the low-level resource `sns.Topic`, and their subscriptions with [`sns.Subscription`](#subscribe-to-a-topic).
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
@@ -58,7 +58,79 @@ export const handler: LambdaHandler<typeof lambda> = async () => {
 
 Deploy generates the topic's name, such as `shop--dev--orders-1a2b3c4d` (see [Physical Names](../../core/physical-names.md)).
 
-Notation has no resource for subscriptions yet. Subscribe queues, functions and other endpoints with another tool, and use the output `TopicArn`.
+## Subscribe to a topic
+
+A subscription names a topic, a protocol and an endpoint. This one calls a Lambda function for each order of 100 or more:
+
+```ts [infra/review.ts]
+import { lambda } from "@notation/aws/lambda";
+import { lambda as lambdaResources, sns } from "@notation/aws/resources";
+import { ordersTopic } from "./orders";
+
+const review = lambda({
+  id: "review-order",
+  code: { type: "file", path: "dist/review-order.js" },
+});
+
+// Without this permission, SNS drops the messages
+const permission = new lambdaResources.LambdaPermission("review:permission", {
+  config: {
+    Action: "lambda:InvokeFunction",
+    Principal: "sns.amazonaws.com",
+    SourceArn: ordersTopic.outputRef("TopicArn"),
+  },
+  dependencies: { lambda: review.fn },
+});
+
+const subscription = new sns.Subscription("review:orders", {
+  config: {
+    TopicArn: ordersTopic.outputRef("TopicArn"),
+    Protocol: "lambda",
+    Endpoint: review.fn.outputRef("FunctionArn"),
+    FilterPolicyScope: "MessageBody",
+    FilterPolicy: { total: [{ numeric: [">=", 100] }] },
+  },
+});
+subscription.dependOn(permission);
+```
+
+`Endpoint` depends on the `Protocol`:
+
+| `Protocol` | `Endpoint` | What it also needs |
+| :--- | :--- | :--- |
+| `sqs` | The ARN of a queue | An access policy on the queue that lets `sns.amazonaws.com` call `sqs:SendMessage` |
+| `lambda` | The ARN of a function | A `LambdaPermission` for `sns.amazonaws.com` |
+| `firehose` | The ARN of a delivery stream | `SubscriptionRoleArn`, a role that lets SNS write to the stream |
+| `application` | The ARN of a platform endpoint | |
+| `sms` | A phone number with a plus sign and digits only, such as `+12065550100` | |
+| `email`, `email-json` | An email address | [A confirmation](#email-subscriptions) |
+
+**SNS accepts a subscription without the access that it needs, and then drops its messages.** Notation has no parameter for the access policy of a queue yet, so set that policy with another tool.
+
+The live test uses an SQS queue, and the other protocols only follow the facts about them.
+
+The protocols `http` and `https` are left out. Their URL often contains a password or a token, and Notation would save it as plain text in its state.
+
+### Email subscriptions
+
+SNS first asks the recipient to confirm. Deploy doesn't wait for that. Until then, the output `PendingConfirmation` is `true` and SNS sends no messages.
+
+- You can't delete a subscription that waits for its confirmation. SNS deletes it after 48 hours, so run the command again then.
+- Deleting a confirmed subscription loses the confirmation, so deploy and destroy ask you to approve that.
+
+### Change a subscription
+
+Deploy changes the filter, the dead-letter queue and the other optional parameters in place, and puts back what someone changed outside Notation. Keep these points in mind:
+
+- **SNS can take up to 15 minutes to apply a new filter.**
+- Deploy sets `FilterPolicy` and `FilterPolicyScope` with separate calls. If you change both, SNS can use the new one with the old one for a short time.
+- A change of the topic, protocol or endpoint makes a new subscription before deploy deletes the old one. Messages can arrive at both for a short time.
+
+### Subscriptions that already exist
+
+Deploy refuses an endpoint that the topic already has, so it never takes over or deletes a subscription that it didn't create. If someone else subscribes the endpoint while deploy creates yours, SNS can return theirs, and deploy takes it over.
+
+If a deploy stops while it creates a subscription, the next deploy refuses the endpoint. Delete the subscription in SNS if that deploy made it, then deploy again. If you destroy instead, Notation leaves the subscription in place.
 
 ## FIFO topics
 
@@ -78,13 +150,13 @@ Without `ContentBasedDeduplication`, each message needs a deduplication ID. SNS 
 
 Deploy changes a topic in place, except for `FifoTopic`. If you remove a parameter from your code, or someone changes one outside Notation, deploy sets it back to your value or its default.
 
-**A change to `FifoTopic` replaces the topic and loses its subscriptions.** The new topic has another ARN. Deploy asks you to approve the loss, and subscribers must subscribe to the new topic.
+**A change to `FifoTopic` replaces the topic and loses its subscriptions.** The new topic has another ARN. Deploy asks you to approve the loss. It subscribes the `sns.Subscription` resources that use the topic again, and others must subscribe themselves.
 
 ## Delete a topic
 
 Deleting a topic also deletes its subscriptions. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
 
-SNS deletes the subscriptions some time after the topic. **Delete the subscriptions first.** They can still be read for a while after the topic is gone.
+SNS deletes the subscriptions some time after the topic. Deploy and destroy delete each `sns.Subscription` before its topic. **Delete subscriptions that you made with other tools first.** They can still be read for a while after the topic is gone.
 
 SNS refuses to delete a FIFO topic that has a message archive. Notation doesn't turn the archive off, because that deletes the archived messages. Set the topic's `ArchivePolicy` to `{}` in SNS when you no longer need them, and run the command again.
 
@@ -104,6 +176,9 @@ The identity that deploys needs these actions on `arn:aws:sns:<region>:<account>
 
 - `sns:CreateTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes` and `sns:DeleteTopic`
 - `sns:ListTagsForResource`, `sns:TagResource` and `sns:UntagResource`
+- For subscriptions, `sns:Subscribe`, `sns:ListSubscriptionsByTopic`, `sns:GetSubscriptionAttributes`, `sns:SetSubscriptionAttributes` and `sns:Unsubscribe`. IAM checks all of them against the ARN of the topic
+
+A `firehose` subscription also needs `iam:PassRole` on its role.
 
 ## Reference
 
@@ -123,3 +198,16 @@ The identity that deploys needs these actions on `arn:aws:sns:<region>:<account>
 The outputs are `Name` and `TopicArn`.
 
 Notation doesn't manage or compare the access policy, the delivery policy, delivery status logging, the message archive, `FifoThroughputScope` or the data protection policy. Deploy leaves them as they are, but a replaced topic starts without them.
+
+`sns.Subscription` (`aws/sns/Subscription`) accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `TopicArn`, `Protocol`, `Endpoint` | Required. See [Subscribe to a topic](#subscribe-to-a-topic). A change replaces the subscription |
+| `FilterPolicy` | An object with the rules that a message must match. Without it, SNS delivers every message |
+| `FilterPolicyScope` | `"MessageAttributes"` or `"MessageBody"`. Nested rules need `"MessageBody"`. Defaults to `"MessageAttributes"` |
+| `RawMessageDelivery` | For `sqs` and `firehose`. Whether SNS leaves out its JSON envelope. Defaults to `false` |
+| `RedrivePolicy` | `{ deadLetterTargetArn }`, the SQS queue for messages that SNS can't deliver. SNS doesn't check that the queue exists |
+| `SubscriptionRoleArn` | Required for `firehose`, and refused for the others |
+
+The outputs are `SubscriptionArn` and `PendingConfirmation`. Notation doesn't manage the delivery policy of a subscription or the replay of archived messages.

@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { codePipelineClient } from "src/resources/codepipeline/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { CodePipelineCustomActionTypeInstance } from "src/resources/codepipeline/code-pipeline-custom-action-type";
 
 const values = (
@@ -82,12 +83,12 @@ export type CodePipelinePipelineSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type CodePipelinePipelineDependencies = {
+  iAMRole: IAMRoleInstance;
   customActionType: CodePipelineCustomActionTypeInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/s3/bucket, which has no resource in the package yet.
 const codePipelinePipeline = resource<CodePipelinePipelineSchema>({
   type: "aws/codepipeline/CodePipelinePipeline",
@@ -1255,7 +1256,9 @@ export const CodePipelinePipeline = codePipelinePipeline
     },
   })
   .requireDependencies<CodePipelinePipelineDependencies>()
-  .deriveParams(async () => ({}));
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.iAMRole.output.Arn,
+  }));
 
 export type CodePipelinePipelineInstance = InstanceType<
   typeof CodePipelinePipeline

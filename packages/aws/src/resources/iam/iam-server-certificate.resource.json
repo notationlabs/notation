@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/iam/server-certificate",
+  "level": "untested",
+  "deletes": "private key",
+  "key": ["ServerCertificateName"],
+  "readCall": "GetServerCertificate",
+  "tags": false,
+  "fields": {
+    "Path": {
+      "clear": "/"
+    }
+  }
+}

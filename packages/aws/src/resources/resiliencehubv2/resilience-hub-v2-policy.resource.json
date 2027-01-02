@@ -1,0 +1,33 @@
+{
+  "name": "ResilienceHubV2Policy",
+  "blueprint": "aws/resiliencehubv2/policy",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreatePolicy",
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    },
+    "availabilitySlo": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the target. Set another value instead."
+    },
+    "multiAz": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the targets. Set another value instead."
+    },
+    "multiRegion": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the targets. Set another value instead."
+    },
+    "dataRecovery": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the targets. Set another value instead."
+    },
+    "sharingEnabled": {
+      "default": false,
+      "clear": false
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ARN, which contains the name. The blueprint lists ConflictException, with the kind refused, for CreatePolicy. The only documented link to an earlier request is clientToken, which the resource doesn't send."
+}

@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ec2/verified-access-trust-provider",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "ClientToken", "VerifiedAccessTrustProviderIds"],
+  "omitFields": [
+    "DeviceOptions",
+    "OidcOptions",
+    "NativeApplicationOidcOptions"
+  ],
+  "newKeyEvidence": "AWS assigns VerifiedAccessTrustProviderId. The blueprint describes PolicyReferenceName as an identifier for policy rules, and records no unique lookup. The only recorded link to an earlier request is ClientToken, with IdempotentParameterMismatch as its error.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set the value that you want instead."
+    },
+    "SseSpecification": {
+      "rejectClear": "AWS doesn't document how to remove the encryption settings. Set the value that you want instead."
+    }
+  }
+}

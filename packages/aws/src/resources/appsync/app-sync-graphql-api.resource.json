@@ -1,0 +1,62 @@
+{
+  "blueprint": "aws/appsync/graphql-api",
+  "level": "untested",
+  "createCall": "CreateGraphqlApi",
+  "readCall": "GetGraphqlApi",
+  "updateCalls": [
+    "UpdateGraphqlApi"
+  ],
+  "deletes": "schema, resolvers, data sources and API keys",
+  "newKeyEvidence": "The blueprint says that AppSync assigns the API ID at creation. It records no unique name, and no token that links a request to an earlier one.",
+  "outputs": [
+    "arn",
+    "uris",
+    "dns"
+  ],
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "ownerContact": {
+      "rejectClear": "AWS doesn't say how to remove ownerContact. Set it to another value instead."
+    },
+    "xrayEnabled": {
+      "rejectClear": "AWS doesn't say how to remove xrayEnabled. Set it to another value instead."
+    },
+    "enhancedMetricsConfig": {
+      "rejectClear": "AWS doesn't say how to remove enhancedMetricsConfig. Set it to another value instead."
+    },
+    "openIDConnectConfig": {
+      "rejectClear": "AWS doesn't say how to remove openIDConnectConfig. Set it to another value instead."
+    },
+    "introspectionConfig": {
+      "clear": "ENABLED"
+    },
+    "queryDepthLimit": {
+      "clear": 0
+    },
+    "resolverCountLimit": {
+      "clear": 0
+    },
+    "logConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove logConfig. Set it to another value instead."
+    },
+    "userPoolConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove userPoolConfig. Set it to another value instead."
+    },
+    "additionalAuthenticationProviders": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove additionalAuthenticationProviders. Set it to another value instead."
+    },
+    "lambdaAuthorizerConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove lambdaAuthorizerConfig. Set it to another value instead."
+    },
+    "mergedApiExecutionRoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove mergedApiExecutionRoleArn. Set it to another value instead."
+    }
+  }
+}

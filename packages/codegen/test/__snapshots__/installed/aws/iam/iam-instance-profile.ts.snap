@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { iamClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type IAMInstanceProfileKey = {
   InstanceProfileName: string;
@@ -39,11 +40,15 @@ export type IAMInstanceProfileSchema = {
   ReadResult: IAMInstanceProfileReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMInstanceProfileDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: Roles is not a param, since CreateInstanceProfile doesn't send it. It
 //   is set by AddRoleToInstanceProfile, RemoveRoleFromInstanceProfile.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const iamInstanceProfile = resource<IAMInstanceProfileSchema>({
   type: "aws/iam/IAMInstanceProfile",
   provider: "@notation/aws/resources",
@@ -240,7 +245,9 @@ export const IAMInstanceProfile = iamInstanceProfile
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<IAMInstanceProfileDependencies>()
+  .deriveParams(async () => ({}));
 
 export type IAMInstanceProfileInstance = InstanceType<
   typeof IAMInstanceProfile

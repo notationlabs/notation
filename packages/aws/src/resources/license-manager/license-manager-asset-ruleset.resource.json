@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/license-manager/license-asset-ruleset",
+  "level": "untested",
+  "name": "LicenseManagerAssetRuleset",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken makes CreateLicenseAssetRuleset repeat an earlier request. Deploy never repeats a token, so each create gets the ARN that AWS assigns.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    }
+  }
+}

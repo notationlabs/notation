@@ -1,0 +1,20 @@
+{
+  "name": "DeadlineCloudMonitor",
+  "blueprint": "aws/deadline/monitor",
+  "level": "untested",
+  "deletes": "URL and settings",
+  "tags": false,
+  "createCall": "CreateMonitor",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns monitorId, and the blueprint lists no lookup by name. It records that the server uses clientToken to recognize retries of the same request, and the resource doesn't send one.",
+  "readCall": "GetMonitor",
+  "updateCalls": ["UpdateMonitor"],
+  "fields": {
+    "identityCenterInstanceArn": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    }
+  }
+}

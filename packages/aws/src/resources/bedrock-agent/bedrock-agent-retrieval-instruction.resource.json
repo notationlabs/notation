@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/bedrock-agent/retrieval-instruction",
+  "level": "untested",
+  "deletes": "retrieval instruction",
+  "newKeyEvidence": "The blueprint says that AWS assigns retrievalInstructionId, and that a create returns an existing resource only if it is a retry with the same clientToken. The resource never repeats a token.",
+  "omitRequests": ["clientToken", "retrievalInstructionVersion"],
+  "tags": {
+    "resource": "retrievalInstructionArn"
+  },
+  "fields": {
+    "customerEncryptionKeyArn": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/bedrock/custom-model",
+  "level": "untested",
+  "deletes": "imported model",
+  "omitRequests": [
+    "clientRequestToken"
+  ],
+  "newKeyEvidence": "The blueprint describes the name as unique, and lists ConflictException for CreateCustomModel. Its only link to an earlier request is clientRequestToken, which the resource never repeats.",
+  "fields": {
+    "customModelDataSource": {
+      "external": true
+    },
+    "modelKmsKeyArn": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "modelTagsConfig": {
+      "name": "Tags"
+    }
+  }
+}

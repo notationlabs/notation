@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/cloudwatch-logs/delivery-source",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the name is unique among the delivery sources of the account, and that PutDeliverySource updates the one with the supplied name. The request names no other delivery source.",
+    "readEvidence": "GetDeliverySource takes the same name as PutDeliverySource, and answers ResourceNotFoundException if no source has it."
+  },
+  "fields": {
+    "resourceArn": {
+      "writeOnly": true
+    }
+  },
+  "outputs": ["arn"]
+}

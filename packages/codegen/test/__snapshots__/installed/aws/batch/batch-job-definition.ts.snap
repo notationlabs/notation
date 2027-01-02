@@ -10,8 +10,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { batchClient } from "src/resources/batch/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { EFSFileSystemInstance } from "src/resources/efs/efs-file-system";
 import type { EFSAccessPointInstance } from "src/resources/efs/efs-access-point";
+import type { BatchConsumableResourceInstance } from "src/resources/batch/batch-consumable-resource";
 
 const values = (
   await optionalPackage(
@@ -70,20 +72,19 @@ export type BatchJobDefinitionSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type BatchJobDefinitionDependencies = {
+  iAMRole: IAMRoleInstance;
   eFSFileSystem: EFSFileSystemInstance;
   eFSAccessPoint: EFSAccessPointInstance;
+  consumableResource: BatchConsumableResourceInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns JobDefinitionArn.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/s3files/file-system, which has no resource in the package
 //   yet.
 // TODO: depend on aws/s3files/access-point, which has no resource in the
-//   package yet.
-// TODO: depend on aws/batch/consumable-resource, which has no resource in the
 //   package yet.
 const batchJobDefinition = resource<BatchJobDefinitionSchema>({
   type: "aws/batch/BatchJobDefinition",

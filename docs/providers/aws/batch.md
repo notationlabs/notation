@@ -2,13 +2,14 @@
 
 AWS Batch runs containers that do a piece of work and then stop, such as a nightly report. You submit a job to a queue, and Batch starts it when there is room in one of the queue's compute environments. A job definition says which container the job runs.
 
-| Class                                             | Manages                                         |
-| :------------------------------------------------ | :---------------------------------------------- |
-| [`BatchComputeEnvironment`](#compute-environment) | The Fargate, EC2 or EKS capacity that runs jobs |
-| [`BatchJobQueue`](#job-queue)                     | A queue that holds jobs until they start        |
-| [`BatchJobDefinition`](#job-definition)           | One revision of a job definition                |
+| Class                                                            | Manages                                            |
+| :--------------------------------------------------------------- | :------------------------------------------------- |
+| [`BatchComputeEnvironment`](#compute-environment)                | The Fargate, EC2 or EKS capacity that runs jobs    |
+| [`BatchJobQueue`](#job-queue)                                    | A queue that holds jobs until they start           |
+| [`BatchJobDefinition`](#job-definition)                          | One revision of a job definition                   |
+| [`BatchConsumableResource`](#consumable-resource) (**Untested**) | A limited supply that jobs share, such as licenses |
 
-Notation doesn't submit jobs, and it doesn't manage scheduling policies, service environments or consumable resources.
+Notation doesn't submit jobs, and it doesn't manage scheduling policies or service environments.
 
 Batch is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -178,14 +179,46 @@ Environment variables and some options can contain secrets, and Notation would s
 
 **Don't put a secret in `command`, `args`, `Parameters`, labels or annotations.** State contains them as text.
 
+## Consumable resource
+
+> **`BatchConsumableResource` is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+A consumable resource makes jobs also wait for something else that is limited, such as the licenses of a program. With these 10 licenses, at most 10 jobs that each need one can run at a time:
+
+```ts [infra/rendering.ts]
+import { BatchConsumableResource } from "@notation/aws/resources/batch";
+
+export const licenses = new BatchConsumableResource("licenses", {
+  config: {
+    ConsumableResourceName: "render-licenses",
+    TotalQuantity: 10,
+    ResourceType: "REPLENISHABLE",
+  },
+});
+```
+
+Name the resource in `ConsumableResourceProperties` of a [job definition](#job-definition) to make its jobs use it.
+
+| Parameter                | Description                                                                                                                  |
+| :----------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `ConsumableResourceName` | Required. Can't change                                                                                                       |
+| `TotalQuantity`          | Required. How much there is in total                                                                                         |
+| `ResourceType`           | `"REPLENISHABLE"` if a job gives its share back when it ends, or `"NON_REPLENISHABLE"` if the share is used up. Can't change |
+| `Tags`                   | An object with a value for each key                                                                                          |
+
+**Deploy sets the total to the value in your code.** If you add to the total outside Notation, the next deploy takes it back.
+
+Deploy looks for a resource with the same name first, and fails if there is one. If someone else creates it at the same moment, deploy could take it over.
+
 ## Permissions
 
 Deploy needs these permissions of `batch`, and `TagResource` and `UntagResource` for tags:
 
-| Class                     | Permissions                                                                                                                            |
-| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------- |
-| `BatchComputeEnvironment` | `CreateComputeEnvironment`, `DescribeComputeEnvironments`, `UpdateComputeEnvironment`, `DeleteComputeEnvironment`, `DescribeJobQueues` |
-| `BatchJobQueue`           | `CreateJobQueue`, `DescribeJobQueues`, `UpdateJobQueue`, `DeleteJobQueue`                                                              |
-| `BatchJobDefinition`      | `RegisterJobDefinition`, `DescribeJobDefinitions`, `DeregisterJobDefinition`                                                           |
+| Class                     | Permissions                                                                                                                                 |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BatchComputeEnvironment` | `CreateComputeEnvironment`, `DescribeComputeEnvironments`, `UpdateComputeEnvironment`, `DeleteComputeEnvironment`, `DescribeJobQueues`      |
+| `BatchJobQueue`           | `CreateJobQueue`, `DescribeJobQueues`, `UpdateJobQueue`, `DeleteJobQueue`                                                                   |
+| `BatchJobDefinition`      | `RegisterJobDefinition`, `DescribeJobDefinitions`, `DeregisterJobDefinition`                                                                |
+| `BatchConsumableResource` | `CreateConsumableResource`, `DescribeConsumableResource`, `ListConsumableResources`, `UpdateConsumableResource`, `DeleteConsumableResource` |
 
 It also needs `iam:PassRole` for each role that your code names. Batch creates its service-linked role with the first compute environment of an account, which needs `iam:CreateServiceLinkedRole`.

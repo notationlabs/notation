@@ -18,6 +18,8 @@ type Conflict = {
   second: (params: Record<string, any>) => BaseResource;
   /** The error of the second deployment, if the provider refuses the create. */
   refusal?: RegExp;
+  /** The params of the first that the provider never returns. */
+  writeOnly?: readonly string[];
 };
 
 /**
@@ -30,6 +32,7 @@ export async function expectConflict({
   first,
   second,
   refusal = /Refusing to take over an existing/,
+  writeOnly = [],
 }: Conflict) {
   const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
   const open = async (app: string, declare: () => BaseResource) => {
@@ -78,6 +81,7 @@ export async function expectConflict({
     // A generated read leaves out the inputs that can't change, except the key.
     const { schema } = owner.subject;
     const readable = Object.entries(record.params).filter(([name]) => {
+      if (writeOnly.includes(name)) return false;
       const item = schema[name]!;
       return !("immutable" in item && item.immutable) || name in before;
     });

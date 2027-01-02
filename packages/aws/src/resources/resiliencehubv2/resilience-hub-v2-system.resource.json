@@ -1,0 +1,20 @@
+{
+  "name": "ResilienceHubV2System",
+  "blueprint": "aws/resiliencehubv2/system",
+  "level": "untested",
+  "deletes": "user journeys",
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    },
+    "sharingEnabled": {
+      "default": false,
+      "clear": false
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ARN, which contains the name. The blueprint lists ConflictException, with the kind refused, for CreateSystem. The only documented link to an earlier request is clientToken, which the resource doesn't send."
+}

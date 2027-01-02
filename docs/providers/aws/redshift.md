@@ -1,11 +1,12 @@
 # AWS Redshift
 
-These resources manage the settings around a provisioned Redshift cluster, such as its subnet group, its schedules and its limits. Notation has no resource for the cluster itself, so create the cluster with another tool and pass its identifier. [Redshift Serverless](./redshift-serverless.md) is a separate service.
+These resources manage a provisioned Redshift cluster and the settings around it, such as its subnet group, its schedules and its limits. [Redshift Serverless](./redshift-serverless.md) is a separate service.
 
 > **Every resource on this page is Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                                                        | Manages                                                  | Status       |
 | :--------------------------------------------------------------------------- | :------------------------------------------------------- | :----------- |
+| [`RedshiftCluster`](#cluster)                                                | A cluster and its databases                              | **Untested** |
 | [`RedshiftClusterSubnetGroup`](#cluster-subnet-group)                        | The VPC subnets that a cluster can use                   | **Untested** |
 | [`RedshiftClusterSecurityGroup`](#cluster-security-group)                    | A security group for clusters outside a VPC              | **Untested** |
 | [`RedshiftEndpointAuthorization`](#endpoint-authorization)                   | Another account's access to a cluster                    | **Untested** |
@@ -37,11 +38,64 @@ Where a resource has no parameter that you can change, or you change a fixed one
 
 Deploy never takes over a resource that it didn't create. It fails if the name already exists. Use lowercase names, because deploy also fails if AWS returns a name in another case.
 
-Deleting these resources deletes settings and access, not the data in a cluster.
+**Only the delete of a [cluster](#cluster) deletes data.** The other deletes remove settings and access.
 
 Only the integration and the two Identity Center applications have `Tags`, an object with a value for each key. The other resources don't manage tags.
 
 Some parameters that AWS treats as optional are required here, because Notation doesn't know what AWS does when an update leaves them out.
+
+## Cluster
+
+This creates a cluster with two nodes in the [subnet group](#cluster-subnet-group) below:
+
+```ts [infra/warehouse.ts]
+import { RedshiftCluster } from "@notation/aws/resources/redshift";
+
+export const warehouse = new RedshiftCluster("warehouse", {
+  config: {
+    ClusterIdentifier: "shop-warehouse",
+    DBName: "shop",
+    NodeType: "ra3.large",
+    ClusterType: "multi-node",
+    NumberOfNodes: 2,
+    MasterUsername: "warehouse_admin",
+    ManageMasterPassword: true, // <- AWS keeps the password in Secrets Manager
+    ClusterSubnetGroupName: "shop-warehouse",
+    VpcSecurityGroupIds: ["sg-0123456789abcdef0"],
+    Encrypted: true,
+    PubliclyAccessible: false,
+  },
+});
+```
+
+Deploy waits until the cluster is available. The output `Endpoint` has its `Address` and `Port`, and `ClusterNamespaceArn` is the ARN of its namespace.
+
+**Destroying a cluster deletes its databases and its automated snapshots, without a final snapshot.** To keep the data, take a manual snapshot first. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss.
+
+For the password of the admin user, set `ManageMasterPassword` to `true`, or set `MasterUserPassword` from an environment variable. Don't set both. Notation marks `MasterUserPassword` as [sensitive](../../core/secrets.md), so neither the state nor the output shows it.
+
+| Parameter                                  | Description                                                                                   |
+| :----------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| `ClusterIdentifier`                        | Required, fixed. 1 to 63 lowercase letters, digits and single hyphens, starting with a letter |
+| `NodeType`                                 | Required. Such as `"ra3.large"` or `"rg.large"`                                               |
+| `MasterUsername`                           | Required, fixed. The name of the admin user                                                   |
+| `DBName`                                   | Fixed. The first database                                                                     |
+| `ClusterSubnetGroupName`                   | Fixed. The subnets that the cluster can use                                                   |
+| `ClusterType`, `NumberOfNodes`             | `"single-node"`, or `"multi-node"` with the number of nodes                                   |
+| `Encrypted`, `KmsKeyId`                    | The encryption. Give the key as an ARN                                                        |
+| `IamRoles`                                 | Fixed. The roles that the cluster can use                                                     |
+| `DefaultIamRoleArn`                        | Which of the roles is the default                                                             |
+| `AutomatedSnapshotRetentionPeriod`         | How many days AWS keeps automated snapshots. **`0` deletes the existing ones**                |
+| `SnapshotScheduleIdentifier`               | The [snapshot schedule](#snapshot-schedule) of the cluster                                    |
+| `RedshiftIdcApplicationArn`, `CatalogName` | Fixed. The Identity Center application, and the name of the cluster's catalog                 |
+
+The class also takes the other settings of `CreateCluster`, such as `VpcSecurityGroupIds`, `PreferredMaintenanceWindow`, `ClusterParameterGroupName` and `MultiAZ`.
+
+**An update sends all the settings in your code, not only the one that you changed.** Some changes resize or restart the cluster, and it's unavailable for a while. Check the change in the Redshift documentation first. Once you have set an optional parameter, deploy can refuse to remove it. Set it to another value instead.
+
+AWS doesn't return some settings in the form that it takes them, such as `ClusterType`, `Port`, `MultiAZ`, and the security and parameter groups. Deploy doesn't see a change that was made to them outside deploy.
+
+Deploy can't rename a cluster, and doesn't manage its tags.
 
 ## Cluster subnet group
 
@@ -241,6 +295,7 @@ Deploy needs these actions of `redshift` for the resources that you declare:
 
 | Resource               | Actions                                                                                                                                                                                                  |
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cluster                | `CreateCluster`, `DescribeClusters`, `ModifyCluster`, `ModifyClusterIamRoles`, `ModifyClusterSnapshotSchedule`, `DeleteCluster`, and `iam:PassRole` for the roles                                        |
 | Cluster subnet group   | `CreateClusterSubnetGroup`, `DescribeClusterSubnetGroups`, `ModifyClusterSubnetGroup`, `DeleteClusterSubnetGroup`                                                                                        |
 | Cluster security group | `CreateClusterSecurityGroup`, `DescribeClusterSecurityGroups`, `DeleteClusterSecurityGroup`                                                                                                              |
 | Endpoint authorization | `AuthorizeEndpointAccess`, `DescribeEndpointAuthorization`, `RevokeEndpointAccess`                                                                                                                       |

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/code-interpreter",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records codeInterpreterId as the unique identifier that CreateCodeInterpreter returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "codeInterpreterArn"
+  },
+  "fields": {
+    "executionRoleArn": {
+      "external": true
+    },
+    "certificates": {
+      "external": true
+    },
+    "filesystemConfigurations": {
+      "external": true
+    }
+  }
+}

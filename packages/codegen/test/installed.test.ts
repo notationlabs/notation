@@ -25,6 +25,12 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/cloudwatch-logs/subscription-filter":
+    "The blueprint has no read operation",
+  "aws/cloudwatch/alarm":
+    "DescribeAlarms sends AlarmNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/cloudwatch/tags":
+    "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/project":
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/cognito-identity-provider/user-pool-domain":
@@ -44,7 +50,23 @@ const refused: Record<string, string> = {
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/vpc-endpoint":
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ecs/service":
+    "UpdateService sends clusterArn, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateService leaves clusterArn unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateService would",
+  "aws/ecs/task-definition":
+    "DeleteTaskDefinitions sends taskDefinitions[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener":
+    "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/listener-certificate":
+    "The blueprint has no read operation",
+  "aws/elastic-load-balancing-v2/listener-rule":
+    "DescribeRules sends RuleArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/load-balancer":
+    "DescribeLoadBalancers sends LoadBalancerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/elastic-load-balancing-v2/target-group":
+    "DescribeTargetGroups sends TargetGroupArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/kinesis/stream":
+    "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
@@ -110,6 +132,10 @@ const typeErrors: Record<string, string[]> = {
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  // The draft calls SetSubscriptionAttributes without the attribute.
+  "aws/sns/subscription": ["TS2741 Property 'AttributeName' is missing"],
+  // The draft calls UntagResource without the keys.
+  "aws/kinesis/resource-tags": ["TS2769 "],
   // The client has a type for each `Type` of a health check. It also exports
   // `AmazonRoute53HealthCheckInstance`, which the draft declares.
   "aws/route53/health-check": [
