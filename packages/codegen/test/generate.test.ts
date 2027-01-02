@@ -1858,6 +1858,100 @@ describe("what an AWS service does without a word", () => {
   });
 
   it("repeats a fixed field that the update takes", () => {
+
+  it("reads a field with another call if the main read doesn't return it", () => {
+    const b = withField({});
+    const main = called(b, "GetScheduleGroup");
+    main.returns = main.returns.filter((entry) => entry.path !== "Config");
+    const later = {
+      ...structuredClone(main),
+      name: "GetGroupConfig",
+      returns: [{ path: "Settings.Config", field: "Config" }],
+    };
+    b.calls.push(later as never);
+    b.operations
+      .find((op) => op.name === "read")!
+      .steps.push({ oneOfCalls: ["GetGroupConfig"] });
+    const readCall = { ...required, readCall: "GetScheduleGroup" };
+    expect(() => choose(b, readCall)).toThrow(
+      "Read lacks Config. To read more, add GetGroupConfig to laterReadCalls",
+    );
+    const choice = (...laterReadCalls: string[]) => ({
+      ...readCall,
+      laterReadCalls,
+    });
+    const code = choose(b, choice("GetGroupConfig"));
+    expect(code).toContain("Config: output.Settings?.Config");
+    expect(code).toMatch(
+      /return \{ \.\.\.key, \.\.\.readParams\(output\), \.\.\.\(await getGroupConfigRead\(key\)\)/,
+    );
+    // Deploy must not take a resource for missing because of this call.
+    expect(code).toMatch(
+      /getGroupConfigRead = [^]+?catch \(error\) \{\s+const known = [^\n]+\s+throw mapToStandardError\(error, \{ known \}\)/,
+    );
+
+    expect(() => choose(b, choice("UpdateGroup"))).toThrow(
+      "other calls of the read than UpdateGroup",
+    );
+    // A call can fail for some of the resources, and every read makes it.
+    const step = b.operations.find((op) => op.name === "read")!.steps.at(-1)!;
+    step.when = "Read the settings of a custom group.";
+    expect(() => choose(b, readCall)).toThrow(
+      "a condition for GetGroupConfig, so also set laterReadEvidence.GetGroupConfig",
+    );
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      'has a condition for it: "Read the settings of a custom group." Remove GetGroupConfig from laterReadCalls, or set laterReadEvidence.GetGroupConfig',
+    );
+    const laterReadEvidence = { GetGroupConfig: "It answers for every group." };
+    const proven = { ...choice("GetGroupConfig"), laterReadEvidence };
+    expect(choose(b, proven)).toBe(code);
+
+    // The evidence for one call says nothing about another one.
+    b.fields.push({ ...named(b, "Config"), name: "Zones" });
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(b, name).sends.push({ path: "Zones", field: "Zones" });
+    }
+    b.calls.push({
+      ...structuredClone(later),
+      name: "GetGroupZones",
+      returns: [{ path: "Zones", field: "Zones" }],
+    } as never);
+    step.oneOfCalls.push("GetGroupZones");
+    const two = {
+      ...choice("GetGroupConfig", "GetGroupZones"),
+      fields: { Config: { required: true }, Zones: { required: true } },
+      laterReadEvidence,
+    };
+    expect(() => choose(b, two)).toThrow("set laterReadEvidence.GetGroupZones");
+    b.calls.pop();
+    b.fields.pop();
+    for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+      called(b, name).sends.pop();
+    }
+    step.oneOfCalls.pop();
+    delete step.when;
+    expect(() => choose(b, proven)).toThrow(
+      "Leave out laterReadEvidence.GetGroupConfig",
+    );
+
+    // Deploy can't wait for a state that only the later call returns.
+    const state = { ...named(b, "State"), name: "ConfigStatus" };
+    b.fields.push({ ...state, values: ["UPDATING", "ACTIVE"] });
+    later.returns.push({ path: "Status", field: "ConfigStatus" });
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      "deploy can wait only for a state that GetScheduleGroup returns",
+    );
+    later.returns.pop();
+
+    const both = choice("GetGroupConfig", "GetGroupConfig");
+    expect(() => choose(b, both)).toThrow("Remove GetGroupConfig");
+    later.sends = [];
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      "must take the full key",
+    );
+  });
+
+  it("repeats a fixed field that the update requires", () => {
     const b = withField({});
     const kind = {
       ...named(b, "Config"),

@@ -149,6 +149,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     omitRequests: [],
     omitFields: [],
     secrets: {},
+    laterReadEvidence: {},
     outputs: [],
     fields,
   };

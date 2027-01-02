@@ -47,6 +47,8 @@ export const decisions = z.strictObject({
   applyImmediately: z.boolean().optional(),
   createCall: text.optional(),
   readCall: text.optional(),
+  laterReadCalls: z.array(text).min(1).optional(),
+  laterReadEvidence: z.record(text, text).default({}),
   readList: text.optional(),
   updateCall: text.optional(),
   updateCalls: z.array(text).min(1).optional(),
