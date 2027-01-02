@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/datazone/glossary-term",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "DataZone assigns the ID. The blueprint says that a term name must be unique within its glossary, and that CreateGlossaryTerm answers ConflictException for a duplicate, whether or not its input is the same. The resource never repeats a clientToken.",
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "glossaryId": {
+      "external": true
+    },
+    "termRelations": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes TermRelations. Set it to another value instead."
+    },
+    "status": {
+      "rejectClear": "AWS doesn't say how an update removes Status. Set it to another value instead."
+    },
+    "shortDescription": {
+      "rejectClear": "AWS doesn't say how an update removes ShortDescription. Set it to another value instead."
+    },
+    "longDescription": {
+      "rejectClear": "AWS doesn't say how an update removes LongDescription. Set it to another value instead."
+    }
+  }
+}

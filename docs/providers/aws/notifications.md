@@ -1,12 +1,15 @@
 # AWS User Notifications
 
-AWS User Notifications collects messages from AWS services in one place. A notification hub is a region in which AWS stores and processes them.
+AWS User Notifications collects messages from AWS services in one place. A notification hub is a region in which AWS stores and processes them. A notification configuration groups event rules, which choose the events, and channels, which receive the messages.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                               | Manages                            | Status       |
 | :-------------------------------------------------- | :--------------------------------- | :----------- |
 | [`NotificationsNotificationHub`](#notification-hub) | A region that stores notifications | **Untested** |
+| [`NotificationsNotificationConfiguration`](#notification-configuration) | A group of event rules and channels | **Untested** |
+| [`NotificationsEventRule`](#event-rule) | The events that create a notification | **Untested** |
+| [`NotificationsChannel`](#channel) | The link between a configuration and a receiver | **Untested** |
 
 User Notifications is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,7 +17,7 @@ User Notifications is an [optional service](./overview.md#optional-services), so
 @pm.add("@notation/blueprints-aws-notifications")
 ```
 
-Import the class from the path of the service, `@notation/aws/resources/notifications`.
+Import the classes from the path of the service, `@notation/aws/resources/notifications`.
 
 ## Notification hub
 
@@ -34,6 +37,71 @@ The region is fixed. To move, declare a hub for the new region with a new ID, de
 
 Enable an opt-in region in your account before you use it.
 
+## Notification configuration
+
+```ts [infra/notifications.ts]
+import { NotificationsNotificationConfiguration } from "@notation/aws/resources/notifications";
+
+export const alarms = new NotificationsNotificationConfiguration("alarms", {
+  config: {
+    NotificationConfigurationName: "shop-alarms",
+    Description: "Alarms of the shop",
+    AggregationDuration: "SHORT",
+  },
+});
+```
+
+The account needs at least one notification hub first. `AggregationDuration` decides how long AWS waits to combine similar messages, and is `"LONG"`, `"SHORT"` or `"NONE"`. Deploy refuses to remove it once it is set.
+
+Deploy changes every setting in place. `Tags` is an object, such as `{ team: "shop" }`, and deploy removes a tag that isn't in your code.
+
+## Event rule
+
+This rule creates a notification when a CloudWatch alarm goes off:
+
+```ts [infra/notifications.ts]
+import { NotificationsEventRule } from "@notation/aws/resources/notifications";
+
+export const alarmRule = new NotificationsEventRule("alarms:rule", {
+  config: {
+    NotificationConfigurationArn: alarms.outputRef("Arn"),
+    Source: "aws.cloudwatch",
+    EventType: "CloudWatch Alarm State Change",
+    EventPattern: JSON.stringify({
+      detail: { state: { value: ["ALARM"] } },
+    }),
+    Regions: ["eu-west-1"],
+  },
+});
+```
+
+Deploy can change `EventPattern` and `Regions`, but refuses to remove `EventPattern`. The other parameters can't change.
+
+**Deploy doesn't wait until the rule is active**, and doesn't notice if AWS can't activate it in a region. Check its status in AWS. AWS refuses changes while it still sets up the rule, so run deploy again later if that happens.
+
+## Channel
+
+```ts [infra/notifications.ts]
+import { NotificationsChannel } from "@notation/aws/resources/notifications";
+
+export const chat = new NotificationsChannel("alarms:chat", {
+  config: {
+    NotificationConfigurationArn: alarms.outputRef("Arn"),
+    ChannelArn:
+      "arn:aws:chatbot::123456789012:chat-configuration/slack-channel/shop-alarms",
+  },
+});
+```
+
+`ChannelArn` is the ARN of a chat channel of Amazon Q Developer, a device with the AWS Console Mobile Application, or an email contact of User Notifications. None of the parameters can change. Destroying the resource stops the messages to this channel, and keeps the channel itself.
+
+Deploy refuses a link that already exists. If someone else creates the same link just before deploy does, deploy can take it over.
+
 ## Permissions
 
-Deploy needs `notifications:RegisterNotificationHub`, `notifications:ListNotificationHubs` and `notifications:DeregisterNotificationHub`.
+| Resource | Permissions of `notifications` |
+| :--- | :--- |
+| Notification hub | `RegisterNotificationHub`, `ListNotificationHubs`, `DeregisterNotificationHub` |
+| Notification configuration | `CreateNotificationConfiguration`, `GetNotificationConfiguration`, `UpdateNotificationConfiguration`, `DeleteNotificationConfiguration`, `ListTagsForResource`, `TagResource`, `UntagResource` |
+| Event rule | `CreateEventRule`, `GetEventRule`, `UpdateEventRule`, `DeleteEventRule` |
+| Channel | `AssociateChannel`, `ListChannels`, `DisassociateChannel` |

@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/pca-connector-ad/directory-registration",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that an account has at most one registration for a directory in a Region, and CreateDirectoryRegistration takes only the directory, a token and tags. So it can affect only the registration of that directory.",
+    "readEvidence": "ListDirectoryRegistrations takes no filter and returns every registration of the account and Region with its DirectoryId, which has one form."
+  },
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "name": "PCAConnectorADDirectoryRegistration"
+}

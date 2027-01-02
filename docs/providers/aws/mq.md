@@ -1,12 +1,13 @@
 # Amazon MQ
 
-Amazon MQ runs message brokers. This resource manages the users of an ActiveMQ broker. Amazon MQ has no calls to manage the users of a RabbitMQ broker.
+Amazon MQ runs message brokers. Notation manages configurations for brokers, and the users of an ActiveMQ broker. Amazon MQ has no calls to manage the users of a RabbitMQ broker.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
-| Class             | Manages                      | Status       |
-| :---------------- | :--------------------------- | :----------- |
-| [`MQUser`](#user) | A user of an ActiveMQ broker | **Untested** |
+| Class                               | Manages                              | Status       |
+| :---------------------------------- | :----------------------------------- | :----------- |
+| [`MQUser`](#user)                   | A user of an ActiveMQ broker         | **Untested** |
+| [`MQConfiguration`](#configuration) | A set of engine settings for brokers | **Untested** |
 
 Amazon MQ is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,7 +15,7 @@ Amazon MQ is an [optional service](./overview.md#optional-services), so install 
 @pm.add("@notation/blueprints-aws-mq")
 ```
 
-Import the class from the path of the service, `@notation/aws/resources/mq`.
+Import the classes from the path of the service, `@notation/aws/resources/mq`.
 
 Notation doesn't manage brokers. Create them outside Notation.
 
@@ -49,6 +50,29 @@ export const orders = new MQUser("mq:orders", {
 
 Without `ConsoleAccess`, `Groups` and `ReplicationUser`, an update turns off access to the web console, removes the user from its groups, and turns off replication. Deploy refuses a change of `BrokerId` and `Username`, and refuses a user that already exists.
 
+## Configuration
+
+```ts [infra/messaging.ts]
+import { MQConfiguration } from "@notation/aws/resources/mq";
+
+export const settings = new MQConfiguration("mq:settings", {
+  config: {
+    Name: "shop-orders",
+    EngineType: "ACTIVEMQ",
+    EngineVersion: "5.18",
+  },
+});
+```
+
+**A new configuration has the default settings of the engine.** Notation doesn't manage the settings themselves. Add a revision with your settings in Amazon MQ, then choose the output `Id` and the revision for your broker.
+
+Only `Tags` can change. Destroy deletes the configuration with all its revisions. AWS refuses this while a broker uses it.
+
+If a deploy stops during the create, look for the configuration in Amazon MQ before you deploy again, and delete it if it is yours.
+
 ## Permissions
 
-Deploy needs `CreateUser`, `DescribeUser`, `UpdateUser` and `DeleteUser` of `mq`.
+| Resource      | Permissions of `mq`                                                                                               |
+| :------------ | :---------------------------------------------------------------------------------------------------------------- |
+| User          | `CreateUser`, `DescribeUser`, `UpdateUser`, `DeleteUser`                                                          |
+| Configuration | `CreateConfiguration`, `DescribeConfiguration`, `DeleteConfiguration`, and `CreateTags` and `DeleteTags` for tags |

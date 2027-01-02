@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/macie2/findings-filter",
+  "level": "untested",
+  "outputs": ["arn"],
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that CreateFindingsFilter returns the unique ID of the filter, and lists ConflictException with status 409 as a refusal. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    },
+    "position": {
+      "rejectClear": "AWS doesn't say how to remove the position. Set it to another value instead."
+    }
+  }
+}

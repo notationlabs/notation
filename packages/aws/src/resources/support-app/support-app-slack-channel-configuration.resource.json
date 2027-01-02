@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/support-app/slack-channel-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "teamId": { "external": true },
+    "channelName": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the channel name. Set another value instead."
+    },
+    "notifyOnCreateOrReopenCase": { "default": false, "clear": false },
+    "notifyOnAddCorrespondenceToCase": { "default": false, "clear": false },
+    "notifyOnResolveCase": { "default": false, "clear": false },
+    "channelRoleArn": { "external": true }
+  }
+}

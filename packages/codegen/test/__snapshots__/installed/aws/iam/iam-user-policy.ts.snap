@@ -1,0 +1,183 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutUserPolicyInput,
+  GetUserPolicyOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+import type { IAMUserInstance } from "src/resources/iam/iam-user";
+
+export type IAMUserPolicyKey = {
+  UserName: string;
+  PolicyName: string;
+};
+
+export type IAMUserPolicyCreateParams = {
+  UserName: string;
+  PolicyName: string;
+  PolicyDocument: string;
+};
+
+export type IAMUserPolicyUpdateParams = {
+  PolicyDocument: string;
+};
+
+export type IAMUserPolicyReadResult = {};
+
+export type IAMUserPolicySchema = {
+  Key: IAMUserPolicyKey;
+  CreateParams: IAMUserPolicyCreateParams;
+  UpdateParams: IAMUserPolicyUpdateParams;
+  ReadResult: IAMUserPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMUserPolicyDependencies = {
+  user: IAMUserInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const iamUserPolicy = resource<IAMUserPolicySchema>({
+  type: "aws/iam/IAMUserPolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamUserPolicyItems = {
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The name of the user to associate the policy with.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  UserName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The name of the policy document.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  PolicyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 131072 characters, matching
+  //   ^[\u0009\u000A\u000D\u0020-\u00FF]+$.
+  /**
+   * The policy document.
+   *
+   * Constraint: 1 to 131072 characters, matching ^[\u0009\u000A\u000D\u0020-\u00FF]+$
+   */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMUserPolicyCreateParams,
+): PutUserPolicyInput => ({
+  UserName: params.UserName,
+  PolicyName: params.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const updateRequest = (
+  key: IAMUserPolicyKey,
+  params: IAMUserPolicyUpdateParams,
+): PutUserPolicyInput => ({
+  UserName: key.UserName,
+  PolicyName: key.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const keyRequest = (key: IAMUserPolicyKey) => ({
+  UserName: key.UserName,
+  PolicyName: key.PolicyName,
+});
+
+const readParams = (output: GetUserPolicyOutput) => ({
+  PolicyDocument: output.PolicyDocument,
+});
+
+/**
+ * An inline policy embedded in an IAM user.
+ *
+ * Follows the blueprint `aws/iam/user-policy` at version 1.0.0.
+ */
+export const IAMUserPolicy = iamUserPolicy
+  .defineSchema(iamUserPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.putUserPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: IAM returns the policy document URL-encoded in the Query response.
+    //   Some SDKs decode it for the caller.
+    read: async (key) => {
+      let output: GetUserPolicyOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getUserPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getUserPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMUserPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.putUserPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteUserPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteUserPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<IAMUserPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    UserName: deps.user.output.UserName,
+  }));
+
+export type IAMUserPolicyInstance = InstanceType<typeof IAMUserPolicy>;

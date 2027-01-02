@@ -1,6 +1,7 @@
 export * from "./lightsail-bucket";
 export * from "./lightsail-certificate";
 export * from "./lightsail-contact-method";
+export * from "./lightsail-container-image";
 export * from "./lightsail-disk-snapshot";
 export * from "./lightsail-domain";
 export * from "./lightsail-instance-snapshot";

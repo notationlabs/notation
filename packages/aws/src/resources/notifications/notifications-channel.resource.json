@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/notifications/channel",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateChannel adds one channel to one notification configuration. The two ARNs are the blueprint's identity, so it changes no other association.",
+    "readEvidence": "ListChannels takes the ARN of the same notification configuration, and returns the ARN of every channel of it. An ARN has one form."
+  },
+  "fields": {
+    "notificationConfigurationArn": {
+      "external": true
+    },
+    "arn": {
+      "name": "ChannelArn"
+    }
+  }
+}

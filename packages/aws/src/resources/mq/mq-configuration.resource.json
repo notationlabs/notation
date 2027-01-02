@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/mq/configuration",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": "revisions",
+  "newKeyEvidence": "The blueprint says that Amazon MQ assigns the ID, and lists ConflictException with status 409 for CreateConfiguration as a refusal. The request has no idempotency token."
+}

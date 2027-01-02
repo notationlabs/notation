@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/eks/access-policy-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that an association is unique for the combination of cluster name, principal ARN and policy ARN, which is the whole key. Associating the policy again changes only the scope of that association.",
+    "readEvidence": "ListAssociatedAccessPolicies takes the same cluster name and principal ARN as the create, and returns every policy of the access entry by its ARN, which has one form."
+  },
+  "fields": {
+    "clusterName": {
+      "external": true
+    },
+    "principalArn": {
+      "external": true
+    },
+    "policyArn": {
+      "external": true
+    }
+  }
+}

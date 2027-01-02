@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { ecsClient } from "src/resources/ecs/client";
 import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { WAFV2WebACLInstance } from "src/resources/wafv2/wafv2-web-acl";
 import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
 
@@ -66,6 +67,7 @@ export type ECSGatewaySchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type ECSGatewayDependencies = {
   role: IAMRoleInstance;
+  webAcl: WAFV2WebACLInstance;
   subnet: EC2SubnetInstance;
   securityGroup: EC2SecurityGroupInstance;
 };
@@ -74,7 +76,6 @@ export type ECSGatewayDependencies = {
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns GatewayArn.
-// TODO: depend on aws/wafv2/web-acl, which has no resource in the package yet.
 const ecsGateway = resource<ECSGatewaySchema>({
   type: "aws/ecs/ECSGateway",
   provider: "@notation/aws/resources/ecs",
