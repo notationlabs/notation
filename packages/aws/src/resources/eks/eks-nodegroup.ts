@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -190,7 +190,6 @@ const eksNodegroup = resource<EKSNodegroupSchema>({
   provider: "@notation/aws/resources/eks",
   deletes: "nodes and the data on their disks",
   requireCreateResult: true,
-  untested: true,
   // EKS refuses to delete a cluster with node groups. EC2 refuses to delete
   // the subnet of a node, and a group that the rules of another one name.
   blocksDeleteOf: [
@@ -339,10 +338,9 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. A group of EC2 instances that EKS runs as
- * nodes of a cluster. Create fails when the cluster has a group with the name,
- * and deploy doesn't take it over. Deploy never forces an update past a Pod
- * disruption budget.
+ * A group of EC2 instances that EKS runs as nodes of a cluster. Create fails
+ * when the cluster has a group with the name, and deploy doesn't take it over.
+ * Deploy never forces an update past a Pod disruption budget.
  *
  * Follows the blueprint `aws/eks/node-group` at version 1.0.0.
  */

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -212,7 +212,6 @@ const kafkaCluster = resource<KafkaClusterSchema>({
   type: "aws/kafka/KafkaCluster",
   provider: "@notation/aws/resources/kafka",
   deletes: "messages and topics",
-  untested: true,
   // The network interfaces of the brokers use these.
   blocksDeleteOf: ["aws/ec2/EC2Subnet", "aws/ec2/EC2SecurityGroup"],
 });
@@ -339,9 +338,8 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. An Amazon MSK cluster, with brokers that
- * you choose or serverless. Create fails when a cluster has the name, and
- * deploy doesn't take it over.
+ * An Amazon MSK cluster, with brokers that you choose or serverless. Create
+ * fails when a cluster has the name, and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/kafka/cluster` at version 1.0.0.
  */

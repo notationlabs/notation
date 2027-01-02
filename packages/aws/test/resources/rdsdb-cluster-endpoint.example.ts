@@ -53,7 +53,8 @@ export function example(prefix: string) {
     },
     drift: {
       ...fixed,
-      StaticMembers: [member],
+      CustomEndpointType: "READER" as const,
+      ExcludedMembers: [member],
       Tags: { Name: prefix, added: "outside" },
     },
     timeout: 1200,

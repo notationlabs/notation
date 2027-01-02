@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -80,7 +80,6 @@ const daxCluster = resource<DAXClusterSchema>({
   type: "aws/dax/DAXCluster",
   provider: "@notation/aws/resources/dax",
   deletes: "cached items",
-  untested: true,
   requireCreateResult: true,
   // DAX refuses to delete a group that a cluster uses, and the nodes use the
   // security groups.
@@ -220,8 +219,8 @@ const daxClusterSchema = daxCluster.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A cache for DynamoDB tables. Create fails
- * when a cluster has the name, and deploy doesn't take it over.
+ * A cache for DynamoDB tables. Create fails when a cluster has the name, and
+ * deploy doesn't take it over.
  *
  * Follows the blueprint `aws/dax/cluster` at version 1.0.0.
  */

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isPlainObject,
@@ -81,7 +81,6 @@ const openSearchDomain = resource<OpenSearchDomainSchema>({
   provider: "@notation/aws/resources/opensearch",
   deletes: "indexes and documents",
   requireCreateResult: true,
-  untested: true,
   // The network interfaces of a domain in a VPC use these.
   blocksDeleteOf: ["aws/ec2/EC2Subnet", "aws/ec2/EC2SecurityGroup"],
 });
@@ -435,9 +434,8 @@ const OpenSearchDomainOperations = openSearchDomainSchema.defineOperations({
 });
 
 /**
- * Untested. Replacement is disabled. An OpenSearch or Elasticsearch cluster with
- * its data. Create fails when a domain has the name, and deploy doesn't take it
- * over.
+ * An OpenSearch or Elasticsearch cluster with its data. Create fails when a
+ * domain has the name, and deploy doesn't take it over.
  *
  * Follows the blueprint `aws/opensearch/domain` at version 1.0.0.
  */

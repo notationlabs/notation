@@ -46,7 +46,7 @@ export function example(prefix: string) {
     drift: {
       ...fixed,
       VpcSecurityGroupIds: [one.outputRef("GroupId"), two.outputRef("GroupId")],
-      RequireTLS: true,
+      RequireTLS: false,
       DebugLogging: false,
       IdleClientTimeout: 300,
       Tags: { Name: prefix, added: "outside" },
