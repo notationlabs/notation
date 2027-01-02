@@ -44,6 +44,7 @@ export const decisions = z.strictObject({
   readCall: text.optional(),
   updateCall: text.optional(),
   updateCalls: z.array(text).min(1).optional(),
+  leftOutCalls: z.record(text, text).optional(),
   deleteCall: text.optional(),
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),

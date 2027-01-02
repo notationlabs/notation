@@ -790,6 +790,31 @@ export function generate(
   const needed = updates.filter((op) =>
     params.some((param) => param.update === op),
   );
+  // The decisions can also name a call to say that a change of its field
+  // replaces the resource instead.
+  const replaced = params.filter(({ path }) => {
+    const choice = spec.fields[path];
+    return choice?.replace || choice?.rejectReplace;
+  });
+  const idle =
+    spec.updateCalls &&
+    updates.find(
+      (op) =>
+        !needed.includes(op) &&
+        !replaced.some(({ field }) => namesCall(field.updatedBy, op.call.name)),
+    );
+  if (idle) {
+    unsupported(
+      `${idle.call.name} changes no field of the resource, so deploy would never make it. Leave it out of updateCalls`,
+    );
+  }
+  checkPrerequisites(
+    context,
+    spec,
+    needed.map((op) => op.call.name),
+    [read.call.name, ...(tags?.calls.keys() ?? [])],
+    unsupported,
+  );
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
@@ -1275,6 +1300,39 @@ function checkOmittedFields(
   }
   const empty = emptiedObject(index, omitted);
   if (empty) unsupported(`omitFields leaves no member in ${empty}`);
+}
+
+/**
+ * Refuses an update that needs another call first, if the resource doesn't make
+ * that call, such as `DetachVolume` before `AttachVolume`.
+ */
+function checkPrerequisites(
+  context: Context,
+  spec: Decisions,
+  updates: string[],
+  otherCalls: string[],
+  unsupported: (reason: string) => never,
+) {
+  const steps = context.operations.get("update")?.steps ?? [];
+  const stepOf = (name: string) =>
+    steps.find((step) => step.oneOfCalls.includes(name));
+  const evidence = { ...spec.leftOutCalls };
+  for (const update of updates) {
+    for (const call of stepOf(update)?.dependsOn?.calls ?? []) {
+      if (updates.includes(call) || otherCalls.includes(call)) continue;
+      if (!stepOf(call)?.when) {
+        unsupported(`${update} needs ${call}, which the resource doesn't make`);
+      }
+      if (!spec.leftOutCalls?.[call]) {
+        unsupported(
+          `${update} can need ${call} first, which the resource doesn't make. Write the resource by hand, or set leftOutCalls.${call} to the evidence that ${update} usually works without it, and fails with an error if not`,
+        );
+      }
+      delete evidence[call];
+    }
+  }
+  const [needless] = Object.keys(evidence);
+  if (needless) unsupported(`Leave out leftOutCalls.${needless}`);
 }
 
 /**

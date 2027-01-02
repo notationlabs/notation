@@ -855,6 +855,37 @@ describe("an AWS resource with several calls for an operation", () => {
     );
   });
 
+  it("refuses an update that needs a call the resource doesn't make", () => {
+    const { b, steps, spec } = twoUpdates();
+    const stop = structuredClone(b.calls.find((c) => c.name === "UpdateSize")!);
+    stop.sends = stop.sends.filter(({ path }) => path === "Name");
+    b.calls.push({ ...stop, name: "StopGroup" });
+    const step = { oneOfCalls: ["StopGroup"] as [string] };
+    steps.splice(-2, 0, { ...step, when: "the group is running" });
+    const size = steps.at(-1)!;
+    size.dependsOn = { calls: ["StopGroup"], claims: {} } as never;
+    const updateCalls = ["UpdateColor", "UpdateSize"];
+    const make = (choice: object) => () =>
+      generate(b, { ...spec, updateCalls, ...choice }).code;
+
+    expect(make({})).toThrow("UpdateSize can need StopGroup first");
+    const leftOutCalls = { StopGroup: "UpdateSize fails while it runs." };
+    expect(make({ leftOutCalls })()).toContain("updateSize(");
+    // The call changes no field, so the resource can't make it when needed.
+    expect(make({ updateCalls: ["StopGroup", ...updateCalls] })).toThrow(
+      "StopGroup changes no field of the resource",
+    );
+
+    // Without a condition, the call is always needed.
+    steps.at(-3)!.when = undefined;
+    expect(make({ leftOutCalls })).toThrow("UpdateSize needs StopGroup");
+
+    // The resource makes UpdateColor when it is needed.
+    size.dependsOn = { calls: ["UpdateColor"], claims: {} } as never;
+    expect(make({})()).toContain("updateSize(");
+    expect(make({ leftOutCalls })).toThrow("Leave out leftOutCalls.StopGroup");
+  });
+
   it("leaves out only a conditional step of a delete", () => {
     const b = structuredClone(scheduleGroup);
     const { steps } = b.operations.find((op) => op.name === "delete")!;
