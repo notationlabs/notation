@@ -10,10 +10,17 @@ export type BucketPolicyDocument = {
   Statement: BucketPolicyStatement[];
 };
 
-/** Whether two policies differ at most in ways that S3 rewrites a document. */
+/** A policy document of any service. ECR's statements have no resource. */
+type ResourcePolicyDocument = {
+  Version: string;
+  Id?: string;
+  Statement: object[];
+};
+
+/** Whether two policies differ at most in ways that AWS rewrites a document. */
 export function samePolicy(
-  a: BucketPolicyDocument,
-  b: BucketPolicyDocument,
+  a: ResourcePolicyDocument,
+  b: ResourcePolicyDocument,
 ): boolean {
   return isDeepStrictEqual(canonical(a), canonical(b));
 }
@@ -47,7 +54,7 @@ export function isRecordedPolicy(
 const asIs = (principal: string) => principal;
 
 function canonical(
-  document: BucketPolicyDocument,
+  document: ResourcePolicyDocument,
   principalName: (principal: string) => string = asIs,
 ) {
   return {
@@ -62,7 +69,7 @@ function canonical(
 }
 
 function canonicalStatement(
-  statement: BucketPolicyStatement,
+  statement: object,
   principalName: (principal: string) => string,
 ) {
   return sortedEntries(statement, (name, value) => {
