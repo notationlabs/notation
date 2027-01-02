@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/workspaces/workspace-bundle",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ImageId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException for CreateWorkspaceBundle. The request has no idempotency token.",
+  "omitRequests": ["Owner"]
+}

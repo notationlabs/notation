@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/qbusiness/plugin",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitFields": ["customPluginConfiguration.apiSchema.payload"],
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "authConfiguration": {
+      "external": true
+    },
+    "serverUrl": {
+      "rejectClear": "AWS doesn't document how to remove the server URL. Set another value instead."
+    },
+    "customPluginConfiguration": {
+      "rejectClear": "AWS doesn't document how to remove this configuration. Set another value instead.",
+      "external": true
+    }
+  },
+  "newKeyEvidence": "AWS assigns pluginId, and the blueprint records no unique lookup by name. Its only recorded link between two CreatePlugin requests is clientToken, and the resource doesn't set one.",
+  "secrets": {
+    "customPluginConfiguration.apiSchema.payload": true
+  },
+  "omitRequests": ["clientToken", "state"]
+}

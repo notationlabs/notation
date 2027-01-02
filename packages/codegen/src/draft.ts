@@ -2991,6 +2991,7 @@ function clientWriter(
   }
 
   const serviceModule = layout.serviceModule(paths.service);
+  const id = idParts(blueprint)[2];
   const className = awsClientClass(blueprint);
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
@@ -3002,7 +3003,9 @@ function clientWriter(
 
   return {
     serviceModule,
-    blueprintModule: `${serviceModule}/${idParts(blueprint)[2]}`,
+    // In the package of an AWS service, `index` is the root, so a blueprint
+    // with that name has another module.
+    blueprintModule: `${serviceModule}/${blueprint.provider === "AWS" && id === "index" ? "search-index" : id}`,
     clientModule: layout.clientModule(paths.service),
     clientName,
     setup: local && `const ${local} = ${clientName}();`,
