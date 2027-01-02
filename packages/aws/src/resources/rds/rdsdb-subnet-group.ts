@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { rdsClient } from "src/resources/rds/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import { inConfigOrder } from "src/resources/utils/config-order";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
 import {
   replaceTags,
@@ -204,15 +205,19 @@ export const RDSDBSubnetGroup = rdsdbSubnetGroup
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(
-          tagTarget(output.DBSubnetGroupArn, "DBSubnetGroupArn"),
-        ),
-      };
+      return inConfigOrder(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(
+            tagTarget(output.DBSubnetGroupArn, "DBSubnetGroupArn"),
+          ),
+        },
+        params,
+        ["Subnets"],
+      );
     },
 
     update: async (key, patch, params) => {
