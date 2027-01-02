@@ -189,6 +189,20 @@ const refused: Record<string, string> = {
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
     "ChangeTagsForResource sends AddTags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/route53resolver/firewall-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/firewall-domain-list":
+    "UpdateFirewallDomains sends Domains, which the request can't set",
+  "aws/route53resolver/firewall-rule-group-policy":
+    "The blueprint has no delete operation",
+  "aws/route53resolver/resolver-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/resolver-dnssec-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/resolver-query-log-config-policy":
+    "The blueprint has no delete operation",
+  "aws/route53resolver/resolver-rule-policy":
+    "The blueprint has no delete operation",
   "aws/s3/accelerate-configuration":
     "PutBucketAccelerateConfiguration sends Status, which the request can't set",
   "aws/s3/bucket":
@@ -290,6 +304,14 @@ const typeErrors: Record<string, string[]> = {
   // `SubnetIds` is a list, and the draft derives one ID from the subnet.
   "aws/ec2/transit-gateway-vpc-attachment": [
     "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
+  ],
+  // A rule takes one of three match sources, and the draft sends each of them.
+  "aws/route53resolver/firewall-rule": [
+    "TS2322 Type '{ FirewallRuleGroupId: string; FirewallDomainListId: string; ",
+  ],
+  // `SecurityGroupIds` is a list, and the draft derives one ID.
+  "aws/route53resolver/resolver-endpoint": [
+    "TS2322 Type 'Promise<{ SecurityGroupIds: string; ",
   ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
