@@ -154,6 +154,73 @@ pub fn delete_resource_group(input: blueprints.cloudflare.accounts.DeleteResourc
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.accounts.DeleteResourceGroupOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/iam/user_groups`
+pub fn create_user_group(input: blueprints.cloudflare.accounts.CreateUserGroupInput) -> blueprints.Reply<blueprints.cloudflare.accounts.CreateUserGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "policies", input.policies)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/iam/user_groups",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .Unknown, code: .Some("7003"), message: .Some("No route for the URI") },
+        blueprints.ErrorEntry { kind: .Quota, status: .Some(429) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.accounts.CreateUserGroupOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/iam/user_groups/{user_group_id}`
+pub fn get_user_group(input: blueprints.cloudflare.accounts.GetUserGroupInput) -> blueprints.Reply<blueprints.cloudflare.accounts.GetUserGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/iam/user_groups/{user_group_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("user_group_id", blueprints.runtime.Encode.encode(input.user_group_id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .Unknown, code: .Some("7003"), message: .Some("No route for the URI") },
+        blueprints.ErrorEntry { kind: .Quota, status: .Some(429) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.accounts.GetUserGroupOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/iam/user_groups/{user_group_id}`
+pub fn update_user_group(input: blueprints.cloudflare.accounts.UpdateUserGroupInput) -> blueprints.Reply<blueprints.cloudflare.accounts.UpdateUserGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "policies", input.policies)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/iam/user_groups/{user_group_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("user_group_id", blueprints.runtime.Encode.encode(input.user_group_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .Unknown, code: .Some("7003"), message: .Some("No route for the URI") },
+        blueprints.ErrorEntry { kind: .Quota, status: .Some(429) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.accounts.UpdateUserGroupOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/iam/user_groups/{user_group_id}`
+pub fn delete_user_group(input: blueprints.cloudflare.accounts.DeleteUserGroupInput) -> blueprints.Reply<blueprints.cloudflare.accounts.DeleteUserGroupOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/iam/user_groups/{user_group_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("user_group_id", blueprints.runtime.Encode.encode(input.user_group_id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .Unknown, code: .Some("7003"), message: .Some("No route for the URI") },
+        blueprints.ErrorEntry { kind: .Quota, status: .Some(429) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.accounts.DeleteUserGroupOutput>(answer, true)
+}
+
 @derive(Eq)
 pub enum OauthClientGrantTypes {
     AuthorizationCode
@@ -884,6 +951,621 @@ impl blueprints.runtime.Decode for DeleteResourceGroupOutput {
     fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeleteResourceGroupOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum UserGroupPoliciesAccess {
+    Allow
+    Deny
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn UserGroupPoliciesAccess.text(x: UserGroupPoliciesAccess) -> str {
+    match x {
+        .Allow => "allow",
+        .Deny => "deny",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn UserGroupPoliciesAccess.of(text: str) -> UserGroupPoliciesAccess {
+    match text {
+        "allow" => .Allow,
+        "deny" => .Deny,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for UserGroupPoliciesAccess {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for UserGroupPoliciesAccess {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(UserGroupPoliciesAccess.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateUserGroupInputPoliciesPermissionGroups {
+    pub id: str
+}
+
+impl blueprints.runtime.Encode for CreateUserGroupInputPoliciesPermissionGroups {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "id", x.id)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateUserGroupInputPoliciesResourceGroups {
+    pub id: str
+}
+
+impl blueprints.runtime.Encode for CreateUserGroupInputPoliciesResourceGroups {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "id", x.id)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateUserGroupInputPolicies {
+    pub access: blueprints.cloudflare.accounts.UserGroupPoliciesAccess
+    pub permission_groups: Vec<blueprints.cloudflare.accounts.CreateUserGroupInputPoliciesPermissionGroups>
+    pub resource_groups: Vec<blueprints.cloudflare.accounts.CreateUserGroupInputPoliciesResourceGroups>
+}
+
+impl blueprints.runtime.Encode for CreateUserGroupInputPolicies {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "access", x.access)
+        blueprints.runtime.put(mut out, "permission_groups", x.permission_groups)
+        blueprints.runtime.put(mut out, "resource_groups", x.resource_groups)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateUserGroupInput {
+    pub account_id: str
+    pub name: str
+    pub policies: Option<Vec<blueprints.cloudflare.accounts.CreateUserGroupInputPolicies>> = .None
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesPermissionGroupsMeta {
+    pub category: Option<str>
+    pub deprecated: Option<str>
+    pub description: Option<str>
+    pub editable: Option<str>
+    pub eol_at: Option<str>
+    pub label: Option<str>
+    pub scopes: Option<str>
+    pub visibility: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesPermissionGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesPermissionGroupsMeta {
+            category: blueprints.runtime.expected<str>(value, "category", path, mut unexpected),
+            deprecated: blueprints.runtime.expected<str>(value, "deprecated", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            editable: blueprints.runtime.expected<str>(value, "editable", path, mut unexpected),
+            eol_at: blueprints.runtime.expected<str>(value, "eol_at", path, mut unexpected),
+            label: blueprints.runtime.expected<str>(value, "label", path, mut unexpected),
+            scopes: blueprints.runtime.expected<str>(value, "scopes", path, mut unexpected),
+            visibility: blueprints.runtime.expected<str>(value, "visibility", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesPermissionGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesPermissionGroupsMeta>
+    pub name: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesPermissionGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesPermissionGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesPermissionGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesResourceGroupsMeta {
+    pub key: Option<str>
+    pub value: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesResourceGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesResourceGroupsMeta {
+            key: blueprints.runtime.expected<str>(value, "key", path, mut unexpected),
+            value: blueprints.runtime.expected<str>(value, "value", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    pub key: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesResourceGroupsScope {
+    pub key: Option<std.json.Value>
+    pub objects: Option<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsScopeObjects>>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesResourceGroupsScope {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesResourceGroupsScope {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+            objects: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsScopeObjects>>(value, "objects", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPoliciesResourceGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsMeta>
+    pub name: Option<str>
+    pub scope: Option<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsScope>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPoliciesResourceGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPoliciesResourceGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            scope: blueprints.runtime.expected<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroupsScope>(value, "scope", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutputPolicies {
+    pub access: Option<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>
+    pub permission_groups: Option<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesPermissionGroups>>
+    pub resource_groups: Option<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroups>>
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutputPolicies {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutputPolicies {
+            access: blueprints.runtime.expected<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>(value, "access", path, mut unexpected),
+            permission_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesPermissionGroups>>(value, "permission_groups", path, mut unexpected),
+            resource_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPoliciesResourceGroups>>(value, "resource_groups", path, mut unexpected),
+            id: blueprints.runtime.optional<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateUserGroupOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub modified_on: Option<str>
+    pub name: Option<str>
+    pub policies: Option<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPolicies>>
+}
+
+impl blueprints.runtime.Decode for CreateUserGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateUserGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            policies: blueprints.runtime.optional<Vec<blueprints.cloudflare.accounts.CreateUserGroupOutputPolicies>>(value, "policies", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetUserGroupInput {
+    pub account_id: str
+    pub user_group_id: str
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesPermissionGroupsMeta {
+    pub category: Option<str>
+    pub deprecated: Option<str>
+    pub description: Option<str>
+    pub editable: Option<str>
+    pub eol_at: Option<str>
+    pub label: Option<str>
+    pub scopes: Option<str>
+    pub visibility: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesPermissionGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesPermissionGroupsMeta {
+            category: blueprints.runtime.expected<str>(value, "category", path, mut unexpected),
+            deprecated: blueprints.runtime.expected<str>(value, "deprecated", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            editable: blueprints.runtime.expected<str>(value, "editable", path, mut unexpected),
+            eol_at: blueprints.runtime.expected<str>(value, "eol_at", path, mut unexpected),
+            label: blueprints.runtime.expected<str>(value, "label", path, mut unexpected),
+            scopes: blueprints.runtime.expected<str>(value, "scopes", path, mut unexpected),
+            visibility: blueprints.runtime.expected<str>(value, "visibility", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesPermissionGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesPermissionGroupsMeta>
+    pub name: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesPermissionGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesPermissionGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesPermissionGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesResourceGroupsMeta {
+    pub key: Option<str>
+    pub value: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesResourceGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesResourceGroupsMeta {
+            key: blueprints.runtime.expected<str>(value, "key", path, mut unexpected),
+            value: blueprints.runtime.expected<str>(value, "value", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    pub key: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesResourceGroupsScopeObjects {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesResourceGroupsScope {
+    pub key: Option<std.json.Value>
+    pub objects: Option<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsScopeObjects>>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesResourceGroupsScope {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesResourceGroupsScope {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+            objects: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsScopeObjects>>(value, "objects", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPoliciesResourceGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsMeta>
+    pub name: Option<str>
+    pub scope: Option<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsScope>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPoliciesResourceGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPoliciesResourceGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            scope: blueprints.runtime.expected<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroupsScope>(value, "scope", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutputPolicies {
+    pub access: Option<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>
+    pub permission_groups: Option<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesPermissionGroups>>
+    pub resource_groups: Option<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroups>>
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutputPolicies {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutputPolicies {
+            access: blueprints.runtime.expected<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>(value, "access", path, mut unexpected),
+            permission_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesPermissionGroups>>(value, "permission_groups", path, mut unexpected),
+            resource_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPoliciesResourceGroups>>(value, "resource_groups", path, mut unexpected),
+            id: blueprints.runtime.optional<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetUserGroupOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub modified_on: Option<str>
+    pub name: Option<str>
+    pub policies: Option<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPolicies>>
+}
+
+impl blueprints.runtime.Decode for GetUserGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetUserGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            policies: blueprints.runtime.optional<Vec<blueprints.cloudflare.accounts.GetUserGroupOutputPolicies>>(value, "policies", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateUserGroupInputPoliciesPermissionGroups {
+    pub id: str
+}
+
+impl blueprints.runtime.Encode for UpdateUserGroupInputPoliciesPermissionGroups {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "id", x.id)
+        .Some(out.finish())
+    }
+}
+
+pub struct UpdateUserGroupInputPoliciesResourceGroups {
+    pub id: str
+}
+
+impl blueprints.runtime.Encode for UpdateUserGroupInputPoliciesResourceGroups {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "id", x.id)
+        .Some(out.finish())
+    }
+}
+
+pub struct UpdateUserGroupInputPolicies {
+    pub access: blueprints.cloudflare.accounts.UserGroupPoliciesAccess
+    pub permission_groups: Vec<blueprints.cloudflare.accounts.UpdateUserGroupInputPoliciesPermissionGroups>
+    pub resource_groups: Vec<blueprints.cloudflare.accounts.UpdateUserGroupInputPoliciesResourceGroups>
+    pub id: str
+}
+
+impl blueprints.runtime.Encode for UpdateUserGroupInputPolicies {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "access", x.access)
+        blueprints.runtime.put(mut out, "permission_groups", x.permission_groups)
+        blueprints.runtime.put(mut out, "resource_groups", x.resource_groups)
+        blueprints.runtime.put(mut out, "id", x.id)
+        .Some(out.finish())
+    }
+}
+
+pub struct UpdateUserGroupInput {
+    pub account_id: str
+    pub user_group_id: str
+    pub name: Option<str> = .None
+    pub policies: Option<Vec<blueprints.cloudflare.accounts.UpdateUserGroupInputPolicies>> = .None
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesPermissionGroupsMeta {
+    pub category: Option<str>
+    pub deprecated: Option<str>
+    pub description: Option<str>
+    pub editable: Option<str>
+    pub eol_at: Option<str>
+    pub label: Option<str>
+    pub scopes: Option<str>
+    pub visibility: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesPermissionGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesPermissionGroupsMeta {
+            category: blueprints.runtime.expected<str>(value, "category", path, mut unexpected),
+            deprecated: blueprints.runtime.expected<str>(value, "deprecated", path, mut unexpected),
+            description: blueprints.runtime.expected<str>(value, "description", path, mut unexpected),
+            editable: blueprints.runtime.expected<str>(value, "editable", path, mut unexpected),
+            eol_at: blueprints.runtime.expected<str>(value, "eol_at", path, mut unexpected),
+            label: blueprints.runtime.expected<str>(value, "label", path, mut unexpected),
+            scopes: blueprints.runtime.expected<str>(value, "scopes", path, mut unexpected),
+            visibility: blueprints.runtime.expected<str>(value, "visibility", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesPermissionGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesPermissionGroupsMeta>
+    pub name: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesPermissionGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesPermissionGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesPermissionGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesResourceGroupsMeta {
+    pub key: Option<str>
+    pub value: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesResourceGroupsMeta {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesResourceGroupsMeta {
+            key: blueprints.runtime.expected<str>(value, "key", path, mut unexpected),
+            value: blueprints.runtime.expected<str>(value, "value", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    pub key: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesResourceGroupsScopeObjects {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesResourceGroupsScope {
+    pub key: Option<std.json.Value>
+    pub objects: Option<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsScopeObjects>>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesResourceGroupsScope {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesResourceGroupsScope {
+            key: blueprints.runtime.expected<std.json.Value>(value, "key", path, mut unexpected),
+            objects: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsScopeObjects>>(value, "objects", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPoliciesResourceGroups {
+    pub id: Option<str>
+    pub meta: Option<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsMeta>
+    pub name: Option<str>
+    pub scope: Option<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsScope>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPoliciesResourceGroups {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPoliciesResourceGroups {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            meta: blueprints.runtime.expected<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsMeta>(value, "meta", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            scope: blueprints.runtime.expected<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroupsScope>(value, "scope", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutputPolicies {
+    pub access: Option<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>
+    pub permission_groups: Option<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesPermissionGroups>>
+    pub resource_groups: Option<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroups>>
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutputPolicies {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutputPolicies {
+            access: blueprints.runtime.expected<blueprints.cloudflare.accounts.UserGroupPoliciesAccess>(value, "access", path, mut unexpected),
+            permission_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesPermissionGroups>>(value, "permission_groups", path, mut unexpected),
+            resource_groups: blueprints.runtime.expected<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPoliciesResourceGroups>>(value, "resource_groups", path, mut unexpected),
+            id: blueprints.runtime.optional<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateUserGroupOutput {
+    pub created_on: Option<str>
+    pub id: Option<str>
+    pub modified_on: Option<str>
+    pub name: Option<str>
+    pub policies: Option<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPolicies>>
+}
+
+impl blueprints.runtime.Decode for UpdateUserGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateUserGroupOutput {
+            created_on: blueprints.runtime.expected<str>(value, "created_on", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_on: blueprints.runtime.expected<str>(value, "modified_on", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            policies: blueprints.runtime.optional<Vec<blueprints.cloudflare.accounts.UpdateUserGroupOutputPolicies>>(value, "policies", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteUserGroupInput {
+    pub account_id: str
+    pub user_group_id: str
+}
+
+@derive(Eq)
+pub struct DeleteUserGroupOutput {
+    pub id: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteUserGroupOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteUserGroupOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
         })
     }

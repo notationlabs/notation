@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/cache/origin-cloud-region",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "Cloudflare documents that a mapping is keyed by its zone and its normalized origin IP address, and that the PUT takes the same address in the path and the body. So the create changes only the mapping of that address.",
+    "readEvidence": "Cloudflare documents that it normalizes the address before it stores or looks up a mapping, with RFC 5952 for IPv6. So the read finds the mapping for every spelling of the address, and answers with a 404 if the address has none."
+  },
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

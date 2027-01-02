@@ -369,6 +369,11 @@ aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the 
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.
 aws/mwaa-serverless/workflow read: GetWorkflow leaves out WorkflowVersion, which no field maps. Optional.
 aws/mwaa-serverless/workflow delete: DeleteWorkflow leaves out WorkflowVersion, which no field maps. Version to delete. Omit to delete the entire workflow and its versions.
+aws/opensearch/domain update: UpdateDomainConfig leaves out DryRun, which no field maps. This flag, when set to True, specifies whether the UpdateDomain request should return the results of a dry run analysis without actually applying the change.
+aws/opensearch/domain update: UpdateDomainConfig leaves out DryRunMode, which no field maps. The type of dry run to perform.
+aws/opensearch/domain update: UpdateDomainConfig leaves out AcceptedWarnings, which no field maps. A list of advisory warning codes to accept for this configuration change.
+aws/opensearch/domain update: UpdateDomainConfig leaves out EngineMode, since the param is immutable, and UpdateDomainConfig doesn't change it
+aws/opensearch/vpc-endpoint read: DescribeVpcEndpoints leaves out VpcEndpointIds, which no field maps, though DescribeVpcEndpoints requires it. The unique identifiers of the endpoints to get information about.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. Not supported yet.
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it
 aws/rds/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it

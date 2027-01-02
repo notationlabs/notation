@@ -240,6 +240,7 @@ describe("every resource", () => {
   ];
 
   it.each(deletes)("deletes one that may be gone: %o", async (type, key, c) => {
+    answer("getUsagePlan");
     const call = answer(c, missing);
     await remove(type, key);
     expect(call).toHaveBeenCalledOnce();
@@ -581,28 +582,90 @@ describe("APIGatewayDeployment", () => {
     );
   });
 
-  it("finds a removed method on any page", async () => {
-    answer("getDeployment", () => ({
-      apiSummary: { "/a": { GET: {} }, "/b": { PUT: {} } },
-    }));
-    const pages: Record<string, object> = {
+  it("finds what the API has, but not the code, on any page", async () => {
+    const part = (Resource: any, config: object) => ({
+      type: Resource.type,
+      config,
+    });
+    const Triggers = {
+      get: part(rest.APIGatewayResourceMethod, METHOD),
+      ok: part(rest.APIGatewayMethodResponse, { ...METHOD, StatusCode: "200" }),
+      secret: "revision",
+    };
+    const resources: Record<string, any> = {
       first: {
-        items: [{ id: "1", path: "/a", resourceMethods: { GET: {} } }],
+        items: [
+          {
+            id: "r1",
+            path: "/a",
+            resourceMethods: {
+              GET: {
+                methodResponses: { 200: {}, 404: {} },
+                methodIntegration: {
+                  requestParameters: { header: "'secret-value'" },
+                  integrationResponses: { 200: {} },
+                },
+              },
+            },
+          },
+        ],
         position: "second",
       },
       second: {
-        items: [{ id: "2", path: "/b", resourceMethods: { PUT: {} } }],
+        items: [
+          {
+            id: "r2",
+            path: "/b",
+            resourceMethods: { PUT: { methodResponses: { 200: {} } } },
+          },
+        ],
       },
     };
-    answer("getResources", ({ position = "first" }) => pages[position]);
-    await read(type, KEY, { Triggers: {} });
-
-    pages.second = { items: [{ id: "2", path: "/b" }] };
-    await expect(read(type, KEY, { Triggers: {} })).rejects.toThrow(
-      "still answers PUT /b",
+    const responses: Record<string, any> = {
+      first: {
+        items: [{ responseType: "THROTTLED", defaultResponse: true }],
+        position: "second",
+      },
+      second: {
+        items: [{ responseType: "DEFAULT_4XX", defaultResponse: false }],
+      },
+    };
+    answer("getResources", ({ position = "first" }) => resources[position]);
+    answer(
+      "getGatewayResponses",
+      ({ position = "first" }) => responses[position],
     );
-    // Without `restApiDeployment`, an old deployment can be what you want.
-    await read(type, KEY, {});
+    answer("createDeployment", () => ({ id: "d1" }));
+    answer("getDeployment");
+
+    const made = await create(type, { ...API, Triggers });
+    expect(made).toEqual({
+      DeploymentId: "d1",
+      Leftovers: [
+        "the method response 404 of GET /a",
+        "the integration of GET /a",
+        "PUT /b",
+        "the gateway response DEFAULT_4XX",
+      ],
+    });
+    const key = { ...KEY, ...made };
+    expect(await read(type, key, { Triggers })).toMatchObject(key);
+
+    responses.second.items = [];
+    delete resources.first.items[0].resourceMethods.GET.methodResponses[404];
+    await expect(read(type, key, { Triggers })).rejects.toThrow(
+      "still has the method response 404 of GET /a, the gateway response DEFAULT_4XX, but the API doesn't",
+    );
+    // An old deployment that left the code stays readable, so it can go.
+    await read(type, key, undefined);
+  });
+
+  it("doesn't look for other parts without `restApiDeployment`", async () => {
+    answer("createDeployment", () => ({ id: "d1" }));
+    expect(await create(type, API)).toEqual({
+      DeploymentId: "d1",
+      Leftovers: [],
+    });
   });
 });
 
@@ -925,6 +988,71 @@ describe("APIGatewayUsagePlan", () => {
       usagePlanId: "p1",
       patchOperations: [{ op: "add", path: "/productCode", value: "code" }],
     });
+  });
+
+  it("removes the stages before it deletes the plan", async () => {
+    let stages: object[] = [stage("dev"), stage("prod", { "/a/GET": {} })];
+    const calls: unknown[] = [];
+    answer("getUsagePlan", () => ({ apiStages: stages }));
+    const fake = (update: () => void, deletePlan: () => void = () => {}) => {
+      calls.length = 0;
+      answer("updateUsagePlan", ({ patchOperations }) => {
+        calls.push(patchOperations);
+        update();
+      });
+      answer("deleteUsagePlan", () => {
+        calls.push("delete");
+        if (stages.length > 0) invalid();
+        deletePlan();
+      });
+    };
+    const removals = [
+      { op: "remove", path: "/apiStages", value: "api1:dev" },
+      { op: "remove", path: "/apiStages", value: "api1:prod" },
+    ];
+
+    // AWS takes one update each 20 seconds.
+    fake(fail("LimitExceededException", 429, "retry"));
+    await expect(remove(type, KEY)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+    expect(calls).toEqual([removals]);
+
+    // The deploy stops after the stages are gone.
+    fake(() => (stages = []), lost);
+    await expect(remove(type, KEY)).rejects.toThrow();
+    expect(calls).toEqual([removals, "delete"]);
+
+    fake(() => {});
+    await remove(type, KEY);
+    expect(calls).toEqual(["delete"]);
+
+    // Someone else deletes the plan during each step.
+    stages = [stage("dev")];
+    fake(missing);
+    answer("deleteUsagePlan", missing);
+    await remove(type, KEY);
+    answer("getUsagePlan", missing);
+    await remove(type, KEY);
+  });
+
+  it("deletes a new plan with stages when AWS refuses its settings", async () => {
+    answer("createUsagePlan", () => ({ id: "p1" }));
+    answer("getUsagePlan", () => ({ apiStages: [stage("dev")] }));
+    const sent: string[] = [];
+    answer("updateUsagePlan", ({ patchOperations: [{ path }] }) => {
+      sent.push(path);
+      if (path === "/productCode") invalid();
+    });
+    answer("deleteUsagePlan", () => sent.push("delete"));
+    await expect(
+      create(type, {
+        UsagePlanName: "basic",
+        ApiStages: [stage("dev")],
+        ProductCode: "code",
+      }),
+    ).rejects.toThrow("BadRequestException");
+    expect(sent).toEqual(["/productCode", "/apiStages", "delete"]);
   });
 
   it("changes stages and limits in one update", async () => {

@@ -179,7 +179,7 @@ With the integration types `"HTTP"`, `"AWS"` and `"MOCK"`, you describe each ans
 | `ResponseTemplates` | The template of the body for each content type |
 | `ContentHandling` | `"CONVERT_TO_BINARY"` or `"CONVERT_TO_TEXT"` |
 
-An `APIGatewayGatewayResponse` changes what callers get when API Gateway itself refuses a request. `ResponseType` names the error, such as `"THROTTLED"` or `"DEFAULT_4XX"`, and `StatusCode`, `ResponseParameters` and `ResponseTemplates` describe the response. A header has a name such as `gatewayresponse.header.Access-Control-Allow-Origin`. Deleting the response brings back the default of AWS.
+An `APIGatewayGatewayResponse` changes what callers get when API Gateway itself refuses a request. `ResponseType` names the error, such as `"THROTTLED"` or `"DEFAULT_4XX"`, and `StatusCode`, `ResponseParameters` and `ResponseTemplates` describe the response. A header has a name such as `gatewayresponse.header.Access-Control-Allow-Origin`. Deleting the response brings back the default of AWS, but callers get that only after [another deployment](#deployments).
 
 Callers get all of these values, so deploy refuses a credential in them.
 
@@ -203,7 +203,7 @@ Callers get all of these values, so deploy refuses a credential in them.
 
 Some cases need more from you:
 
-- **You remove a method or a path.** Deploy deletes what left your code last, so the new deployment still has the method, and callers can go on to use it. The next deploy fails and names the method. Change `version`, and deploy again.
+- **You remove a method, an integration or a response.** Deploy deletes what left your code last, so the new deployment still has it, and callers can go on to get it. The next deploy fails and names what you removed. Change `version`, and deploy again. Removing a path is the same, because its methods go with it.
 - **A secret changes.** The old deployment still sends the old secret of `SecretRequestHeaders`, so the next deploy stops and names the secret. Change `version`. If the secret has a `version` of its own, a new one is enough. A secret without [`track` or `version`](../../core/secrets.md#change-tracking) stops every deploy after the first, because Notation can't know whether it changed.
 - **You issue a new value of another resource's credential**, such as with `--credential`. Deploy doesn't notice this, so change `version` yourself.
 - **A value changes that isn't in your code**, such as the ID of an authorizer that someone deleted. Deploy refuses to replace the deployment. Change `version`.
@@ -327,8 +327,8 @@ The other parameters of a key are `Description`, `CustomerId` for AWS Marketplac
 
 - **Limits are a target** – AWS can let more requests through, so don't rely on a quota to control costs or access.
 - **Limits of single methods** – Notation sets `throttle` of a stage only when it creates the plan. Deploy refuses a later change of it.
-- **Deleting a plan or a key** – Callers with that key lose access.
-- **Waits** – AWS takes one update of a usage plan every 20 seconds for the whole account.
+- **Deleting a plan or a key** – Callers with that key lose access. AWS refuses to delete a plan that has stages, so deploy first removes all of them from the plan, also those that someone else added.
+- **Waits** – AWS takes one update of a usage plan every 20 seconds for the whole account. Deleting a plan that has stages needs one too.
 
 ## Custom domain
 

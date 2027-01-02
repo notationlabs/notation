@@ -17,8 +17,8 @@ import {
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import { sortedJson } from "@notation/utils";
-import { findEntry } from "src/resources/utils/find-entry";
 import { apiGatewayClient } from "./client";
+import { checkLeftovers, findLeftovers, type Triggers } from "./leftovers";
 import type { SchemaOf } from "./schema-of";
 import {
   createWithId,
@@ -41,6 +41,16 @@ const NAME = "APIGatewayDeployment";
 const items = {
   RestApiId: parentId,
   DeploymentId: ownId,
+  /**
+   * The parts that the deployment has, but not the code it was made from. It is
+   * in the key because a read gets nothing else from the state.
+   */
+  Leftovers: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.array(v.string()),
+  },
   Description: optionalText,
   /**
    * What the deployment was made from. `restApiDeployment` sets it. It isn't
@@ -90,19 +100,27 @@ export const APIGatewayDeployment = resource<SchemaOf<typeof items>>({
 })
   .defineSchema(items)
   .defineOperations({
-    create: ({ RestApiId, Description }) =>
-      inApiQueue(RestApiId, async () => ({
-        DeploymentId: await createWithId(NAME, () =>
+    create: ({ RestApiId, Description, Triggers }) =>
+      inApiQueue(RestApiId, async () => {
+        // Without `restApiDeployment`, nothing says what the code has.
+        const Leftovers = Triggers
+          ? await findLeftovers(RestApiId, Triggers)
+          : [];
+        const DeploymentId = await createWithId(NAME, () =>
           apiGatewayClient().createDeployment({
             restApiId: RestApiId,
             description: Description,
           }),
-        ),
-      })),
+        );
+        return { DeploymentId, Leftovers };
+      }),
 
     read: async (key, _context, params) => {
       const live = await readDeployment(key);
-      if (params?.Triggers) await checkRemovedMethods(key, live.apiSummary);
+      // Params are missing for a deployment that left the code.
+      if (params?.Triggers) {
+        await checkLeftovers(key.RestApiId, key.DeploymentId, key.Leftovers);
+      }
       return { ...key, ...observe(params, { Description: live.description }) };
     },
 
@@ -147,53 +165,7 @@ const request = ({ RestApiId, DeploymentId }: Key) => ({
 });
 
 const readDeployment = (key: Key) =>
-  readLive(NAME, () =>
-    apiGatewayClient().getDeployment({
-      ...request(key),
-      embed: ["apisummary"],
-    }),
-  );
-
-/**
- * Throws if the deployment has a method that the API no longer has. Deploy
- * deletes a method that left the code only after it has made the deployment, so
- * callers could go on to use the method.
- */
-async function checkRemovedMethods(
-  { RestApiId, DeploymentId }: Key,
-  summary: Record<string, Record<string, unknown>> | undefined,
-): Promise<void> {
-  const deployed = Object.entries(summary ?? {}).flatMap(([path, methods]) =>
-    Object.keys(methods).map((method) => `${method} ${path}`),
-  );
-  if (deployed.length === 0) return;
-  const live = new Set<string>();
-  await readLive("The REST API", () =>
-    findEntry(
-      async (position) => {
-        const page = await apiGatewayClient().getResources({
-          restApiId: RestApiId,
-          position,
-          embed: ["methods"],
-        });
-        for (const { path, resourceMethods } of page.items ?? []) {
-          for (const method of Object.keys(resourceMethods ?? {})) {
-            live.add(`${method} ${path}`);
-          }
-        }
-        return { entries: page.items, next: page.position };
-      },
-      // No entry has this ID, so this goes through all pages.
-      (entry) => [entry.id],
-      ["*"],
-    ).then(() => true),
-  );
-  const removed = deployed.filter((method) => !live.has(method));
-  if (removed.length === 0) return;
-  throw new Error(
-    `The deployment ${DeploymentId} still answers ${removed.join(", ")}, which the API no longer has. Change \`version\` of restApiDeployment, and deploy again to take it away from callers.`,
-  );
-}
+  readLive(NAME, () => apiGatewayClient().getDeployment(request(key)));
 
 export type RestApiDeploymentOptions = {
   restApiId: Input<string>;
@@ -242,10 +214,13 @@ export function restApiDeployment(
       Description: description,
       Triggers: {
         ...Object.fromEntries(
-          parts.map((part) => [part.id, withoutCredentials(part.config)]),
+          parts.map((part) => [
+            part.id,
+            { type: part.type, config: withoutCredentials(part.config) },
+          ]),
         ),
         ...revisionsOf(parts),
-      },
+      } satisfies Triggers,
     },
   });
   for (const part of parts) deployment.dependOn(part);

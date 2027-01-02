@@ -15,6 +15,7 @@ import {
   configureNew,
   createWithId,
   fieldOperations,
+  findLive,
   fixedNames,
   listOperations,
   memberOperations,
@@ -142,7 +143,7 @@ export const APIGatewayUsagePlan = resource<SchemaOf<typeof items>>({
                 usagePlanId: UsagePlanId,
                 patchOperations,
               }),
-            delete: () => client.deleteUsagePlan({ usagePlanId: UsagePlanId }),
+            delete: () => deletePlan(UsagePlanId),
           },
         );
       }
@@ -191,10 +192,7 @@ export const APIGatewayUsagePlan = resource<SchemaOf<typeof items>>({
       }
     },
 
-    delete: ({ UsagePlanId }) =>
-      remove(() =>
-        apiGatewayClient().deleteUsagePlan({ usagePlanId: UsagePlanId }),
-      ),
+    delete: ({ UsagePlanId }) => deletePlan(UsagePlanId),
 
     rejectChange: (previous, desired) => {
       const removed = refuseRemoval(previous, desired, fixedNames(FIELDS), [
@@ -218,6 +216,20 @@ export type APIGatewayUsagePlanInstance = InstanceType<
 
 const readPlan = (usagePlanId: string) =>
   readLive(NAME, () => apiGatewayClient().getUsagePlan({ usagePlanId }));
+
+/** Deletes a plan. AWS refuses this while the plan has stages. */
+async function deletePlan(usagePlanId: string): Promise<void> {
+  const client = apiGatewayClient();
+  const live = await findLive(() => client.getUsagePlan({ usagePlanId }));
+  if (!live) return;
+  const patchOperations = stageOperations([], live.apiStages);
+  if (patchOperations.length > 0) {
+    await remove(() =>
+      client.updateUsagePlan({ usagePlanId, patchOperations }),
+    );
+  }
+  await remove(() => client.deleteUsagePlan({ usagePlanId }));
+}
 
 const settingsOf = (live: GetUsagePlanOutput) => ({
   UsagePlanName: live.name,

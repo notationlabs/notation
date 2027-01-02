@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/load-balancers/monitor-group",
+  "level": "untested",
+  "name": "LoadBalancerMonitorGroup",
+  "deletes": "monitor group ID, which pools use",
+  "updateCall": "PUT /accounts/{account_id}/load_balancers/monitor_groups/{monitor_group_id}",
+  "blood": true,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A monitor group can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "members": {
+      "external": true
+    }
+  }
+}

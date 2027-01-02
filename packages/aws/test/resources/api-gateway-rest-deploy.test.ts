@@ -103,18 +103,45 @@ const at = {
     `${i.restApiId}/integration/${i.resourceId}/${i.httpMethod}`,
   deployment: (i: Entry) => `${i.restApiId}/deployment/${i.deploymentId}`,
   stage: (i: Entry) => `${i.restApiId}/stage/${i.stageName}`,
+  methodResponse: (i: Entry) =>
+    `${i.restApiId}/answer/${i.resourceId}/${i.httpMethod}/${i.statusCode}`,
+  integrationResponse: (i: Entry) =>
+    `${i.restApiId}/fill/${i.resourceId}/${i.httpMethod}/${i.statusCode}`,
+  gatewayResponse: (i: Entry) => `${i.restApiId}/gateway/${i.responseType}`,
 };
 
+/** The entries right below a path, by the last part of their own path. */
+const entriesOf = (prefix: string) =>
+  Object.fromEntries(
+    under(prefix).map(([path, entry]) => [path.split("/").at(-1)!, entry]),
+  );
+
+/** The resources of an API as `embed: ["methods"]` returns them. */
 const methodsOf = (restApiId: string) =>
   under(`${restApiId}/resource`).map(([, resource]) => ({
     ...resource,
     resourceMethods: Object.fromEntries(
-      under(`${restApiId}/method/${resource.id}`).map(([path, method]) => [
-        path.split("/").at(-1),
-        method,
-      ]),
+      Object.entries(entriesOf(`${restApiId}/method/${resource.id}`)).map(
+        ([name, method]) => {
+          const key = `${resource.id}/${name}`;
+          const integration = live.get(`${restApiId}/integration/${key}`);
+          return [
+            name,
+            {
+              ...method,
+              methodResponses: entriesOf(`${restApiId}/answer/${key}`),
+              methodIntegration: integration && {
+                ...integration,
+                integrationResponses: entriesOf(`${restApiId}/fill/${key}`),
+              },
+            },
+          ];
+        },
+      ),
     ),
   }));
+const customResponses = (restApiId: string) =>
+  under(`${restApiId}/gateway`).map(([, entry]) => entry);
 
 const answers: Record<string, (input: any) => unknown> = {
   createRestApi(input) {
@@ -150,13 +177,32 @@ const answers: Record<string, (input: any) => unknown> = {
     patch(at.integration(input), input.patchOperations),
   deleteIntegration: (input) => removeAll(at.integration(input)),
 
+  putMethodResponse: (input) => add(at.methodResponse(input), input),
+  getMethodResponse: (input) => get(at.methodResponse(input)),
+  deleteMethodResponse: (input) => removeAll(at.methodResponse(input)),
+
+  putIntegrationResponse: (input) => add(at.integrationResponse(input), input),
+  getIntegrationResponse: (input) => get(at.integrationResponse(input)),
+  deleteIntegrationResponse: (input) =>
+    removeAll(at.integrationResponse(input)),
+
+  putGatewayResponse: (input) => add(at.gatewayResponse(input), input),
+  getGatewayResponse: (input) =>
+    live.get(at.gatewayResponse(input)) ?? { ...input, defaultResponse: true },
+  getGatewayResponses: ({ restApiId }) => ({
+    items: [
+      { responseType: "THROTTLED", defaultResponse: true },
+      ...customResponses(restApiId),
+    ],
+  }),
+  deleteGatewayResponse: (input) => removeAll(at.gatewayResponse(input)),
+
   createDeployment({ restApiId, description }) {
-    const apiSummary = Object.fromEntries(
-      methodsOf(restApiId)
-        .filter(({ resourceMethods }) => Object.keys(resourceMethods).length)
-        .map(({ path, resourceMethods }: Entry) => [path, resourceMethods]),
-    );
-    return withId(`${restApiId}/deployment`, { description, apiSummary });
+    const copy = structuredClone({
+      resources: methodsOf(restApiId),
+      responses: customResponses(restApiId),
+    });
+    return withId(`${restApiId}/deployment`, { description, copy });
   },
   getDeployment: (input) => get(at.deployment(input)),
   updateDeployment: (input) =>
@@ -185,6 +231,25 @@ const answers: Record<string, (input: any) => unknown> = {
   },
   updateApiKey: (input) => patch(`key/${input.apiKey}`, input.patchOperations),
   deleteApiKey: ({ apiKey }) => removeAll(`key/${apiKey}`),
+
+  createUsagePlan: (input) => withId("plan", input),
+  getUsagePlan: ({ usagePlanId }) => get(`plan/${usagePlanId}`),
+  updateUsagePlan({ usagePlanId, patchOperations }) {
+    get(`plan/${usagePlanId}`);
+    const plan = live.get(`plan/${usagePlanId}`)!;
+    for (const { op, path, value } of patchOperations) {
+      expect([op, path]).toEqual(["remove", "/apiStages"]);
+      plan.apiStages = plan.apiStages.filter(
+        (entry: Entry) => `${entry.apiId}:${entry.stage}` !== value,
+      );
+    }
+  },
+  deleteUsagePlan({ usagePlanId }) {
+    if (get(`plan/${usagePlanId}`).apiStages?.length > 0) {
+      throw fail("BadRequestException", "refused", 400);
+    }
+    removeAll(`plan/${usagePlanId}`);
+  },
 };
 
 const defined = (input: Entry) =>
@@ -537,11 +602,146 @@ it("reports a deployment that still answers a removed method", async () => {
   await run("deploy", () => shop({ orders: true }));
   await run("deploy", () => shop());
   await expect(run("deploy", () => shop())).rejects.toThrow(
-    "still answers GET /orders",
+    "still has GET /orders, but the API doesn't",
   );
   await run("deploy", () => shop({ version: "2" }));
   await run("deploy", () => shop({ version: "2" }));
   expect(writes).toEqual([]);
+});
+
+const PARTS = {
+  gateway: "the gateway response DEFAULT_4XX",
+  integration: "the integration of GET /",
+  answer: "the method response 200 of GET /",
+  fill: "the integration response 200 of GET /",
+};
+type PartName = keyof typeof PARTS;
+
+/** Declares an API with one method, and with each part that isn't left out. */
+function answers200(without?: PartName, version?: string) {
+  const api = new rest.APIGatewayRestApi("api", {
+    config: { RestApiName: "shop" },
+  });
+  const key = {
+    RestApiId: api.outputRef("RestApiId"),
+    ResourceId: api.outputRef("RootResourceId"),
+  };
+  const method = new rest.APIGatewayResourceMethod("get", {
+    config: { ...key, HttpMethod: "GET", AuthorizationType: "NONE" },
+  });
+  const HttpMethod = method.outputRef("HttpMethod");
+  const declare: Record<PartName, () => BaseResource> = {
+    gateway: () =>
+      new rest.APIGatewayGatewayResponse("denied", {
+        config: { RestApiId: key.RestApiId, ResponseType: "DEFAULT_4XX" },
+      }),
+    integration: () =>
+      new rest.APIGatewayIntegration("mock", {
+        config: { ...key, HttpMethod, Type: "MOCK" },
+      }),
+    answer: () =>
+      new rest.APIGatewayMethodResponse("ok", {
+        config: { ...key, HttpMethod, StatusCode: "200" },
+      }),
+    fill: () =>
+      new rest.APIGatewayIntegrationResponse("fill", {
+        config: { ...key, HttpMethod, StatusCode: "200" },
+      }),
+  };
+  const release = rest.restApiDeployment("release", {
+    restApiId: key.RestApiId,
+    of: [
+      method,
+      ...(Object.keys(declare) as PartName[])
+        .filter((name) => name !== without)
+        .map((name) => declare[name]()),
+    ],
+    version,
+  });
+  new rest.APIGatewayStage("prod", {
+    config: {
+      RestApiId: key.RestApiId,
+      StageName: "prod",
+      DeploymentId: release.outputRef("DeploymentId"),
+    },
+  });
+}
+
+/** What the deployment of the stage copied. */
+const served = () => {
+  const { restApiId, deploymentId } = stage();
+  return live.get(at.deployment({ restApiId, deploymentId }))!.copy;
+};
+
+it.each(Object.keys(PARTS) as PartName[])(
+  "reports a deployment that still has a removed part: %s",
+  async (name) => {
+    await run("deploy", () => answers200());
+    const before = served();
+    await run("deploy", () => answers200());
+    expect(writes).toEqual([]);
+
+    // Deploy deletes the part last, so the new deployment still has it.
+    await run("deploy", () => answers200(name));
+    expect(served()).toEqual(before);
+    const error = `still has ${PARTS[name]}, but the API doesn't`;
+    await expect(run("deploy", () => answers200(name))).rejects.toThrow(error);
+
+    await run("deploy", () => answers200(name, "2"));
+    expect(served()).not.toEqual(before);
+    await run("deploy", () => answers200(name, "2"));
+    expect(writes).toEqual([]);
+    await run("destroy", () => answers200(name, "2"));
+    expect([...live.keys()]).toEqual([]);
+  },
+);
+
+it("repairs a part of the code that someone else deleted", async () => {
+  await run("deploy", () => answers200());
+  for (const path of [...live.keys()]) {
+    if (/\/(gateway|answer|fill)\//.test(path)) live.delete(path);
+  }
+  await run("deploy", () => answers200());
+  expect(methods().sort()).toEqual([
+    "putGatewayResponse",
+    "putIntegrationResponse",
+    "putMethodResponse",
+  ]);
+});
+
+it("deletes a usage plan that has the stage", async () => {
+  const declare = (planned: boolean) => () => {
+    const api = new rest.APIGatewayRestApi("api", {
+      config: { RestApiName: "shop" },
+    });
+    const RestApiId = api.outputRef("RestApiId");
+    const release = rest.restApiDeployment("release", {
+      restApiId: RestApiId,
+      of: [],
+    });
+    const prod = new rest.APIGatewayStage("prod", {
+      config: {
+        RestApiId,
+        StageName: "prod",
+        DeploymentId: release.outputRef("DeploymentId"),
+      },
+    });
+    if (!planned) return;
+    new rest.APIGatewayUsagePlan("partners", {
+      config: {
+        UsagePlanName: "partners",
+        ApiStages: [{ apiId: RestApiId, stage: prod.outputRef("StageName") }],
+      },
+    });
+  };
+  await run("deploy", declare(true));
+  await run("deploy", declare(false));
+  expect(methods()).toEqual(["updateUsagePlan", "deleteUsagePlan"]);
+
+  await run("deploy", declare(true));
+  await run("destroy", declare(true));
+  expect(methods().slice(0, 2)).toEqual(["updateUsagePlan", "deleteUsagePlan"]);
+  expect([...live.keys()]).toEqual([]);
 });
 
 it("needs every part of the API in the deployment", async () => {

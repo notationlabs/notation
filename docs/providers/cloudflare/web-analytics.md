@@ -69,9 +69,35 @@ Deploy deletes a site that you remove from your code, and [`notation destroy`](.
 
 A replace deletes the token and analytics too, so `--replace` fails unless you also pass `--override-loss-protection` (see [`notation deploy`](../../cli/deploy.md)).
 
+## Choose what a site measures
+
+A site of a proxied zone has a ruleset. A rule in it includes or excludes the visits to some paths.
+
+> **This resource is Untested.** Cloudflare's Free plan doesn't allow such rules, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+This rule leaves the admin pages of a shop out of the measurements:
+
+```ts [infra/analytics.ts]
+export const withoutAdmin = new webAnalytics.WebAnalyticsRule("rule:no-admin", {
+  config: {
+    RulesetId: "<ruleset ID>",
+    Host: "shop.example.com",
+    Paths: ["/admin/*"],
+    Inclusive: false, // ← leaves these paths out
+    IsPaused: false,
+  },
+});
+```
+
+`ruleset.id` of the site in [Cloudflare's API](https://developers.cloudflare.com/api/resources/rum/) has the ruleset ID. A Pro zone can have 5 rules, a Business zone 20 and an Enterprise zone 100. A configuration rule of the zone that turns Web Analytics off wins over these rules.
+
+Deploy changes `Host`, `Paths`, `Inclusive` and `IsPaused` in place. Deleting a rule changes what the site measures from then on, and deploy does it without asking.
+
 ## Interrupted deploys
 
-A deploy can stop after Cloudflare creates a site and before Notation records it. What the next deploy does depends on the site:
+If a deploy stops while it creates a rule, the next deploy creates it again. Delete the other one in the dashboard.
+
+A deploy can also stop after Cloudflare creates a site and before Notation records it. What the next deploy does depends on the site:
 
 - **With a `Host`**, it creates another site and prints a warning. Delete the site whose site tag isn't the `SiteTag` of your deployment.
 - **With a `ZoneTag`**, it fails, because the zone already has a site. Check that the interrupted deploy made the site, delete it in the dashboard and deploy again.
@@ -93,3 +119,13 @@ It has these outputs:
 | `SiteTag` | The site's ID |
 | `SiteToken` | The public token in the snippet |
 | `Snippet` | The HTML that loads the beacon |
+
+`webAnalytics.WebAnalyticsRule` (`cloudflare/web-analytics/WebAnalyticsRule`) is **Untested**. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and outputs `RuleId`. Every parameter is required, because Cloudflare doesn't document how to remove one:
+
+| Parameter | Description |
+| :--- | :--- |
+| `RulesetId` | Immutable. The ID of the site's ruleset |
+| `Host` | The hostname that the rule applies to |
+| `Paths` | The paths that the rule applies to, such as `["*"]` |
+| `Inclusive` | Whether the site measures these visits |
+| `IsPaused` | Whether the rule is off |

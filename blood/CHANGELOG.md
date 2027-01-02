@@ -1,5 +1,15 @@
 # Blood release notes
 
+## Unreleased
+
+Declare a login method of Cloudflare Access with `access_identity_provider`, and a page that Access shows with `access_custom_page`. See [Access](docs/providers/cloudflare/access.md). Declare a group of account members with `account_user_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are **Untested**, so deploy refuses to replace them.
+
+Declare more Cloudflare resources with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
+
+- `api_shield_schema` uploads an OpenAPI document that Cloudflare compares requests with. See [API Shield](docs/providers/cloudflare/api-shield.md#schema).
+- `dns_nameserver_set` gives the domains of an account name servers with names of your own. See [DNS](docs/providers/cloudflare/dns.md#nameserver-set).
+- `load_balancer_monitor_group` lets several monitors decide whether a server is down. See [Load Balancers](docs/providers/cloudflare/load-balancers.md#monitor-group).
+
 ## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
