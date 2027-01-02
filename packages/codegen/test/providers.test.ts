@@ -216,6 +216,97 @@ describe("a provider without a layout of its own", () => {
       notFoundEvidence: "The docs say so.",
     });
     expect(code).toContain("status === 404");
+    const strict = generate(silent, { ...decisions, notFoundEvidence: false });
+    expect(strict.code).not.toContain("404");
+    expect(() =>
+      generate(milestone, { ...decisions, notFoundEvidence: false }),
+    ).toThrow("Remove notFoundEvidence");
+    // The delete looks for the resource before it gives up.
+    expect(strict.code).toContain("const existing = await readOutput(key)");
+  });
+
+  it("looks for the parent after a 404 that the blueprint doesn't explain", () => {
+    const silent = { ...milestone, errors: [] };
+    const list = "GET /repos/{owner}/{repo}/milestones";
+    const source = {
+      ...silent,
+      calls: [
+        ...silent.calls.filter(({ name }) => name !== list),
+        {
+          name: list,
+          clientFunction: "listAll",
+          sends: [...repo],
+          returns: [],
+        },
+      ],
+    } as unknown as typeof milestone;
+    const decisions = {
+      blueprint: milestone.id,
+      deletes: false as const,
+      notFoundEvidence: false as const,
+    };
+    const { code } = generate(source, { ...decisions, parentCall: list });
+    expect(code).toMatch(
+      /status !== 404\) \{\s+throw [^}]+\}\);\s+\}[^}]+\.listAll\(\{ "owner": key\.Owner, "repo": key\.Repo \}\)\.catch/,
+    );
+    // A list of the owner says nothing about the repository.
+    const owner = { name: "GET /{owner}", clientFunction: "listOwner" };
+    source.calls.push({ ...owner, sends: [repo[0]], returns: [] } as never);
+    for (const parentCall of [
+      calls.read,
+      calls.delete,
+      owner.name,
+      "GET /unknown",
+    ]) {
+      expect(() => generate(source, { ...decisions, parentCall })).toThrow(
+        "parentCall needs",
+      );
+    }
+  });
+
+  it("doesn't read a field that the decisions say deploy can't compare", () => {
+    const { code } = generate(milestone, {
+      blueprint: milestone.id,
+      deletes: false,
+      fields: { title: { writeOnly: true } },
+    });
+    expect(code.split("readParams = ")[1]!.split("});")[0]).not.toContain(
+      "Title",
+    );
+  });
+
+  it("sends a fixed value that the resource has no field for", () => {
+    const source = withCall(milestone, calls.delete, {
+      sends: [map("number"), { path: "force", type: "boolean" }],
+    } as Partial<Call>);
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+      sendValues: [
+        { call: calls.delete, path: "force", value: true, evidence: "Docs." },
+      ],
+    });
+    expect(code).toMatch(/deleteRequest = [^;]*force: true/);
+  });
+
+  it("updates without the version that the service could compare", () => {
+    const source = withCall(milestone, calls.update, {
+      sends: [
+        ...milestone.calls.find(({ name }) => name === calls.update)!.sends,
+        { path: "current_version", field: "version" },
+      ],
+      onOmittedFields: "removed",
+    } as Partial<Call>);
+    source.fields.push({
+      ...field("version", "output", "string"),
+      precondition: { calls: [calls.update] },
+    } as never);
+    const { code } = generate(source, {
+      blueprint: source.id,
+      deletes: false,
+      omitRequests: ["current_version"],
+    });
+    expect(code).not.toContain("current_version");
   });
 
   it("expects null for an unset input that the read can return as null", () => {
@@ -457,6 +548,9 @@ describe("a provider without a layout of its own", () => {
         "PUT /repos/{owner}/{repo}/milestones/{number}/state",
       ],
     });
+    // A name such as `PUT /milestones` isn't valid in code.
+    expect(code).toContain("const setStateRequest = (");
+    expect(code).toContain("setState(setStateRequest(key, params))");
     expect(code).toContain('if ("Title" in patch)');
     expect(code).toContain('if ("State" in patch)');
   });

@@ -865,9 +865,40 @@ export function generate(
     const unproven = [read, remove].filter(
       (op) => !isGraphql(op.call) && !handlesNotFound(context, op),
     );
-    if (unproven.length && !spec.notFoundEvidence) {
+    if (spec.parentCall !== undefined) {
+      const parent = blueprint.calls.find(
+        ({ name }) => name === spec.parentCall,
+      );
+      const isMutation = !/^(GET |Query\.)/.test(spec.parentCall);
+      const sent = parent ? sentFields(index, parent) : [];
+      const parents = keys.filter((key) => index.get(key).role === "input");
+      // Without an assigned ID, one part of the key is the resource's own name.
+      // The call must take all others, such as the organization and the app.
+      const ownNames = parents.length === keys.length ? 1 : 0;
+      if (
+        !parent ||
+        isMutation ||
+        spec.notFoundEvidence !== false ||
+        parent === read.call ||
+        !parents.length ||
+        sent.some((field) => !keys.includes(field)) ||
+        !sent.length ||
+        parents.filter((key) => !sent.includes(key)).length > ownNames ||
+        sent.some((field) => index.get(field).role === "output")
+      ) {
+        unsupported(
+          "parentCall needs notFoundEvidence to be false, and a call that only reads, and that takes every parent in the key but not the resource's own ID",
+        );
+      }
+    }
+    if (!unproven.length && spec.notFoundEvidence === false) {
       unsupported(
-        `The blueprint doesn't say what ${unproven.map(({ call }) => call.name).join(" and ")} return for a missing resource. Set notFoundEvidence to the evidence that a 404 means only that`,
+        "Remove notFoundEvidence, because the blueprint says what the read and the delete return for a missing resource. If that is wrong, correct the blueprint",
+      );
+    }
+    if (unproven.length && spec.notFoundEvidence === undefined) {
+      unsupported(
+        `The blueprint doesn't say what ${unproven.map(({ call }) => call.name).join(" and ")} return for a missing resource. Set notFoundEvidence to the evidence that a 404 means only that, or to false to treat a 404 as an error`,
       );
     }
     spec.deletedWhenSet ??= shape.members.find(
@@ -1276,7 +1307,10 @@ export function generate(
   for (const param of params) {
     if (
       spec.fields[param.path]?.writeOnly &&
-      !values.missing.delete(param.name)
+      !values.missing.delete(param.name) &&
+      // Another provider can add its defaults to an object that it returns.
+      // Deploy would take them for a change, and update the resource each time.
+      !(shared && !param.immutable && values.at.delete(param.name))
     ) {
       unsupported(`${param.path} is not an unreadable mutable input`);
     }
@@ -2527,7 +2561,8 @@ function applyFieldChoices(
       unsupported(`${path} does not reference another resource`);
     }
     if (choice?.pattern) {
-      if (field.type !== "string" || field.values) {
+      const isEnum = field.type === "enum" && isSharedProvider(index.blueprint);
+      if (!isEnum && (field.type !== "string" || field.values)) {
         unsupported(`Cannot check a pattern on ${path}`);
       }
       new RegExp(choice.pattern);
@@ -5204,6 +5239,8 @@ function resourceImports(
             names: [
               "matchError",
               ...(context.spec &&
+              (context.spec.notFoundEvidence !== false ||
+                context.spec.parentCall !== undefined) &&
               [input.operations.read, input.operations.delete].some(
                 (op) => !handlesNotFound(context, op),
               )
@@ -5461,6 +5498,15 @@ export function requestEntries(
         );
         continue;
       }
+      // Without the version that the service compares, the update is always made.
+      if (
+        whenOmitted === "removed" &&
+        index.get(top).precondition &&
+        isSharedProvider(index.blueprint)
+      ) {
+        omit(mappings, `since an update doesn't compare ${top}`);
+        continue;
+      }
       if (whenOmitted === "removed") {
         throw new Error(
           `${call.name} sends ${top}, which the create doesn't send, and removes the value when the request leaves it out`,
@@ -5655,7 +5701,9 @@ function sentValueProblem(
 ): string | undefined {
   const { call, lifecycle } = operation;
   const entry = call.sends.find((send) => send.path === path);
-  if (blueprint.provider !== "AWS") return "only an AWS call can have one";
+  if (blueprint.provider === "Cloudflare") {
+    return "a Cloudflare call can't have one";
+  }
   if (!entry) return "the call doesn't take it";
   if (isMapped(entry)) return `it sets ${entry.field} of the resource`;
   if (path.includes("[")) return "it is in an entry of a list";
@@ -6311,7 +6359,7 @@ function requestBuilders(
 /** Returns the name of the function that builds an update's request. */
 function updateRequest(updates: DraftOperation[], update: DraftOperation) {
   return updates.length > 1
-    ? `${camel(update.call.name)}Request`
+    ? `${camel(/^\w+$/.test(update.call.name) ? update.call.name : update.call.clientFunction!)}Request`
     : "updateRequest";
 }
 
@@ -6569,17 +6617,47 @@ function operationBodies(
       return ["throw mapToStandardError(error);"];
     }
     matchError = true;
+    const isStrict =
+      spec?.notFoundEvidence === false && !handlesNotFound(context, operation);
+    if (isStrict && operation !== remove && spec.parentCall) {
+      const parent = context.blueprint.calls.find(
+        ({ name }) => name === spec.parentCall,
+      )!;
+      const request = parent.sends
+        .filter(isMapped)
+        .flatMap(({ path, field }) => {
+          const param = keys.find((key) => key.path === field);
+          return param ? [`${JSON.stringify(path)}: key.${param.name}`] : [];
+        });
+      return [
+        `const known = matchError(error, ${client.method(operation.call)});`,
+        "if (errorMetadata(error)?.status !== 404) {",
+        "  throw mapToStandardError(error, { known });",
+        "}",
+        "// The token might not see the parent. Only if it does is the resource missing.",
+        `await ${client.method(parent)}({ ${request.join(", ")} }).catch(() => {`,
+        "  throw mapToStandardError(error, { known });",
+        "});",
+      ];
+    }
+    if (isStrict && operation !== remove) {
+      return [
+        `throw mapToStandardError(error, { known: matchError(error, ${client.method(operation.call)}) });`,
+      ];
+    }
     return [
-      `const known = matchError(error, ${client.method(operation.call)})${handlesNotFound(context, operation) ? "" : ' ?? (errorMetadata(error)?.status === 404 ? { kind: "not found" as const } : undefined)'};`,
+      `const known = matchError(error, ${client.method(operation.call)})${isStrict || handlesNotFound(context, operation) ? "" : ' ?? (errorMetadata(error)?.status === 404 ? { kind: "not found" as const } : undefined)'};`,
       ...notFound,
     ];
   };
 
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A GraphQL answer has no status, so a delete whose blueprint has no `not
-  // found` error can't tell a missing resource from a real failure.
+  // found` error can't tell a missing resource from a real failure. Nor can a
+  // delete whose 404 the decisions don't trust.
   const unsettledDelete =
-    isGraphql(remove.call) && !handlesNotFound(context, remove);
+    (isGraphql(remove.call) || spec?.notFoundEvidence === false) &&
+    !handlesNotFound(context, remove);
   const checksOf = (operation: DraftOperation) =>
     failureChecks(context, operation, read);
   // The statements that make a call whose output isn't used otherwise.
@@ -6600,6 +6678,7 @@ function operationBodies(
         shape.deleted ||
         shape.waits ||
         takesOutput.size ||
+        spec.parentCall !== undefined ||
         unsettledDelete)),
   );
   const preflight =
