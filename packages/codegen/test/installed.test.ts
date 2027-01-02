@@ -106,6 +106,8 @@ const refused: Record<string, string> = {
     "ModifyCacheParameterGroup sends Parameters, which the request can't set",
   "aws/emr/cluster":
     "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
+  "aws/fsx/file-system-alias":
+    "AssociateFileSystemAliases sends Aliases[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/iam/service-linked-role": "The blueprint has no read operation",
@@ -116,6 +118,10 @@ const refused: Record<string, string> = {
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/kms/grant": "The blueprint has no read operation",
   "aws/lambda/version": "The blueprint has no read operation",
+  "aws/network-firewall/logging-configuration":
+    "UpdateLoggingConfiguration sends LogDestinationConfigs, which the request can't set",
+  "aws/network-firewall/rule-group":
+    "UpdateRuleGroup sends UpdateToken, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateRuleGroup leaves UpdateToken unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateRuleGroup would",
   "aws/opensearch/package-association":
     "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
   "aws/opensearchserverless/access-policy":
@@ -157,6 +163,8 @@ const refused: Record<string, string> = {
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
   "aws/ssm/tags": "The blueprint has no read operation",
+  "aws/wafv2/rule-group":
+    "DeleteRuleGroup sends LockToken, which the request can't set",
   "aws/wafv2/web-acl":
     "DeleteWebACL sends LockToken, which the request can't set",
   "cloudflare/artifacts/token":
@@ -290,6 +298,11 @@ const typeErrors: Record<string, string[]> = {
   "aws/redshift-serverless/workgroup": [
     "TS2322 Type 'Promise<{ NamespaceName: string; SecurityGroupIds: string; ",
   ],
+  // A volume can have a parent volume, so the draft imports the type that it
+  // declares.
+  "aws/fsx/volume": ["TS2440 Import declaration conflicts"],
+  // The draft takes one subnet and one security group where FSx takes lists.
+  "aws/fsx/file-system": ["TS2322 Type 'Promise<{ SubnetIds: string; "],
   // The draft calls DescribeVpcEndpoints without the IDs, which are a list.
   "aws/opensearch/vpc-endpoint": ["TS2769 No overload matches this call."],
   // The drafts give members that the client requires as optional.
