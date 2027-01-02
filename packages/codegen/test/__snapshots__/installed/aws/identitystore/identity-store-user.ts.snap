@@ -1,0 +1,746 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserInput,
+  UpdateUserInput,
+  DescribeUserOutput,
+} from "@notation/blueprints-aws-identitystore";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { identityStoreClient } from "src/resources/identitystore/client";
+
+export type IdentityStoreUserKey = {
+  IdentityStoreId: string;
+  UserId: string;
+};
+
+export type IdentityStoreUserCreateParams = {
+  IdentityStoreId: string;
+  UserName?: string;
+  Name?: v.InferOutput<(typeof identityStoreUserItems)["Name"]["value"]>;
+  DisplayName?: string;
+  NickName?: string;
+  ProfileUrl?: string;
+  Emails?: v.InferOutput<(typeof identityStoreUserItems)["Emails"]["value"]>;
+  Addresses?: v.InferOutput<
+    (typeof identityStoreUserItems)["Addresses"]["value"]
+  >;
+  PhoneNumbers?: v.InferOutput<
+    (typeof identityStoreUserItems)["PhoneNumbers"]["value"]
+  >;
+  UserType?: string;
+  Title?: string;
+  PreferredLanguage?: string;
+  Locale?: string;
+  Timezone?: string;
+  Photos?: v.InferOutput<(typeof identityStoreUserItems)["Photos"]["value"]>;
+  Website?: string;
+  Birthdate?: string;
+  Roles?: v.InferOutput<(typeof identityStoreUserItems)["Roles"]["value"]>;
+  Extensions?: Record<string, any>;
+};
+
+export type IdentityStoreUserUpdateParams = {
+  UserName?: string;
+  Name?: v.InferOutput<(typeof identityStoreUserItems)["Name"]["value"]>;
+  DisplayName?: string;
+  NickName?: string;
+  ProfileUrl?: string;
+  Emails?: v.InferOutput<(typeof identityStoreUserItems)["Emails"]["value"]>;
+  Addresses?: v.InferOutput<
+    (typeof identityStoreUserItems)["Addresses"]["value"]
+  >;
+  PhoneNumbers?: v.InferOutput<
+    (typeof identityStoreUserItems)["PhoneNumbers"]["value"]
+  >;
+  UserType?: string;
+  Title?: string;
+  PreferredLanguage?: string;
+  Locale?: string;
+  Timezone?: string;
+  Photos?: v.InferOutput<(typeof identityStoreUserItems)["Photos"]["value"]>;
+  Website?: string;
+  Birthdate?: string;
+  Roles?: v.InferOutput<(typeof identityStoreUserItems)["Roles"]["value"]>;
+  Extensions?: Record<string, any>;
+};
+
+export type IdentityStoreUserReadResult = {
+  Revision?: string;
+  UserArn?: string;
+  ExternalIds?: v.InferOutput<
+    (typeof identityStoreUserItems)["ExternalIds"]["value"]
+  >;
+  CreatedAt?: Date;
+  CreatedBy?: string;
+  UpdatedAt?: Date;
+  UpdatedBy?: string;
+};
+
+export type IdentityStoreUserSchema = {
+  Key: IdentityStoreUserKey;
+  CreateParams: IdentityStoreUserCreateParams;
+  UpdateParams: IdentityStoreUserUpdateParams;
+  ReadResult: IdentityStoreUserReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns UserId.
+// TODO: UserStatus is not a param, since CreateUser doesn't send it. It is set
+//   by UpdateUser.
+// TODO: depend on aws/identitystore/identity-store, which has no resource in
+//   the package yet.
+const identityStoreUser = resource<IdentityStoreUserSchema>({
+  type: "aws/identitystore/IdentityStoreUser",
+  provider: "@notation/aws/resources/identitystore",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const identityStoreUserItems = {
+  // TODO: check: 1 to 93 characters, matching
+  //   ^(arn:aws[a-z-]*:identitystore::\d{12}:identitystore/)?(d-[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$.
+  // TODO: derive IdentityStoreId, or leave it a param that the user sets.
+  /**
+   * The globally unique identifier for the identity store.
+   *
+   * Constraint: 1 to 93 characters, matching ^(arn:aws[a-z-]*:identitystore::\d{12}:identitystore/)?(d-[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$
+   */
+  IdentityStoreId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier of the newly created user in the identity store. */
+  UserId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * A unique string used to identify the user.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  UserName: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: Name.Formatted: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Name.FamilyName: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Name.GivenName: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Name.MiddleName: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Name.HonorificPrefix: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Name.HonorificSuffix: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /** An object containing the name of the user. */
+  Name: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A string containing a formatted version of the name for display.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      Formatted: v.optional(v.string()),
+      /**
+       * The family name of the user.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      FamilyName: v.optional(v.string()),
+      /**
+       * The given name of the user.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      GivenName: v.optional(v.string()),
+      /**
+       * The middle name of the user.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      MiddleName: v.optional(v.string()),
+      /**
+       * The honorific prefix of the user.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      HonorificPrefix: v.optional(v.string()),
+      /**
+       * The honorific suffix of the user.
+       *
+       * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+       */
+      HonorificSuffix: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing the name of the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  DisplayName: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing an alternate name for the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  NickName: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing a URL that might be associated with the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  ProfileUrl: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 entries.
+  // TODO: Emails[].Value: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Emails[].Type: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A list of Email objects containing email addresses associated with the user.
+   *
+   * Constraint: 1 entries
+   */
+  Emails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * A string containing an email address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Value: v.optional(v.string()),
+        /**
+         * A string representing the type of address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Type: v.optional(v.string()),
+        /** A Boolean value representing whether this is the primary email address for the associated resource. */
+        Primary: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: 1 entries.
+  // TODO: Addresses[].StreetAddress: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].Locality: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].Region: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].PostalCode: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].Country: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].Formatted: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Addresses[].Type: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A list of Address objects containing addresses associated with the user.
+   *
+   * Constraint: 1 entries
+   */
+  Addresses: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The street of the address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        StreetAddress: v.optional(v.string()),
+        /**
+         * A string of the address locality.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Locality: v.optional(v.string()),
+        /**
+         * The region of the address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Region: v.optional(v.string()),
+        /**
+         * The postal code of the address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        PostalCode: v.optional(v.string()),
+        /**
+         * The country of the address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Country: v.optional(v.string()),
+        /**
+         * A string containing a formatted version of the address for display.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Formatted: v.optional(v.string()),
+        /**
+         * A string representing the type of address.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Type: v.optional(v.string()),
+        /** A Boolean value representing whether this is the primary address for the associated resource. */
+        Primary: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: 1 entries.
+  // TODO: PhoneNumbers[].Value: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: PhoneNumbers[].Type: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A list of PhoneNumber objects containing phone numbers associated with the user.
+   *
+   * Constraint: 1 entries
+   */
+  PhoneNumbers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * A string containing a phone number.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Value: v.optional(v.string()),
+        /**
+         * A string representing the type of a phone number.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Type: v.optional(v.string()),
+        /** A Boolean value representing whether this is the primary phone number for the associated resource. */
+        Primary: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string indicating the type of user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  UserType: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing the title of the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  Title: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing the preferred language of the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  PreferredLanguage: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing the geographical region or location of the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  Locale: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A string containing the time zone of the user.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  Timezone: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 3 entries.
+  // TODO: Photos[].Value: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Photos[].Type: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Photos[].Display: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A list of photos associated with the user.
+   *
+   * Constraint: 1 to 3 entries
+   */
+  Photos: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The photo data or URL.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Value: v.string(),
+        /**
+         * The type of photo.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Type: v.optional(v.string()),
+        /**
+         * A human-readable description of the photo for display purposes.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Display: v.optional(v.string()),
+        /** Specifies whether this is the user's primary photo. */
+        Primary: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * The user's personal website or blog URL.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  Website: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * The user's birthdate in YYYY-MM-DD format.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+   */
+  Birthdate: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 entries.
+  // TODO: Roles[].Value: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  // TODO: Roles[].Type: check: 1 to 1024 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$.
+  /**
+   * A list of Role objects containing roles associated with the user.
+   *
+   * Constraint: 1 entries
+   */
+  Roles: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * A string containing a role name.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Value: v.optional(v.string()),
+        /**
+         * A string representing the type of role.
+         *
+         * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\t\n\r  　]+$
+         */
+        Type: v.optional(v.string()),
+        /** A Boolean value representing whether this is the primary role for the associated resource. */
+        Primary: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  // TODO: check: 1 to 10 entries.
+  // TODO: A core-only user read leaves out Extensions. Request
+  //   aws:identitystore:enterprise to read that data.
+  /**
+   * A map with additional attribute extensions for the user.
+   *
+   * Constraint: 1 to 10 entries
+   */
+  Extensions: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.any()),
+  },
+  // TODO: check: 1 to 64 characters, matching ^[0-9]+$.
+  // TODO: a precondition of UpdateUser, DeleteUser.
+  // TODO: Keep the revision as an opaque token and avoid relying on its numeric
+  //   ordering.
+  /**
+   * The current resource revision, supplied as an optional precondition on update and delete.
+   *
+   * Constraint: 1 to 64 characters, matching ^[0-9]+$
+   */
+  Revision: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the newly created user in the identity store. */
+  UserArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A list of ExternalId objects that contains the identifiers issued to this resource by an external identity provider. */
+  ExternalIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The issuer for an external identifier. */
+        Issuer: v.optional(v.string()),
+        /** The identifier issued to this resource by an external identity provider. */
+        Id: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: CreatedAt is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  /** The date and time the user was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The identifier of the user or system that created the user. */
+  CreatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The date and time the user was last updated. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The identifier of the user or system that last updated the user. */
+  UpdatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IdentityStoreUserCreateParams,
+): CreateUserInput => ({
+  IdentityStoreId: params.IdentityStoreId,
+  UserName: params.UserName,
+  Name: params.Name,
+  DisplayName: params.DisplayName,
+  NickName: params.NickName,
+  ProfileUrl: params.ProfileUrl,
+  Emails: params.Emails,
+  Addresses: params.Addresses,
+  PhoneNumbers: params.PhoneNumbers,
+  UserType: params.UserType,
+  Title: params.Title,
+  PreferredLanguage: params.PreferredLanguage,
+  Locale: params.Locale,
+  Timezone: params.Timezone,
+  Photos: params.Photos,
+  Website: params.Website,
+  Birthdate: params.Birthdate,
+  Roles: params.Roles,
+  Extensions: params.Extensions,
+});
+
+const updateRequest = (
+  key: IdentityStoreUserKey,
+  params: IdentityStoreUserUpdateParams,
+): UpdateUserInput => ({
+  IdentityStoreId: key.IdentityStoreId,
+  UserId: key.UserId,
+});
+
+const keyRequest = (key: IdentityStoreUserKey) => ({
+  IdentityStoreId: key.IdentityStoreId,
+  UserId: key.UserId,
+});
+
+const readParams = (output: DescribeUserOutput) => ({
+  Name: output.Name,
+  Emails: output.Emails,
+  Addresses: output.Addresses,
+  PhoneNumbers: output.PhoneNumbers,
+  Photos: output.Photos,
+  Roles: output.Roles,
+  Extensions: output.Extensions,
+  Revision: output.Revision,
+  UserArn: output.UserArn,
+  ExternalIds: output.ExternalIds,
+  CreatedAt: output.CreatedAt,
+  CreatedBy: output.CreatedBy,
+  UpdatedAt: output.UpdatedAt,
+  UpdatedBy: output.UpdatedBy,
+});
+
+/**
+ * A user and its profile attributes in an IAM Identity Center identity store.
+ *
+ * Follows the blueprint `aws/identitystore/user` at version 1.0.0.
+ */
+export const IdentityStoreUser = identityStoreUser
+  .defineSchema(identityStoreUserItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException refused.
+    // TODO: CreateUser creates a user without a password. IAM Identity Center
+    //   can send a verification email after the first sign-in attempt, or an
+    //   administrator can provide a one-time password.
+    create: async (params) => {
+      const identityStore = identityStoreClient();
+      try {
+        const output = await identityStore.createUser(createRequest(params));
+        return { UserId: output.UserId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeUser leaves out Extensions, which no field
+    //   maps. Extension names to retrieve with the core attributes. Request
+    //   aws:identitystore:enterprise to retrieve the enterprise extension.
+    read: async (key) => {
+      let output: DescribeUserOutput | undefined;
+      const identityStore = identityStoreClient();
+      try {
+        output = await identityStore.describeUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, identityStore.describeUser);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IdentityStoreUser was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateUser leaves out Operations, which no field
+    //   maps, though UpdateUser requires it. A list of AttributeOperation objects
+    //   to apply to the requested user.
+    // TODO: the request of UpdateUser leaves out Operations[].AttributePath,
+    //   which no field maps, though UpdateUser requires it. Path of a stored
+    //   attribute or subattribute. AWS documents JMESPath support within the
+    //   allowed path syntax.
+    // TODO: the request of UpdateUser leaves out Operations[].AttributeValue,
+    //   which no field maps. JSON document value for the named attribute or
+    //   subattribute.
+    // TODO: the request of UpdateUser leaves out Revision, since Revision is an
+    //   output, which the params don't have.
+    update: async (key, _patch, params) => {
+      const identityStore = identityStoreClient();
+      try {
+        await identityStore.updateUser(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: For Active Directory or an external identity provider, remove the
+    //   identity from the source to deprovision it completely.
+    // TODO: Remove permission set and application assignments before deleting
+    //   the identity to avoid leaving unassigned entries in IAM Identity Center.
+    // TODO: the request of DeleteUser leaves out Revision, since the request is
+    //   built from the key.
+    delete: async (key) => {
+      const identityStore = identityStoreClient();
+      try {
+        await identityStore.deleteUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, identityStore.deleteUser);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IdentityStoreUserInstance = InstanceType<typeof IdentityStoreUser>;

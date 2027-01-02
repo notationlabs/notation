@@ -33,6 +33,7 @@ const refused: Record<string, string> = {
   "aws/bedrock/guardrail-version": "The blueprint has no read operation",
   "aws/bedrock/imported-model": "The blueprint has no create operation",
   "aws/bedrock/model-import-job": "The blueprint has no delete operation",
+  "aws/cloudwatch-logs/destination": "The blueprint has no read operation",
   "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
   "aws/cloudwatch-logs/resource-policy":
     "The blueprint aws/cloudwatch-logs/resource-policy has no calls",
@@ -56,16 +57,23 @@ const refused: Record<string, string> = {
     "The blueprint has no delete operation",
   "aws/config-service/config-rule":
     "PutConfigRule sends RuleEvaluationVisibility, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConfigRule leaves RuleEvaluationVisibility unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConfigRule would",
+  "aws/config-service/configuration-aggregator":
+    "DescribeConfigurationAggregators sends ConfigurationAggregatorNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/configuration-recorder":
     "DeleteConfigurationRecorder sends name, which the request can't set",
   "aws/config-service/delivery-channel":
     "DescribeDeliveryChannels sends DeliveryChannelNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/config-service/conformance-pack":
     "PutConformancePack sends Source, which the update can't send, since the param is immutable. The blueprint doesn't record that PutConformancePack leaves Source unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutConformancePack would",
+  "aws/config-service/remediation-configuration":
+    "PutRemediationConfigurations sends RemediationConfigurations[].ConfigRuleName, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dax/cluster":
     "DescribeClusters sends ClusterNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
+  "aws/dynamodb/contributor-insights":
+    "UpdateContributorInsights sends ContributorInsightsAction, which the request can't set",
+  "aws/dynamodb/global-table": "The blueprint has no delete operation",
   "aws/dynamodb/tags":
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
@@ -81,14 +89,19 @@ const refused: Record<string, string> = {
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
   "aws/ec2/launch-template":
     "DescribeLaunchTemplates sends LaunchTemplateIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/network-acl-entry": "The blueprint has no read operation",
   "aws/ec2/route": "The blueprint has no read operation",
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/volume":
     "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/volume-attachment": "The blueprint has no read operation",
+  "aws/ec2/vpc-cidr-block-association": "The blueprint has no read operation",
   "aws/ec2/vpc-endpoint":
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/vpc-endpoint-service":
+    "DeleteVpcEndpointServiceConfigurations sends ServiceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ecs/capacity-provider":
     "UpdateCapacityProvider sends name, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateCapacityProvider leaves name unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateCapacityProvider would",
   "aws/ecs/service":
@@ -123,6 +136,8 @@ const refused: Record<string, string> = {
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
   "aws/iam/service-linked-role": "The blueprint has no read operation",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
+  "aws/inspector2/filter":
+    "ListFilters sends arns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
@@ -139,6 +154,10 @@ const refused: Record<string, string> = {
     "UpdateLifecyclePolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateLifecyclePolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateLifecyclePolicy would",
   "aws/opensearchserverless/security-policy":
     "UpdateSecurityPolicy sends policyVersion, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateSecurityPolicy leaves policyVersion unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateSecurityPolicy would",
+  "aws/organizations/account":
+    "MoveAccount sends ParentId, which the request can't set",
+  "aws/organizations/resource-policy":
+    "PutResourcePolicy sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/rds/db-proxy-target":
     "RegisterDBProxyTargets returns RdsResourceId at DBProxyTargets[].RdsResourceId, in a list, so the draft can't tell which entry is the resource's",
   "aws/rds/db-proxy-target-group": "The blueprint has no create operation",
@@ -167,10 +186,20 @@ const refused: Record<string, string> = {
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/secrets-manager/rotation": "The blueprint has no create operation",
   "aws/secrets-manager/secret-version": "The blueprint has no read operation",
+  "aws/securityhub/automation-rule":
+    "BatchUpdateAutomationRules sends Actions[].Type, a field of an entry of a list in Actions, which the request can't set",
+  "aws/securityhub/configuration-policy-association":
+    "AWS assigns TargetId and TargetType, but it can assign only one field of the key",
+  "aws/securityhub/hub":
+    "EnableSecurityHub doesn't return HubArn, a key that AWS assigns",
+  "aws/securityhub/standard":
+    "BatchEnableStandards sends StandardsSubscriptionRequests[].StandardsArn, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/sesv2/email-identity-policy": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/sns/topic-permission": "The blueprint has no read operation",
+  "aws/sso-admin/account-assignment":
+    "DeleteAccountAssignment sends TargetType, which the request can't set",
   "aws/ssm/association":
     "UpdateAssociation sends AssociationVersion, which the create doesn't send, and removes the value when the request leaves it out",
   "aws/ssm/parameter":
@@ -178,6 +207,10 @@ const refused: Record<string, string> = {
   "aws/ssm/tags": "The blueprint has no read operation",
   "aws/wafv2/web-acl":
     "DeleteWebACL sends LockToken, which the request can't set",
+  "aws/workspaces/workspace":
+    "CreateWorkspaces sends Tags[].Key, a field of an entry of a list in Tags, which the request can't set",
+  "aws/workspaces/workspace-directory":
+    "DescribeWorkspaceDirectories sends DirectoryIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",
@@ -222,6 +255,18 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // `Groups` is a list, and the draft derives one ID from the security group.
+  // The blueprint's type of the answer has no members for a group.
+  "aws/ec2/network-interface": [
+    "TS2322 Type '(string | undefined)[] | undefined'",
+    "TS2322 Type 'Promise<{ Groups: string; SubnetId: string; }>'",
+  ],
+  // The search for a route needs `Filters`, which the draft doesn't send.
+  "aws/ec2/transit-gateway-route": ["TS2769 No overload matches this call"],
+  // `SubnetIds` is a list, and the draft derives one ID from the subnet.
+  "aws/ec2/transit-gateway-vpc-attachment": [
+    "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
+  ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],
@@ -337,6 +382,12 @@ const typeErrors: Record<string, string[]> = {
   "aws/route53/health-check": [
     "TS2440 Import declaration conflicts",
     "TS2322 Type '{ IPAddress: ",
+  ],
+  // The draft calls UpdateUser without the list of operations.
+  "aws/identitystore/user": ["TS2741 Property 'Operations' is missing"],
+  // The draft calls ListPoliciesForTarget without the type of the policy.
+  "aws/organizations/policy-attachment": [
+    "TS2769 No overload matches this call.",
   ],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [

@@ -2,7 +2,7 @@
 
 A metric filter watches the events that arrive in a log group, and publishes a CloudWatch metric for those that match a pattern. You can then put an alarm on the metric, for example to hear about errors that a function only writes to its log.
 
-`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery), [scheduled queries](#scheduled-query), [saved queries](#saved-query), [resource policies](#resource-policy) and [log anomaly detectors](#log-anomaly-detector). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
+`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsSubscriptionFilter` manages a [subscription filter](#subscription-filter), which sends the events themselves to a function or a stream. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery), [destinations for other accounts](#destination-for-other-accounts), [scheduled queries](#scheduled-query), [saved queries](#saved-query), [resource policies](#resource-policy) and [log anomaly detectors](#log-anomaly-detector). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
 
 ## Count the errors of a function
 
@@ -161,6 +161,8 @@ Some AWS services deliver their logs through CloudWatch Logs. A delivery source 
 | :--- | :--- | :--- |
 | `CloudWatchLogsDeliverySource` | The resource that sends logs | **Untested** |
 | `CloudWatchLogsDeliveryDestination` | The bucket, log group or stream that gets logs | **Untested** |
+| `CloudWatchLogsDelivery` | The connection of a source to a destination | **Untested** |
+| `CloudWatchLogsDeliveryDestinationPolicy` | Which other accounts can deliver to a destination | **Untested** |
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -187,14 +189,112 @@ export const archive = new cloudwatchLogs.CloudWatchLogsDeliveryDestination("log
     Tags: {},
   },
 });
+
+export const delivery = new cloudwatchLogs.CloudWatchLogsDelivery("logs:cdn-to-archive", {
+  config: {
+    DeliverySourceName: source.outputRef("DeliverySourceName"),
+    DeliveryDestinationArn: archive.outputRef("Arn").map((arn) => arn!),
+    S3DeliveryConfiguration: { suffixPath: "{DistributionId}/{yyyy}/{MM}/{dd}" },
+  },
+});
 ```
 
-**Logs flow only when a delivery connects the two.** Notation has no class for it, so create it outside Notation with the name of the source and the output `Arn` of the destination. Delete it before you destroy either of them.
+**Logs flow only while a delivery connects the two.** If you destroy the delivery, the logs of that time aren't delivered later. Logs that were delivered stay in the destination.
 
 - The names are fixed. `Tags` is required, but can be `{}`. AWS's documentation disagrees on whether the tags can change later, so a change of them might fail.
 - Deploy can't see whether someone changed the `ResourceArn` outside your code.
 - For traces to X-Ray, set `DeliveryDestinationType: "XRAY"` and a `RoleArn`, and leave out `DeliveryDestinationConfiguration`.
 - Deploy refuses a source or destination that already exists. If someone creates one with the same name between Notation's check and its create, deploy overwrites it.
+
+These settings of a delivery are optional:
+
+| Parameter | Description |
+| :--- | :--- |
+| `RecordFields` | The fields of each record, in order, with all fields that the source requires |
+| `FieldDelimiter` | Up to 5 characters between the fields, for the formats `plain`, `w3c` and `raw` |
+| `S3DeliveryConfiguration` | `suffixPath` and `enableHiveCompatiblePath`. AWS accepts it only if the destination is a bucket |
+| `Tags` | The tags of the delivery. Deploy removes the tags that someone else added. AWS's documentation disagrees on whether they can change later, so a change might fail |
+
+- **Deploy refuses to remove a setting**, also one inside `S3DeliveryConfiguration`, because AWS doesn't document how. Set it to the value that you want, or remove the delivery, deploy, and then declare it again.
+- Deploy doesn't report a change of a setting that your code doesn't set. AWS doesn't document what an update does to a setting that the request leaves out. Deploy sends back the live `RecordFields`, `FieldDelimiter` and `enableHiveCompatiblePath`, but not a path. If someone set the path outside your code, an update might reset it.
+- AWS can put a prefix such as `AWSLogs/123456789012/CloudFront/` before `suffixPath`. Deploy doesn't take that for a change, and so it doesn't notice if someone changes only the prefix.
+- The source and the destination of a delivery are fixed. Declare a second delivery to send the logs somewhere else.
+- Deploy refuses a source and destination that are already connected. If a deploy stops while it creates a delivery, check the deliveries of the source, and delete the new one only if that deploy made it.
+
+### Deliver from another account
+
+The account of the destination needs a policy that lets the other account create the delivery:
+
+```ts [infra/logs.ts]
+export const fromShop = new cloudwatchLogs.CloudWatchLogsDeliveryDestinationPolicy("logs:from-shop", {
+  config: {
+    DeliveryDestinationName: archive.outputRef("DeliveryDestinationName"),
+    DeliveryDestinationPolicy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "999999999999" }, // <- the account that sends logs
+          Action: "logs:CreateDelivery",
+          Resource: [
+            "arn:aws:logs:us-east-1:123456789012:delivery-source:*",
+            "arn:aws:logs:us-east-1:123456789012:delivery:*",
+            "arn:aws:logs:us-east-1:123456789012:delivery-destination:shop-archive",
+          ],
+        },
+      ],
+    },
+  },
+});
+```
+
+- AWS says that the policy must allow log delivery in general, and delivery to this destination.
+- A destination has one policy, so put all statements in one resource. It takes up to 51,200 bytes.
+- Deploy refuses a destination that already has a policy. If someone writes one between Notation's check and its first write, deploy overwrites it.
+- If someone changes the policy outside Notation, the next deploy writes yours again.
+- Removing the policy takes away the access that it gave.
+
+## Destination for other accounts
+
+A destination lets other accounts send the events of their log groups to a Kinesis stream in this account. They put its ARN into `DestinationArn` of a [subscription filter](#subscription-filter).
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsDestination` | A destination, its access policy and its tags | **Untested** |
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const central = new cloudwatchLogs.CloudWatchLogsDestination("logs:central", {
+  config: {
+    DestinationName: "central",
+    TargetArn: "arn:aws:kinesis:eu-west-1:123456789012:stream/central-logs",
+    RoleArn: "arn:aws:iam::123456789012:role/logs-to-kinesis", // <- logs.amazonaws.com writes with it
+    AccessPolicy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "999999999999" }, // <- the account that sends logs
+          Action: "logs:PutSubscriptionFilter",
+          Resource: "arn:aws:logs:eu-west-1:123456789012:destination:central",
+        },
+      ],
+    },
+  },
+});
+```
+
+- **Deleting the destination disables the subscription filters that use it, also in the other accounts.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first.
+- `DestinationName` is fixed. You can change `TargetArn`, `RoleArn`, `AccessPolicy` and `Tags` in place. The policy takes up to 5,120 bytes.
+- To change the policy from single accounts to an organization, update the subscription filters of the senders first. Then deploy the new policy with `ForceUpdate: true`.
+- Deploy refuses a name that is taken. If someone else creates the destination between Notation's check and its create, deploy overwrites it.
+- If AWS refuses the policy of a new destination, deploy fails but keeps the destination, which nobody can use yet. Fix the policy and deploy again.
+- `Tags` holds all tags of the destination. Deploy removes a tag that someone else added.
+
+The output is `Arn`.
 
 ## Scheduled query
 
@@ -338,6 +438,8 @@ The output is `AnomalyDetectorArn`.
 
 For a metric filter, deploy needs `logs:PutMetricFilter`, `logs:DescribeMetricFilters` and `logs:DeleteMetricFilter` on the log group. For a subscription filter, it needs `logs:PutSubscriptionFilter`, `logs:DescribeSubscriptionFilters` and `logs:DeleteSubscriptionFilter`, and `iam:PassRole` on the role in `RoleArn`. For a log stream, it needs `logs:CreateLogStream`, `logs:DescribeLogStreams` and `logs:DeleteLogStream`.
 
-For log delivery, deploy needs `logs:PutDeliverySource`, `logs:GetDeliverySource` and `logs:DeleteDeliverySource`, and the same three actions for `DeliveryDestination`. For a scheduled query, it needs `logs:CreateScheduledQuery`, `logs:GetScheduledQuery`, `logs:UpdateScheduledQuery`, `logs:DeleteScheduledQuery` and `logs:ListTagsForResource`, and `iam:PassRole` for its roles. All of them need `logs:TagResource` and `logs:UntagResource` for tags. A destination with `RoleArn` needs `iam:PassRole` for the role.
+For a destination for other accounts, deploy needs `logs:PutDestination`, `logs:PutDestinationPolicy`, `logs:DescribeDestinations`, `logs:DeleteDestination` and `logs:ListTagsForResource`, `logs:TagResource` and `logs:UntagResource` for tags, and `iam:PassRole` on the role in `RoleArn`. For a delivery, it needs `logs:CreateDelivery`, `logs:GetDelivery`, `logs:DescribeDeliveries`, `logs:UpdateDeliveryConfiguration` and `logs:DeleteDelivery`, and for the policy of a delivery destination `logs:PutDeliveryDestinationPolicy`, `logs:GetDeliveryDestinationPolicy` and `logs:DeleteDeliveryDestinationPolicy`.
+
+For a delivery source or destination, deploy needs `logs:PutDeliverySource`, `logs:GetDeliverySource` and `logs:DeleteDeliverySource`, and the same three actions for `DeliveryDestination`. For a scheduled query, it needs `logs:CreateScheduledQuery`, `logs:GetScheduledQuery`, `logs:UpdateScheduledQuery`, `logs:DeleteScheduledQuery` and `logs:ListTagsForResource`, and `iam:PassRole` for its roles. All of them need `logs:TagResource` and `logs:UntagResource` for tags. A destination with `RoleArn` needs `iam:PassRole` for the role.
 
 For a saved query, deploy needs `logs:PutQueryDefinition`, `logs:DescribeQueryDefinitions` and `logs:DeleteQueryDefinition`. For a resource policy, it needs `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` and `logs:DeleteResourcePolicy`. For a log anomaly detector, it needs `logs:CreateLogAnomalyDetector`, `logs:GetLogAnomalyDetector`, `logs:ListLogAnomalyDetectors`, `logs:UpdateLogAnomalyDetector` and `logs:DeleteLogAnomalyDetector`.

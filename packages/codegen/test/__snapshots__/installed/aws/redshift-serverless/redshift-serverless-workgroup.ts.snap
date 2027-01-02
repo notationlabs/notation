@@ -17,6 +17,7 @@ import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-gr
 import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
 import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
 import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2NetworkInterfaceInstance } from "src/resources/ec2/ec2-network-interface";
 
 const values = (
   await optionalPackage(
@@ -103,12 +104,11 @@ export type RedshiftServerlessWorkgroupDependencies = {
   eC2Subnet: EC2SubnetInstance;
   eC2VPCEndpoint: EC2VpcEndpointInstance;
   eC2VPC: EC2VpcInstance;
+  eC2NetworkInterface: EC2NetworkInterfaceInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/ec2/network-interface, which has no resource in the
-//   package yet.
 // TODO: depend on aws/acm/certificate, which has no resource in the package
 //   yet.
 const redshiftServerlessWorkgroup = resource<RedshiftServerlessWorkgroupSchema>(
