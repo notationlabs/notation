@@ -698,7 +698,7 @@ Observe these binding rules:
 - **Durable Object hosting** – Binding a `$durableObject` and exporting its class by name (no `export *`) makes that Worker the host (see [Durable Objects](./durable-objects.md)).
 - **Workflows** – Binding a `$workflow` and exporting its class by name makes that Worker run the workflow (see [Workflows](./workflows.md)).
 - **`json(value)`** – Accepts JSON primitives, arrays, plain objects, and interfaces without functions; key order is not preserved.
-- **Secret bindings** – `CredentialRef<string>` creates a `secret_text` binding (`string` in `env`); `SecretsStoreSecret` creates a `secrets_store_secret` binding (`await env.SECRET.get()`). Updates send only changed credentials, keep the others, and remove secrets that you removed from your code (see [Secrets](./secrets.md)). Updates also keep a secret that was never in your code, such as one from the Cloudflare dashboard or `wrangler secret put`. If you later add a binding with the same name to your code, its value replaces the secret.
+- **Secret bindings** – `CredentialRef<string>` creates a `secret_text` binding (`string` in `env`); `SecretsStoreSecret` creates a `secrets_store_secret` binding (`await env.SECRET.get()`). Updates send only changed credentials, keep the others, and remove secrets that you removed from your code (see [Secrets](./secrets.md)). Updates also keep a secret that was never in your code, such as one from the Cloudflare dashboard or `wrangler secret put`. A secret must be in the version that serves the traffic. Deploy drops one that you only saved in a version that isn't deployed. If you later add a binding with the same name to your code, its value replaces the secret.
 
 ### `addBindings()` rules
 

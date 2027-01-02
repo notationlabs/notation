@@ -87,9 +87,7 @@ export default { async queue() {} };`,
       script_name: script,
       class_name: "Report",
     });
-    expect(await account.cf(flow + "/versions")).toHaveLength(
-      flowVersions,
-    );
+    expect(await account.cf(flow + "/versions")).toHaveLength(flowVersions);
     expect(await account.cf(`/queues/${queue}/consumers`)).toMatchObject([
       { consumer_id: consumer, script, settings: { batch_size: batch } },
     ]);
