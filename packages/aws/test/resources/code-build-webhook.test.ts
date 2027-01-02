@@ -154,6 +154,27 @@ describe("CodeBuildWebhook", () => {
     ]);
   });
 
+  it("keeps the approver roles that someone else chose", async () => {
+    const policy = (
+      requiresCommentApproval: "ALL_PULL_REQUESTS" | "FORK_PULL_REQUESTS",
+    ) => ({ PullRequestBuildPolicy: { requiresCommentApproval } });
+    await deploy(policy("ALL_PULL_REQUESTS"));
+    const approverRoles = ["GITHUB_ADMIN"];
+    project!.webhook!.pullRequestBuildPolicy.approverRoles = approverRoles;
+    await deploy(policy("FORK_PULL_REQUESTS"));
+    expect(project!.webhook!.pullRequestBuildPolicy).toEqual({
+      requiresCommentApproval: "FORK_PULL_REQUESTS",
+      approverRoles,
+    });
+    // The roles apply only while a build can need an approval.
+    await deploy({
+      PullRequestBuildPolicy: { requiresCommentApproval: "DISABLED" },
+    });
+    expect(project!.webhook!.pullRequestBuildPolicy).toEqual({
+      requiresCommentApproval: "DISABLED",
+    });
+  });
+
   it("restores a filter that was changed or removed in AWS", async () => {
     await deploy();
     calls();

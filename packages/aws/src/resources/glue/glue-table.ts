@@ -13,6 +13,7 @@ import type {
 } from "@notation/blueprints-aws-glue";
 import { orMissing, readOrMissing, remove } from "src/resources/utils/calls";
 import { mapToStandardError } from "src/resources/utils/errors";
+import { withLiveMembers } from "src/resources/utils/live-members";
 import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { hideSentBack } from "src/resources/utils/sent-back";
 import { glueClient } from "./client";
@@ -25,7 +26,6 @@ import {
   plainMap,
   plainText,
   textsOfOthers,
-  withLiveMembers,
 } from "./shared";
 
 const text = v.pipe(v.string(), v.minLength(1));

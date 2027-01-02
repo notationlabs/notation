@@ -83,7 +83,7 @@ Both passwords take only credentials, and deploy refuses plain text.
 
 - **Deploy can change the password of the initial user only for ActiveMQ**, and the new one works after the next restart. For RabbitMQ, change the password in RabbitMQ, and keep the first value in the credential source. Set `track` or `version` on the source, because deploy would otherwise take each value for a new one, and refuse it.
 - **A change of `LdapServerMetadata` needs the password too.** Deploy has the value only when the credential changes, so set a new `version` on its source in the same deploy. Deploy keeps optional settings of the directory that someone adds outside your code, such as `RoleName`.
-- Deploy can't add, rename or remove the initial user. It doesn't notice if someone changes the user in the broker.
+- Deploy can't add, rename or remove the initial user. It doesn't notice if someone changes the user in the broker. When it changes the password, it keeps the `ConsoleAccess` and `Groups` that your code leaves out.
 
 ### What is left out
 
@@ -145,8 +145,8 @@ If a deploy stops during the create, look for the configuration in Amazon MQ bef
 
 ## Permissions
 
-| Resource      | Permissions of `mq`                                                                                                                                                                                                                                         |
-| :------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Broker        | `CreateBroker`, `DescribeBroker`, `ListBrokers`, `UpdateBroker`, `DeleteBroker`, and `CreateTags` and `DeleteTags` for tags. `UpdateUser` for the password of the initial user. Some changes also need `UpdateBrokerAccessConfiguration` and `iam:PassRole` |
-| User          | `CreateUser`, `DescribeUser`, `UpdateUser`, `DeleteUser`                                                                                                                                                                                                    |
-| Configuration | `CreateConfiguration`, `DescribeConfiguration`, `DeleteConfiguration`, and `CreateTags` and `DeleteTags` for tags                                                                                                                                           |
+| Resource      | Permissions of `mq`                                                                                                                                                                                                                                            |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Broker        | `CreateBroker`, `DescribeBroker`, `ListBrokers`, `UpdateBroker`, `DeleteBroker`, and `CreateTags` and `DeleteTags` for tags. `DescribeUser` and `UpdateUser` for the initial user. Some changes also need `UpdateBrokerAccessConfiguration` and `iam:PassRole` |
+| User          | `CreateUser`, `DescribeUser`, `UpdateUser`, `DeleteUser`                                                                                                                                                                                                       |
+| Configuration | `CreateConfiguration`, `DescribeConfiguration`, `DeleteConfiguration`, and `CreateTags` and `DeleteTags` for tags                                                                                                                                              |

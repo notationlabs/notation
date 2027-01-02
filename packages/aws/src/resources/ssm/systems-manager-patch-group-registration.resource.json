@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ssm/patch-group-registration",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The call registers only this baseline for this patch group. AWS refuses it with AlreadyExistsException if the group has another baseline for the same operating system.",
+    "readEvidence": "DescribePatchGroups without a filter lists every registration with the ID of its baseline. The pattern allows only an ID, because the blueprint doesn't say how the list shows a baseline that was registered by its ARN."
+  },
+  "blocksDeleteOf": {
+    "aws/ssm/SystemsManagerPatchBaseline": "The blueprint aws/ssm/patch-baseline says that DeletePatchBaseline fails with ResourceInUseException while the baseline is registered for a patch group."
+  },
+  "fields": {
+    "BaselineId": {
+      "external": true,
+      "pattern": "^pb-[0-9a-f]{17}$"
+    }
+  }
+}

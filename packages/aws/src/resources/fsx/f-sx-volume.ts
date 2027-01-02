@@ -620,6 +620,25 @@ function liveSettings(
   };
 }
 
+/**
+ * Returns the live SnapLock settings that are on, for those that config doesn't
+ * have. AWS doesn't say what an update does to one that it leaves out, and
+ * without a retention period, files could be deleted too soon. `PrivilegedDelete`
+ * is left out, because it can have a value that nobody can set again.
+ */
+function unsetSnaplock(
+  live: NonNullable<LiveVolume["OntapConfiguration"]>["SnaplockConfiguration"],
+): object {
+  const { AuditLogVolume, VolumeAppendModeEnabled } = live ?? {};
+  const { AutocommitPeriod, RetentionPeriod } = live ?? {};
+  return {
+    ...(AuditLogVolume && { AuditLogVolume }),
+    ...(VolumeAppendModeEnabled && { VolumeAppendModeEnabled }),
+    ...(AutocommitPeriod && { AutocommitPeriod }),
+    ...(RetentionPeriod && { RetentionPeriod }),
+  };
+}
+
 /** Returns what differs from config, or undefined if nothing does. */
 function updateRequest(
   live: LiveVolume,
@@ -644,7 +663,10 @@ function updateRequest(
       const { SnaplockType: _, ...rest } = changes.SnaplockConfiguration as {
         SnaplockType: string;
       };
-      changes.SnaplockConfiguration = rest;
+      changes.SnaplockConfiguration = {
+        ...unsetSnaplock(live.OntapConfiguration?.SnaplockConfiguration),
+        ...rest,
+      };
     }
     if (Object.keys(changes).length > 0) request[name] = changes;
   }

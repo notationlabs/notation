@@ -1,4 +1,6 @@
+import * as v from "valibot";
 import { matchError } from "@notation/blueprints-core";
+import { isUnknownAfterApply } from "@notation/resource";
 import { guardDutyClient } from "src/resources/guardduty/client";
 import { change } from "src/resources/utils/calls";
 import { mapToStandardError } from "src/resources/utils/errors";
@@ -98,3 +100,65 @@ export async function setTags(
     }),
   );
 }
+
+type Feature<State extends string> = {
+  Name?: string;
+  AdditionalConfiguration?: Feature<State>[];
+} & { [name in State]?: string };
+
+/** The features and their parts, such as `RUNTIME_MONITORING.EC2_AGENT_MANAGEMENT`. */
+const namesOf = (features: unknown): string[] =>
+  Array.isArray(features)
+    ? (features as Feature<never>[]).flatMap(
+        ({ Name, AdditionalConfiguration }) => [
+          Name!,
+          ...(AdditionalConfiguration ?? []).map(
+            (part) => `${Name}.${part.Name}`,
+          ),
+        ],
+      )
+    : [];
+
+/** Returns the first feature or part that the config doesn't have any more. */
+export function removedFeature(
+  previous: unknown,
+  desired: unknown,
+): string | undefined {
+  if (isUnknownAfterApply(desired)) return undefined;
+  const wanted = namesOf(desired);
+  return namesOf(previous).find((name) => !wanted.includes(name));
+}
+
+/**
+ * Returns the live state of the features and parts that the config sets. `state`
+ * is the member that holds it.
+ */
+export const observedFeatures = <State extends string>(
+  wanted: Feature<State>[],
+  live: Feature<State>[] | undefined,
+  state: State,
+): Feature<State>[] =>
+  wanted.flatMap((feature) => {
+    const actual = live?.find(({ Name }) => Name === feature.Name);
+    if (!actual) return [];
+    const parts = feature.AdditionalConfiguration;
+    return [
+      {
+        Name: feature.Name,
+        [state]: actual[state],
+        ...(parts && {
+          AdditionalConfiguration: observedFeatures(
+            parts,
+            actual.AdditionalConfiguration,
+            state,
+          ),
+        }),
+      } as Feature<State>,
+    ];
+  });
+
+/** An ID of an AWS account, which is 12 digits. */
+export const accountIdValue = v.pipe(
+  v.string(),
+  v.regex(/^\d{12}$/, "Expected the 12 digits of an account ID"),
+);

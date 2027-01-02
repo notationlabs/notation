@@ -163,7 +163,8 @@ An ONTAP volume takes `OntapConfiguration` with a `StorageVirtualMachineId`, and
 Changes follow the rules of a [file system](#changing-a-file-system), with these limits:
 
 - `SizeInBytes` of an ONTAP volume can only grow. `StorageCapacityQuotaGiB` of an OpenZFS volume is a limit and not a size, so it can go down.
-- `TieringPolicy` can't drop its `CoolingPeriod`, also not for a `Name` that doesn't use one.
+- `TieringPolicy` can't drop its `CoolingPeriod`, also not for a `Name` that doesn't use one. If someone else set a `CoolingPeriod`, a new `Name` might reset it.
+- Deploy keeps the SnapLock settings that someone else turned on, except `PrivilegedDelete`. An update of `SnaplockConfiguration` might reset that one.
 - `VolumeType`, `BackupId`, the SVM, the parent volume, the snapshot or volume that it was copied from, and the `SnaplockType` can't change.
 - A quota in `UserAndGroupQuotas` can change, but can't be removed from your code. Deploy ignores quotas that only AWS has.
 - A new `JunctionPath`, `NfsExports` or `ReadOnly` can cut off the clients that use the volume.
