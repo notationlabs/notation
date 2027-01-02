@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource } from "@notation/resource";
 import { errorMetadata } from "@notation/blueprints-core";
@@ -43,7 +43,6 @@ const cognitoUser = resource<CognitoUserSchema>({
   type: "aws/cognito-identity-provider/CognitoUser",
   provider: "@notation/aws/resources/cognito-identity-provider",
   deletes: "user's account and profile",
-  untested: true,
   // Cognito deletes the users with the pool.
   blocksDeleteOf: [CognitoUserPool.type],
 });
@@ -125,9 +124,9 @@ const cognitoUserSchema = cognitoUser.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A user of a user pool. Create fails when
- * the pool has the user, and deploy never takes over a user that it didn't
- * create. Delete succeeds when the user or the pool is already gone.
+ * A user of a user pool. Create fails when the pool has the user, and deploy
+ * never takes over a user that it didn't create. Delete succeeds when the user
+ * or the pool is already gone.
  *
  * Follows the blueprint `aws/cognito-identity-provider/user` at version 1.0.0.
  */

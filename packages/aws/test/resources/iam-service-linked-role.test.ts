@@ -24,6 +24,8 @@ const noSuch = () => refusal("NoSuchEntityException", 404);
 let role: { RoleName: string; Arn: string; Description?: string } | undefined;
 /** What IAM answers about the deletion, in order. The last one stays. */
 let deletion: { Status: string; Reason?: object }[];
+/** How many times IAM answers that it can't find the deletion. */
+let unknownTask: number;
 let afterCreate: () => void;
 let groups: Set<string>;
 let users: Set<string>;
@@ -96,6 +98,10 @@ const aws = useFakeAws({
     },
     GetServiceLinkedRoleDeletionStatus({ DeletionTaskId }) {
       expect(DeletionTaskId).toBe("task/1");
+      if (unknownTask > 0) {
+        unknownTask -= 1;
+        throw noSuch();
+      }
       const answer = deletion.length > 1 ? deletion.shift()! : deletion[0]!;
       if (answer.Status === "SUCCEEDED") role = undefined;
       return answer;
@@ -153,6 +159,7 @@ const aws = useFakeAws({
 beforeEach(() => {
   role = undefined;
   deletion = [{ Status: "SUCCEEDED" }];
+  unknownTask = 0;
   afterCreate = () => {};
   groups = new Set();
   users = new Set();
@@ -218,6 +225,15 @@ describe("IAMServiceLinkedRole", () => {
     expect(role).toBeUndefined();
   });
 
+  it("waits while IAM can't find the deletion that it started", async () => {
+    await deploy();
+    takeWrites();
+    unknownTask = 2;
+    await aws.destroy();
+    expect(takeWrites()).toEqual(["DeleteServiceLinkedRole"]);
+    expect(role).toBeUndefined();
+  });
+
   it("says what still uses the role, and can try again", async () => {
     await deploy();
     deletion = [
@@ -242,7 +258,7 @@ describe("IAMServiceLinkedRole", () => {
     await deploy();
     await expect(
       deploy({ AWSServiceName: "other.amazonaws.com" }),
-    ).rejects.toThrow("Cannot replace an untested resource");
+    ).rejects.toThrow("Replacing this IAMServiceLinkedRole would delete");
   });
 });
 

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type { SetIdentityPoolRolesInput } from "@notation/blueprints-aws-cognito-identity";
@@ -80,7 +80,6 @@ const cognitoIdentityPoolRoles = resource<CognitoIdentityPoolRolesSchema>({
   type: "aws/cognito-identity/CognitoIdentityPoolRoles",
   provider: "@notation/aws/resources/cognito-identity",
   deletes: false,
-  untested: true,
   // SetIdentityPoolRoles replaces the roles that a pool has, whoever set them.
   requireCreateResult: true,
   // The roles belong to the pool, and are lost with it.
@@ -110,11 +109,10 @@ const cognitoIdentityPoolRolesSchema = cognitoIdentityPoolRoles.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. The IAM roles that the users of an identity
- * pool get. Cognito keeps one set of them for each pool. Create fails when the
- * pool has roles. Delete removes the roles, and succeeds when the pool is
- * already gone. If someone else sets roles between the read and the create,
- * deploy replaces them.
+ * The IAM roles that the users of an identity pool get. Cognito keeps one set of
+ * them for each pool. Create fails when the pool has roles. Delete removes the
+ * roles, and succeeds when the pool is already gone. If someone else sets roles
+ * between the read and the create, deploy replaces them.
  *
  * Follows the blueprint `aws/cognito-identity/identity-pool-roles` at version 1.0.0.
  */
@@ -164,6 +162,11 @@ export const CognitoIdentityPoolRoles =
         throw callError(error);
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CognitoIdentityPoolRoles removes the roles of the identity pool, so its users get no new AWS credentials. For another pool, declare other roles with their own ID."
+        : undefined,
   });
 
 export type CognitoIdentityPoolRolesInstance = InstanceType<

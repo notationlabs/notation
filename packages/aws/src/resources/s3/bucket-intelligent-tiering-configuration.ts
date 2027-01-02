@@ -59,7 +59,6 @@ const bucketIntelligentTieringConfiguration =
     provider: "@notation/aws/resources",
     deletes: false,
     requireCreateResult: true,
-    untested: true,
   });
 
 const bucketIntelligentTieringConfigurationItems = {
@@ -213,11 +212,10 @@ const readOutput = async (key: BucketIntelligentTieringConfigurationKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. The archive access tiers that S3
- * Intelligent-Tiering moves a bucket's objects into, for all of them or a
- * filtered set. Deploy reads the resource before it creates it, and refuses one
- * that exists. If someone else creates it between the read and the create,
- * deploy overwrites it or takes it over.
+ * The archive access tiers that S3 Intelligent-Tiering moves a bucket's objects
+ * into, for all of them or a filtered set. Deploy reads the resource before it
+ * creates it, and refuses one that exists. If someone else creates it between
+ * the read and the create, deploy overwrites it or takes it over.
  *
  * Follows the blueprint `aws/s3/intelligent-tiering-configuration` at version 1.3.0.
  */
