@@ -1,0 +1,8 @@
+{
+  "name": "DirectConnectGateway",
+  "blueprint": "aws/direct-connect/gateway",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "newKeyEvidence": "AWS assigns directConnectGatewayId, and the blueprint lists no lookup by name. CreateDirectConnectGateway takes no idempotency token."
+}

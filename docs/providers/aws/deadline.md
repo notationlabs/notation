@@ -1,11 +1,15 @@
 # AWS Deadline Cloud
 
-AWS Deadline Cloud renders graphics and runs other large jobs. Its farms have queues for the jobs and fleets of workers. These resources manage who can use them, how workers are set up, and licenses.
+AWS Deadline Cloud renders graphics and runs other large jobs. Its farms have queues for the jobs and fleets of workers. These resources manage farms and fleets, who can use them, how workers are set up, and licenses.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                                 | Manages                                        | Status       |
 | :---------------------------------------------------- | :--------------------------------------------- | :----------- |
+| [`DeadlineCloudFarm`](#farm-and-fleet)                | A farm                                         | **Untested** |
+| [`DeadlineCloudFleet`](#farm-and-fleet)               | The workers of a farm                          | **Untested** |
+| [`DeadlineCloudLimit`](#limit)                        | How many jobs can use something at once        | **Untested** |
+| [`DeadlineCloudMonitor`](#monitor)                    | The website where people follow their jobs     | **Untested** |
 | [`DeadlineCloudFarmMember`](#members)                 | Access to a farm                               | **Untested** |
 | [`DeadlineCloudQueueMember`](#members)                | Access to a queue                              | **Untested** |
 | [`DeadlineCloudFleetMember`](#members)                | Access to a fleet                              | **Untested** |
@@ -21,7 +25,94 @@ Deadline Cloud is an [optional service](./overview.md#optional-services), so ins
 
 Import the classes from the path of the service, `@notation/aws/resources/deadline`.
 
-Notation doesn't manage farms, queues or fleets. Create them outside Notation.
+Notation doesn't manage queues, or the associations of queues with fleets and limits. Create them outside Notation.
+
+## Farm and fleet
+
+```ts [infra/farm.ts]
+import {
+  DeadlineCloudFarm,
+  DeadlineCloudFleet,
+} from "@notation/aws/resources/deadline";
+
+const farm = new DeadlineCloudFarm("deadline:farm", {
+  config: { DisplayName: "Studio" },
+});
+
+export const workers = new DeadlineCloudFleet("deadline:workers", {
+  config: {
+    FarmId: farm.outputRef("FarmId"),
+    DisplayName: "Spot workers",
+    RoleArn: "arn:aws:iam::123456789012:role/deadline-worker",
+    MinWorkerCount: 0,
+    MaxWorkerCount: 10,
+    Configuration: {
+      serviceManagedEc2: {
+        instanceCapabilities: {
+          vCpuCount: { min: 4 },
+          memoryMiB: { min: 8192 },
+          osFamily: "LINUX",
+          cpuArchitectureType: "x86_64",
+        },
+        instanceMarketOptions: { type: "spot" },
+      },
+    },
+  },
+});
+```
+
+**AWS charges for the workers that `MinWorkerCount` keeps running**, also when they have no work.
+
+On a farm, `KmsKeyArn` can't change. `CostScaleFactor` only changes the costs that Deadline Cloud shows: `0.9` takes 10% off. AWS can't decrypt the data of a farm after its KMS key is deleted.
+
+On a fleet, `FarmId` can't change. `Configuration` has exactly one of `serviceManagedEc2` and `customerManaged`. An update replaces all of it, and AWS uses its defaults for the settings that you leave out. AWS can also return these defaults, and each deploy might then show a change, so set the members that it shows. Workers that already run keep their old configuration until they stop.
+
+Deploy doesn't manage these:
+
+- **The script that sets up the workers of a fleet**, because it can hold secrets and deploy can't hide it inside an object. Don't set it elsewhere either, because an update of the fleet might remove it.
+- The tags of farms, fleets and monitors, because AWS only changes them by an ARN that it doesn't return.
+
+Plans and logs hide `Description` of a farm, fleet or limit, and deploy can't see whether someone else changed it. To remove it, set it to an empty string.
+
+Before you destroy a farm or a fleet, delete its queues and the associations with them. Otherwise AWS refuses. Destroying a fleet also removes its workers.
+
+## Limit
+
+A limit stops jobs from using more of something than you have, such as licenses:
+
+```ts [infra/farm.ts]
+import { DeadlineCloudLimit } from "@notation/aws/resources/deadline";
+
+export const nuke = new DeadlineCloudLimit("deadline:nuke", {
+  config: {
+    FarmId: farm.outputRef("FarmId"),
+    DisplayName: "Nuke licenses",
+    AmountRequirementName: "amount.nuke",
+    MaxCount: 5,
+  },
+});
+```
+
+A job asks for the limit by `AmountRequirementName`, which starts with `amount.`. A fleet that declares the same name in `customAmounts` ignores the limit. `MaxCount` is at least 1, or -1 for no limit. `FarmId` and `AmountRequirementName` can't change. Delete the associations of a limit with queues before you destroy it.
+
+## Monitor
+
+```ts [infra/monitor.ts]
+import { DeadlineCloudMonitor } from "@notation/aws/resources/deadline";
+
+export const monitor = new DeadlineCloudMonitor("deadline:monitor", {
+  config: {
+    DisplayName: "Studio",
+    Subdomain: "my-studio",
+    IdentityCenterInstanceArn: "arn:aws:sso:::instance/ssoins-0123456789abcdef",
+    RoleArn: "arn:aws:iam::123456789012:role/deadline-monitor",
+  },
+});
+```
+
+An account can have one monitor in a region. Set `IdentityCenterRegion` if IAM Identity Center is in another region. It can't change, and neither can `IdentityCenterInstanceArn`. A change of `Subdomain` changes the address of the monitor.
+
+Deploy doesn't manage the settings of the monitor, such as those that you change in the monitor itself. Destroying the monitor deletes its address and these settings, and the farms stay.
 
 ## Members
 
@@ -118,6 +209,10 @@ AWS doesn't delete a VPC, subnet or security group that the endpoint uses, so de
 | Farm member       | `AssociateMemberToFarm`, `ListFarmMembers`, `DisassociateMemberFromFarm`                            |
 | Queue member      | `AssociateMemberToQueue`, `ListQueueMembers`, `DisassociateMemberFromQueue`                         |
 | Fleet member      | `AssociateMemberToFleet`, `ListFleetMembers`, `DisassociateMemberFromFleet`                         |
+| Farm              | `CreateFarm`, `GetFarm`, `UpdateFarm`, `DeleteFarm`                                                 |
+| Fleet             | `CreateFleet`, `GetFleet`, `UpdateFleet`, `DeleteFleet`, and `iam:PassRole` for its role            |
+| Limit             | `CreateLimit`, `GetLimit`, `UpdateLimit`, `DeleteLimit`                                             |
+| Monitor           | `CreateMonitor`, `GetMonitor`, `UpdateMonitor`, `DeleteMonitor`, and `iam:PassRole` for its role    |
 | Queue environment | `CreateQueueEnvironment`, `GetQueueEnvironment`, `UpdateQueueEnvironment`, `DeleteQueueEnvironment` |
 | License endpoint  | `CreateLicenseEndpoint`, `GetLicenseEndpoint`, `DeleteLicenseEndpoint`                              |
 | Metered product   | `PutMeteredProduct`, `ListMeteredProducts`, `DeleteMeteredProduct`                                  |

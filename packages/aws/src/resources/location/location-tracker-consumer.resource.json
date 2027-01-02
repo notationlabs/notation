@@ -1,0 +1,18 @@
+{
+  "name": "LocationTrackerConsumer",
+  "blueprint": "aws/location/tracker-consumer",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateTrackerConsumer takes only the tracker and the geofence collection, which are the whole key, so a repeated create can only make the same link again.",
+    "readEvidence": "ListTrackerConsumers takes the same tracker name and returns the ARN of every linked geofence collection. AssociateTrackerConsumer accepts the collection only as a full ARN."
+  },
+  "fields": {
+    "TrackerName": {
+      "external": true
+    },
+    "ConsumerArn": {
+      "external": true
+    }
+  }
+}

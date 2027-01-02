@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/cloudfront/field-level-encryption-profile",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetFieldLevelEncryptionProfile",
+  "fields": {
+    "EncryptionEntities": {
+      "external": true
+    }
+  }
+}

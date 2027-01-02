@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/b2bi/partnership",
+  "level": "untested",
+  "deletes": "trading partner ID",
+  "newKeyEvidence": "The service assigns partnershipId, and the blueprint lists no lookup by name. It records that clientToken is reserved for future use, so the service doesn't link a create to an earlier one.",
+  "fields": {
+    "profileId": {
+      "external": true
+    },
+    "capabilities": {
+      "external": true
+    },
+    "capabilityOptions": {
+      "rejectClear": "AWS keeps options that an update leaves out, and it isn't known how to remove them. Set another value instead."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

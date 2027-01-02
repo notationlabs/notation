@@ -1,0 +1,20 @@
+{
+  "name": "ResilienceHubV2UserJourney",
+  "blueprint": "aws/resiliencehubv2/user-journey",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns userJourneyId, and the blueprint calls the name a label. It lists ConflictException, with the kind refused, for CreateUserJourney. The only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "fields": {
+    "systemArn": {
+      "external": true
+    },
+    "policyArn": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the policy. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the description. Set another value instead."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "DirectConnectResiliencyGroup",
+  "blueprint": "aws/direct-connect/resiliency-group",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "resiliencyGroupArn"
+  },
+  "newKeyEvidence": "The blueprint records that Direct Connect assigns the ID, and lists no lookup by name. The only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "omitRequests": ["clientToken"]
+}

@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/vpc-lattice/service",
+  "level": "untested",
+  "deletes": "listeners, listener rules, policies and access log subscriptions",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateService makes a new service with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "outputs": ["arn", "dnsEntry"],
+  "fields": {
+    "certificateArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes CertificateArn. Set it to another value instead."
+    },
+    "authType": {
+      "clear": "NONE"
+    },
+    "idleTimeoutSeconds": {
+      "clear": 60
+    },
+    "maxRequestDurationSeconds": {
+      "clear": 900
+    }
+  }
+}
