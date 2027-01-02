@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/medialive/input-security-group",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "fields": {
+    "WhitelistRules": {
+      "required": true
+    },
+    "Tags": {
+      "required": true
+    }
+  }
+}
