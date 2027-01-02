@@ -1,9 +1,12 @@
 import type { StateNode } from "@notation/state";
 import { eventContext } from "../events";
 import {
+  hideSensitive,
   isCredentialMarker,
+  isSensitiveMarker,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  revealSensitive,
   validateValues,
   ValueValidationError,
   type BaseResource,
@@ -17,6 +20,7 @@ import {
 import {
   type ResolvedResourceParams,
   type StepRunner,
+  callProvider,
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
@@ -26,6 +30,7 @@ import {
   reportWait,
 } from "./operation.pending";
 import { omitCredentials } from "../credentials";
+import { revealForLookup } from "../sensitive";
 
 export type ReadOptions = {
   /**
@@ -87,15 +92,17 @@ export async function* readRemoteOperation(
       async (context) => {
         try {
           // The step records what this returns, and state records the read.
-          return omitCredentials(
-            params.resource,
-            params.resource.toResult(
-              await params.resource.read!(
-                params.key ?? params.resource.key,
-                context,
-                params.resourceParams,
-              ),
+          const { resource } = params;
+          const read = await callProvider(params, () =>
+            resource.read!(
+              params.key ?? resource.key,
+              context,
+              revealSensitive(params.resourceParams),
             ),
+          );
+          return hideSensitive(
+            resource,
+            omitCredentials(resource, resource.toResult(read)),
           );
         } catch (error) {
           const retryAfterMs = options?.retryNotFoundMs;
@@ -153,9 +160,9 @@ async function* warnInvalidValues(
       // for the part of a param that the remote still holds.
       await validateValues(
         params.resource,
-        { [field]: value },
+        { [field]: revealSensitive(value) },
         "read",
-        isCredentialMarker,
+        (entry) => isCredentialMarker(entry) || isSensitiveMarker(entry),
       );
     } catch (error) {
       if (!ValueValidationError.is(error)) throw error;
@@ -183,7 +190,10 @@ export async function findResourceKey(
   resourceParams: Record<string, unknown>,
 ): Promise<DurableObject | null> {
   try {
-    return resource.toResult(await resource.find!(resourceParams));
+    const key = await callProvider({ resource, resourceParams }, () =>
+      resource.find!(revealForLookup(resource, resourceParams)),
+    );
+    return hideSensitive(resource, resource.toResult(key));
   } catch (error) {
     if (ResourceNotFoundError.is(error)) return null;
     throw error;

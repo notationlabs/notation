@@ -2,6 +2,16 @@
 
 Notation wires external secrets and provider-minted credentials into deployed resources without storing plaintext values in state, plans, logs, or errors. Secret values remain strictly in process memory for the duration of the deploy that writes them.
 
+You can pass a secret to a resource in two ways:
+
+| | Plain value, such as `process.env.STRIPE_KEY` | Credential, such as `stripeKey.credentials.value` |
+| :--- | :--- | :--- |
+| Accepted by | Any parameter. Notation protects it only in a sensitive one, such as an environment variable of a Lambda function | Only sensitive parameters that can change |
+| In state | A [salted hash](./state.md#secret-values) of the value | The version of the credential |
+| Updated when | The value changes | The version changes |
+
+**Use a credential for a password or a token.** Someone who reads the state can guess a short value and check the guess against its hash. The rest of this page is about credentials.
+
 ## External sources
 
 External credential sources read secrets from your environment or vault without managing their upstream lifecycle. Removing a credential source from TypeScript deletes only its state record, never the secret at the source.
@@ -53,7 +63,7 @@ Always reference credentials via `.credentials.<name>` and pass the reference wh
 
 ### Change tracking
 
-Because Notation never writes secret values to state, `sources.Env` and `sources.Dotenv` decide whether downstream consumers need to update from `track` (or `version` on `sources.Env`):
+State has only the version of a credential, so `sources.Env` and `sources.Dotenv` decide whether downstream consumers need to update from `track` (or `version` on `sources.Env`):
 
 | Option | Behaviour |
 | :--- | :--- |

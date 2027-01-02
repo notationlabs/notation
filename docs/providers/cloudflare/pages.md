@@ -48,7 +48,7 @@ env_vars: {
 }
 ```
 
-**State keeps the value of a secret that you pass as a string.** To keep the value out of state, pass a credential of another resource, such as `token.credentials.Value` of an [`AccountToken`](./secrets.md). Plans hide the value of every variable.
+State has a [hash](../../core/state.md#secret-values) of the value, and plans hide the value of every variable. You can also pass a credential of another resource, such as `token.credentials.Value` of an [`AccountToken`](./secrets.md). State then has only its version.
 
 Cloudflare doesn't return the value of a secret. Deploy creates a secret again if someone deleted it, but it doesn't notice a changed value.
 

@@ -677,6 +677,74 @@ aws/fsx/volume delete: DeleteVolume leaves out OntapConfiguration.BypassSnaplock
 aws/fsx/volume delete: DeleteVolume leaves out OpenZFSConfiguration, which no field maps. For Amazon FSx for OpenZFS volumes, specify whether to delete all child volumes and snapshots.
 aws/fsx/volume delete: DeleteVolume leaves out OpenZFSConfiguration.Options, which no field maps. To delete the volume's child volumes, snapshots, and clones, use the string DELETE_CHILD_VOLUMES_AND_SNAPSHOTS.
 aws/fsx/volume update: UpdateVolume leaves out ClientRequestToken, which no field maps. (Optional) An idempotency token for resource creation, in a string of up to 63 ASCII characters.
+aws/glue/classifier create: CreateClassifier leaves out GrokClassifier.Name, which no field maps, though CreateClassifier requires it
+aws/glue/classifier create: CreateClassifier leaves out XMLClassifier.Name, which no field maps, though CreateClassifier requires it
+aws/glue/classifier create: CreateClassifier leaves out JsonClassifier.Name, which no field maps, though CreateClassifier requires it
+aws/glue/classifier create: CreateClassifier leaves out CsvClassifier.Name, which no field maps, though CreateClassifier requires it
+aws/glue/classifier update: UpdateClassifier leaves out GrokClassifier.Name, which no field maps, though UpdateClassifier requires it
+aws/glue/classifier update: UpdateClassifier leaves out XMLClassifier.Name, which no field maps, though UpdateClassifier requires it
+aws/glue/classifier update: UpdateClassifier leaves out JsonClassifier.Name, which no field maps, though UpdateClassifier requires it
+aws/glue/classifier update: UpdateClassifier leaves out CsvClassifier.Name, which no field maps, though UpdateClassifier requires it
+aws/glue/connection create: CreateConnection leaves out ConnectionInput.ValidateCredentials, which no field maps. A flag to validate the credentials during create connection.
+aws/glue/connection create: CreateConnection leaves out ConnectionInput.ValidateForComputeEnvironments, which no field maps. The compute environments that the specified connection properties are validated against.
+aws/glue/connection read: GetConnection leaves out HidePassword, which no field maps. Allows you to retrieve the connection metadata without returning the password.
+aws/glue/connection read: GetConnection leaves out ApplyOverrideForComputeEnvironment, which no field maps. For connections that may be used in multiple services, specifies returning properties for the specified compute environment.
+aws/glue/connection update: UpdateConnection leaves out ConnectionInput.ValidateCredentials, which no field maps. A flag to validate the credentials during create connection.
+aws/glue/connection update: UpdateConnection leaves out ConnectionInput.ValidateForComputeEnvironments, which no field maps. The compute environments that the specified connection properties are validated against.
+aws/glue/table create: CreateTable leaves out TransactionId, which no field maps. The ID of the transaction.
+aws/glue/table read: GetTable leaves out TransactionId, which no field maps. The transaction ID at which to read the table contents.
+aws/glue/table read: GetTable leaves out QueryAsOfTime, which no field maps. The time as of when to read the table contents.
+aws/glue/table read: GetTable leaves out AuditContext, which no field maps. A structure containing the Lake Formation audit context.
+aws/glue/table read: GetTable leaves out AuditContext.AdditionalAuditContext, which no field maps. A string containing the additional audit context information.
+aws/glue/table read: GetTable leaves out AuditContext.RequestedColumns, which no field maps. The requested columns for audit.
+aws/glue/table read: GetTable leaves out AuditContext.AllColumnsRequested, which no field maps. All columns request for audit.
+aws/glue/table read: GetTable leaves out IncludeStatusDetails, which no field maps. Specifies whether to include status details related to a request to create or update an Glue Data Catalog view.
+aws/glue/table read: GetTable leaves out AttributesToGet, which no field maps. Specifies the table fields returned by the GetTable call.
+aws/glue/table delete: DeleteTable leaves out TransactionId, which no field maps. The transaction ID at which to delete the table contents.
+aws/glue/table update: UpdateTable leaves out SkipArchive, which no field maps. By default, UpdateTable always creates an archived version of the table before updating it.
+aws/glue/table update: UpdateTable leaves out TransactionId, which no field maps. The transaction ID at which to update the table contents.
+aws/glue/table update: UpdateTable leaves out ViewUpdateAction, which no field maps. The operation to be performed when updating the view.
+aws/glue/table update: UpdateTable leaves out Force, which no field maps. A flag that can be set to true to ignore matching storage descriptor and subobject matching requirements.
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.SchemaId, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.IdentifierFieldIds, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Type, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Id, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Name, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Type, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Required, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].Doc, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].InitialDefault, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Schema.Fields[].WriteDefault, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].SourceId, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].Transform, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].Name, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.Fields[].FieldId, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].PartitionSpec.SpecId, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.OrderId, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].SourceId, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].Transform, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].Direction, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].SortOrder.Fields[].NullOrder, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Location, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Properties, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].Action, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.KeyId, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.EncryptedKeyMetadata, which no field maps, though UpdateTable requires it
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.EncryptedById, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].EncryptionKey.Properties, which no field maps
+aws/glue/table update: UpdateTable leaves out UpdateOpenTableFormatInput.UpdateIcebergInput.UpdateIcebergTableInput.Updates[].KeyId, which no field maps
+aws/glue/table update: UpdateTable leaves out VersionId, since the create doesn't send VersionId. The blueprint doesn't record whether UpdateTable keeps the value of a field that it leaves out
 aws/guardduty/detector create: CreateDetector leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/filter create: CreateFilter leaves out ClientToken, which no field maps. The idempotency token for the create request.
 aws/guardduty/malware-protection-plan create: CreateMalwareProtectionPlan leaves out ClientToken, which no field maps. The idempotency token for the create request.
@@ -697,6 +765,8 @@ aws/identitystore/user update: UpdateUser leaves out Revision, since Revision is
 aws/kafka/cluster-policy create: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster-policy update: PutClusterPolicy leaves out CurrentVersion, since CurrentVersion is an output, which the params don't have
 aws/kafka/cluster delete: DeleteCluster leaves out CurrentVersion, since the request is built from the key
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps, which no field maps
+aws/keyspaces/keyspace update: UpdateKeyspace leaves out clientSideTimestamps.status, which no field maps, though UpdateKeyspace requires it. Shows how to enable client-side timestamps settings for the specified table.
 aws/kinesis/resource-policy create: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy read: GetResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
 aws/kinesis/resource-policy update: PutResourcePolicy leaves out StreamId, which no field maps. Reserved for future use.
@@ -952,6 +1022,13 @@ aws/route53/health-check update: UpdateHealthCheck leaves out Regions, since the
 aws/route53/health-check update: UpdateHealthCheck leaves out AlarmIdentifier, since the param is immutable
 aws/route53/health-check update: UpdateHealthCheck leaves out InsufficientDataHealthStatus, since the param is immutable
 aws/route53/health-check update: UpdateHealthCheck leaves out HealthCheckSourceId, since the param is immutable
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out Priority, which no field maps. Optional additional filter for the rules to retrieve.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out Action, which no field maps. Optional additional filter for the rules to retrieve.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out MaxResults, which no field maps. The maximum number of objects that you want Resolver to return for this request.
+aws/route53resolver/firewall-rule read: ListFirewallRules leaves out NextToken, which no field maps. For the first call to this list request, omit this value.
+aws/route53resolver/firewall-rule update: UpdateFirewallRule leaves out DnsThreatProtection, since the param is immutable, and UpdateFirewallRule doesn't change it
+aws/route53resolver/firewall-rule update: UpdateFirewallRule leaves out FirewallRuleType, since the param is immutable, and UpdateFirewallRule doesn't change it
+aws/route53resolver/resolver-endpoint update: UpdateResolverEndpoint leaves out UpdateIpAddresses, since the create doesn't send UpdateIpAddresses. The blueprint doesn't record whether UpdateResolverEndpoint keeps the value of a field that it leaves out
 aws/s3/encryption create: PutBucketEncryption leaves out ExpectedBucketOwner, which no field maps. The account ID that must own the bucket.
 aws/s3/encryption create: PutBucketEncryption leaves out ContentMD5, which no field maps. The MD5 digest of the body. The SDK computes a checksum itself.
 aws/s3/encryption create: PutBucketEncryption leaves out ChecksumAlgorithm, which no field maps. The checksum that the SDK computes for the body.

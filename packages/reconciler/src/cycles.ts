@@ -7,6 +7,7 @@ import {
   type RecordedOutputs,
 } from "@notation/resource";
 import { buildDepthLevels } from "./dependency-graph";
+import { readPlanParams } from "./sensitive-outputs";
 
 /**
  * Resources that deploy reconciles together. A unit is either one resource
@@ -369,7 +370,10 @@ export async function assertCycleDeployable(
   assertCycleDeletesOrdered(unit);
   for (const member of unit.members) {
     const reads = placeholderReads(unit, member);
-    await member.planParams({ recordedOutputs, onOutputRead: reads.listener });
+    await readPlanParams(member, {
+      recordedOutputs,
+      onOutputRead: reads.listener,
+    });
     reads.check();
   }
 }

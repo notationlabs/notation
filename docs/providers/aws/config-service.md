@@ -382,9 +382,15 @@ export const retention = new AWSConfigRetentionConfiguration(
 );
 ```
 
-**AWS Config deletes the history that is older than this.** Without the resource it keeps the history for seven years, so the first deploy with a lower number already deletes older history. Deploy doesn't ask you to approve that. The records that a delivery channel sent to S3 stay.
+**AWS Config deletes the history that is older than `RetentionPeriodInDays`.** Without the resource it keeps the history for seven years, which is 2557 days. So deploy refuses these changes unless you also set `DeleteOlderHistory: true`:
 
-- The number is from 30 to 2557. Deploy makes the time shorter only if you write a lower number in your code. If someone else made it longer, deploy keeps that and doesn't show it in the plan.
+- a new resource with fewer than 2557 days. The plan doesn't show this, and the deploy stops before it changes the setting
+- a lower number than before
+
+Remove `DeleteOlderHistory` again after the deploy. The records that a delivery channel sent to S3 stay.
+
+- `RetentionPeriodInDays` is from 30 to 2557. If someone else made the time longer, deploy keeps that and doesn't show it in the plan. It shortens that time only when you write a lower number in your code and set `DeleteOlderHistory: true`.
+- If someone deletes the setting in AWS Config, the next deploy makes it again. With fewer than 2557 days, that needs `DeleteOlderHistory: true` too.
 - **An account has one such setting in each region.** Deploy refuses to replace one that exists. Delete it in AWS Config first. If someone else sets it during the deploy, AWS Config overwrites it.
 - Destroying the resource sets the time back to seven years.
 

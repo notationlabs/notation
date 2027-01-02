@@ -1,12 +1,14 @@
-import type { Schema } from "./resource.schema";
+import type { Schema, SchemaItem } from "./resource.schema";
 import type { StandardSchemaV1 } from "./standard-schema";
 import {
   changedKeys,
   isImmutableOutput,
   isUnknownAfterApply,
+  sensitivePaths,
 } from "./diff-params";
 import { isPlainObject, missingRequiredOutputs } from "./output-ref";
 import { isCredentialMarker } from "./credential";
+import { isSensitiveMarker, revealSensitive } from "./sensitive-value";
 
 /**
  * Where the engine validated a value:
@@ -286,16 +288,35 @@ function assertValid(
 ): void {
   if (issues.length === 0) return;
   const item = subject.schema[field];
-  const sensitive =
-    Boolean(item?.sensitive) || item?.propertyType === "credential";
   throw new ValueValidationError({
     resourceId: subject.id,
     resourceType: subject.type,
     field,
     point,
     declaredAt: subject.declaredAt,
-    issues: issues.map((issue) => formatIssue(issue, sensitive)),
+    issues: issues.map((issue) =>
+      formatIssue(issue, mayShowValue(item, issuePath(issue))),
+    ),
   });
+}
+
+/**
+ * Whether the message of an issue at `path` can contain a sensitive value: the
+ * issue is at one, inside one, or at an object or list that should hold one.
+ */
+function mayShowValue(
+  item: SchemaItem | undefined,
+  path: readonly string[],
+): boolean {
+  if (!item) return false;
+  if (item.propertyType === "credential") return true;
+  return sensitivePaths(item).some(
+    (sensitive) =>
+      sensitive.path.every(
+        (field, index) =>
+          index >= path.length || field === "*" || field === path[index],
+      ) && !sensitive.except?.includes(path[sensitive.path.length - 1] ?? ""),
+  );
 }
 
 function formatIssue(
@@ -331,9 +352,12 @@ export async function validateParams(
   // A credential's value was checked when its resource returned it.
   await validateValues(
     subject,
-    params,
+    revealSensitive(params),
     point,
-    (value) => isUnknownAfterApply(value) || isCredentialMarker(value),
+    (value) =>
+      isUnknownAfterApply(value) ||
+      isCredentialMarker(value) ||
+      isSensitiveMarker(value),
     { checks: !options.partial },
   );
 }

@@ -199,7 +199,7 @@ const identityStoreUserSchema = identityStoreUser.defineSchema({
 /**
  * Untested. Replacement is disabled. A person who signs in through IAM Identity
  * Center. Create fails if another user has the name. Plans and errors hide the
- * personal data, but the state has it as text.
+ * personal data, and the state has only hashes of it.
  *
  * Follows the blueprint `aws/identitystore/user` at version 1.0.0.
  */
@@ -333,7 +333,10 @@ function operations(
   patch: object,
   params: Partial<IdentityStoreUserUpdateParams>,
 ): UpdateUserInput["Operations"] {
-  const names = "Name" in patch ? Object.entries(params.Name ?? {}) : [];
+  const names =
+    "Name" in patch
+      ? Object.entries(params.Name ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))
+      : [];
   return [
     ...TEXTS.filter((name) => name in patch).map(
       (name) => [pathOf(name), params[name]] as const,

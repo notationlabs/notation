@@ -1,5 +1,9 @@
 // Checking level: untested
-import { resource, ResourceCreationUnknownError } from "@notation/resource";
+import {
+  isUnknownAfterApply,
+  resource,
+  ResourceCreationUnknownError,
+} from "@notation/resource";
 import * as v from "valibot";
 import { awsConfigClient } from "src/resources/config-service/client";
 import {
@@ -12,7 +16,10 @@ import { mapToStandardCreateError } from "src/resources/utils/errors";
 import { oneAtATime } from "src/resources/utils/one-at-a-time";
 import { readOnly } from "./shared";
 
-type Settings = { RetentionPeriodInDays: number };
+type Settings = {
+  RetentionPeriodInDays: number;
+  DeleteOlderHistory?: boolean;
+};
 
 export type AWSConfigRetentionConfigurationSchema = {
   Key: { Name: string };
@@ -22,6 +29,9 @@ export type AWSConfigRetentionConfigurationSchema = {
 };
 
 const NAME = "AWSConfigRetentionConfiguration";
+
+/** How long AWS Config keeps the history of an account without the setting. */
+const DEFAULT_DAYS = 2557;
 
 const awsConfigRetentionConfiguration =
   resource<AWSConfigRetentionConfigurationSchema>({
@@ -53,15 +63,30 @@ export const AWSConfigRetentionConfiguration = awsConfigRetentionConfiguration
       value: v.string(),
     },
     /**
-     * For how many days AWS Config keeps the history. A lower number deletes
-     * the history that is older.
+     * For how many days AWS Config keeps the history. Deploy sets fewer than
+     * 2557 days in a create, or a lower number in an update, only with
+     * `DeleteOlderHistory`.
      *
      * Constraint: 30 to 2557
      */
     RetentionPeriodInDays: {
       propertyType: "param",
       presence: "required",
-      value: v.pipe(v.number(), v.integer(), v.minValue(30), v.maxValue(2557)),
+      value: v.pipe(
+        v.number(),
+        v.integer(),
+        v.minValue(30),
+        v.maxValue(DEFAULT_DAYS),
+      ),
+    },
+    /**
+     * Lets deploy shorten `RetentionPeriodInDays`, which deletes the history
+     * that is older.
+     */
+    DeleteOlderHistory: {
+      propertyType: "param",
+      presence: "optional",
+      value: v.boolean(),
     },
   } as const)
   .defineOperations({
@@ -73,6 +98,8 @@ export const AWSConfigRetentionConfiguration = awsConfigRetentionConfiguration
             `AWS Config already keeps the history for ${existing.RetentionPeriodInDays} days, and Notation can't confirm that this deployment set that. An account has one such setting in each Region. If you changed the ID of the resource in your code, change it back. Otherwise, delete the retention configuration ${existing.Name} in AWS Config and deploy again.`,
           );
         }
+        const reason = shortens(DEFAULT_DAYS, params);
+        if (reason) throw new Error(reason);
         let name: string | undefined;
         try {
           const output = await putRetention(params);
@@ -96,11 +123,16 @@ export const AWSConfigRetentionConfiguration = awsConfigRetentionConfiguration
     },
 
     update: async ({ Name }, _patch, params, state) => {
-      const live = (await readRetention(Name)).RetentionPeriodInDays;
+      const live = (await orMissing(readRetention(Name)))
+        ?.RetentionPeriodInDays;
       const wanted = params.RetentionPeriodInDays;
+      if (live === wanted) return;
       // Only a lower number in the config asks for the loss of history.
       const isLowered = wanted < state.RetentionPeriodInDays;
-      if (live > wanted && !isLowered) return;
+      if (live !== undefined && live > wanted && !isLowered) return;
+      // If someone deleted the setting, the put makes it again.
+      const reason = shortens(live ?? DEFAULT_DAYS, params);
+      if (reason) throw new Error(reason);
       await change(() => putRetention(params));
     },
 
@@ -110,11 +142,28 @@ export const AWSConfigRetentionConfiguration = awsConfigRetentionConfiguration
           RetentionConfigurationName: Name,
         }),
       ),
+
+    rejectChange: (previous, desired) =>
+      desired && !isUnknownAfterApply(desired)
+        ? shortens(previous.RetentionPeriodInDays, desired)
+        : undefined,
   });
 
 export type AWSConfigRetentionConfigurationInstance = InstanceType<
   typeof AWSConfigRetentionConfiguration
 >;
+
+/** Why deploy doesn't shorten the time, which would delete history. */
+const shortens = (
+  before: unknown,
+  { RetentionPeriodInDays: after, DeleteOlderHistory }: Settings,
+): string | undefined =>
+  typeof before === "number" &&
+  typeof after === "number" &&
+  after < before &&
+  DeleteOlderHistory !== true
+    ? `Lowering RetentionPeriodInDays from ${before} to ${after} days deletes all history in AWS Config that is older. Set DeleteOlderHistory to true as well if you want that.`
+    : undefined;
 
 /** AWS has at most one. Without a name, the call returns whichever there is. */
 const listRetention = (names?: string[]) =>

@@ -395,54 +395,93 @@ describe("AWSConfigOrganizationConformancePack", () => {
 });
 
 describe("AWSConfigRetentionConfiguration", () => {
-  const deploy = (RetentionPeriodInDays: number) =>
+  const deploy = (RetentionPeriodInDays: number, DeleteOlderHistory?: true) =>
     fake.deploy(() => {
       new AWSConfigRetentionConfiguration("retention", {
-        config: { RetentionPeriodInDays },
+        config: {
+          RetentionPeriodInDays,
+          ...(DeleteOlderHistory && { DeleteOlderHistory }),
+        },
       });
     });
 
   it("creates, changes and deletes the setting", async () => {
-    await deploy(365);
-    await deploy(365);
+    await deploy(2557);
+    await deploy(2557);
     expect(calls()).toEqual(["PutRetentionConfiguration"]);
-    await deploy(90);
+    await deploy(90, true);
     expect(retention).toBe(90);
     retention = 30;
-    await deploy(90);
+    await deploy(90, true);
     expect(retention).toBe(90);
+    calls();
+    await deploy(90);
+    expect(calls()).toEqual([]);
+    await deploy(365);
+    expect(retention).toBe(365);
     await fake.destroy();
     expect(retention).toBeUndefined();
   });
 
-  it("never shortens what someone else made longer, unless the code does", async () => {
+  it("creates less than the default only with DeleteOlderHistory", async () => {
+    await expect(deploy(2556)).rejects.toThrow("from 2557 to 2556 days");
+    expect(calls()).toEqual([]);
+    await deploy(30, true);
+    expect(retention).toBe(30);
+  });
+
+  it("creates it again only with DeleteOlderHistory", async () => {
+    await deploy(365, true);
     await deploy(365);
-    retention = 2557;
-    await deploy(365);
-    await deploy(730);
+    retention = undefined; // Someone deleted it, so the default applies.
+    await expect(deploy(365)).rejects.toThrow("DeleteOlderHistory");
+    expect(retention).toBeUndefined();
+    await deploy(365, true);
+    expect(retention).toBe(365);
+  });
+
+  it("lowers the number only with DeleteOlderHistory", async () => {
+    await deploy(2557);
+    calls();
+    await expect(deploy(30)).rejects.toThrow("from 2557 to 30 days");
+    expect(calls()).toEqual([]);
     expect(retention).toBe(2557);
-    await deploy(700);
+    await deploy(30, true);
+    expect(retention).toBe(30);
+  });
+
+  it("never shortens what someone else made longer, unless the code does", async () => {
+    await deploy(365, true);
+    retention = 2557;
+    await deploy(365, true);
+    await deploy(365);
+    await deploy(730, true);
+    expect(retention).toBe(2557);
+    await expect(deploy(700)).rejects.toThrow("DeleteOlderHistory");
+    expect(retention).toBe(2557);
+    await deploy(700, true);
     expect(retention).toBe(700);
   });
 
   it("shortens it in the next deploy if the first one failed", async () => {
-    await deploy(365);
+    await deploy(365, true);
     failures = [lostReply()];
-    await expect(deploy(90)).rejects.toThrow();
+    await expect(deploy(90, true)).rejects.toThrow();
     expect(retention).toBe(365);
-    await deploy(90);
+    await expect(deploy(90)).rejects.toThrow("DeleteOlderHistory");
+    await deploy(90, true);
     expect(retention).toBe(90);
   });
 
   it("doesn't take over a setting, also not one of a lost create", async () => {
     retention = 2557;
-    await expect(deploy(30)).rejects.toThrow("for 2557 days");
+    await expect(deploy(30, true)).rejects.toThrow("already keeps");
     await fake.destroy();
     expect(calls()).toEqual([]);
     retention = undefined;
     lost = lostReply();
-    await expect(deploy(365)).rejects.toThrow();
-    await expect(deploy(30)).rejects.toThrow("for 365 days");
+    await expect(deploy(365, true)).rejects.toThrow();
+    await expect(deploy(30, true)).rejects.toThrow("for 365 days");
     expect(retention).toBe(365);
   });
 });

@@ -1,7 +1,8 @@
 import { setEntry } from "@notation/utils";
 import { detailedDiff, diff } from "deep-object-diff";
 import { isCredentialMarker } from "./credential";
-import type { Schema, SchemaItem } from "./resource.schema";
+import { mapSensitiveMarkers } from "./sensitive-value";
+import type { Schema, SchemaItem, SensitivePath } from "./resource.schema";
 
 /**
  * Stands in for a param whose value is known only once a dependency has been
@@ -15,34 +16,61 @@ export const HIDDEN = { $hidden: true } as const;
 
 /** Formats either side of a change, after the original values were compared. */
 export function displayValue(item: SchemaItem, value: unknown): unknown {
-  return mapSensitiveValues(item, value, () => HIDDEN);
+  // State can have a marker in a param that only some resources of the class
+  // fill from a sensitive output.
+  return mapSensitiveMarkers(
+    mapSensitiveValues(item, value, () => HIDDEN),
+    () => HIDDEN,
+  );
 }
 
 /** Visits the same values in a full param and in a partial diff. */
 export function mapSensitiveValues(
   item: SchemaItem,
   value: unknown,
-  replace: (value: unknown) => unknown,
+  replace: (value: unknown, path: string[]) => unknown,
 ): unknown {
-  if (!item.sensitive) return value;
-  const path = item.sensitive === true ? [] : item.sensitive.path;
-  function visit(entry: unknown, depth: number): unknown {
-    if (entry === undefined || entry === null) return entry;
-    if (isUnknownAfterApply(entry)) return UNKNOWN_AFTER_APPLY;
-    const field = path[depth];
-    if (field === undefined || typeof entry !== "object") return replace(entry);
-    if (Array.isArray(entry)) {
-      return entry.map((child) => visit(child, depth + 1));
+  return sensitivePaths(item).reduce((mapped: unknown, { path, except }) => {
+    function visit(entry: unknown, at: string[]): unknown {
+      if (entry === undefined || entry === null) return entry;
+      if (isUnknownAfterApply(entry)) return UNKNOWN_AFTER_APPLY;
+      const field = path[at.length];
+      if (
+        field === undefined ||
+        typeof entry !== "object" ||
+        isCredentialMarker(entry) ||
+        // A value that an earlier path, or an earlier call, replaced.
+        "$sensitive" in entry ||
+        entry === HIDDEN
+      ) {
+        return replace(entry, at);
+      }
+      if (Array.isArray(entry)) {
+        return entry.map((child, index) =>
+          visit(child, [...at, String(index)]),
+        );
+      }
+      const last = at.length === path.length - 1;
+      // A diff of a list has the changed indices as object keys.
+      return Object.fromEntries(
+        Object.entries(entry).map(([key, child]) => [
+          key,
+          (field === "*" || key === field) && !(last && except?.includes(key))
+            ? visit(child, [...at, key])
+            : child,
+        ]),
+      );
     }
-    // A diff of a list has the changed indices as object keys.
-    return Object.fromEntries(
-      Object.entries(entry).map(([key, child]) => [
-        key,
-        field === "*" || key === field ? visit(child, depth + 1) : child,
-      ]),
-    );
-  }
-  return visit(value, 0);
+    return visit(mapped, []);
+  }, value);
+}
+
+/** The paths to the values of the field that are sensitive. */
+export function sensitivePaths(item: SchemaItem): readonly SensitivePath[] {
+  const { sensitive } = item;
+  if (!sensitive) return [];
+  if (sensitive === true) return [{ path: [] }];
+  return Array.isArray(sensitive) ? sensitive : [sensitive as SensitivePath];
 }
 
 /** Omits old params whose sensitivity the current schema cannot tell us. */
