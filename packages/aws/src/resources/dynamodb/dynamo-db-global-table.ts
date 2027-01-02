@@ -1,7 +1,6 @@
 // Checking level: untested
 import * as v from "valibot";
 import {
-  isUnknownAfterApply,
   resource,
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
@@ -53,7 +52,10 @@ const dynamoDBGlobalTableSchema = dynamoDBGlobalTable.defineSchema({
     rejectReplace: () =>
       "GlobalTableName can't change, because its replicas hold the items. Set it back, and declare another global table with its own ID.",
   },
-  /** The regions that have a replica. Deploy adds regions, but removes none. */
+  /**
+   * The regions that have a replica. Deploy adds replicas, but removes none.
+   * You can drop a region once you have removed its replica yourself.
+   */
   ReplicationGroup: {
     propertyType: "param",
     presence: "required",
@@ -134,16 +136,27 @@ export const DynamoDBGlobalTable = dynamoDBGlobalTableSchema.defineOperations({
     };
   },
 
-  // Only ever adds replicas.
+  // Only ever adds replicas. This refuses to drop a region, and not
+  // `rejectChange`, which can't see whether the replica still exists.
   update: async (
     { GlobalTableName },
     _patch,
     { ReplicationGroup },
-    _state,
+    state,
     context,
   ) =>
     keepContext(context, async () => {
       const live = await describe(GlobalTableName);
+      checkDropped(
+        live,
+        listOf(state.ReplicationGroup)
+          .map(({ RegionName }) => RegionName)
+          .filter(
+            (name) =>
+              !ReplicationGroup.some(({ RegionName }) => RegionName === name),
+          ),
+        context,
+      );
       checkReplicas(live, ReplicationGroup, context);
       const regions = regionsOf(live);
       const missing = ReplicationGroup.filter(
@@ -186,21 +199,6 @@ export const DynamoDBGlobalTable = dynamoDBGlobalTableSchema.defineOperations({
       `The global table ${GlobalTableName} has replicas in ${regions.join(", ")}. DynamoDB has no call that deletes a global table, and AWS's documentation disagrees on whether a table keeps its items when it stops being a replica. So Notation doesn't remove replicas. Back up the items that you need, and remove the replicas yourself. Then try again.`,
     );
   },
-
-  rejectChange: (previous, desired, { replace }) => {
-    if (replace || !desired) return undefined;
-    if (isUnknownAfterApply(desired.ReplicationGroup)) return undefined;
-    const wanted = listOf(desired.ReplicationGroup).map(
-      ({ RegionName }) => RegionName,
-    );
-    if (wanted.some(isUnknownAfterApply)) return undefined;
-    const removed = listOf(previous.ReplicationGroup)
-      .map(({ RegionName }) => RegionName)
-      .filter((name) => !wanted.includes(name));
-    return removed.length > 0
-      ? `Notation doesn't remove the replica in ${removed.join(", ")}, because AWS's documentation disagrees on whether its items survive. Put the region back in ReplicationGroup.`
-      : undefined;
-  },
 });
 
 export type DynamoDBGlobalTableInstance = InstanceType<
@@ -234,6 +232,34 @@ const describe = async (GlobalTableName: string): Promise<LiveGlobalTable> =>
 
 const regionsOf = (live: LiveGlobalTable): string[] =>
   (live.ReplicationGroup ?? []).flatMap(({ RegionName }) => RegionName ?? []);
+
+/**
+ * Refuses to drop a region from the config while it has a replica, and waits
+ * if someone is removing that replica.
+ */
+function checkDropped(
+  live: LiveGlobalTable,
+  dropped: readonly string[],
+  context: Parameters<typeof waiting>[1],
+): void {
+  const left = (live.ReplicationGroup ?? []).filter(
+    ({ RegionName }) => RegionName && dropped.includes(RegionName),
+  );
+  const names = (replicas: typeof left) =>
+    replicas.map(({ RegionName }) => RegionName).join(", ");
+  const kept = left.filter(({ ReplicaStatus }) => ReplicaStatus !== "DELETING");
+  if (kept.length > 0) {
+    throw new Error(
+      `Notation doesn't remove the replica in ${names(kept)}, because AWS's documentation disagrees on whether its items survive. Put the region back in ReplicationGroup. Or back up the items that you need, remove the replica yourself, and deploy again.`,
+    );
+  }
+  if (left.length > 0) {
+    throw waiting(
+      `DynamoDB to remove the replica in ${names(left)} of ${live.GlobalTableName}`,
+      context,
+    );
+  }
+}
 
 /** Waits while DynamoDB changes the global table or a replica of config. */
 function checkReplicas(

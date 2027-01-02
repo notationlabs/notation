@@ -278,7 +278,15 @@ new dynamodb.DynamoDBGlobalTable("orders-global", {
 
 Each region in `ReplicationGroup` must already have a table with this name, the same keys and indexes, no items, and a stream with `NEW_AND_OLD_IMAGES`. Notation generates the name of a table and makes it in one region. So deploy the table first, make the tables in the other regions with the same name yourself, and then add the global table to your code.
 
-**Notation never removes a replica.** AWS's documentation disagrees on whether a table keeps its items when it stops being a replica. So deploy lets you add a region, but refuses to remove one. For the same reason, **Notation can't delete a global table that has replicas**:
+**Notation never removes a replica.** AWS's documentation disagrees on whether a table keeps its items when it stops being a replica. So deploy lets you add a region, but fails if you drop a region that still has a replica. Plan doesn't check this, and shows the change as an update. To drop a region:
+
+1. Back up the items that you need from the table in that region.
+2. Remove the replica yourself, with `UpdateGlobalTable` in the AWS CLI or an SDK.
+3. Remove the region from `ReplicationGroup` and deploy. Deploy changes nothing in AWS, and Notation stops managing the region.
+
+Don't deploy between steps 2 and 3. While the region is in your code, deploy tries to add its replica again. That fails if the table is missing or still has items, and otherwise replication starts again.
+
+For the same reason, **Notation can't delete a global table that has replicas**:
 
 - If you remove the resource from your code or run [`notation destroy`](../../cli/destroy.md), the command fails and the global table stays. With the output ref in the example, the table stays too.
 - To go on, back up the items that you need, remove the replicas yourself, and run the command again.

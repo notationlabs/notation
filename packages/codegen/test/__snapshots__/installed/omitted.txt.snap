@@ -154,6 +154,18 @@ aws/cognito-identity-provider/user create: AdminCreateUser leaves out MessageAct
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out DesiredDeliveryMediums, which no field maps. Specify EMAIL if email will be used to send the welcome message.
 aws/cognito-identity-provider/user create: AdminCreateUser leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
 aws/cognito-identity-provider/user update: AdminUpdateUserAttributes leaves out ClientMetadata, which no field maps. A map of custom key-value pairs that you can provide as input for any custom workflows that this action triggers.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters, which no field maps. Filters applied to the replication configs.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Name, which no field maps, though DescribeReplicationConfigs requires it. The name of the filter as specified for a Describe* or similar operation.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Filters[].Values, which no field maps, though DescribeReplicationConfigs requires it. The filter value, which can specify one or more values used to narrow the returned results.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/database-migration-service/replication-config read: DescribeReplicationConfigs leaves out Marker, which no field maps. An optional pagination token provided by a previous request.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters, which no field maps. Filters applied to replication instances.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters[].Name, which no field maps, though DescribeReplicationInstances requires it. The name of the filter as specified for a Describe* or similar operation.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Filters[].Values, which no field maps, though DescribeReplicationInstances requires it. The filter value, which can specify one or more values used to narrow the returned results.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/database-migration-service/replication-instance read: DescribeReplicationInstances leaves out Marker, which no field maps. An optional pagination token provided by a previous request.
+aws/database-migration-service/replication-instance update: ModifyReplicationInstance leaves out ApplyImmediately, which no field maps. Indicates whether the changes should be applied immediately or during the next maintenance window.
+aws/database-migration-service/replication-instance update: ModifyReplicationInstance leaves out AllowMajorVersionUpgrade, which no field maps. Indicates that major version upgrades are allowed.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters, which no field maps. This parameter is not currently supported.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Name, which no field maps, though DescribeDBClusterParameterGroups requires it. The name of the filter.
 aws/docdb/db-cluster-parameter-group read: DescribeDBClusterParameterGroups leaves out Filters[].Values, which no field maps, though DescribeDBClusterParameterGroups requires it. One or more filter values.
@@ -252,6 +264,42 @@ aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Cr
 aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
 aws/dynamodb/table update: UpdateTable leaves out MultiRegionConsistency, since the create doesn't send MultiRegionConsistency
 aws/dynamodb/table update: UpdateTable leaves out DisassociationProtectionEnabled, since the create doesn't send DisassociationProtectionEnabled
+aws/ec2/client-vpn-authorization-rule create: AuthorizeClientVpnIngress leaves out ClientToken, which no field maps. Unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/ec2/client-vpn-authorization-rule create: AuthorizeClientVpnIngress leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out NextToken, which no field maps. The token to retrieve the next page of results.
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out Filters, which no field maps. One or more filters.
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/client-vpn-authorization-rule read: DescribeClientVpnAuthorizationRules leaves out MaxResults, which no field maps. The maximum number of results to return for the request in a single page.
+aws/ec2/client-vpn-authorization-rule delete: RevokeClientVpnIngress leaves out RevokeAllGroups, which no field maps. Indicates whether access should be revoked for all groups for a single TargetNetworkCidr that earlier authorized ingress for all groups using AuthorizeAllGroups.
+aws/ec2/client-vpn-authorization-rule delete: RevokeClientVpnIngress leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out ClientToken, which no field maps. Unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out TagSpecifications, which no field maps. The tags to apply to the Client VPN endpoint during creation.
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag. Constraints: Tag keys are case-sensitive and accept a maximum of 127 Unicode characters. May not begin with aws: .
+aws/ec2/client-vpn-endpoint create: CreateClientVpnEndpoint leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag. Constraints: Tag values are case-sensitive and accept a maximum of 256 Unicode characters.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out ClientVpnEndpointIds, which no field maps. The ID of the Client VPN endpoint.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out MaxResults, which no field maps. The maximum number of results to return for the request in a single page.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out NextToken, which no field maps. The token to retrieve the next page of results.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out Filters, which no field maps. One or more filters.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/client-vpn-endpoint read: DescribeClientVpnEndpoints leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/client-vpn-endpoint delete: DeleteClientVpnEndpoint leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-endpoint update: ModifyClientVpnEndpoint leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-endpoint update: ModifyClientVpnEndpoint leaves out DnsServers.Enabled, which no field maps. Set to false to remove the configured DNS servers.
+aws/ec2/client-vpn-route create: CreateClientVpnRoute leaves out ClientToken, which no field maps. Unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/ec2/client-vpn-route create: CreateClientVpnRoute leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out Filters, which no field maps. One or more filters.
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out MaxResults, which no field maps. The maximum number of results to return for the request in a single page.
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out NextToken, which no field maps. The token to retrieve the next page of results.
+aws/ec2/client-vpn-route read: DescribeClientVpnRoutes leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/client-vpn-route delete: DeleteClientVpnRoute leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
 aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications, which no field maps. The tags to assign to the Elastic IP address.
 aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
 aws/ec2/elastic-ip create: AllocateAddress leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
@@ -340,6 +388,51 @@ aws/ec2/subnet update: ModifySubnetAttribute leaves out PrivateDnsHostnameTypeOn
 aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableResourceNameDnsARecordOnLaunch.Value, since the create doesn't send EnableResourceNameDnsARecordOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
 aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableResourceNameDnsAAAARecordOnLaunch.Value, since the create doesn't send EnableResourceNameDnsAAAARecordOnLaunch. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
 aws/ec2/subnet update: ModifySubnetAttribute leaves out EnableLniAtDeviceIndex, since the create doesn't send EnableLniAtDeviceIndex. The blueprint doesn't record whether ModifySubnetAttribute keeps the value of a field that it leaves out
+aws/ec2/transit-gateway-route-table-association create: AssociateTransitGatewayRouteTable leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out Filters, which no field maps. One or more filters.
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out MaxResults, which no field maps. The maximum number of results to return with a single call.
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out NextToken, which no field maps. The token for the next page of results.
+aws/ec2/transit-gateway-route-table-association read: GetTransitGatewayRouteTableAssociations leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/transit-gateway-route-table-association delete: DisassociateTransitGatewayRouteTable leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out TagSpecifications, which no field maps. The tags to assign to the Verified Access group.
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag. Constraints: Tag keys are case-sensitive and accept a maximum of 127 Unicode characters. May not begin with aws: .
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag. Constraints: Tag values are case-sensitive and accept a maximum of 256 Unicode characters.
+aws/ec2/verified-access-group create: CreateVerifiedAccessGroup leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out VerifiedAccessGroupIds, which no field maps. The ID of the Verified Access groups.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out VerifiedAccessInstanceId, which no field maps. The ID of the Verified Access instance.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out MaxResults, which no field maps. The maximum number of results to return with a single call.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out NextToken, which no field maps. The token for the next page of results.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out Filters, which no field maps. One or more filters.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/verified-access-group read: DescribeVerifiedAccessGroups leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/verified-access-group delete: DeleteVerifiedAccessGroup leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-group delete: DeleteVerifiedAccessGroup leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-group update: ModifyVerifiedAccessGroup leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-group update: ModifyVerifiedAccessGroup leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out TagSpecifications, which no field maps. The tags to assign to the Verified Access instance.
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out TagSpecifications[].Tags[].Key, which no field maps. The key of the tag. Constraints: Tag keys are case-sensitive and accept a maximum of 127 Unicode characters. May not begin with aws: .
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out TagSpecifications[].Tags[].Value, which no field maps. The value of the tag. Constraints: Tag values are case-sensitive and accept a maximum of 256 Unicode characters.
+aws/ec2/verified-access-instance create: CreateVerifiedAccessInstance leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out VerifiedAccessInstanceIds, which no field maps. The IDs of the Verified Access instances.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out MaxResults, which no field maps. The maximum number of results to return with a single call.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out NextToken, which no field maps. The token for the next page of results.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out Filters, which no field maps. One or more filters.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out Filters[].Name, which no field maps. The name of the filter.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out Filters[].Values, which no field maps. The filter values.
+aws/ec2/verified-access-instance read: DescribeVerifiedAccessInstances leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response.
+aws/ec2/verified-access-instance delete: DeleteVerifiedAccessInstance leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-instance delete: DeleteVerifiedAccessInstance leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
+aws/ec2/verified-access-instance update: ModifyVerifiedAccessInstance leaves out ClientToken, which no field maps. A unique, case-sensitive token that you provide to ensure idempotency of your modification request.
+aws/ec2/verified-access-instance update: ModifyVerifiedAccessInstance leaves out DryRun, which no field maps. Checks whether you have the required permissions for the action, without actually making the request, and provides an error response. If you have the required permissions, the error response is DryRunOperation . Otherwise, it is UnauthorizedOperation .
 aws/ec2/vpc create: CreateVpc leaves out TagSpecifications, which no field maps. The tags to assign to the VPC.
 aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].ResourceType, which no field maps. The type of resource to tag on creation.
 aws/ec2/vpc create: CreateVpc leaves out TagSpecifications[].Tags, which no field maps. The tags to apply to the resource.
@@ -375,6 +468,11 @@ aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints,
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].key, which no field maps
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].value, which no field maps
 aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].effect, which no field maps
+aws/elastic-beanstalk/configuration-template read: DescribeConfigurationSettings leaves out EnvironmentName, which no field maps. The name of the environment to describe.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove, which no field maps. A list of configuration options to remove from the configuration set.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].ResourceName, which no field maps. A unique resource name for a time-based scaling configuration option.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].Namespace, which no field maps. A unique namespace identifying the option's associated Amazon Web Services resource.
+aws/elastic-beanstalk/configuration-template update: UpdateConfigurationTemplate leaves out OptionsToRemove[].OptionName, which no field maps. The name of the configuration option.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out Marker, which no field maps. An optional marker returned from a prior request.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out ShowCacheNodeInfo, which no field maps. An optional flag that can be included in the DescribeCacheCluster request to retrieve information about the individual cache nodes.
@@ -446,6 +544,8 @@ aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the 
 aws/lambda/resource-policy create: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, since the request is built from the key
 aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lightsail/disk delete: DeleteDisk leaves out forceDeleteAddOns, which no field maps. A Boolean value to indicate whether to delete all add-ons for the disk.
+aws/lightsail/key-pair delete: DeleteKeyPair leaves out expectedFingerprint, which no field maps. The RSA fingerprint of the Lightsail default key pair to delete.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.

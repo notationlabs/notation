@@ -230,7 +230,7 @@ export const cached = new ECRRepositoryCreationTemplate("cached-images", {
 | `RepositoryPolicy`, `LifecyclePolicy` | The same documents as the `Policy` of an [`ECRRepositoryPolicy`](#repository-policy) and an [`ECRLifecyclePolicy`](#lifecycle-policy) |
 | `CustomRoleArn` | The role that ECR uses to create the repositories. Required with `ResourceTags` or KMS |
 
-- **Deploy refuses to remove an optional parameter**, because AWS doesn't document how. Set it to the value that you want, or remove the template from your code, deploy, and then declare it again. ECR uses its defaults for repositories that it creates in between.
+- **Deploy refuses to remove an optional parameter**, because AWS doesn't document how. Set it to the value that you want, or remove the template from your code, deploy, and then declare it again. In between, ECR uses its defaults for the repositories of a pull through cache and of replication. A push to a repository that doesn't exist fails, unless another template fits its name.
 - Deploy repairs the parameters that your code sets. It leaves the others as they are, and doesn't report a change of them.
 - Deploy refuses a prefix that already has a template. If a deploy stops while it creates a template, check the template in ECR, and delete it only if that deploy made it.
 

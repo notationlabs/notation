@@ -544,6 +544,46 @@ describe("DynamoDBGlobalTable", () => {
     expect(regions()).toEqual(["us-west-2", "eu-west-1", "eu-west-2"]);
   });
 
+  it("lets go of a region whose replica someone removed", async () => {
+    await deploy("us-west-2", "eu-west-1", "eu-west-2");
+    fake.takeWrites();
+    table.replicas!.delete("eu-west-1");
+    await expect(deploy("us-west-2")).rejects.toThrow(
+      "doesn't remove the replica in eu-west-2",
+    );
+    await deploy("us-west-2", "eu-west-2");
+    await deploy("us-west-2", "eu-west-2");
+    expect(writes()).toEqual([]);
+    expect(regions()).toEqual(["us-west-2", "eu-west-2"]);
+    // State no longer has the region, so a new replica there isn't Notation's.
+    table.replicas!.set("eu-west-1", "ACTIVE");
+    await deploy("us-west-2", "eu-west-2");
+    expect(writes()).toEqual([]);
+  });
+
+  it("keeps refusing a live region, and adds none in the same deploy", async () => {
+    await deploy("us-west-2", "eu-west-1");
+    fake.takeWrites();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(deploy("us-west-2", "eu-west-2")).rejects.toThrow(
+        "doesn't remove the replica in eu-west-1",
+      );
+    }
+    await deploy("us-west-2", "eu-west-1");
+    expect(writes()).toEqual([]);
+    expect(regions()).toEqual(["us-west-2", "eu-west-1"]);
+  });
+
+  it("waits for a replica that is being removed", async () => {
+    await deploy("us-west-2", "eu-west-1");
+    fake.takeWrites();
+    table.replicas!.set("eu-west-1", "DELETING");
+    later(() => table.replicas!.delete("eu-west-1"));
+    await deploy("us-west-2");
+    expect(writes()).toEqual([]);
+    expect(regions()).toEqual(["us-west-2"]);
+  });
+
   it("refuses to delete a global table until its replicas are gone", async () => {
     await deploy("us-west-2", "eu-west-1");
     fake.takeWrites();
