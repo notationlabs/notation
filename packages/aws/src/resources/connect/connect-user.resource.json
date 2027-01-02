@@ -1,0 +1,45 @@
+{
+  "blueprint": "aws/connect/user",
+  "level": "untested",
+  "deletes": "account and password",
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateUser, so a create with a user name that is taken fails.",
+  "updateCalls": [
+    "UpdateUserConfig",
+    "UpdateUserHierarchy",
+    "UpdateUserIdentityInfo",
+    "UpdateUserPhoneConfig",
+    "UpdateUserRoutingProfile",
+    "UpdateUserSecurityProfiles"
+  ],
+  "outputs": ["UserArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "AutoAcceptConfigs": {
+      "rejectClear": "Connect might keep the old settings. Set other ones instead."
+    },
+    "AfterContactWorkConfigs": {
+      "rejectClear": "Connect might keep the old settings. Set other ones instead."
+    },
+    "PhoneNumberConfigs": {
+      "rejectClear": "Connect might keep the old settings. Set other ones instead."
+    },
+    "PersistentConnectionConfigs": {
+      "rejectClear": "Connect might keep the old settings. Set other ones instead."
+    },
+    "VoiceEnhancementConfigs": {
+      "rejectClear": "Connect might keep the old settings. Set other ones instead."
+    },
+    "SecurityProfileIds": {
+      "external": true
+    },
+    "RoutingProfileId": {
+      "external": true
+    },
+    "HierarchyGroupId": {
+      "external": true,
+      "rejectClear": "Connect might keep the old hierarchy group. Set another one instead."
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/shield/protection-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ResourceType": { "clearByOmission": true },
+    "Members": { "external": true, "clearByOmission": true }
+  },
+  "tags": { "resource": "ProtectionGroupArn" }
+}

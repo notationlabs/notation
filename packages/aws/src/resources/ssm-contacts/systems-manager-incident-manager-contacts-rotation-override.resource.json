@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/ssm-contacts/rotation-override",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["IdempotencyToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is IdempotencyToken, which the blueprint describes as \"Token for retrying the same create request. Maximum length is 2,048 characters.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "fields": {
+    "RotationId": {
+      "external": true
+    },
+    "NewContactIds": {
+      "external": true
+    }
+  }
+}

@@ -2,11 +2,12 @@
 
 Secrets Manager stores passwords, tokens and other secrets that your apps read while they run.
 
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update and destroy it.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`SecretsManagerSecret`](#secret) | A secret without its value | **Untested** |
+| [`SecretsManagerResourcePolicy`](#resource-policy) | Who else can use a secret | **Untested** |
 
 Secrets Manager is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -62,8 +63,47 @@ AWS refuses to delete a secret that still has replicas, so remove them first.
 
 If someone schedules the deletion outside Notation, deploy takes the secret for deleted and tries to create it again. This fails while AWS keeps the name. Restore the secret, then deploy again.
 
+## Resource policy
+
+A resource policy can let another AWS account read a secret:
+
+```ts [infra/secrets.ts]
+import { SecretsManagerResourcePolicy } from "@notation/aws/resources/secrets-manager";
+
+export const paymentKeyPolicy = new SecretsManagerResourcePolicy("payment-key:policy", {
+  config: {
+    SecretARN: paymentKey.outputRef("ARN"),
+    ResourcePolicy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::123456789012:role/payments" },
+          Action: "secretsmanager:GetSecretValue",
+          Resource: "*", // <- only this secret
+        },
+      ],
+    },
+  },
+});
+```
+
+The other account can only decrypt the secret if the secret uses a KMS key of your own, and the policy of that key allows it too.
+
+A secret has one policy, so put all statements in one resource. Deploy fails if the secret already has a policy. It puts back a policy that someone changed outside Notation. **Don't let another tool write the policy during a deploy**, because Secrets Manager can't refuse the second write.
+
+| Parameter | Description |
+| :--- | :--- |
+| `SecretARN` | Required. The whole ARN of the secret, with the 6 characters at its end. Can't change |
+| `ResourcePolicy` | Required. The policy as an object, up to 20,480 characters. Write nothing secret in it |
+| `BlockPublicPolicy` | Whether AWS refuses a policy that gives broad access. Defaults to `true` |
+
+AWS checks `BlockPublicPolicy` only when deploy writes the policy, and never returns it.
+
 ## AWS permissions
 
 Deploy needs these `secretsmanager` permissions: `CreateSecret`, `DescribeSecret`, `UpdateSecret`, `DeleteSecret`, `TagResource` and `UntagResource`. Replicas in other Regions also need `ReplicateSecretToRegions`, and a copy from another account needs `PutResourcePolicy`.
+
+A resource policy needs `PutResourcePolicy`, `GetResourcePolicy` and `DeleteResourcePolicy`.
 
 With a KMS key of your own, deploy also needs `kms:GenerateDataKey`, `kms:Encrypt` and `kms:Decrypt` on the key.

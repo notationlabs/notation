@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/route53globalresolver/access-token",
+  "level": "untested",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link between two creates is clientToken, which the blueprint describes as \"A unique string that identifies the request and ensures idempotency.\" The resource never sends it. The blueprint records no name or other value that must be unique.",
+  "tags": {
+    "resource": "arn"
+  },
+  "deletes": "token value",
+  "fields": {
+    "dnsViewId": {
+      "external": true
+    }
+  }
+}

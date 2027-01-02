@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/connect/extraction-definition",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "AWS assigns the ID. The only documented link from CreateExtractionDefinition to an earlier request is ClientToken, which the blueprint describes as its idempotency token, and the resource never sends one. The blueprint lists ResourceConflictException, with the kind refused, for CreateExtractionDefinition. It describes the name as unique.",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Display": {
+      "rejectClear": "Connect might keep the old display settings. Set another one instead."
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/connect/quick-connect",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateQuickConnect, so a create with a name that is taken fails.",
+  "updateCalls": ["UpdateQuickConnectConfig", "UpdateQuickConnectName"],
+  "outputs": ["QuickConnectARN"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "QuickConnectConfig": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

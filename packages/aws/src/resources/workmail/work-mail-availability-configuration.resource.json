@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/workmail/availability-configuration",
+  "level": "untested",
+  "deletes": false,
+  "omitFields": ["EwsProvider"],
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "LambdaProvider": {
+      "external": true,
+      "required": true
+    }
+  }
+}
