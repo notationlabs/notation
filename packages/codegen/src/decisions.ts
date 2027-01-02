@@ -2,6 +2,7 @@ import { z } from "zod";
 
 const name = z.string().regex(/^[A-Z][A-Za-z0-9]*$/);
 const text = z.string().trim().min(1);
+const value = z.union([z.string(), z.number(), z.boolean(), z.array(text)]);
 const field = z.strictObject({
   name: name.optional(),
   pattern: text.optional(),
@@ -45,7 +46,7 @@ export const decisions = z.strictObject({
       z.strictObject({
         call: text,
         path: text,
-        value: z.union([z.string(), z.number(), z.boolean(), z.array(text)]),
+        value,
         evidence: text,
       }),
     )
@@ -57,6 +58,16 @@ export const decisions = z.strictObject({
   updateCall: text.optional(),
   updateCalls: z.array(text).min(1).optional(),
   deleteCall: text.optional(),
+  beforeDelete: z
+    .union([
+      z.literal(false),
+      z.strictObject({
+        call: text,
+        when: z.record(text, z.array(text).min(1)),
+        send: z.record(text, value).default({}),
+      }),
+    ])
+    .optional(),
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),

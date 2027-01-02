@@ -34,6 +34,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
+| `beforeDelete`                                       | For AWS, a call that the delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                               |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                                                                        |
@@ -103,7 +104,7 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 
 - `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
-- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
+- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource [before a delete](#calls-before-a-delete). The resource then has no field for a value that only the left-out calls can set.
 
 An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
@@ -118,6 +119,22 @@ Codegen refuses an update that only adds to or removes from a value, such as `Ad
 If an update requires a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource.
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
+
+## Calls before a delete
+
+Some resources can be deleted only after another call. For example, ECS deletes a revision of a task definition only if it is deregistered. If the blueprint says that the delete depends on such a call, codegen asks for `beforeDelete`:
+
+```json
+"deleteCall": "DeleteTaskDefinitions",
+"beforeDelete": {
+  "call": "DeregisterTaskDefinition",
+  "when": { "status": ["ACTIVE"] }
+}
+```
+
+The delete reads the resource, and makes the call if the field in `when` has one of the values. For a boolean field, use `"true"` or `"false"`. If the blueprint says how to poll the call, the delete waits for its result. The call gets the key, and the values in `send`, such as `{ "state": "DISABLED" }` for `UpdateJobQueue`.
+
+Use `false` if the call would stop or remove something that a person should decide about. The delete then fails in these states. Codegen refuses a call that turns off a protection against deletion, because the protection is there to make a delete fail.
 
 ## Objects with a member that the resource can't manage
 

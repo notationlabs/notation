@@ -798,6 +798,14 @@ export function generate(
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
   applyFieldChoices(index, params, spec, create, needed, unsupported);
+  operations.beforeDelete = beforeDelete(
+    context,
+    spec,
+    shape,
+    remove,
+    callOf,
+    unsupported,
+  );
   for (const { call, path, value } of spec.sendValues) {
     const made = inOrder(operations).find((op) => op.call.name === call);
     const problem = made
@@ -2478,7 +2486,178 @@ export type Operations = {
   /** The updates of other fields, which an AWS resource can need. */
   laterUpdates?: DraftOperation[];
   delete: DraftOperation;
+  beforeDelete?: BeforeDelete;
 };
+
+/** A call that the delete needs while the resource is in some states. */
+type BeforeDelete = {
+  call: Call;
+
+  /** The member of the read's output with the state, and these states. */
+  when: { path: string; values: string[] };
+
+  /** The request's expressions, which have the `key` and the `current` read. */
+  entries: [string, string][];
+
+  /** The states that deploy waits for after the call, and those of a failure. */
+  wait?: { path: string; ready: string[]; failed: string[] };
+};
+
+/**
+ * Returns the call that the decisions make before the delete. Asks for a
+ * decision if the blueprint says that the delete depends on such a call.
+ */
+function beforeDelete(
+  context: Context,
+  spec: Decisions,
+  shape: ReadShape,
+  remove: DraftOperation,
+  callOf: (name: string) => Call,
+  unsupported: (reason: string) => never,
+): BeforeDelete | undefined {
+  const { blueprint, index, keys } = context;
+  const { steps } = context.operations.get("delete")!;
+  const own = steps.find((step) =>
+    namesCall(step.oneOfCalls, remove.call.name),
+  )!;
+  const chosen = spec.beforeDelete;
+  if (!chosen) {
+    const first = steps.find(
+      (step) =>
+        step !== own &&
+        step.when &&
+        step.oneOfCalls.some((name) => own.dependsOn?.calls.includes(name)),
+    );
+    if (first && blueprint.provider === "AWS" && chosen === undefined) {
+      unsupported(
+        `${remove.call.name} needs ${stepCalls(first)} first. The blueprint says when: ${first.when!.replace(/\.$/, "")}. Set beforeDelete to the call and the states in which deploy makes it, or to false to let the delete fail`,
+      );
+    }
+    return undefined;
+  }
+  const step = steps.find(
+    (step) =>
+      step !== own && step.when && namesCall(step.oneOfCalls, chosen.call),
+  );
+  if (!step || blueprint.provider !== "AWS") {
+    return unsupported(
+      `beforeDelete needs a conditional call of the delete, not ${chosen.call}`,
+    );
+  }
+  const memberOf = (field: string) =>
+    shape.members.find(
+      (entry) => entry.field === field && !entry.path.includes("["),
+    );
+  const [[field, values] = []] = Object.entries(chosen.when);
+  const member = field && memberOf(field);
+  if (!field || !values || !member || Object.keys(chosen.when).length > 1) {
+    return unsupported("beforeDelete needs one field that the read returns");
+  }
+  const known =
+    index.get(field).type === "boolean"
+      ? ["true", "false"]
+      : index.get(field).values;
+  const unknown = values.find((value) => known && !known.includes(value));
+  if (unknown) unsupported(`${field} can't be ${unknown}`);
+
+  const call = callOf(chosen.call);
+  // Someone has turned the protection on so that a delete fails.
+  if (
+    [chosen.call, field, ...Object.keys(chosen.send)].some((name) =>
+      /protect/i.test(name),
+    )
+  ) {
+    unsupported(
+      "Deploy must not turn off a protection against deletion. Set beforeDelete to false",
+    );
+  }
+  const operation: DraftOperation = { lifecycle: "delete", call, todos: [] };
+  const entries = call.sends.flatMap((entry): [string, string][] => {
+    const value = chosen.send[entry.path];
+    if (isMapped(entry) && keys.includes(entry.field)) {
+      const name =
+        spec.fields[entry.field]?.name ??
+        paramName(blueprint, index.get(entry.field).name);
+      return [[`key.${name}`, entry.path]];
+    }
+    if (value !== undefined) {
+      const unfixed = isMapped(entry)
+        ? { ...index.get(entry.field), path: entry.path }
+        : entry;
+      const sends = call.sends.map((other) =>
+        other === entry ? (unfixed as typeof entry) : other,
+      );
+      const problem = sentValueProblem(
+        blueprint,
+        { ...operation, call: { ...call, sends } },
+        entry.path,
+        value,
+      );
+      if (problem) {
+        unsupported(
+          `beforeDelete can't send ${entry.path} of ${call.name}, because ${problem}`,
+        );
+      }
+      return [[fixedValue(value), entry.path]];
+    }
+    if (isToken(entry) && "required" in entry && entry.required) {
+      return [["randomUUID()", entry.path]];
+    }
+    // Such as the lock token of the resource.
+    const output =
+      isMapped(entry) &&
+      isRequiredBy(index.get(entry.field), call.name) &&
+      index.get(entry.field).role === "output" &&
+      memberOf(entry.field);
+    return output
+      ? [[`current.${output.path.replace(/\./g, "?.")}`, entry.path]]
+      : [];
+  });
+  const sent = entries.map(([, path]) => path);
+  const unsentKey = context.keys.find(
+    (key) =>
+      !spec.keyFields.includes(key) &&
+      !call.sends.some((entry) => isMapped(entry) && entry.field === key),
+  );
+  const unsentPath = [
+    ...call.sends.map((entry) => entry.path),
+    ...Object.keys(chosen.send),
+  ].find((path) => {
+    const entry = call.sends.find((send) => send.path === path);
+    const required =
+      !entry ||
+      (isMapped(entry)
+        ? isRequiredBy(index.get(entry.field), call.name)
+        : "required" in entry && entry.required);
+    return (
+      required &&
+      !/[.[]/.test(path) &&
+      !sent.some((other) => other.split(/[.[]/)[0] === path)
+    );
+  });
+  if (unsentKey || unsentPath) {
+    unsupported(
+      `beforeDelete can't make ${call.name}, which ${unsentKey ? `doesn't take the key's ${unsentKey}` : `needs a value for ${unsentPath}. Add it to send`}`,
+    );
+  }
+
+  const { poll } = step;
+  if (!poll) return { call, when: { path: member.path, values }, entries };
+  // The delete would fail while the service still makes the change.
+  const { failsWhen: failed = [], succeedsWhen: ready } = poll;
+  const polled = memberOf(poll.field);
+  if (!polled || !Array.isArray(ready)) {
+    return unsupported(
+      `Cannot tell when ${call.name} has finished, because the read doesn't show it`,
+    );
+  }
+  return {
+    call,
+    when: { path: member.path, values },
+    entries,
+    wait: { path: polled.path, ready, failed },
+  };
+}
 
 function updatesOf({ update, laterUpdates = [] }: Operations) {
   return update ? [update, ...laterUpdates] : [];
@@ -3274,7 +3453,9 @@ function resourceModule(
       usesValues,
       matchError: body.matchError,
       mappers: body.mappers,
-      makesToken: requests.code.some((code) => code.includes("randomUUID()")),
+      makesToken: [...requests.code, ...body.code].some((code) =>
+        code.includes("randomUUID()"),
+      ),
       leavesOutputs: read.code.includes("withoutOutputs("),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
@@ -3353,6 +3534,7 @@ function withOmissions(
     update: operations.update && add(operations.update),
     laterUpdates: operations.laterUpdates?.map(add),
     delete: add(operations.delete),
+    beforeDelete: operations.beforeDelete,
   };
 }
 
@@ -3892,14 +4074,15 @@ function sentValues(
   { spec }: CallContext,
   { call }: DraftOperation,
 ): [string, string][] {
-  // A literal type, because the client has one for the values of an enum.
-  const write = (value: unknown): string =>
-    Array.isArray(value)
-      ? `[${value.map(write).join(", ")}]`
-      : `${JSON.stringify(value)}${typeof value === "string" ? " as const" : ""}`;
   return (spec?.sendValues ?? [])
     .filter((entry) => entry.call === call.name)
-    .map(({ path, value }) => [write(value), path]);
+    .map(({ path, value }) => [fixedValue(value), path]);
+}
+
+function fixedValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(fixedValue).join(", ")}]`;
+  // A literal type, because the client has one for the values of an enum.
+  return `${JSON.stringify(value)}${typeof value === "string" ? " as const" : ""}`;
 }
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
@@ -4692,6 +4875,7 @@ function operationBodies(
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
+    operations.beforeDelete ||
     (spec &&
       (checksOf(remove).length > 0 ||
         shape.list !== undefined ||
@@ -4737,6 +4921,8 @@ function operationBodies(
     ]),
     "mapToStandardError",
   )}\n${lookup.check}`;
+  const before = operations.beforeDelete;
+  const removal = waits?.delete || before?.wait;
   const helpers: string[] = [];
   if (sharedRead) {
     helpers.push(
@@ -4784,7 +4970,7 @@ function operationBodies(
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
-    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${sameKind}${tryCall(
+    `${todoLines(remove.todos, "    ")}    delete: async (key${removal ? ", _state, context" : ""}) => ${body(removal)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${sameKind}${before ? prepared(before) : ""}${tryCall(
       deleted(),
       handler(remove, [
         ...(checksOf(remove).length
@@ -4801,7 +4987,8 @@ function operationBodies(
         "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
-    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(waits?.delete)},`,
+      !before,
+    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(removal)},`,
   ];
   return { code, helpers, matchError, mappers };
 
@@ -4841,6 +5028,40 @@ function operationBodies(
         if (!output) return;
 ${failed ? checkState(failed) : ""}        throw waiting("the service to delete ${context.name}", context);
       }
+`;
+  }
+
+  // Makes the call that the delete needs first. The attempts after it wait for
+  // its result, and don't make it again.
+  function prepared({ call, when, entries, wait }: BeforeDelete): string {
+    const operation: DraftOperation = { lifecycle: "delete", call, todos: [] };
+    const reason = `"${call.name} of ${context.name}"`;
+    const made = tryCall(
+      make(operation, literal(entries, call.name)),
+      handler(operation, [
+        'if (known?.kind === "not found") return;',
+        "throw mapToStandardError(error, { known });",
+      ]),
+      "mapToStandardError",
+      false,
+    );
+    return `${client.setup ? `      ${client.setup}\n` : ""}      const current = await readOutput(key).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (!current) return;
+      const needed = ${JSON.stringify(when.values)}.includes(String(current.${when.path.replace(/\./g, "?.")}));
+${
+  wait
+    ? `      if (context?.preparing) {
+        const state = String(current.${wait.path.replace(/\./g, "?.")});
+        checkState("${context.name}", state, ${JSON.stringify({ changing: [], failed: wait.failed })}, context);
+        if (needed || !${JSON.stringify(wait.ready)}.includes(state)) throw waiting(${reason}, context);
+      } else `
+    : "      "
+}if (needed) {
+${made}
+${wait ? `        throw waiting(${reason}, context, { preparing: true });\n` : ""}      }
 `;
   }
 

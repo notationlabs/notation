@@ -1138,6 +1138,79 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, spec)).toThrow("Expected a single delete call");
   });
 
+  it("makes the call that a delete depends on, in the states that need it", () => {
+    const b = structuredClone(scheduleGroup);
+    const state = b.fields.find((field) => field.name === "State")!;
+    state.values = ["ACTIVE", "STOPPING", "STOPPED"];
+    const { steps } = b.operations.find((op) => op.name === "delete")!;
+    const [remove] = steps;
+    delete remove!.poll;
+    remove!.dependsOn = { calls: ["StopGroup"] } as never;
+    const stop = { oneOfCalls: ["StopGroup"] as [string], when: "It runs." };
+    steps.unshift(stop);
+    const call = structuredClone(
+      b.calls.find((c) => c.name === "DeleteScheduleGroup")!,
+    );
+    b.calls.push({ ...call, name: "StopGroup" });
+    const choose = (beforeDelete?: unknown) =>
+      generate(b, {
+        ...groupSpec,
+        deleteCall: "DeleteScheduleGroup",
+        waitForDelete: false,
+        beforeDelete,
+      }).code;
+    expect(() => choose()).toThrow(
+      "needs StopGroup first. The blueprint says when: It runs. Set beforeDelete",
+    );
+    expect(choose(false)).not.toContain("stopGroup");
+    const when = { State: ["ACTIVE"] };
+    const chosen = { call: "StopGroup", when };
+    expect(choose(chosen)).toMatch(
+      /if \(!current\) return;\s+const needed = \["ACTIVE"\][^;]+current.State\)\);\s+if \(needed\) \{[^]+stopGroup\(\{ Name: key.Name, [^]+deleteScheduleGroup\(/,
+    );
+    expect(choose(chosen)).not.toContain("preparing");
+
+    // The delete waits until the service has stopped the group.
+    Object.assign(steps[0]!, {
+      poll: {
+        call: "GetScheduleGroup",
+        field: "State",
+        succeedsWhen: ["STOPPED"],
+        failsWhen: ["STOP_FAILED"],
+      },
+    });
+    const code = choose(chosen);
+    expect(code).toContain("{ preparing: true }");
+    expect(code).toContain('needed || !["STOPPED"].includes(state)');
+    expect(code).toContain('"failed":["STOP_FAILED"]');
+
+    expect(() => choose({ ...chosen, when: { State: ["GONE"] } })).toThrow(
+      "State can't be GONE",
+    );
+    expect(() => choose({ ...chosen, when: { Color: ["RED"] } })).toThrow(
+      "one field that the read returns",
+    );
+    expect(() => choose({ ...chosen, call: "GetScheduleGroup" })).toThrow(
+      "a conditional call of the delete",
+    );
+    b.calls.at(-1)!.sends.push({
+      path: "Mode",
+      type: "string",
+      required: true,
+    } as never);
+    expect(() => choose(chosen)).toThrow("needs a value for Mode");
+    const send = { Mode: "soft" };
+    expect(choose({ ...chosen, send })).toContain('Mode: "soft" as const');
+    b.calls.at(-1)!.sends.push({
+      path: "DeletionProtection",
+      type: "boolean",
+    } as never);
+    const off = { ...send, DeletionProtection: false };
+    expect(() => choose({ ...chosen, send: off })).toThrow(
+      "must not turn off a protection",
+    );
+  });
+
   it("sends the lock token of the last read", () => {
     const b = structuredClone(scheduleGroup);
     const arn = b.fields.find((field) => field.name === "Arn")!;
