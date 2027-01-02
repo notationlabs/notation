@@ -57,7 +57,7 @@ Other agents use the same accounts, and the accounts don't enforce these rules. 
 - Don't change or delete anything that you didn't create.
 - Don't change settings of a whole account or zone. On AWS, don't touch the role `notation-factory`, the OIDC provider, the budget, or IAM users.
 - Don't create anything that costs money while it is idle, such as a provisioned database, a NAT gateway or provisioned concurrency. If the work needs it, reply `blocked` and say why.
-- Never print credentials, and don't write them to a file. This includes API tokens that you create. Leave the accounts' IDs out of the code, your summary and your notes, because the repository is public.
+- Never print credentials, and don't write them to a file. This includes API tokens that you create. Leave the accounts' IDs out of the code, your summary and your notes, because the repository is public. For the same reason, don't name or link a private repository in the code, the docs, a commit or your summary. Say that you reported the fact.
 
 Write the `summary` as a pull request description using the `pr` skill. Include the level and checks, and any evidence needed to assess a deletion risk. Stop any server you started first.
 
