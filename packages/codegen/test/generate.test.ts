@@ -859,6 +859,105 @@ it("sends a new idempotency token if an AWS call requires one", () => {
   expect(code.match(/randomUUID\(\)/g)).toHaveLength(1);
 });
 
+describe("a create that can return the resource with the same unique name", () => {
+  const activity = loadBlueprint(
+    join(repo, `${awsInstalled}sfn/activity.json`),
+  );
+  const spec = {
+    blueprint: activity.id,
+    deletes: false,
+    tags: false,
+    acceptCreateRace: {
+      createEvidence: "CreateActivity is idempotent for the name.",
+      readEvidence: "Names have a single form.",
+    },
+    fields: {
+      name: { name: "Title" },
+      encryptionConfiguration: { external: true as const },
+    },
+  };
+  const { lookups } = activity.identity;
+
+  it("refuses the create if a list has the name", () => {
+    const { acceptCreateRace: _, ...undecided } = spec;
+    expect(() => generate(activity, undecided)).toThrow(
+      "affects only the resource with the same name, and readEvidence",
+    );
+    const { code } = generate(activity, spec);
+    expect(code).toMatch(
+      /listActivities\(\{ nextToken: token \}\)[^]+\(entry\) => \[entry\.name\], \[params\.Title\]/,
+    );
+    expect(code).toMatch(
+      /if \(await findExisting\(params\)\) \{\s+throw new Error\("Refusing to take over an existing \w+ with the same Title\."\);[^]+createActivity\(/,
+    );
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the search and the create, deploy takes it over",
+    );
+  });
+
+  it("matches every value of a part that the config leaves out", () => {
+    const b = structuredClone(activity);
+    const list = b.calls.find((call) => call.name === "ListActivities")!;
+    b.fields.push({
+      ...structuredClone(b.fields.find((field) => field.name === "name")!),
+      name: "stage",
+      requiredBy: undefined,
+    });
+    b.calls
+      .find((call) => call.name === "CreateActivity")!
+      .sends.push({ path: "stage", field: "stage" });
+    list.returns.push({ path: "activities[].stage", field: "stage" });
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
+    expect(generate(b, spec).code).toContain(
+      "[entry.name, params.Stage === undefined ? undefined : entry.stage], [params.Title, params.Stage]",
+    );
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["stage"] }];
+    expect(() => generate(b, spec)).toThrow("The service can choose stage");
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
+    expect(() => generate(b, { ...spec, omitRequests: ["stage"] })).toThrow(
+      "can't look for an existing resource without stage",
+    );
+  });
+
+  it("refuses a create if no search finds what it could return", () => {
+    const b = structuredClone(activity);
+    b.identity.lookups = [lookups![0]!, { ...lookups![0]!, fields: ["id"] }];
+    expect(() => generate(b, spec)).toThrow("a single unique lookup");
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["creationDate"] }];
+    expect(() => generate(b, spec)).toThrow("which the config can't rule out");
+    b.identity.lookups = lookups;
+    const list = b.calls.find((call) => call.name === "ListActivities")!;
+    list.returns = list.returns.filter(({ path }) => path !== "nextToken");
+    expect(() => generate(b, spec)).toThrow("No call lists the resources");
+  });
+
+  it("refuses a search that could miss a resource or print a secret", () => {
+    const failing = structuredClone(activity);
+    failing.calls
+      .find((call) => call.name === "ListActivities")!
+      .returns.push({ path: "errors[].code" } as never);
+    expect(() => generate(failing, spec)).toThrow(
+      "No call lists the resources",
+    );
+    const secret = structuredClone(activity);
+    secret.fields.find((field) => field.name === "name")!.sensitive = true;
+    expect(() => generate(secret, spec)).toThrow(
+      "can't look for an existing resource by name, because it is sensitive",
+    );
+  });
+
+  it("says that the search can miss a new resource", () => {
+    const code = (choice: object) =>
+      generate(activity, { ...spec, ...choice }).code.replace(
+        /\s+\*?\s*/g,
+        " ",
+      );
+    expect(code({ readLagsCreate: true, readLagSeconds: 30 })).toContain(
+      "The search can also miss a resource that was created in the last 30 seconds.",
+    );
+  });
+});
+
 it("leaves out of a read what only AWS sets inside an input", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;
