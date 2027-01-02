@@ -27,7 +27,6 @@ export type MachineKey = {
 export type MachineCreateParams = {
   AppName: string;
   Config: v.InferOutput<(typeof machineItems)["Config"]["value"]>;
-  ImagePins?: Record<string, string>;
   MinSecretsVersion?: number;
   MachineName?: string;
   Region?: string;
@@ -37,7 +36,6 @@ export type MachineCreateParams = {
 
 export type MachineUpdateParams = {
   Config: v.InferOutput<(typeof machineItems)["Config"]["value"]>;
-  ImagePins?: Record<string, string>;
   MinSecretsVersion?: number;
   SkipLaunch?: boolean;
   SkipSecrets?: boolean;
@@ -142,7 +140,7 @@ const machineItems = {
             depends_on: v.optional(
               v.array(
                 v.object({
-                  /** When the container can start: once the dependency has `started`, is `healthy`, or has */
+                  /** When the container can start: once the dependency has `started`, is `healthy`, or has `exited_successfully` */
                   condition: v.optional(
                     v.picklist(
                       values["config.containers[].depends_on[].condition"],
@@ -161,7 +159,7 @@ const machineItems = {
             env_from: v.optional(
               v.array(
                 v.object({
-                  /** EnvVar is required and is the name of the environment variable that will be set from the */
+                  /** EnvVar is required and is the name of the environment variable that will be set from the secret. */
                   env_var: v.optional(v.string()),
                   /** FieldRef selects a field of the Machine: supports id, version, app_name, private_ip, region, image. */
                   field_ref: v.optional(
@@ -289,13 +287,13 @@ const machineItems = {
                 ),
               }),
             ),
-            /** Secrets can be provided at the process level to explicitly indicate which secrets should be */
+            /** Secrets can be provided at the process level to explicitly indicate which secrets should be used for the process. */
             secrets: v.optional(
               v.array(
                 v.object({
-                  /** EnvVar is required and is the name of the environment variable that will be set from the */
+                  /** EnvVar is required and is the name of the environment variable that will be set from the secret. */
                   env_var: v.optional(v.string()),
-                  /** Name is optional and when provided is used to reference a secret name where the EnvVar is */
+                  /** Name is optional and when provided is used to reference a secret name where the EnvVar is different from what was set as the secret name. */
                   name: v.optional(v.string()),
                 }),
               ),
@@ -379,7 +377,7 @@ const machineItems = {
         v.object({
           /** Kind of CPU: shared or performance. */
           cpu_kind: v.optional(v.string()),
-          /** Number of CPUs: 1, 2, 4, 6, 8, 10, 12, 14, 16, 32, 64 or 128, up to 8 for shared and 16 for */
+          /** Number of CPUs: 1, 2, 4, 6, 8, 10, 12, 14, 16, 32, 64 or 128, up to 8 for shared and 16 for performance CPUs unless the organization's limit is higher. */
           cpus: v.optional(v.pipe(v.number(), v.integer())),
           /** No longer supported. */
           gpu_kind: v.optional(v.string()),
@@ -389,7 +387,7 @@ const machineItems = {
           host_dedication_id: v.optional(v.string()),
           /** Extra arguments appended to the guest kernel command line */
           kernel_args: v.optional(v.array(v.string())),
-          /** Memory in MiB that the Machine's memory limit can later be raised to without a restart, using */
+          /** Memory in MiB that the Machine's memory limit can later be raised to without a restart, using the memory endpoints. */
           max_memory_mb: v.optional(v.pipe(v.number(), v.integer())),
           /** Memory in MiB. */
           memory_mb: v.optional(v.pipe(v.number(), v.integer())),
@@ -476,7 +474,7 @@ const machineItems = {
             env_from: v.optional(
               v.array(
                 v.object({
-                  /** EnvVar is required and is the name of the environment variable that will be set from the */
+                  /** EnvVar is required and is the name of the environment variable that will be set from the secret. */
                   env_var: v.optional(v.string()),
                   /** FieldRef selects a field of the Machine: supports id, version, app_name, private_ip, region, image. */
                   field_ref: v.optional(
@@ -489,15 +487,15 @@ const machineItems = {
             ),
             /** Command to run instead of the image's ENTRYPOINT and CMD. */
             exec: v.optional(v.array(v.string())),
-            /** IgnoreAppSecrets can be set to true to ignore the secrets for the App the Machine belongs to */
+            /** IgnoreAppSecrets can be set to true to ignore the secrets for the App the Machine belongs to and only use the secrets provided at the process level. */
             ignore_app_secrets: v.optional(v.boolean()),
-            /** Secrets can be provided at the process level to explicitly indicate which secrets should be */
+            /** Secrets can be provided at the process level to explicitly indicate which secrets should be used for the process. */
             secrets: v.optional(
               v.array(
                 v.object({
-                  /** EnvVar is required and is the name of the environment variable that will be set from the */
+                  /** EnvVar is required and is the name of the environment variable that will be set from the secret. */
                   env_var: v.optional(v.string()),
-                  /** Name is optional and when provided is used to reference a secret name where the EnvVar is */
+                  /** Name is optional and when provided is used to reference a secret name where the EnvVar is different from what was set as the secret name. */
                   name: v.optional(v.string()),
                 }),
               ),
@@ -578,7 +576,7 @@ const machineItems = {
             /** Load limits Fly Proxy uses to balance traffic across Machines */
             concurrency: v.optional(
               v.object({
-                /** Fly Proxy sends no more than this many connections or requests to a Machine at once. 0 means */
+                /** Fly Proxy sends no more than this many connections or requests to a Machine at once. 0 means no hard limit */
                 hard_limit: v.optional(v.pipe(v.number(), v.integer())),
                 /** Above this many connections or requests, Fly Proxy prefers other Machines. */
                 soft_limit: v.optional(v.pipe(v.number(), v.integer())),
@@ -592,7 +590,7 @@ const machineItems = {
             force_instance_key: v.optional(v.string()),
             /** Port in the Machine that Fly Proxy forwards traffic to. */
             internal_port: v.optional(v.pipe(v.number(), v.integer())),
-            /** When autostop is on, the number of Machines Fly Proxy keeps running in the app's primary */
+            /** When autostop is on, the number of Machines Fly Proxy keeps running in the app's primary region (`PRIMARY_REGION` env var). */
             min_machines_running: v.optional(v.pipe(v.number(), v.integer())),
             /** Public ports that Fly Proxy accepts traffic on */
             ports: v.optional(
@@ -617,7 +615,7 @@ const machineItems = {
                       ),
                       /** Seconds a client connection can be idle between requests before it's closed. */
                       idle_timeout: v.optional(v.pipe(v.number(), v.integer())),
-                      /** Cache `fly-replay` responses from the Machine: once a client is replayed, its further */
+                      /** Cache `fly-replay` responses from the Machine: once a client is replayed, its further requests are replayed directly, keyed on a cookie or header, without asking the Machine again */
                       replay_cache: v.optional(
                         v.array(
                           v.object({
@@ -706,7 +704,7 @@ const machineItems = {
             guest_path: v.string(),
             /** The document served for requests to the URL prefix or any of its subfolders. */
             index_document: v.optional(v.string()),
-            /** An existing Tigris bucket belonging to the app to read the files from, instead of the Machine's */
+            /** An existing Tigris bucket belonging to the app to read the files from, instead of the Machine's filesystem. */
             tigris_bucket: v.optional(v.string()),
             /** The URL prefix under which the files are served */
             url_prefix: v.string(),
@@ -723,12 +721,6 @@ const machineItems = {
         }),
       ),
     }),
-  },
-  /** Map exact image names in config to manifest digests for this request. */
-  ImagePins: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.record(v.string(), v.string()),
   },
   /** The minimum version of the app's secrets the Machine must run with. */
   MinSecretsVersion: {
@@ -775,7 +767,6 @@ const machineItems = {
 const createRequest = (params: MachineCreateParams): CreateMachineInput => ({
   app_name: params.AppName,
   config: params.Config,
-  image_pins: params.ImagePins,
   min_secrets_version: params.MinSecretsVersion,
   name: params.MachineName,
   region: params.Region,
@@ -790,7 +781,6 @@ const updateRequest = (
   app_name: key.AppName,
   machine_id: key.MachineId,
   config: params.Config,
-  image_pins: params.ImagePins,
   min_secrets_version: params.MinSecretsVersion,
   skip_launch: params.SkipLaunch,
   skip_secrets: params.SkipSecrets,
@@ -831,9 +821,11 @@ const readOutput = async (key: MachineKey) => {
 
 /**
  * Untested. Replacement is disabled. A VM that runs a container image in one
- * region, as part of an app.
+ * region, as part of an app. An update might remove a value that someone sets
+ * outside deploy for MinSecretsVersion, SkipLaunch, SkipSecrets, if the config
+ * leaves it out.
  *
- * Follows the blueprint `fly/machines/machine` at version 1.1.0.
+ * Follows the blueprint `fly/machines/machine` at version 1.1.1.
  */
 export const Machine = machine.defineSchema(machineItems).defineOperations({
   create: async (params) => {

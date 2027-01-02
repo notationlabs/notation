@@ -21,7 +21,8 @@
     },
     "config": {
       "external": true,
-      "writeOnly": true
+      "writeOnly": true,
+      "membersEvidence": "Fly.io documents that an update needs the entire Machine config, because it doesn't support partial updates."
     }
   },
   "omitFields": ["lease_ttl", "skip_service_registration", "image_pins"],
