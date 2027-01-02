@@ -1,21 +1,22 @@
 # Amazon Lightsail
 
-Lightsail sells servers, databases, storage and DNS zones at fixed monthly prices. These resources manage some of its storage, databases, snapshots, load balancers, certificates and DNS zones.
+Lightsail sells servers, databases, storage and DNS zones at fixed monthly prices. These resources manage some of its storage, databases, snapshots, load balancers, certificates, container images and DNS zones.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`LightsailBucket`](#bucket) | A bucket that stores files | **Untested** |
-| [`LightsailRelationalDatabase`](#database) | A MySQL or PostgreSQL database | **Untested** |
-| [`LightsailInstanceSnapshot`](#snapshots) | A copy of a server and its disks | **Untested** |
-| [`LightsailDiskSnapshot`](#snapshots) | A copy of a disk | **Untested** |
-| [`LightsailRelationalDatabaseSnapshot`](#snapshots) | A copy of a database | **Untested** |
-| [`LightsailLoadBalancer`](#load-balancer) | A load balancer, without its instances | **Untested** |
-| [`LightsailCertificate`](#certificates) | A certificate for a distribution or a container service | **Untested** |
-| [`LightsailLoadBalancerTlsCertificate`](#certificates) | A certificate for a load balancer | **Untested** |
-| [`LightsailDomain`](#dns-zone) | A DNS zone | **Untested** |
-| [`LightsailContactMethod`](#contact-method) | The email address or phone number that gets alarms | **Untested** |
+| Class                                                  | Manages                                                 | Status       |
+| :----------------------------------------------------- | :------------------------------------------------------ | :----------- |
+| [`LightsailBucket`](#bucket)                           | A bucket that stores files                              | **Untested** |
+| [`LightsailRelationalDatabase`](#database)             | A MySQL or PostgreSQL database                          | **Untested** |
+| [`LightsailInstanceSnapshot`](#snapshots)              | A copy of a server and its disks                        | **Untested** |
+| [`LightsailDiskSnapshot`](#snapshots)                  | A copy of a disk                                        | **Untested** |
+| [`LightsailRelationalDatabaseSnapshot`](#snapshots)    | A copy of a database                                    | **Untested** |
+| [`LightsailLoadBalancer`](#load-balancer)              | A load balancer, without its instances                  | **Untested** |
+| [`LightsailCertificate`](#certificates)                | A certificate for a distribution or a container service | **Untested** |
+| [`LightsailLoadBalancerTlsCertificate`](#certificates) | A certificate for a load balancer                       | **Untested** |
+| [`LightsailDomain`](#dns-zone)                         | A DNS zone                                              | **Untested** |
+| [`LightsailContainerImage`](#container-image)          | An image that a container service can run               | **Untested** |
+| [`LightsailContactMethod`](#contact-method)            | The email address or phone number that gets alarms      | **Untested** |
 
 Lightsail is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -188,9 +189,30 @@ export const zone = new LightsailDomain("zone", {
 });
 ```
 
-Write the name in lowercase. Deploy manages the zone without its records.
+Write the name in lowercase. Deploy manages the zone without its records, because AWS doesn't return the ID of a new record.
 
 **Destroy deletes every DNS record in the zone**, also those that you added elsewhere. Move the records to another DNS service first if the domain is in use.
+
+## Container image
+
+Push the image to Lightsail first, then register its digest with the container service:
+
+```ts [infra/web.ts]
+import { LightsailContainerImage } from "@notation/aws/resources/lightsail";
+
+export const image = new LightsailContainerImage("web-v1", {
+  config: {
+    ServiceName: "shop-web",
+    Label: "web",
+    Digest:
+      "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  },
+});
+```
+
+Nothing can change after the create. Each registration makes a new version, whose name is the output `Image`. For a new image, declare another resource with its own ID.
+
+**Destroy deletes the image.** AWS refuses this while the current deployment uses it. If a deploy stops during the create, look for the image in Lightsail before you deploy again, and delete it if it is yours.
 
 ## Contact method
 
@@ -212,15 +234,16 @@ AWS sends nothing to an address until its owner confirms it. Deploy doesn't wait
 
 Deploy needs these permissions of `lightsail`:
 
-| Resource | Permissions |
-| :--- | :--- |
-| Bucket | `CreateBucket`, `GetBuckets`, `UpdateBucketBundle`, `DeleteBucket` |
-| Database | `CreateRelationalDatabase`, `GetRelationalDatabase`, `UpdateRelationalDatabase`, `DeleteRelationalDatabase` |
-| Instance snapshot | `CreateInstanceSnapshot`, `GetInstanceSnapshot`, `DeleteInstanceSnapshot` |
-| Disk snapshot | `CreateDiskSnapshot`, `GetDiskSnapshot`, `DeleteDiskSnapshot` |
-| Database snapshot | `CreateRelationalDatabaseSnapshot`, `GetRelationalDatabaseSnapshot`, `DeleteRelationalDatabaseSnapshot` |
-| Load balancer | `CreateLoadBalancer`, `GetLoadBalancer`, `DeleteLoadBalancer` |
-| Certificate | `CreateCertificate`, `GetCertificates`, `DeleteCertificate` |
-| Load balancer certificate | `CreateLoadBalancerTlsCertificate`, `GetLoadBalancerTlsCertificates`, `DeleteLoadBalancerTlsCertificate` |
-| DNS zone | `CreateDomain`, `GetDomains`, `DeleteDomain` |
-| Contact method | `CreateContactMethod`, `GetContactMethods`, `DeleteContactMethod` |
+| Resource                  | Permissions                                                                                                 |
+| :------------------------ | :---------------------------------------------------------------------------------------------------------- |
+| Bucket                    | `CreateBucket`, `GetBuckets`, `UpdateBucketBundle`, `DeleteBucket`                                          |
+| Database                  | `CreateRelationalDatabase`, `GetRelationalDatabase`, `UpdateRelationalDatabase`, `DeleteRelationalDatabase` |
+| Instance snapshot         | `CreateInstanceSnapshot`, `GetInstanceSnapshot`, `DeleteInstanceSnapshot`                                   |
+| Disk snapshot             | `CreateDiskSnapshot`, `GetDiskSnapshot`, `DeleteDiskSnapshot`                                               |
+| Database snapshot         | `CreateRelationalDatabaseSnapshot`, `GetRelationalDatabaseSnapshot`, `DeleteRelationalDatabaseSnapshot`     |
+| Load balancer             | `CreateLoadBalancer`, `GetLoadBalancer`, `DeleteLoadBalancer`                                               |
+| Certificate               | `CreateCertificate`, `GetCertificates`, `DeleteCertificate`                                                 |
+| Load balancer certificate | `CreateLoadBalancerTlsCertificate`, `GetLoadBalancerTlsCertificates`, `DeleteLoadBalancerTlsCertificate`    |
+| DNS zone                  | `CreateDomain`, `GetDomains`, `DeleteDomain`                                                                |
+| Container image           | `RegisterContainerImage`, `GetContainerImages`, `DeleteContainerImage`                                      |
+| Contact method            | `CreateContactMethod`, `GetContactMethods`, `DeleteContactMethod`                                           |

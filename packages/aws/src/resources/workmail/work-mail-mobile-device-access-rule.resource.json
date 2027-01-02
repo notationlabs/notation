@@ -1,0 +1,39 @@
+{
+  "blueprint": "aws/workmail/mobile-device-access-rule",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint says that ClientToken only makes a retry of the same request return the earlier result. The resource never repeats a token, so each create makes a new rule.",
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "DeviceTypes": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "NotDeviceTypes": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "DeviceModels": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "NotDeviceModels": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "DeviceOperatingSystems": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "NotDeviceOperatingSystems": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "DeviceUserAgents": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    },
+    "NotDeviceUserAgents": {
+      "rejectClear": "AWS doesn't document how to remove this condition. Set another value instead."
+    }
+  }
+}

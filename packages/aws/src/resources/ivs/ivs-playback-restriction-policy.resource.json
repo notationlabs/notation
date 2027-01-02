@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ivs/playback-restriction-policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that IVS assigns an ARN to the playback restriction policy, and that names don't have to be unique. It records no idempotency token.",
+  "fields": {
+    "name": {
+      "rejectClear": "AWS doesn't document how to remove the name. Set another value instead."
+    },
+    "allowedCountries": {
+      "clear": []
+    },
+    "allowedOrigins": {
+      "clear": []
+    },
+    "enableStrictOriginEnforcement": {
+      "clear": false
+    }
+  }
+}

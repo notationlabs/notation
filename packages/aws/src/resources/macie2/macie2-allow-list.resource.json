@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/macie2/allow-list",
+  "level": "untested",
+  "outputs": ["arn"],
+  "deletes": false,
+  "omitRequests": ["ignoreJobChecks"],
+  "newKeyEvidence": "The blueprint says that Macie assigns the ID, and lists ConflictException with status 409 for CreateAllowList as a refusal. The blueprint's only documented link to an earlier request is the client token, which the resource never repeats.",
+  "fields": {
+    "criteria": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    }
+  }
+}

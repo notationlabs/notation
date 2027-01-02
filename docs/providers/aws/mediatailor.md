@@ -1,16 +1,18 @@
 # AWS Elemental MediaTailor
 
-AWS Elemental MediaTailor puts ads into video streams, and builds linear channels from videos that you already have. Notation manages the channels, the sources that they play, and the schedules that fetch ads early.
+AWS Elemental MediaTailor puts ads into video streams, and builds linear channels from videos that you already have. Notation manages the settings for ads, the channels, the sources that they play, and the schedules that fetch ads early.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without viewers first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                               | Manages                                     | Status       |
-| :-------------------------------------------------- | :------------------------------------------ | :----------- |
-| [`MediaTailorSourceLocation`](#source-location)     | The server that holds your videos           | **Untested** |
-| [`MediaTailorVodSource`](#vod-and-live-sources)     | A video on that server                      | **Untested** |
-| [`MediaTailorLiveSource`](#vod-and-live-sources)    | A live stream on that server                | **Untested** |
-| [`MediaTailorChannel`](#channel)                    | A linear channel that plays the sources     | **Untested** |
-| [`MediaTailorPrefetchSchedule`](#prefetch-schedule) | When MediaTailor fetches ads before a break | **Untested** |
+| Class                                                         | Manages                                       | Status       |
+| :------------------------------------------------------------ | :-------------------------------------------- | :----------- |
+| [`MediaTailorSourceLocation`](#source-location)               | The server that holds your videos             | **Untested** |
+| [`MediaTailorVodSource`](#vod-and-live-sources)               | A video on that server                        | **Untested** |
+| [`MediaTailorLiveSource`](#vod-and-live-sources)              | A live stream on that server                  | **Untested** |
+| [`MediaTailorChannel`](#channel)                              | A linear channel that plays the sources       | **Untested** |
+| [`MediaTailorPrefetchSchedule`](#prefetch-schedule)           | When MediaTailor fetches ads before a break   | **Untested** |
+| [`MediaTailorPlaybackConfiguration`](#playback-configuration) | How MediaTailor puts ads into a stream        | **Untested** |
+| [`MediaTailorFunction`](#function)                            | Logic that runs while MediaTailor inserts ads | **Untested** |
 
 MediaTailor is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -20,7 +22,7 @@ MediaTailor is an [optional service](./overview.md#optional-services), so instal
 
 Import the classes from the path of the service, `@notation/aws/resources/mediatailor`.
 
-Notation doesn't manage playback configurations, or the programs in a channel's schedule. Create them outside Notation.
+Notation doesn't manage the programs in a channel's schedule. Create them outside Notation.
 
 Names are fixed. Before a create, deploy checks that the name is free, and it refuses to take over an existing resource. **AWS doesn't document what MediaTailor does with a name that is already used**, so don't create a resource with the same name while deploy runs.
 
@@ -91,6 +93,60 @@ export const channel = new MediaTailorChannel("channel", {
 **Deploy doesn't start or stop the channel.** A new channel is stopped. Add programs to it and start it outside Notation. Stop it before you deploy a change of any parameter except `Tags`, and before you destroy it.
 
 Destroying a channel also removes its schedule of programs. Notation doesn't manage the logs of a channel.
+
+## Playback configuration
+
+A playback configuration joins your stream to an ad decision server, which chooses the ads:
+
+```ts [infra/ads.ts]
+import { MediaTailorPlaybackConfiguration } from "@notation/aws/resources/mediatailor";
+
+export const ads = new MediaTailorPlaybackConfiguration("ads", {
+  config: {
+    Name: "shop-ads",
+    VideoContentSourceUrl: "https://videos.example.com/live",
+    AdDecisionServerUrl: "https://ads.example.com/vast",
+    Tags: {},
+  },
+});
+```
+
+Players start a session at the output `SessionInitializationEndpointPrefix` or `PlaybackEndpointPrefix`.
+
+- **Headers and bodies** – Notation refuses `Headers` and `Body` in the `HttpRequest` of `AdDecisionServerConfiguration`. They can hold secrets, which the state would store as plain text. Don't put secrets in a URL or in `OpenRtbTemplate` either.
+- **Updates** – An update replaces the whole configuration. It removes settings that aren't in your code, also headers and a body that someone set elsewhere.
+- **Logs** – Notation doesn't manage the logs of a configuration.
+- **Plans that repeat** – AWS can add its own defaults to an object such as `AdsPersonalizationTimeouts`. If each deploy plans the same change, write those values in your code.
+
+## Function
+
+A function runs at a point of the ad insertion, which the `FunctionMapping` of a playback configuration chooses:
+
+```ts [infra/ads.ts]
+import { MediaTailorFunction } from "@notation/aws/resources/mediatailor";
+
+export const region = new MediaTailorFunction("ads:region", {
+  config: {
+    FunctionId: "shop-region",
+    FunctionType: "CUSTOM_OUTPUT",
+    CustomOutputConfiguration: {
+      Runtime: "JSONATA",
+      Output: { "player_params.region": "'eu'" },
+    },
+    Tags: {},
+  },
+});
+```
+
+`FunctionType` decides which configuration object the function needs, such as `HttpRequestConfiguration` for `"HTTP_REQUEST"`. AWS's documents disagree on which types are valid.
+
+**Notation refuses `Headers` and `Body` in the configurations that send a request**, because they can hold secrets. Each update replaces the whole function, so it also removes headers and a body that someone set elsewhere. Don't put secrets in `Url` or `Output`.
+
+AWS refuses to delete a function that a playback configuration or another function uses.
+
+**If someone else creates a playback configuration or a function with the same name between deploy's check and its create, deploy overwrites it.** AWS uses the same call to create and to update.
+
+Both classes need `Tags`, which can be `{}`. Each update removes tags that aren't in your code, and the plan might not mention them.
 
 ## Prefetch schedule
 
@@ -170,6 +226,14 @@ Deploy needs the permissions `CreateLiveSource`, `DescribeLiveSource`, `UpdateLi
 | `Tags`                   | The tags, as an object with a value for each key                                                 |
 
 The output is `Arn`. Deploy needs the permissions `CreateChannel`, `DescribeChannel`, `UpdateChannel` and `DeleteChannel` of `mediatailor`, and `TagResource` and `UntagResource` for tags.
+
+### `MediaTailorPlaybackConfiguration`
+
+`Name` is required and fixed, and `Tags` is required. The other parameters are optional, can change and can be removed. The outputs are `PlaybackConfigurationArn`, `PlaybackEndpointPrefix` and `SessionInitializationEndpointPrefix`. Deploy needs the permissions `PutPlaybackConfiguration`, `GetPlaybackConfiguration` and `DeletePlaybackConfiguration` of `mediatailor`, and `TagResource` and `UntagResource` for tags.
+
+### `MediaTailorFunction`
+
+`FunctionId` is required and fixed. `FunctionType` and `Tags` are required. The output is `Arn`. Deploy needs the permissions `PutFunction`, `GetFunction` and `DeleteFunction` of `mediatailor`, and `TagResource` and `UntagResource` for tags.
 
 ### `MediaTailorPrefetchSchedule`
 

@@ -1,15 +1,22 @@
 # Amazon WorkMail
 
-Amazon WorkMail hosts email and calendars for an organization. These resources say who can use a mailbox, who belongs to a group, and who answers bookings of a room.
+Amazon WorkMail hosts email and calendars for an organization. These resources manage users, groups and rooms, and say who can use a mailbox from where.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                               | Manages                                             | Status       |
-| :-------------------------------------------------- | :-------------------------------------------------- | :----------- |
-| [`WorkMailAccessControlRule`](#access-control-rule) | From where, and how, users can open their mailboxes | **Untested** |
-| [`WorkMailGroupMembership`](#group-membership)      | A user or group in a group                          | **Untested** |
-| [`WorkMailMailboxPermission`](#mailbox-permission)  | Access to the mailbox of someone else               | **Untested** |
-| [`WorkMailResourceDelegate`](#resource-delegate)    | Who answers the bookings of a room or equipment     | **Untested** |
+| Class                                                              | Manages                                             | Status       |
+| :----------------------------------------------------------------- | :-------------------------------------------------- | :----------- |
+| [`WorkMailUser`](#user)                                            | A person with a mailbox                             | **Untested** |
+| [`WorkMailGroup`](#group)                                          | A group that can receive email                      | **Untested** |
+| [`WorkMailResource`](#room-or-equipment)                           | A room or equipment that people can book            | **Untested** |
+| [`WorkMailAlias`](#alias)                                          | Another email address of a user, group or room      | **Untested** |
+| [`WorkMailImpersonationRole`](#impersonation-role)                 | An app's access to the mailboxes of users           | **Untested** |
+| [`WorkMailMobileDeviceAccessRule`](#mobile-device-access-rule)     | The phones that can sync email                      | **Untested** |
+| [`WorkMailAvailabilityConfiguration`](#availability-configuration) | Free and busy times from another calendar system    | **Untested** |
+| [`WorkMailAccessControlRule`](#access-control-rule)                | From where, and how, users can open their mailboxes | **Untested** |
+| [`WorkMailGroupMembership`](#group-membership)                     | A user or group in a group                          | **Untested** |
+| [`WorkMailMailboxPermission`](#mailbox-permission)                 | Access to the mailbox of someone else               | **Untested** |
+| [`WorkMailResourceDelegate`](#resource-delegate)                   | Who answers the bookings of a room or equipment     | **Untested** |
 
 WorkMail is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -19,13 +26,155 @@ WorkMail is an [optional service](./overview.md#optional-services), so install i
 
 Import the classes from the path of the service, `@notation/aws/resources/workmail`.
 
-Notation has no resource for organizations, users, groups, rooms or impersonation roles. Create them outside Notation and pass their IDs.
+Notation has no resource for organizations. Create one outside Notation and pass its ID.
 
 ## What the resources have in common
 
-- **Only some parameters can change.** You can change the conditions, effect and description of an access control rule, and the values of a mailbox permission. Everything else is fixed. To change a fixed parameter, declare another resource with a new ID, then remove the old one.
-- **Use the ID of a member, grantee or delegate**, not the name or email address. AWS accepts all three, but returns only the ID, so deploy couldn't find what it created. Your code can only contain an ID such as `12345678-1234-1234-1234-123456789012`, or one that starts with `S-` or `r-`.
-- **Deploy refuses something that already exists.** If someone else creates the same thing just before deploy does, deploy overwrites it or takes it over.
+- **Some parameters are fixed.** You can't change a parameter that identifies the resource, such as `OrganizationId`, or the name of a user or group. Aliases, group memberships and resource delegates are fixed as a whole. To change a fixed parameter, declare another resource with a new ID, then remove the old one.
+- **Use the ID of a member, grantee or delegate**, such as `ana.outputRef("UserId")`, not the name or email address. AWS accepts all three, but returns only the ID, so deploy couldn't find what it created. Your code can only contain an ID such as `12345678-1234-1234-1234-123456789012`, or one that starts with `S-` or `r-`.
+- **Some parameters can't be removed.** Deploy refuses to remove an optional parameter of a user, group, room, impersonation role or mobile device access rule once it is set. Change it instead.
+- **Deploy refuses something that already exists.** For a rule, membership, permission, delegate or alias, if someone else creates the same thing just before deploy does, deploy overwrites it or takes it over.
+
+## User
+
+```ts [infra/mail.ts]
+import { WorkMailUser } from "@notation/aws/resources/workmail";
+
+export const ana = new WorkMailUser("mail:ana", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    Name: "ana",
+    DisplayName: "Ana Silva",
+    Password: process.env.ANA_PASSWORD!,
+  },
+});
+```
+
+**Deploy doesn't enable the user.** Enable the user in the WorkMail console, which creates the mailbox and sets the email address.
+
+Notation marks `Password` as sensitive. Never write it in your code. When you change it, deploy resets the password of the user. Deploy can't see whether the user has changed it.
+
+The resource doesn't manage contact details, such as the phone number and job title. **An update of the user might clear contact details that you set elsewhere**, because AWS expects the full data of a user in each update. It might also clear an optional parameter that isn't in your code, such as `HiddenFromGlobalAddressList`.
+
+**Destroying a user deletes the mailbox for good.** WorkMail keeps an archive for 30 days. AWS deletes only a disabled user, so disable the user in the console first.
+
+## Group
+
+```ts [infra/mail.ts]
+import { WorkMailGroup } from "@notation/aws/resources/workmail";
+
+export const support = new WorkMailGroup("mail:support", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    Name: "support",
+  },
+});
+```
+
+Enable the group in the console to give it an email address. Only `HiddenFromGlobalAddressList` can change. Destroying a group loses its members and permissions, and keeps the users. AWS deletes only a disabled group.
+
+## Room or equipment
+
+```ts [infra/mail.ts]
+import { WorkMailResource } from "@notation/aws/resources/workmail";
+
+export const room = new WorkMailResource("mail:room", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    Name: "room-1",
+    Type: "ROOM",
+    Description: "6 seats, first floor",
+  },
+});
+```
+
+`Type` is `"ROOM"` or `"EQUIPMENT"`. Everything except the organization can change. Enable the room in the console before people book it.
+
+The resource doesn't manage the booking options, such as automatic answers. **Check them after deploy updates a room**, because the update might reset them.
+
+Destroying a room loses its calendar. AWS deletes only a disabled room.
+
+## Alias
+
+```ts [infra/mail.ts]
+import { WorkMailAlias } from "@notation/aws/resources/workmail";
+
+export const help = new WorkMailAlias("mail:help", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    EntityId: ana.outputRef("UserId"),
+    Alias: "help@example.com",
+  },
+});
+```
+
+The domain must be verified in WorkMail, and nobody else can have the address. Write the address in lower case. Destroying an alias stops email to this address.
+
+## Impersonation role
+
+An impersonation role lets an app open mailboxes through Exchange Web Services. This one can read a single mailbox:
+
+```ts [infra/mail.ts]
+import { WorkMailImpersonationRole } from "@notation/aws/resources/workmail";
+
+export const archive = new WorkMailImpersonationRole("mail:archive", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    Name: "archive",
+    Type: "READ_ONLY",
+    Rules: [
+      {
+        ImpersonationRuleId: "ana",
+        Effect: "ALLOW",
+        TargetUsers: [ana.outputRef("UserId")],
+      },
+    ],
+  },
+});
+```
+
+A rule with `"DENY"` wins over one with `"ALLOW"`, and a user without a matching rule can't be impersonated. **A rule without `TargetUsers` or `NotTargetUsers` covers every user.** Mailboxes can take 5 minutes to follow a change.
+
+## Mobile device access rule
+
+```ts [infra/mail.ts]
+import { WorkMailMobileDeviceAccessRule } from "@notation/aws/resources/workmail";
+
+export const noAndroid = new WorkMailMobileDeviceAccessRule("mail:android", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    Name: "no-android",
+    Effect: "DENY",
+    DeviceOperatingSystems: ["Android"],
+  },
+});
+```
+
+The rule applies to phones that sync with ActiveSync. The conditions are `DeviceTypes`, `DeviceModels`, `DeviceOperatingSystems` and `DeviceUserAgents`, and each has a version that starts with `Not`. All conditions of a rule must match, and a value matches the start of the text.
+
+**An organization without any rule blocks every phone.** A new organization has a rule that allows all. Keep it, or another rule with the effect `"ALLOW"`. Phones can take 5 minutes to follow a change.
+
+## Availability configuration
+
+A Lambda function can tell WorkMail when people on another domain are free:
+
+```ts [infra/mail.ts]
+import { WorkMailAvailabilityConfiguration } from "@notation/aws/resources/workmail";
+
+export const partner = new WorkMailAvailabilityConfiguration("mail:partner", {
+  config: {
+    OrganizationId: "m-0123456789abcdef0123456789abcdef",
+    DomainName: "partner.example.com",
+    LambdaProvider: {
+      LambdaArn: "arn:aws:lambda:eu-west-1:123456789012:function:availability",
+    },
+  },
+});
+```
+
+The policy of the function must let WorkMail invoke it for your organization. Only `LambdaProvider` can change.
+
+**The resource refuses `EwsProvider`**, which asks an Exchange server, because it needs a password that deploy can't hide inside an object. If someone switches the domain to Exchange elsewhere, deploy can't see it.
 
 ## Access control rule
 
@@ -57,7 +206,7 @@ export const imap = new WorkMailAccessControlRule("mail:imap", {
 ```ts [infra/mail.ts]
 import { WorkMailGroupMembership } from "@notation/aws/resources/workmail";
 
-export const ana = new WorkMailGroupMembership("mail:support-ana", {
+export const anaInSupport = new WorkMailGroupMembership("mail:support-ana", {
   config: {
     OrganizationId,
     GroupId: "11111111-2222-3333-4444-555555555555",
@@ -105,9 +254,18 @@ The delegate, a user or a group, answers booking requests for the room. Keep at 
 
 Deploy needs these permissions of `workmail`:
 
-| Resource            | Permissions                                                                                |
-| :------------------ | :----------------------------------------------------------------------------------------- |
-| Access control rule | `PutAccessControlRule`, `ListAccessControlRules`, `DeleteAccessControlRule`                |
-| Group membership    | `AssociateMemberToGroup`, `ListGroupMembers`, `DisassociateMemberFromGroup`                |
-| Mailbox permission  | `PutMailboxPermissions`, `ListMailboxPermissions`, `DeleteMailboxPermissions`              |
-| Resource delegate   | `AssociateDelegateToResource`, `ListResourceDelegates`, `DisassociateDelegateFromResource` |
+| Resource                   | Permissions                                                                                                                               |
+| :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| User                       | `CreateUser`, `DescribeUser`, `UpdateUser`, `ResetPassword`, `DeleteUser`                                                                 |
+| Group                      | `CreateGroup`, `DescribeGroup`, `UpdateGroup`, `DeleteGroup`                                                                              |
+| Room or equipment          | `CreateResource`, `DescribeResource`, `UpdateResource`, `DeleteResource`                                                                  |
+| Alias                      | `CreateAlias`, `ListAliases`, `DeleteAlias`                                                                                               |
+| Impersonation role         | `CreateImpersonationRole`, `GetImpersonationRole`, `UpdateImpersonationRole`, `DeleteImpersonationRole`                                   |
+| Mobile device access rule  | `CreateMobileDeviceAccessRule`, `ListMobileDeviceAccessRules`, `UpdateMobileDeviceAccessRule`, `DeleteMobileDeviceAccessRule`             |
+| Availability configuration | `CreateAvailabilityConfiguration`, `ListAvailabilityConfigurations`, `UpdateAvailabilityConfiguration`, `DeleteAvailabilityConfiguration` |
+| Access control rule        | `PutAccessControlRule`, `ListAccessControlRules`, `DeleteAccessControlRule`                                                               |
+| Group membership           | `AssociateMemberToGroup`, `ListGroupMembers`, `DisassociateMemberFromGroup`                                                               |
+| Mailbox permission         | `PutMailboxPermissions`, `ListMailboxPermissions`, `DeleteMailboxPermissions`                                                             |
+| Resource delegate          | `AssociateDelegateToResource`, `ListResourceDelegates`, `DisassociateDelegateFromResource`                                                |
+
+If the organization uses AWS Managed Microsoft AD with Directory Service Data, users and groups also need the matching permissions of `ds-data`.

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/securityagent/security-requirement-pack",
+  "level": "untested",
+  "deletes": "security requirements",
+  "updateCalls": ["UpdateSecurityRequirementPack"],
+  "tags": false,
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    },
+    "status": {
+      "clear": "ENABLED"
+    }
+  },
+  "newKeyEvidence": "The blueprint says that CreateSecurityRequirementPack provisions a customer-managed pack, and calls packId the unique identifier of the created pack. The request has no idempotency token. The only documented answer to a conflict is ConflictException with status 409, and the blueprint records no lookup by name."
+}

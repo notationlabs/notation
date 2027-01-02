@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/ivs/playback-key-pair",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that ImportPlaybackKeyPair registers the key and returns an ARN that IVS assigns. Names don't have to be unique, and the documented answer to a conflict is ConflictException.",
+  "outputs": ["fingerprint"]
+}

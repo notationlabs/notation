@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/cleanroomsml/audience-generation-job",
+  "level": "untested",
+  "deletes": "generated audience",
+  "waitForDelete": true,
+  "newKeyEvidence": "The blueprint says that each job has a unique name in the account, and that a second start with the same name fails. It records no idempotency token.",
+  "omitFields": [
+    "seedAudience.sqlParameters",
+    "seedAudience.sqlComputeConfiguration.worker.properties"
+  ],
+  "secrets": {
+    "seedAudience.sqlComputeConfiguration.worker.properties.spark": true
+  },
+  "fields": {
+    "configuredAudienceModelArn": {
+      "external": true
+    },
+    "seedAudience": {
+      "external": true
+    },
+    "collaborationId": {
+      "external": true
+    }
+  }
+}
