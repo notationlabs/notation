@@ -402,7 +402,9 @@ describe("R2LifecycleRule", () => {
   it("sends back what the config leaves out, unless the config has removed it", async () => {
     const Enabled = false;
     const own = { ...apiRule, conditions: { prefix: "tmp/" } };
-    const { Prefix, ...rest } = { Prefix: undefined, ...params };
+    const { Prefix: _, ...rest } = params as typeof params & {
+      Prefix?: string;
+    };
     for (const [patch, conditions] of [
       [{}, own.conditions],
       [{ Prefix: undefined }, {}],
