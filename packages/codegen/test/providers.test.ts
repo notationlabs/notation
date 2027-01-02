@@ -564,19 +564,23 @@ describe("a provider without a layout of its own", () => {
         map("title"),
         map("token"),
         { path: "root_password" },
+        { path: "url", text: "The password is part of it." },
       ],
     } as Partial<Call>);
     source.fields.push(field("token", "output", "string") as never);
     const decisions = { blueprint: source.id, deletes: false as const };
     expect(() => generate(source, decisions)).toThrow(
-      "The create returns root_password",
+      "The create returns root_password, url,",
     );
     expect(() =>
-      generate(source, { ...decisions, secrets: { root_password: false } }),
+      generate(source, {
+        ...decisions,
+        secrets: { root_password: false, url: false },
+      }),
     ).toThrow("token might be a secret");
     const { code } = generate(source, {
       ...decisions,
-      secrets: { root_password: false, token: true },
+      secrets: { root_password: false, url: false, token: true },
     });
     expect(code).toContain('Token: { propertyType: "credential"');
   });

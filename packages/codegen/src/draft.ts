@@ -2095,8 +2095,8 @@ function withSecrets(
     );
   const unmapped = createAnswers(blueprint)
     .filter((entry) => !isMapped(entry))
-    .map(({ path }) => path)
-    .filter((path) => mightBeSecret(path));
+    .filter(({ path, text }) => mightBeSecret(path, text))
+    .map(({ path }) => path);
   const lost = unmapped.filter((path) => spec.secrets[path] !== false);
   if (lost.length) {
     refuse(
