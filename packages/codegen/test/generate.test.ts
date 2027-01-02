@@ -1063,6 +1063,37 @@ describe("an AWS resource with several calls for an operation", () => {
     );
   });
 
+  it("refuses an update that needs a call the resource doesn't make", () => {
+    const { b, steps, spec } = twoUpdates();
+    const stop = structuredClone(b.calls.find((c) => c.name === "UpdateSize")!);
+    stop.sends = stop.sends.filter(({ path }) => path === "Name");
+    b.calls.push({ ...stop, name: "StopGroup" });
+    const step = { oneOfCalls: ["StopGroup"] as [string] };
+    steps.splice(-2, 0, { ...step, when: "the group is running" });
+    const size = steps.at(-1)!;
+    size.dependsOn = { calls: ["StopGroup"], claims: {} } as never;
+    const updateCalls = ["UpdateColor", "UpdateSize"];
+    const make = (choice: object) => () =>
+      generate(b, { ...spec, updateCalls, ...choice }).code;
+
+    expect(make({})).toThrow("UpdateSize can need StopGroup first");
+    const leftOutCalls = { StopGroup: "UpdateSize fails while it runs." };
+    expect(make({ leftOutCalls })()).toContain("updateSize(");
+    // The call changes no field, so the resource can't make it when needed.
+    expect(make({ updateCalls: ["StopGroup", ...updateCalls] })).toThrow(
+      "StopGroup changes no field of the resource",
+    );
+
+    // Without a condition, the call is always needed.
+    steps.at(-3)!.when = undefined;
+    expect(make({ leftOutCalls })).toThrow("UpdateSize needs StopGroup");
+
+    // The resource makes UpdateColor when it is needed.
+    size.dependsOn = { calls: ["UpdateColor"], claims: {} } as never;
+    expect(make({})()).toContain("updateSize(");
+    expect(make({ leftOutCalls })).toThrow("Leave out leftOutCalls.StopGroup");
+  });
+
   it("leaves out only a conditional step of a delete", () => {
     const b = structuredClone(scheduleGroup);
     const { steps } = b.operations.find((op) => op.name === "delete")!;
@@ -1429,6 +1460,56 @@ describe("what an AWS service does without a word", () => {
     );
     expect(() => choose(withVerb("Put"), { newKeyEvidence })).toThrow(
       "Cannot establish ownership with an upsert.",
+    );
+  });
+
+  it("makes one of the creates that are for different kinds of a resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const call = called(b, "CreateScheduleGroup");
+    const copy = { path: "Source", field: "Source" };
+    b.calls.push({
+      ...structuredClone(call),
+      name: "CopyScheduleGroup",
+      sends: [...call.sends, copy],
+    });
+    b.fields.push({ ...named(b, "State"), name: "Source", role: "input" });
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.steps = [
+      { oneOfCalls: ["CreateScheduleGroup"], when: "the group is empty" },
+      { oneOfCalls: ["CopyScheduleGroup"], when: "the group is a copy" },
+    ];
+    expect(() => choose(b)).toThrow(
+      "set createCall to CreateScheduleGroup or CopyScheduleGroup",
+    );
+    const createCall = "CreateScheduleGroup";
+    const code = choose(b, { createCall });
+    expect(code).toContain(".createScheduleGroup(createRequest(params))");
+    // The config can't contain what only the other create takes.
+    expect(code).not.toContain("Source");
+
+    // The name of the call doesn't say that it changes no other resource.
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    call.returns = [{ path: "Arn", field: "Arn" }];
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, { createCall })).toThrow(
+      "creates this resource in several ways. Set newKeyEvidence",
+    );
+    const newKeyEvidence = "Each call makes a group.";
+    expect(choose(b, { createCall, newKeyEvidence })).toContain(
+      "Create did not return Arn",
+    );
+
+    // A create with a single step has a condition that the config might not meet.
+    create.steps = [create.steps[0]!];
+    expect(() => choose(b, { createCall, newKeyEvidence })).toThrow(
+      "Expected a single create call.",
     );
   });
 

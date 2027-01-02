@@ -457,6 +457,7 @@ export function generate(
     const canLeaveOut =
       blueprint.provider === "AWS" &&
       (lifecycle === "read" || others.every((other) => other.when));
+    const isAlternative = lifecycle === "create" && createsAnotherWay(op);
     if (
       !op ||
       !step ||
@@ -464,11 +465,11 @@ export function generate(
       (selected
         ? !step.oneOfCalls.includes(selected)
         : step.oneOfCalls.length !== 1) ||
-      (step.when && lifecycle !== "update")
+      (step.when && lifecycle !== "update" && !isAlternative)
     ) {
       const required = op?.steps.filter((step) => !step.when) ?? [];
       const calls =
-        lifecycle === "read"
+        lifecycle === "read" || isAlternative
           ? op?.steps.flatMap((step) => step.oneOfCalls)
           : required.length === 1 && lifecycle !== "update"
             ? required[0]!.oneOfCalls
@@ -655,6 +656,11 @@ export function generate(
       `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
     );
   }
+  if (!chosenKey && createsAnotherWay(creation) && !spec.newKeyEvidence) {
+    unsupported(
+      `The service creates this resource in several ways. Set newKeyEvidence to the evidence that ${create.call.name} always makes a new resource and changes no other one`,
+    );
+  }
   if (
     (upserts && !mayBeNew && !spec.acceptCreateRace) ||
     ((outcomes.includes(undefined) || spec.acceptCreateRace) &&
@@ -786,6 +792,31 @@ export function generate(
   // a pipeline's tables. Config changes still require replacement.
   const needed = updates.filter((op) =>
     params.some((param) => param.update === op),
+  );
+  // The decisions can also name a call to say that a change of its field
+  // replaces the resource instead.
+  const replaced = params.filter(({ path }) => {
+    const choice = spec.fields[path];
+    return choice?.replace || choice?.rejectReplace;
+  });
+  const idle =
+    spec.updateCalls &&
+    updates.find(
+      (op) =>
+        !needed.includes(op) &&
+        !replaced.some(({ field }) => namesCall(field.updatedBy, op.call.name)),
+    );
+  if (idle) {
+    unsupported(
+      `${idle.call.name} changes no field of the resource, so deploy would never make it. Leave it out of updateCalls`,
+    );
+  }
+  checkPrerequisites(
+    context,
+    spec,
+    needed.map((op) => op.call.name),
+    [read.call.name, ...(tags?.calls.keys() ?? [])],
+    unsupported,
   );
   operations.update = needed[0];
   operations.laterUpdates = needed.slice(1);
@@ -1352,6 +1383,49 @@ function checkOmittedFields(
   }
   const empty = emptiedObject(index, omitted);
   if (empty) unsupported(`omitFields leaves no member in ${empty}`);
+}
+
+/**
+ * Refuses an update that needs another call first, if the resource doesn't make
+ * that call, such as `DetachVolume` before `AttachVolume`.
+ */
+function checkPrerequisites(
+  context: Context,
+  spec: Decisions,
+  updates: string[],
+  otherCalls: string[],
+  unsupported: (reason: string) => never,
+) {
+  const steps = context.operations.get("update")?.steps ?? [];
+  const stepOf = (name: string) =>
+    steps.find((step) => step.oneOfCalls.includes(name));
+  const evidence = { ...spec.leftOutCalls };
+  for (const update of updates) {
+    for (const call of stepOf(update)?.dependsOn?.calls ?? []) {
+      if (updates.includes(call) || otherCalls.includes(call)) continue;
+      if (!stepOf(call)?.when) {
+        unsupported(`${update} needs ${call}, which the resource doesn't make`);
+      }
+      if (!spec.leftOutCalls?.[call]) {
+        unsupported(
+          `${update} can need ${call} first, which the resource doesn't make. Write the resource by hand, or set leftOutCalls.${call} to the evidence that ${update} usually works without it, and fails with an error if not`,
+        );
+      }
+      delete evidence[call];
+    }
+  }
+  const [needless] = Object.keys(evidence);
+  if (needless) unsupported(`Leave out leftOutCalls.${needless}`);
+}
+
+/**
+ * Whether each step of a create is for another kind of resource, such as
+ * `CreateKey` for a new KMS key and `ReplicateKey` for a replica.
+ */
+function createsAnotherWay(create: { steps: Step[] } | undefined): boolean {
+  return Boolean(
+    create?.steps.every((step) => step.when) && create.steps.length > 1,
+  );
 }
 
 function isOwnCall(ref: CallRef): boolean {
