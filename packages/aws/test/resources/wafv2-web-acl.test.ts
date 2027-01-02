@@ -340,12 +340,13 @@ describe("WAFV2WebACL", () => {
     expect(await fake.record("shop")).toBeUndefined();
   });
 
-  it("replaces the web ACL for a new name", async () => {
+  it("asks before it replaces the web ACL for a new name", async () => {
     await deploy();
     fake.writes.length = 0;
-    await deploy({ Name: "other" });
-    expect(fake.calls()).toEqual(["DeleteWebACL", "CreateWebACL"]);
-    expect([...acls.keys()]).toEqual(["other"]);
+    await expect(deploy({ Name: "other" })).rejects.toThrow(
+      "This run would delete data",
+    );
+    expect(fake.calls()).toEqual([]);
   });
 
   it("waits for a while, and then keeps a web ACL that is in use", async () => {
