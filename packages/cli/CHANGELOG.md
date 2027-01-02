@@ -1,5 +1,24 @@
 # @notation/cli
 
+## 0.45.0
+
+### Minor Changes
+
+- 72634d9: A resource's `create` can ask a person for a value, such as a token that only the provider's web page can make. Write `create` as an async generator and call `yield* ask({ page, instructions })`. `deploy` shows the instructions and reads the value without showing or saving it. Without a terminal, the resource fails and prints the instructions. The Blood engine fails the resource too, and names the TypeScript engine, which can ask.
+- 4b14242: Add optional AWS services, which you import from `@notation/aws/resources/<service>` after you install the blueprint package of the service. The main services stay in `@notation/aws/resources`. If the package is missing, the import fails with an error that says what to install.
+
+  The first optional service is AWS CodeDeploy, with the package `@notation/blueprints-aws-codedeploy`. Its resource `CodeDeployDeploymentConfig` is **Untested**. It only follows AWS's documentation, and deploy refuses to replace it. It has no Blood version.
+
+### Patch Changes
+
+- Updated dependencies [72634d9]
+- Updated dependencies [4b14242]
+  - @notation/resource@0.45.0
+  - @notation/core@0.45.0
+  - @notation/build@0.45.0
+  - @notation/std@0.45.0
+  - @notation/dashboard@0.45.0
+
 ## 0.44.0
 
 ### Patch Changes

@@ -2,6 +2,8 @@ import { eventContext } from "../events";
 import { scrubSecretValues } from "@notation/utils";
 import { errorMetadata } from "@notation/blueprints-core";
 import type {
+  CreateAnswer,
+  CreateRequest,
   ResourceDeletion,
   BaseResource,
   DurableValue,
@@ -118,6 +120,11 @@ export type PersistState = (
  */
 export type PersistStage =
   | "creating"
+  // `create` asked a question. `asking` writes back the record that the create
+  // started from. After the answer, `creating` writes the "creating" record
+  // again.
+  | `asking:${string}`
+  | `creating:${string}`
   | "created"
   | "updating"
   | "deleting"
@@ -160,6 +167,15 @@ export type ResolvedResourceParams = ResourceOperationBaseParams & {
   persistedOutput?: Record<string, unknown>;
 };
 
+/**
+ * Answers the requests of a resource's `create`, for example with a prompt.
+ * Without it, every request is declined. Creates that run at the same time
+ * can call it at the same time.
+ */
+export type ResourceAnswerer = (
+  request: CreateRequest & { resourceId: string },
+) => Promise<CreateAnswer>;
+
 export type CreateResourceParams = ResolvedResourceParams & {
   /** Names the create effects, together with the resource ID. */
   executionId: string;
@@ -188,6 +204,8 @@ export type CreateResourceParams = ResolvedResourceParams & {
    * read lacks a required output.
    */
   outputsInUse?: boolean;
+  /** See `ResourceAnswerer`. */
+  answer?: ResourceAnswerer;
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {
