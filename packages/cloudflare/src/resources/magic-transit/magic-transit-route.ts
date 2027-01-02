@@ -14,6 +14,10 @@ import type {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { magicTransit } from "src/api/magic-transit";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MagicTransitRouteKey = {
   AccountId: string;
@@ -160,6 +164,26 @@ const readParams = (output: NonNullable<GetRouteOutput>) => ({
   Weight: output.route?.weight,
 });
 
+const readOutput = async (key: MagicTransitRouteKey) => {
+  let output: GetRouteOutput | undefined;
+  try {
+    output = await magicTransit.getRoute(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, magicTransit.getRoute) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("MagicTransitRoute was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Routes traffic for a destination prefix to
  * a next-hop IP address.
@@ -186,22 +210,7 @@ export const MagicTransitRoute = magicTransitRoute
     },
 
     read: async (key) => {
-      let output: GetRouteOutput | undefined;
-      try {
-        output = await magicTransit.getRoute(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, magicTransit.getRoute) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("MagicTransitRoute was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -218,10 +227,18 @@ export const MagicTransitRoute = magicTransitRoute
         throw new Error(
           "Cloudflare doesn't say how to clear this setting of a route. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Scope",
+        "Weight",
+      ]);
       try {
-        await magicTransit.updateRoute(updateRequest(key, params));
+        await magicTransit.updateRoute(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

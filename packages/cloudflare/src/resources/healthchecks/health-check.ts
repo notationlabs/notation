@@ -15,6 +15,10 @@ import { values } from "@notation/blueprints-cloudflare/healthchecks/health-chec
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { healthchecks } from "src/api/healthchecks";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type HealthCheckKey = {
   ZoneId: string;
@@ -329,9 +333,31 @@ const readParams = (output: NonNullable<GetHealthCheckOutput>) => ({
   Type: output.type,
 });
 
+const readOutput = async (key: HealthCheckKey) => {
+  let output: GetHealthCheckOutput | undefined;
+  try {
+    output = await healthchecks.getHealthCheck(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, healthchecks.getHealthCheck) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("HealthCheck was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A zone-scoped check that monitors an
- * origin hostname or IP address over HTTP, HTTPS, or TCP.
+ * origin hostname or IP address over HTTP, HTTPS, or TCP. An update might
+ * remove a value that someone sets outside deploy for HttpConfig, if the config
+ * leaves it out.
  *
  * Follows the blueprint `cloudflare/healthchecks/health-check` at version 1.0.0.
  */
@@ -357,22 +383,7 @@ export const HealthCheck = healthCheck
     },
 
     read: async (key) => {
-      let output: GetHealthCheckOutput | undefined;
-      try {
-        output = await healthchecks.getHealthCheck(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, healthchecks.getHealthCheck) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("HealthCheck was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -389,10 +400,21 @@ export const HealthCheck = healthCheck
         throw new Error(
           "Notation doesn't know how Cloudflare resets TcpConfig. Keep it, or declare another health check with a new resource ID.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["CheckRegions", "Description", "TcpConfig"],
+        [],
+        { TcpConfig: ["Type", ["TCP"]] },
+      );
       try {
-        await healthchecks.replaceHealthCheck(updateRequest(key, params));
+        await healthchecks.replaceHealthCheck(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

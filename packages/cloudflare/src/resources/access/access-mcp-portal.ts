@@ -16,6 +16,10 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AccessMcpPortalKey = {
   McpPortalId: string;
@@ -344,9 +348,27 @@ const readParams = (output: NonNullable<GetMcpPortalOutput>) => ({
   ]),
 });
 
+const readOutput = async (key: AccessMcpPortalKey) => {
+  let output: GetMcpPortalOutput | undefined;
+  try {
+    output = await access.getMcpPortal(readRequest(key));
+  } catch (error) {
+    const known = matchError(error, access.getMcpPortal);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AccessMcpPortal was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. One endpoint on a hostname of the account
- * through which MCP clients reach the tools of several MCP servers.
+ * through which MCP clients reach the tools of several MCP servers. An update
+ * might remove a value that someone sets outside deploy for AllowCodeMode, if
+ * the config leaves it out.
  *
  * Follows the blueprint `cloudflare/access/mcp-portal` at version 1.0.0.
  */
@@ -354,14 +376,12 @@ export const AccessMcpPortal = accessMcpPortal
   .defineSchema(accessMcpPortalItems)
   .defineOperations({
     create: async (params) => {
-      try {
-        await access.getMcpPortal(readRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing AccessMcpPortal.");
-      } catch (error) {
-        const known = matchError(error, access.getMcpPortal);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
       try {
         await access.createMcpPortal(createRequest(params));
@@ -373,18 +393,7 @@ export const AccessMcpPortal = accessMcpPortal
     },
 
     read: async (key) => {
-      let output: GetMcpPortalOutput | undefined;
-      try {
-        output = await access.getMcpPortal(readRequest(key));
-      } catch (error) {
-        const known = matchError(error, access.getMcpPortal);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AccessMcpPortal was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -401,10 +410,17 @@ export const AccessMcpPortal = accessMcpPortal
         throw new Error(
           "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "CodeMode",
+        "Description",
+      ]);
       try {
-        await access.updateMcpPortal(updateRequest(key, params));
+        await access.updateMcpPortal(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

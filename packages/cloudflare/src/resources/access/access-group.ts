@@ -1169,7 +1169,8 @@ const readParams = (output: NonNullable<GetGroupOutput>) => ({
 
 /**
  * A named set of Access rules that policies refer to, so that the same rules
- * apply in many places.
+ * apply in many places. An update might remove a value that someone sets
+ * outside deploy for IsDefault, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/access/group` at version 1.0.0.
  */

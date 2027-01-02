@@ -2808,7 +2808,7 @@ function unsetParams(
   readValues: Map<string, string>,
 ): { keeps: Param[]; loses: Param[] } {
   const { call } = update;
-  if (index.blueprint.provider !== "AWS" || call.onOmittedFields === "kept") {
+  if (call.onOmittedFields === "kept") {
     return { keeps: [], loses: [] };
   }
   const sent = sentFields(index, index.call(call.name));
@@ -7738,7 +7738,7 @@ function operationBodies(
       .map((pair) =>
         pair.map((path) => params.find((param) => param.path === path)!.name),
       );
-    // AWS accepts such a setting only with some values of another one.
+    // The service accepts such a setting only with some values of another one.
     const accepted = keeps.flatMap(({ name, field }) => {
       const when = field.acceptedWhen;
       const other = params.find((param) => param.path === when?.field);

@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/digital-experience/test"
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { digitalExperience } from "src/api/digital-experience";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DigitalExperienceTestKey = {
   AccountId: string;
@@ -194,6 +198,26 @@ const readParams = (output: NonNullable<GetTestOutput>) => ({
   Targeted: output.targeted,
 });
 
+const readOutput = async (key: DigitalExperienceTestKey) => {
+  let output: GetTestOutput | undefined;
+  try {
+    output = await digitalExperience.getTest(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, digitalExperience.getTest) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DigitalExperienceTest was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A synthetic HTTP or traceroute test that
  * devices running the Cloudflare One Client run on a schedule against a public
@@ -223,30 +247,21 @@ export const DigitalExperienceTest = digitalExperienceTest
     },
 
     read: async (key) => {
-      let output: GetTestOutput | undefined;
-      try {
-        output = await digitalExperience.getTest(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, digitalExperience.getTest) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DigitalExperienceTest was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "TargetPolicies",
+      ]);
       try {
-        await digitalExperience.updateTest(updateRequest(key, params));
+        await digitalExperience.updateTest(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

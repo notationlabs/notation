@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/devices/posture-rule";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { devices } from "src/api/devices";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DevicesPostureRuleKey = {
   AccountId: string;
@@ -296,6 +300,26 @@ const readParams = (output: NonNullable<GetPostureRuleOutput>) => ({
   Type: output.type,
 });
 
+const readOutput = async (key: DevicesPostureRuleKey) => {
+  let output: GetPostureRuleOutput | undefined;
+  try {
+    output = await devices.getPostureRule(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, devices.getPostureRule) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DevicesPostureRule was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines a Cloudflare One Client or service
  * provider check used in Access and Gateway policy decisions.
@@ -322,30 +346,25 @@ export const DevicesPostureRule = devicesPostureRule
     },
 
     read: async (key) => {
-      let output: GetPostureRuleOutput | undefined;
-      try {
-        output = await devices.getPostureRule(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, devices.getPostureRule) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DevicesPostureRule was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Expiration",
+        "Input",
+        "Match",
+        "Schedule",
+      ]);
       try {
-        await devices.updatePostureRule(updateRequest(key, params));
+        await devices.updatePostureRule(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -1,8 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  explainUnsetSettings,
-  unsetSettings,
-} from "src/resources/utils/unset-settings";
+import { explainUnsetSettings, unsetSettings } from "src/unset-settings";
 
 type Params = { a?: string; b?: number; c?: string[]; d?: boolean };
 const names = ["a", "b", "c", "d"] as const;

@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/load-balancers/monitor";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { loadBalancers } from "src/api/load-balancers";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type LoadBalancerMonitorKey = {
   AccountId: string;
@@ -262,6 +266,26 @@ const readParams = (output: NonNullable<GetMonitorOutput>) => ({
   MonitorType: output.type,
 });
 
+const readOutput = async (key: LoadBalancerMonitorKey) => {
+  let output: GetMonitorOutput | undefined;
+  try {
+    output = await loadBalancers.getMonitor(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, loadBalancers.getMonitor) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("LoadBalancerMonitor was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Defines health probes that pools can run
  * against their origins.
@@ -288,30 +312,50 @@ export const LoadBalancerMonitor = loadBalancerMonitor
     },
 
     read: async (key) => {
-      let output: GetMonitorOutput | undefined;
-      try {
-        output = await loadBalancers.getMonitor(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, loadBalancers.getMonitor) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("LoadBalancerMonitor was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "AllowInsecure",
+          "ConsecutiveDown",
+          "ConsecutiveUp",
+          "Description",
+          "ExpectedBody",
+          "ExpectedCodes",
+          "FollowRedirects",
+          "Header",
+          "Interval",
+          "Method",
+          "Path",
+          "Port",
+          "ProbeZone",
+          "Retries",
+          "Timeout",
+          "MonitorType",
+        ],
+        [],
+        {
+          ExpectedBody: ["MonitorType", ["http", "https"]],
+          ExpectedCodes: ["MonitorType", ["http", "https"]],
+          FollowRedirects: ["MonitorType", ["http", "https"]],
+          Header: ["MonitorType", ["http", "https"]],
+          Path: ["MonitorType", ["http", "https"]],
+          ProbeZone: ["MonitorType", ["http", "https"]],
+        },
+      );
       try {
-        await loadBalancers.replaceMonitor(updateRequest(key, params));
+        await loadBalancers.replaceMonitor(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
