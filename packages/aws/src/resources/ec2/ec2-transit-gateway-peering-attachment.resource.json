@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-peering-attachment",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayAttachmentIds"],
+  "tags": {
+    "resourceType": "transit-gateway-attachment"
+  },
+  "updateCalls": ["ModifyTransitGatewayPeeringAttachment"],
+  "fields": {
+    "PeerTransitGatewayId": {
+      "external": true
+    },
+    "TransitGatewayId": {
+      "external": true
+    }
+  },
+  "omitFields": ["Options"]
+}

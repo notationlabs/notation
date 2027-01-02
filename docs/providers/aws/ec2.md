@@ -33,6 +33,37 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2LocalGatewayVirtualInterfaceGroup`](#local-gateway) | A group of virtual interfaces | **Untested** |
 | [`EC2LocalGatewayVirtualInterface`](#local-gateway) | A connection from an Outpost to a network on premises | **Untested** |
 | [`EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`](#local-gateway) | Which interface group a local gateway route table uses | **Untested** |
+| [`EC2DhcpOptions`](#dhcp-options-and-network-acl) | The DNS servers and domain name that instances get | **Untested** |
+| [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | **Untested** |
+| [`EC2InstanceConnectEndpoint`](#instance-connect-endpoint) | Access to instances without a public address | **Untested** |
+| [`EC2VpcBlockPublicAccessExclusion`](#public-access-exclusion) | A subnet that can use the internet although the region blocks it | **Untested** |
+| [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification) | Messages to an SNS topic about the connections of an endpoint | **Untested** |
+| [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | **Untested** |
+| [`EC2CarrierGateway`](#gateways) | The gateway of a VPC in a Wavelength Zone | **Untested** |
+| [`EC2VpnGateway`](#gateways) | The AWS side of a VPN connection | **Untested** |
+| [`EC2VpnConcentrator`](#gateways) | A transit gateway attachment for the VPNs of many sites | **Untested** |
+| [`EC2RouteServer`](#route-server) | A server that learns routes over BGP | **Untested** |
+| [`EC2RouteServerEndpoint`](#route-server) | The address of a route server in a subnet | **Untested** |
+| [`EC2RouteServerPeer`](#route-server) | A BGP session between an endpoint and an appliance | **Untested** |
+| [`EC2SecondaryNetworkAcl`](#secondary-network) | A firewall for secondary subnets | **Untested** |
+| [`EC2SecondaryNetworkAclAssociation`](#secondary-network) | Which network ACL a secondary subnet uses | **Untested** |
+| [`EC2VirtualEdgeNetworkRouteServerPeer`](#secondary-network) | A BGP session in a secondary subnet | **Untested** |
+| [`EC2TransitGatewayRouteTable`](#transit-gateway-routing) | A route table of a transit gateway | **Untested** |
+| [`EC2TransitGatewayPrefixListReference`](#transit-gateway-routing) | A route for all ranges in a prefix list | **Untested** |
+| [`EC2TransitGatewayRouteTableAnnouncement`](#transit-gateway-routing) | The announcement of a route table to a peer | **Untested** |
+| [`EC2TransitGatewayPolicyTable`](#transit-gateway-routing) | A set of rules that choose a route table | **Untested** |
+| [`EC2TransitGatewayPolicyTableEntry`](#transit-gateway-routing) | A rule in a policy table | **Untested** |
+| [`EC2TransitGatewayPeeringAttachment`](#transit-gateway-attachments) | A connection to another transit gateway | **Untested** |
+| [`EC2TransitGatewayConnect`](#transit-gateway-attachments) | An attachment for appliances that use GRE | **Untested** |
+| [`EC2TransitGatewayConnectPeer`](#transit-gateway-attachments) | A GRE tunnel to an appliance | **Untested** |
+| [`EC2TransitGatewayMulticastDomain`](#transit-gateway-attachments) | A multicast network on a transit gateway | **Untested** |
+| [`EC2TransitGatewayMeteringPolicy`](#transit-gateway-attachments) | How the use of a transit gateway is metered | **Untested** |
+| [`EC2KeyPair`](#key-pair) | A public key for access to new instances | **Untested** |
+| [`EC2Snapshot`](#snapshot) | A backup of an EBS volume | **Untested** |
+| [`EC2ImageUsageReport`](#image-usage-report) | A report of how a machine image is used | **Untested** |
+| [`EC2PublicIpv4Pool`](#public-ipv4-pool) | A pool for your own public IPv4 addresses | **Untested** |
+| [`EC2NetworkInsightsPath`](#network-analysis) | A path for Reachability Analyzer to test | **Untested** |
+| [`EC2NetworkInsightsAccessScope`](#network-analysis) | The traffic for Network Access Analyzer to look for | **Untested** |
 
 EC2 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -226,9 +257,220 @@ Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for t
 
 A **fixed** parameter can't change after the resource is created. Deploy can't see a change that someone made to it outside your code.
 
-AWS assigns the ID of each of these resources. If a deploy is interrupted during a create, the next deploy can't find the resource and may create another, so look for the first one in EC2.
+AWS assigns the ID of most of these resources. If a deploy is interrupted during a create, the next deploy can't find the resource and may create another, so look for the first one in EC2. `EC2TransitGatewayPrefixListReference` and `EC2TransitGatewayPolicyTableEntry` are exceptions, because your code sets what identifies them.
 
-Every class except `EC2NetworkInterfacePermission` takes `Tags`, which you can change in place. The output is the ID of the resource, such as `TrafficMirrorTargetId`.
+Every class takes `Tags`, which you can change in place, except `EC2NetworkInterfacePermission`, `EC2VpcEndpointConnectionNotification`, `EC2TransitGatewayPrefixListReference` and `EC2TransitGatewayPolicyTableEntry`. The output is the ID of the resource, such as `TrafficMirrorTargetId`.
+
+Deploy waits until AWS has created, changed or deleted the resource, if AWS reports its state and the section of the class doesn't say otherwise.
+
+**Some of these resources cost money while they exist**, such as transit gateway attachments, route server endpoints and VPN concentrators. Check the prices of AWS first.
+
+Notation doesn't manage transit gateways, managed prefix lists, VPC endpoints or EBS volumes. Create them outside Notation and use their IDs in your code.
+
+### DHCP options and network ACL
+
+This declares DNS settings and a network ACL for the VPC of the shop:
+
+```ts [infra/network.ts]
+import { EC2DhcpOptions, EC2NetworkAcl } from "@notation/aws/resources/ec2";
+
+export const dns = new EC2DhcpOptions("shop-dns", {
+  config: {
+    DhcpConfigurations: [
+      { Key: "domain-name", Values: ["shop.internal"] },
+      { Key: "domain-name-servers", Values: ["AmazonProvidedDNS"] },
+    ],
+  },
+});
+
+export const acl = new EC2NetworkAcl("shop-acl", { config: { VpcId } });
+```
+
+Notation can't yet use either of them for a VPC or subnet. Associate the DHCP options with the VPC, and the network ACL with its subnets, outside Notation. Undo this before you destroy them.
+
+**A new network ACL denies all traffic.** Notation doesn't manage its rules, so add them before you associate a subnet.
+
+### Instance Connect endpoint
+
+This lets you connect to instances in the VPC without a public address:
+
+```ts [infra/network.ts]
+import { EC2InstanceConnectEndpoint } from "@notation/aws/resources/ec2";
+
+export const access = new EC2InstanceConnectEndpoint("shop-access", {
+  config: {
+    SubnetId: subnet.outputRef("SubnetId"),
+    SecurityGroupIds: [web.outputRef("GroupId")],
+    IpAddressType: "ipv4",
+    PreserveClientIp: false,
+  },
+});
+```
+
+All four parameters are required, and only `SubnetId` is fixed. `PreserveClientIp: true` needs the address type `"ipv4"`. A VPC can have one endpoint.
+
+### Public access exclusion
+
+`EC2VpcBlockPublicAccessExclusion` takes `SubnetId`, which is fixed, and `InternetGatewayExclusionMode`, which can change. The mode is `"allow-bidirectional"` or `"allow-egress"`. Notation can't exclude a whole VPC. **After a delete, the subnet loses the internet access that the exclusion allowed.**
+
+### Endpoint connection notification
+
+`EC2VpcEndpointConnectionNotification` takes exactly one of `VpcEndpointId` and `ServiceId`, which are fixed. `ConnectionNotificationArn`, the ARN of an SNS topic, and `ConnectionEvents`, such as `["Accept", "Reject"]`, can change.
+
+### VPC peering connection
+
+This asks for a connection from the VPC of the shop to another VPC:
+
+```ts [infra/network.ts]
+import { EC2VpcPeeringConnection } from "@notation/aws/resources/ec2";
+
+export const peering = new EC2VpcPeeringConnection("shop-to-billing", {
+  config: {
+    VpcId,
+    PeerVpcId: "vpc-0a1b2c3d4e5f67890",
+    RequesterPeeringConnectionOptions: {},
+  },
+});
+```
+
+**Deploy only sends the request.** The owner of the other VPC has to accept it within 7 days, also if both VPCs are in your account. Deploy doesn't wait for this, and doesn't report a request that failed, was rejected or has expired. Check the status in AWS, and then add routes on both sides.
+
+A connection that AWS lists as `deleted` counts as missing, but a request that failed, was rejected or has expired still counts as existing. Destroy waits until the connection is gone.
+
+Set `PeerOwnerId` and `PeerRegion` for a VPC in another account or region. `RequesterPeeringConnectionOptions` is required, but can be empty. It takes `AllowMultipathResilience` and `MultipathResilienceMode`, and AWS only accepts a change of it once the connection is active. Notation doesn't manage DNS resolution between the VPCs or the options of the other side.
+
+### Gateways
+
+- `EC2CarrierGateway` takes the `VpcId` of a VPC with a subnet in a Wavelength Zone.
+- `EC2VpnGateway` takes `Type: "ipsec.1"`, and optionally `AmazonSideAsn` and `AvailabilityZone`. Attach it to a VPC outside Notation, and detach it before you destroy it.
+- `EC2VpnConcentrator` takes `Type: "ipsec.1"` and `TransitGatewayId`.
+
+### Route server
+
+A route server learns routes from network appliances over BGP. It needs an endpoint in a subnet, and a peer for each appliance:
+
+```ts [infra/routing.ts]
+import {
+  EC2RouteServer,
+  EC2RouteServerEndpoint,
+  EC2RouteServerPeer,
+} from "@notation/aws/resources/ec2";
+
+const server = new EC2RouteServer("shop-routing", {
+  config: {
+    AmazonSideAsn: 64512,
+    PersistRoutes: "enable",
+    PersistRoutesDuration: 1,
+    SnsNotificationsEnabled: false,
+  },
+});
+
+const endpoint = new EC2RouteServerEndpoint("shop-routing-endpoint", {
+  config: {
+    RouteServerId: server.outputRef("RouteServerId"),
+    SubnetId: subnet.outputRef("SubnetId"),
+  },
+});
+
+export const firewall = new EC2RouteServerPeer("shop-firewall", {
+  config: {
+    RouteServerEndpointId: endpoint.outputRef("RouteServerEndpointId"),
+    PeerAddress: "10.0.1.10",
+    BgpOptions: { PeerAsn: 65001, PeerLivenessDetection: "bgp-keepalive" },
+  },
+});
+```
+
+On `EC2RouteServer`, everything except `AmazonSideAsn` can change. `PersistRoutes` and `PersistRoutesDuration` are both required, because AWS doesn't document how to clear the duration. **AWS might refuse a duration together with `PersistRoutes: "disable"`.** Deploy doesn't notice if `PersistRoutes` is changed outside deploy.
+
+Associate the route server with a VPC, and turn on propagation to its route tables, outside Notation.
+
+### Transit gateway routing
+
+This sends the traffic for a prefix list to an attachment:
+
+```ts [infra/transit.ts]
+import {
+  EC2TransitGatewayPrefixListReference,
+  EC2TransitGatewayRouteTable,
+} from "@notation/aws/resources/ec2";
+
+const table = new EC2TransitGatewayRouteTable("offices", {
+  config: { TransitGatewayId: "tgw-0a1b2c3d4e5f67890" },
+});
+
+export const offices = new EC2TransitGatewayPrefixListReference("offices-vpn", {
+  config: {
+    TransitGatewayRouteTableId: table.outputRef("TransitGatewayRouteTableId"),
+    PrefixListId: "pl-0a1b2c3d4e5f67890",
+    TransitGatewayAttachmentId: "tgw-attach-0a1b2c3d4e5f67890",
+  },
+});
+```
+
+- **Prefix list reference:** `TransitGatewayAttachmentId` is required and can change. Deploy doesn't notice if it is changed outside deploy. `Blackhole` can change too, and drops the traffic. AWS doesn't document whether it accepts `Blackhole: true` together with an attachment.
+- **Route table announcement:** takes `TransitGatewayRouteTableId` and `PeeringAttachmentId`.
+- **Policy table:** takes `TransitGatewayId`.
+- **Policy table entry:** `TransitGatewayPolicyTableId` and `PolicyRuleNumber`, such as `"10"`, are fixed. `PolicyRule` and `TargetRouteTableId` can change. If each deploy plans the same change of `PolicyRule`, AWS has filled in members that you left out, so add them to your code.
+
+Deploy fails if the prefix list reference or the policy table entry already exists.
+
+### Transit gateway attachments
+
+- **Peering attachment:** takes `TransitGatewayId`, `PeerTransitGatewayId`, `PeerAccountId` and `PeerRegion`. The owner of the peer has to accept it, and deploy doesn't wait for this. Notation doesn't manage its `Options`, such as dynamic routing.
+- **Connect attachment:** takes `TransportTransitGatewayAttachmentId` and `Options: { Protocol: "gre" }`. The output is `TransitGatewayAttachmentId`.
+- **Connect peer:** takes `TransitGatewayAttachmentId`, `PeerAddress` and `InsideCidrBlocks`, and optionally `TransitGatewayAddress` and `BgpOptions`.
+- **Multicast domain:** takes `TransitGatewayId`, and optionally `Options`.
+- **Metering policy:** takes `TransitGatewayId`, and optionally `MiddleboxAttachmentIds`. Both are fixed. A transit gateway can have one metering policy.
+
+### Key pair
+
+This adds your public key to EC2:
+
+```ts [infra/access.ts]
+import { EC2KeyPair } from "@notation/aws/resources/ec2";
+
+export const laptop = new EC2KeyPair("laptop", {
+  config: {
+    KeyName: "shop-laptop",
+    PublicKeyMaterial: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... me@laptop",
+  },
+});
+```
+
+**Set only the public key.** Notation can't ask EC2 to generate a key pair, because the private key would then be in the state. A delete doesn't remove the key from instances that already have it.
+
+### Snapshot
+
+This makes a backup of an EBS volume:
+
+```ts [infra/backup.ts]
+import { EC2Snapshot } from "@notation/aws/resources/ec2";
+
+export const beforeMigration = new EC2Snapshot("orders-before-migration", {
+  config: {
+    VolumeId: "vol-0a1b2c3d4e5f67890",
+    Description: "Orders before the migration",
+  },
+});
+```
+
+**If you destroy the snapshot or remove it from your code, the backup is deleted.** You can only restore it if a retention rule of the Recycle Bin covers it. Deploy makes the snapshot once, and waits until it is complete, which can take long for a large volume. Notation doesn't manage who can use the snapshot or its storage tier.
+
+### Image usage report
+
+`EC2ImageUsageReport` takes `ImageId` and `ResourceTypes`, such as `[{ ResourceType: "ec2:Instance" }]`, and optionally `AccountIds`. AWS deletes a report after 30 days, and the next deploy then makes a new one. Remove the report from your code when you no longer need it.
+
+### Public IPv4 pool
+
+The pool of `EC2PublicIpv4Pool` is empty. Add your address ranges outside Notation, and remove them before you destroy the pool. `NetworkBorderGroup` is optional. Deploy doesn't send it when it deletes the pool, so if AWS refuses the delete, delete the pool in AWS.
+
+### Network analysis
+
+- `EC2NetworkInsightsPath` takes `Source` and `Protocol`, and optionally `Destination`, `SourceIp`, `DestinationIp`, `DestinationPort`, `FilterAtSource` and `FilterAtDestination`.
+- `EC2NetworkInsightsAccessScope` takes `MatchPaths` and `ExcludePaths`.
+
+Deploy doesn't run an analysis. Start it in AWS.
 
 ### Traffic mirroring
 
@@ -386,6 +628,12 @@ export const subnet = new EC2SecondarySubnet("training-a", {
 
 **`EC2SecondarySubnet`** requires `SecondaryNetworkId`. It also takes `Ipv4CidrBlock`, `AvailabilityZone` and `AvailabilityZoneId`. `Ipv6CidrBlock` is only for a virtual edge network, and has a size from `/44` to `/64`.
 
+These classes belong to a secondary network too:
+
+- `EC2SecondaryNetworkAcl` takes `SecondaryNetworkId`, and optionally `AddressType`. Notation doesn't manage its rules.
+- `EC2SecondaryNetworkAclAssociation` takes `SecondaryNetworkAclId` and `SecondarySubnetId`.
+- `EC2VirtualEdgeNetworkRouteServerPeer` takes `SecondarySubnetId`, `AmazonSideAsn` and `BgpOptions`, and optionally `Ipv4PeerAddressRange`, `Ipv6PeerAddressRange` and `RouteServerEndpoint`.
+
 Every parameter except `Tags` is fixed.
 
 ### Virtual edge network gateway
@@ -416,7 +664,20 @@ Notation has no class for the routes in a local gateway route table. Deploy wait
 
 ### Permissions of untested resources
 
-Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for tags:
+For the classes that aren't in the second table, deploy needs the permissions of `ec2` to create, describe and delete each resource, such as `CreateVpnGateway`, `DescribeVpnGateways` and `DeleteVpnGateway`, and `CreateTags` and `DeleteTags` for tags. These are the exceptions and additions:
+
+| Class | Permissions |
+| :--- | :--- |
+| `EC2KeyPair` | `ImportKeyPair` instead of `CreateKeyPair` |
+| `EC2TransitGatewayPrefixListReference` | `GetTransitGatewayPrefixListReferences` to read, and `ModifyTransitGatewayPrefixListReference` |
+| `EC2TransitGatewayPolicyTableEntry` | `GetTransitGatewayPolicyTableEntries` to read, and `ModifyTransitGatewayPolicyTableEntry` |
+| `EC2InstanceConnectEndpoint` | `ModifyInstanceConnectEndpoint` |
+| `EC2RouteServer` | `ModifyRouteServer` |
+| `EC2VpcBlockPublicAccessExclusion` | `ModifyVpcBlockPublicAccessExclusion` |
+| `EC2VpcEndpointConnectionNotification` | `ModifyVpcEndpointConnectionNotification`, and `DeleteVpcEndpointConnectionNotifications` to delete |
+| `EC2VpcPeeringConnection` | `ModifyVpcPeeringConnectionOptions` |
+
+These classes need exactly the permissions in this table, and `CreateTags` and `DeleteTags` for tags:
 
 | Class | Permissions |
 | :--- | :--- |

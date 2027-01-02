@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/ec2/key-pair",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "ImportKeyPair",
+  "omitRequests": ["DryRun", "KeyNames", "IncludePublicKey", "KeyName"],
+  "fields": {
+    "PublicKeyMaterial": {
+      "text": true
+    }
+  }
+}

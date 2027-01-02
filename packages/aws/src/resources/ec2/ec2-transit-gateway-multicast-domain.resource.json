@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-multicast-domain",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayMulticastDomainIds"],
+  "fields": {
+    "TransitGatewayId": {
+      "external": true
+    }
+  }
+}
