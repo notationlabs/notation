@@ -29,6 +29,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                               |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
+| `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -50,7 +51,7 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
 
 ## Included and optional AWS services
 
@@ -92,9 +93,21 @@ If an update requires a field that it isn't known to change, such as the type of
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 
+## Secrets
+
+`secrets` says which values are secrets, if the blueprint doesn't mark them as sensitive:
+
+```json
+"secrets": { "MasterUserPassword": true, "password_expression": false }
+```
+
+Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
+
+Deploy protects only a field that is a secret as a whole. Codegen refuses an object with a secret inside. For AWS, leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if it is a Cloudflare resource with a secret inside an object.
+
 ## Objects with a member that the resource can't manage
 
-The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
 
 The refusal names the members to add to `omitFields`. The resource then refuses them in the config and leaves them out of reads. If a call requires the member, or the object has no other member, the refusal names the whole object. Codegen refuses an entry that the resource can manage or that a call requires.
 
