@@ -3,6 +3,105 @@ aws/acm/certificate create: RequestCertificate leaves out IdempotencyToken, whic
 aws/acm/certificate create: RequestCertificate leaves out DomainValidationOptions, which no field maps. The domain name that you want ACM to use to send you emails so that you can validate domain ownership. Items 1–100.
 aws/acm/certificate create: RequestCertificate leaves out DomainValidationOptions[].DomainName, which no field maps, though RequestCertificate requires it. A fully qualified domain name (FQDN) in the certificate request. Length 1–253. Pattern ^(\*\.)?(((?!-)[A-Za-z0-9-]{0,62}[A-Za-z0-9])\.)+((?!-)[A-Za-z0-9-]{1,62}[A-Za-z0-9])$.
 aws/acm/certificate create: RequestCertificate leaves out DomainValidationOptions[].ValidationDomain, which no field maps, though RequestCertificate requires it. The domain name that you want ACM to use to send you validation emails. This domain name is the suffix of the email addresses that you want ACM to use. This must be the same as the DomainName value or a superdomain of the DomainName value. For example, if you request a certificate for testing.example.com, you can specify example.com for this value. In that case, ACM sends domain validation emails to the following five addresses: + admin@example.com + administrator@example.com + hostmaster@example.com + postmaster@example.com + webmaster@example.com Length 1–253. Pattern ^(\*\.)?(((?!-)[A-Za-z0-9-]{0,62}[A-Za-z0-9])\.)+((?!-)[A-Za-z0-9-]{1,62}[A-Za-z0-9])$.
+aws/api-gateway/api-key create: CreateApiKey leaves out generateDistinctId, which no field maps
+aws/api-gateway/api-key create: CreateApiKey leaves out stageKeys, which no field maps. Legacy stage associations.
+aws/api-gateway/api-key create: CreateApiKey leaves out stageKeys[].restApiId, which no field maps
+aws/api-gateway/api-key create: CreateApiKey leaves out stageKeys[].stageName, which no field maps
+aws/api-gateway/api-key read: GetApiKey leaves out includeValue, which no field maps. A boolean flag to specify whether (true) or not (false) the result contains the key value.
+aws/api-gateway/api-key update: UpdateApiKey leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/api-key update: UpdateApiKey leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/api-key update: UpdateApiKey leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/api-key update: UpdateApiKey leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/api-key update: UpdateApiKey leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/authorizer update: UpdateAuthorizer leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/authorizer update: UpdateAuthorizer leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/authorizer update: UpdateAuthorizer leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/authorizer update: UpdateAuthorizer leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/authorizer update: UpdateAuthorizer leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/base-path-mapping update: UpdateBasePathMapping leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/base-path-mapping update: UpdateBasePathMapping leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/base-path-mapping update: UpdateBasePathMapping leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/base-path-mapping update: UpdateBasePathMapping leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/base-path-mapping update: UpdateBasePathMapping leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/deployment create: CreateDeployment leaves out stageName, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out stageDescription, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out cacheClusterEnabled, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out cacheClusterSize, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out variables, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out canarySettings, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out tracingEnabled, which no field maps
+aws/api-gateway/deployment create: CreateDeployment leaves out canarySettings.percentTraffic, which no field maps. The percentage (0.0-100.0) of traffic routed to the canary deployment.
+aws/api-gateway/deployment create: CreateDeployment leaves out canarySettings.stageVariableOverrides, which no field maps. A stage variable overrides used for the canary release deployment.
+aws/api-gateway/deployment create: CreateDeployment leaves out canarySettings.useStageCache, which no field maps. A Boolean flag to indicate whether the canary release deployment uses the stage cache or not.
+aws/api-gateway/deployment read: GetDeployment leaves out embed, which no field maps. A query parameter to retrieve the specified embedded resources of the returned Deployment resource in the response.
+aws/api-gateway/deployment update: UpdateDeployment leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/deployment update: UpdateDeployment leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/deployment update: UpdateDeployment leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/deployment update: UpdateDeployment leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/deployment update: UpdateDeployment leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/domain-name update: UpdateDomainName leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/domain-name update: UpdateDomainName leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/domain-name update: UpdateDomainName leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/domain-name update: UpdateDomainName leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/domain-name update: UpdateDomainName leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/gateway-response update: UpdateGatewayResponse leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/gateway-response update: UpdateGatewayResponse leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/gateway-response update: UpdateGatewayResponse leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/gateway-response update: UpdateGatewayResponse leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/gateway-response update: UpdateGatewayResponse leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/integration-response update: UpdateIntegrationResponse leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/integration-response update: UpdateIntegrationResponse leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/integration-response update: UpdateIntegrationResponse leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/integration-response update: UpdateIntegrationResponse leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/integration-response update: UpdateIntegrationResponse leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/integration update: UpdateIntegration leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/integration update: UpdateIntegration leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/integration update: UpdateIntegration leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/integration update: UpdateIntegration leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/integration update: UpdateIntegration leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/method-response update: UpdateMethodResponse leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/method-response update: UpdateMethodResponse leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/method-response update: UpdateMethodResponse leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/method-response update: UpdateMethodResponse leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/method-response update: UpdateMethodResponse leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/model read: GetModel leaves out flatten, which no field maps. A query parameter of a Boolean value to resolve (true) all external model references and returns a flattened model schema or not (false) The default is false.
+aws/api-gateway/model update: UpdateModel leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/model update: UpdateModel leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/model update: UpdateModel leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/model update: UpdateModel leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/model update: UpdateModel leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/request-validator update: UpdateRequestValidator leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/request-validator update: UpdateRequestValidator leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/request-validator update: UpdateRequestValidator leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/request-validator update: UpdateRequestValidator leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/request-validator update: UpdateRequestValidator leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/resource-method update: UpdateMethod leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/resource-method update: UpdateMethod leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/resource-method update: UpdateMethod leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/resource-method update: UpdateMethod leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/resource-method update: UpdateMethod leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/resource read: GetResource leaves out embed, which no field maps. A query parameter to retrieve the specified resources embedded in the returned Resource representation in the response.
+aws/api-gateway/resource update: UpdateResource leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/resource update: UpdateResource leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/resource update: UpdateResource leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/resource update: UpdateResource leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/resource update: UpdateResource leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/rest-api create: CreateRestApi leaves out cloneFrom, which no field maps
+aws/api-gateway/rest-api update: UpdateRestApi leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/rest-api update: UpdateRestApi leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/rest-api update: UpdateRestApi leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/rest-api update: UpdateRestApi leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/rest-api update: UpdateRestApi leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/stage update: UpdateStage leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/stage update: UpdateStage leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/stage update: UpdateStage leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/stage update: UpdateStage leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/stage update: UpdateStage leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
+aws/api-gateway/usage-plan update: UpdateUsagePlan leaves out patchOperations, which no field maps. For more information about supported patch operations, see Patch Operations.
+aws/api-gateway/usage-plan update: UpdateUsagePlan leaves out patchOperations[].op, which no field maps. An update operation to be performed with this PATCH request.
+aws/api-gateway/usage-plan update: UpdateUsagePlan leaves out patchOperations[].path, which no field maps. The op operation's target, as identified by a JSON Pointer value that references a location within the targeted resource.
+aws/api-gateway/usage-plan update: UpdateUsagePlan leaves out patchOperations[].value, which no field maps. The new target value of the update operation.
+aws/api-gateway/usage-plan update: UpdateUsagePlan leaves out patchOperations[].from, which no field maps. The copy update operation's source as identified by a JSON-Pointer value referencing the location within the targeted resource to copy the value from.
 aws/apigatewayv2/api create: CreateApi leaves out CredentialsArn, which no field maps. Quick create: the credentials of the integration that quick create makes, the ARN of a role of the caller's account. API Gateway doesn't check that the role exists.
 aws/apigatewayv2/api create: CreateApi leaves out RouteKey, which no field maps. Quick create: the route key of the route that quick create makes, `$default` by default.
 aws/apigatewayv2/api create: CreateApi leaves out Target, which no field maps. Quick create: the URL or the Lambda function ARN of the HTTP_PROXY or AWS_PROXY integration that quick create makes.

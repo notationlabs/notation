@@ -162,6 +162,15 @@ const typeErrors: Record<string, string[]> = {
     "TS2322 Type 'Promise<{ ApiId: string; RequestModels: string; }>'",
   ],
   // The draft calls DescribeStateMachine without the ARN.
+  // RequestModels and ResponseModels are maps, and the drafts derive one model.
+  "aws/api-gateway/method-response": [
+    "TS2322 Type 'Promise<{ RestApiId: string; ResponseModels: string; ",
+  ],
+  // The draft imports its own class for the resource above it.
+  "aws/api-gateway/resource": ["TS2440 Import declaration conflicts"],
+  "aws/api-gateway/resource-method": [
+    "TS2322 Type 'Promise<{ RestApiId: string; AuthorizerId: string; ",
+  ],
   "aws/sfn/state-machine": ["TS2769 "],
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
