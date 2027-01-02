@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/service-catalog-appregistry/application",
+  "level": "untested",
+  "outputs": ["arn", "applicationTag"],
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that a create with a name that is in use fails with ConflictException. The blueprint's only documented link to an earlier request is the client token, which the resource never repeats.",
+  "fields": {
+    "description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    }
+  }
+}

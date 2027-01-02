@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/verifiedpermissions/policy",
+  "level": "untested",
+  "deletes": "access",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a name that belongs to a different policy fails with ConflictException. Its only documented link to an earlier request is clientToken, which the resource doesn't send.",
+  "omitFields": ["definition.templateLinked"],
+  "fields": {
+    "policyStoreId": {
+      "external": true
+    }
+  }
+}

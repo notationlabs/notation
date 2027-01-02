@@ -12,6 +12,8 @@ Amazon AppStream 2.0, which AWS now calls WorkSpaces Applications, streams deskt
 | [`AppStreamUser`](#user)                                       | An account in the user pool                                | **Untested** |
 | [`AppStreamApplicationFleetAssociation`](#associations)        | An application on an Elastic fleet                         | **Untested** |
 | [`AppStreamAppBlockBuilderAppBlockAssociation`](#associations) | An app block that a builder packages                       | **Untested** |
+| [`AppStreamStackFleetAssociation`](#associations)              | The fleet that runs the sessions of a stack                | **Untested** |
+| [`AppStreamImagePermission`](#image-permission)                | Another AWS account that can use a private image           | **Untested** |
 
 AppStream is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -21,7 +23,7 @@ AppStream is an [optional service](./overview.md#optional-services), so install 
 
 Import the classes from the path of the service, `@notation/aws/resources/appstream`.
 
-Notation doesn't manage fleets, image builders, images, applications, app blocks or app block builders. Create them outside Notation and use their names and ARNs in your code. Names are fixed, and deploy refuses to take over a resource that already exists.
+Notation doesn't manage fleets, image builders, images, applications, app blocks, app block builders or directory configurations. Create them outside Notation and use their names and ARNs in your code. Names are fixed, and deploy refuses to take over a resource that already exists.
 
 ## Stack
 
@@ -41,7 +43,7 @@ export const design = new AppStreamStack("design", {
 });
 ```
 
-Associate the stack with a fleet outside Notation. To destroy the stack, first stop its fleets and disassociate them.
+Connect the stack to a fleet with an [association](#associations). To destroy the stack, first stop its fleets and disassociate them.
 
 **Deploy can't clear most settings of a stack.** It refuses to remove a parameter that was set, except `Description`, `DisplayName` and `Tags`. Set the value that you want instead.
 
@@ -121,7 +123,35 @@ export const editor = new AppStreamApplicationFleetAssociation(
 
 `AppStreamAppBlockBuilderAppBlockAssociation` gives an app block to an app block builder. A builder can have one app block at a time. Choose one without an app block, and stop the builder before you destroy the association.
 
+`AppStreamStackFleetAssociation` assigns a fleet to a stack:
+
+```ts [infra/desktop.ts]
+import { AppStreamStackFleetAssociation } from "@notation/aws/resources/appstream";
+
+export const designFleet = new AppStreamStackFleetAssociation("design:fleet", {
+  config: { StackName: design.outputRef("Name"), FleetName: "design" },
+});
+```
+
 Deploy refuses an association that already exists. AWS doesn't document what a repeated request does, so if someone else makes the same association while deploy runs, deploy can take it for its own. A later destroy then removes it.
+
+## Image permission
+
+This lets another AWS account use a private image for its fleets:
+
+```ts [infra/desktop.ts]
+import { AppStreamImagePermission } from "@notation/aws/resources/appstream";
+
+export const partner = new AppStreamImagePermission("design:partner", {
+  config: {
+    Name: "design-tools-2027-01",
+    SharedAccountId: "210987654321",
+    ImagePermissions: { allowFleet: true, allowImageBuilder: false },
+  },
+});
+```
+
+Set both permissions, because each update replaces them together. Deploy refuses an account that already has permissions for the image. If someone else gives them while deploy runs, deploy overwrites them. After a destroy, the account can't use the image anymore.
 
 ## Reference
 
@@ -202,3 +232,22 @@ Deploy needs the permissions `AssociateApplicationFleet`, `DescribeApplicationFl
 | `AppBlockArn`         | Required, fixed |
 
 Deploy needs the permissions `AssociateAppBlockBuilderAppBlock`, `DescribeAppBlockBuilderAppBlockAssociations` and `DisassociateAppBlockBuilderAppBlock` of `appstream`.
+
+### `AppStreamStackFleetAssociation`
+
+| Parameter   | Description     |
+| :---------- | :-------------- |
+| `StackName` | Required, fixed |
+| `FleetName` | Required, fixed |
+
+Deploy needs the permissions `AssociateFleet`, `ListAssociatedFleets` and `DisassociateFleet` of `appstream`.
+
+### `AppStreamImagePermission`
+
+| Parameter          | Description                                       |
+| :----------------- | :------------------------------------------------ |
+| `Name`             | Required, fixed. The name of the image            |
+| `SharedAccountId`  | Required, fixed. The 12 digits of the AWS account |
+| `ImagePermissions` | Required. `allowFleet` and `allowImageBuilder`    |
+
+Deploy needs the permissions `UpdateImagePermissions`, `DescribeImagePermissions` and `DeleteImagePermissions` of `appstream`.

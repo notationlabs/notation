@@ -291,6 +291,8 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Polling** – `read` polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) while `State` is in `TRANSITIONAL_STATES` (`Creating`, `Enabling`, `Disabling`, `Updating`, `Deleting`). `find` filters out mappings in `"Deleting"` state.
 - **Update resets** – Omitted fields reset to defaults: `BatchSize` (`10` for SQS/MQ or `100` for streams), `MaximumBatchingWindowInSeconds: 0`, `Enabled: true`, `FunctionResponseTypes: []`, and `ScalingConfig: {}`.
 
+`LambdaVersion` (`packages/aws/src/resources/lambda/lambda-version.ts`) can't tell from the answer of `PublishVersion` whether the call made a version, because Lambda returns the latest version when nothing changed since. Create therefore reads the function's `RevisionId`, lists the versions, and publishes with that `RevisionId`, so Lambda refuses the call if the function changed or someone published in between. It fails if the returned version was already in the list, or if the same process published it for another resource.
+
 ## IAM internals
 
 `IAMPolicy` (`packages/aws/src/resources/iam/iam-policy.ts`) keeps one version of its document, because IAM refuses to delete a policy that has others. An update makes the new default version, then deletes the one that it replaced. If the delete has to wait, the callback context holds `{ replacedVersion }`, so the next attempt only deletes. If an update is interrupted between the two calls, the old version stays, and a user has to delete it before the policy can be destroyed. Deploy can't tell such a version from one that someone else made, so it never deletes it.

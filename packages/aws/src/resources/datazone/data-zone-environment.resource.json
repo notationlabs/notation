@@ -1,0 +1,41 @@
+{
+  "blueprint": "aws/datazone/environment",
+  "level": "untested",
+  "deletes": "provisioned resources and their data",
+  "omitRequests": ["blueprintVersion"],
+  "newKeyEvidence": "DataZone assigns the ID. CreateEnvironment has no idempotency token, so no request is linked to an earlier one, and the blueprint lists ConflictException with status 409 for CreateEnvironment as the only answer to a conflict.",
+  "secrets": {
+    "userParameters[].value": true
+  },
+  "omitFields": ["userParameters"],
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "projectId": {
+      "external": true
+    },
+    "domainId": {
+      "external": true
+    },
+    "environmentProfileId": {
+      "external": true
+    },
+    "glossaryTerms": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes GlossaryTerms. Set it to another value instead."
+    },
+    "awsAccountId": {
+      "external": true
+    },
+    "environmentBlueprintId": {
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    },
+    "environmentConfigurationName": {
+      "rejectClear": "AWS doesn't say how an update removes EnvironmentConfigurationName. Set it to another value instead."
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/device-farm/network-profile",
+  "level": "untested",
+  "tags": false,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateNetworkProfile returns the new resource, including its ARN. It records no unique name and no idempotency token.",
+  "fields": {
+    "projectArn": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "type": {
+      "rejectClear": "AWS doesn't document how to remove the type. Set another value instead."
+    },
+    "uplinkBandwidthBits": {
+      "rejectClear": "AWS doesn't document how to remove this limit. Set another value instead."
+    },
+    "downlinkBandwidthBits": {
+      "rejectClear": "AWS doesn't document how to remove this limit. Set another value instead."
+    },
+    "uplinkDelayMs": {
+      "rejectClear": "AWS doesn't document how to remove this delay. Set another value instead."
+    },
+    "downlinkDelayMs": {
+      "rejectClear": "AWS doesn't document how to remove this delay. Set another value instead."
+    },
+    "uplinkJitterMs": {
+      "rejectClear": "AWS doesn't document how to remove this jitter. Set another value instead."
+    },
+    "downlinkJitterMs": {
+      "rejectClear": "AWS doesn't document how to remove this jitter. Set another value instead."
+    },
+    "uplinkLossPercent": {
+      "rejectClear": "AWS doesn't document how to remove this loss. Set another value instead."
+    },
+    "downlinkLossPercent": {
+      "rejectClear": "AWS doesn't document how to remove this loss. Set another value instead."
+    }
+  }
+}

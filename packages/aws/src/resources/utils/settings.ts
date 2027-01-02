@@ -51,8 +51,8 @@ export function observedSettings<Settings extends object>(
 }
 
 /**
- * Returns the live value in the form of config. Cognito adds members that
- * config leaves out, can return a list in another order, and can leave out a
+ * Returns the live value in the form of config. A service can add members
+ * that config leaves out, return a list in another order, and leave out a
  * value that is off or empty. None of these is a change to what config sets.
  */
 function observed(sent: unknown, live: unknown): unknown {
