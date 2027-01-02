@@ -792,7 +792,9 @@ export function generate(
     const takers = [read, remove].filter((op) =>
       sentFields(index, op.call).includes(path),
     );
-    const update = needed.find((op) => isRepeated(context, param, op.call));
+    const update = needed.find((op) =>
+      isRepeated(context, param, op.call, spec),
+    );
     const proven = spec.fields[path]?.keyOnlyEvidence !== undefined;
     if (update && takers.length && !proven) {
       const names = [...new Set(takers.map((op) => op.call.name))].join(
@@ -1045,7 +1047,7 @@ function generatedParams(
         (op) =>
           !changes.includes(op) &&
           !unchangedBy(field, op.call) &&
-          !repeats(blueprint, field, op.call),
+          !repeats(blueprint, field, op.call, choice),
       ) ||
       (immutable &&
         !unsent &&
@@ -1058,7 +1060,11 @@ function generatedParams(
         `Cannot determine how to update ${path}${
           immutable && field.updatedBy?.length
             ? `. ${field.updatedBy.map(callRefName).join(" and ")} can change it`
-            : ""
+            : immutable &&
+                !isUpdated(field) &&
+                blueprint.provider === "Cloudflare"
+              ? `. ${senders(path)[0]!.call.name} sends it, but the blueprint doesn't say that it changes it. In fields.${path}, set replace to true to replace the resource after a change, or rejectReplace to a message that refuses the change`
+              : ""
         }`,
       );
     }
@@ -1067,7 +1073,16 @@ function generatedParams(
       : immutable
         ? otherUpdates(index, path)
         : [];
-    if (choice?.replace && (!others.length || choice.rejectReplace)) {
+    const resent =
+      immutable &&
+      senders(path).find(
+        ({ call }) =>
+          !unchangedBy(field, call) && !repeats(blueprint, field, call),
+      );
+    if (
+      choice?.replace &&
+      ((!others.length && !resent) || choice.rejectReplace)
+    ) {
       unsupported(`Leave out replace for ${path}`);
     }
     if (others.length && !choice?.replace && !choice?.rejectReplace) {
@@ -1081,8 +1096,13 @@ function generatedParams(
       );
     }
     const member =
-      blueprint.provider === "AWS" &&
-      memberProblem(index, path, create.call, changes[0]?.call);
+      (blueprint.provider === "AWS" || resent) &&
+      memberProblem(
+        index,
+        path,
+        create.call,
+        (changes[0] ?? (resent || undefined))?.call,
+      );
     if (member) unsupported(member);
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
@@ -3819,16 +3839,21 @@ function unchangedBy(field: Field, call: Call): boolean {
  * An object can have members that the update doesn't take, so it is repeated
  * only if the call requires it. A token such as `UpdateToken` changes with each
  * update, and a field such as `Condition` or `VersionBump` is about one request.
+ * For Cloudflare, the decisions must say that a change replaces the resource.
  */
-function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
-  return (
-    blueprint.provider === "AWS" &&
-    !isUpdated(field) &&
-    (isRequiredBy(field, call.name) ||
-      (!unchangedBy(field, call) &&
-        !/\b(object|json)\b/.test(field.type) &&
-        !/(token|hash|etag|version(id)?|condition|bump)$/i.test(field.name)))
-  );
+export function repeats(
+  blueprint: Blueprint,
+  field: Field,
+  call: Call,
+  choice?: Decisions["fields"][string],
+): boolean {
+  if (isUpdated(field)) return false;
+  if (isRequiredBy(field, call.name)) return true;
+  if (unchangedBy(field, call)) return false;
+  return blueprint.provider === "AWS"
+    ? !/\b(object|json)\b/.test(field.type) &&
+        !/(token|hash|etag|version(id)?|condition|bump)$/i.test(field.name)
+    : Boolean(choice?.replace || choice?.rejectReplace);
 }
 
 /** Whether an update sends the param only because it repeats the value. */
@@ -3836,6 +3861,7 @@ function isRepeated(
   { blueprint, index }: Context,
   param: Param,
   call: Call,
+  spec: Decisions,
 ): boolean {
   return (
     !param.role &&
@@ -3843,7 +3869,7 @@ function isRepeated(
     param.immutable &&
     param.propertyType === "param" &&
     sentFields(index, call).includes(param.path) &&
-    repeats(blueprint, param.field, call)
+    repeats(blueprint, param.field, call, spec.fields[param.path])
   );
 }
 
@@ -4204,7 +4230,9 @@ function requestBuilders(
   ];
   for (const update of updates) {
     const repeated = context.spec
-      ? params.filter((param) => isRepeated(context, param, update.call))
+      ? params.filter((param) =>
+          isRepeated(context, param, update.call, context.spec!),
+        )
       : [];
     const paramsType = [
       `${name}UpdateParams`,

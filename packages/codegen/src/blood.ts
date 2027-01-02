@@ -18,6 +18,7 @@ import {
   handlesNotFound,
   replacementRejection,
   replaceRejection,
+  repeats,
   requestEntries,
   valueOfNull,
   type DraftOperation,
@@ -530,7 +531,7 @@ function input(
     plan.index,
     operation,
     plan.params,
-    (param) => sentParam(param, lifecycle),
+    (param) => sentParam(plan, param, operation),
     [],
     lifecycle === "read" || lifecycle === "delete",
     true,
@@ -563,12 +564,21 @@ function input(
  * Returns the param's path if the operation sends the param. The TypeScript
  * resource sends the same params.
  */
-function sentParam(param: Param, lifecycle: Lifecycle): string | undefined {
+function sentParam(
+  { spec, index }: Plan,
+  param: Param,
+  { lifecycle, call }: DraftOperation,
+): string | undefined {
   if (lifecycle === "create") {
     return param.propertyType === "param" ? param.path : undefined;
   }
   if (param.role) return param.path;
-  return lifecycle === "update" && !param.immutable ? param.path : undefined;
+  if (lifecycle !== "update" || param.propertyType !== "param")
+    return undefined;
+  return !param.immutable ||
+    repeats(index.blueprint, param.field, call, spec.fields[param.path])
+    ? param.path
+    : undefined;
 }
 
 /**
