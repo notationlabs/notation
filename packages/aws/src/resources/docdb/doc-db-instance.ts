@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DocDBInstanceKey = {
   DBInstanceIdentifier: string;
@@ -378,10 +382,21 @@ export const DocDBInstance = docDBInstance
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "PreferredMaintenanceWindow",
+              "CopyTagsToSnapshot",
+              "PromotionTier",
+              "EnablePerformanceInsights",
+              "PerformanceInsightsKMSKeyId",
+              "CACertificateIdentifier",
+            ]);
             try {
-              await docDB.modifyDBInstance(updateRequest(key, params));
+              await docDB.modifyDBInstance(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update DocDBInstance", context, {
               updated: true,

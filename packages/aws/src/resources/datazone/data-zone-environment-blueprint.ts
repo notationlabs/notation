@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -204,9 +208,30 @@ const readParams = (output: NonNullable<GetEnvironmentBlueprintOutput>) => ({
   BlueprintCategory: output.blueprintCategory,
 });
 
+const readOutput = async (key: DataZoneEnvironmentBlueprintKey) => {
+  let output: GetEnvironmentBlueprintOutput | undefined;
+  const dataZone = dataZoneClient();
+  try {
+    output = await dataZone.getEnvironmentBlueprint(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, dataZone.getEnvironmentBlueprint);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "DataZoneEnvironmentBlueprint was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A provider-managed or custom template that
- * defines how DataZone provisions an environment.
+ * defines how DataZone provisions an environment. An update might remove a
+ * value that someone sets outside deploy for UserParameters, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/datazone/environment-blueprint` at version 1.0.0.
  */
@@ -233,21 +258,7 @@ export const DataZoneEnvironmentBlueprint = dataZoneEnvironmentBlueprint
     },
 
     read: async (key) => {
-      let output: GetEnvironmentBlueprintOutput | undefined;
-      const dataZone = dataZoneClient();
-      try {
-        output = await dataZone.getEnvironmentBlueprint(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, dataZone.getEnvironmentBlueprint);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "DataZoneEnvironmentBlueprint was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -263,11 +274,18 @@ export const DataZoneEnvironmentBlueprint = dataZoneEnvironmentBlueprint
         throw new Error(
           "AWS doesn't say how an update removes BlueprintCategory. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "BlueprintCategory",
+      ]);
       const dataZone = dataZoneClient();
       try {
-        await dataZone.updateEnvironmentBlueprint(updateRequest(key, params));
+        await dataZone.updateEnvironmentBlueprint(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -6,6 +6,9 @@ AWS WAF checks the requests to a CloudFront distribution, a load balancer or ano
 | :--- | :--- | :--- |
 | [`WAFV2WebACL`](#web-acl) | The rules, and what to do with all other requests | Tested |
 | [`WAFV2WebACLAssociation`](#protect-a-resource) | The web ACL of a load balancer or another regional resource | Tested |
+| [`WAFV2LoggingConfiguration`](#logging) | A log of the requests that a web ACL checks | **Untested** |
+| [`WAFV2RuleGroup`](#rule-group) | Rules that several web ACLs can use | **Untested** |
+| [`WAFV2PermissionPolicy`](#share-a-rule-group) | The accounts that can use a rule group | **Untested** |
 | [`WAFV2IPSet`](#ip-set) | A list of IP address ranges | **Untested** |
 | [`WAFV2RegexPatternSet`](#regex-pattern-set) | A list of regular expressions | **Untested** |
 | [`WAFV2APIKey`](#api-key) | A key for the CAPTCHA JavaScript API | **Untested** |
@@ -145,7 +148,7 @@ The outputs are `Id` and `ARN`. These parts of AWS WAF are left out:
 - Payments (`MonetizationConfig` and the action `Monetize`). Deploy keeps a configuration that you made elsewhere
 - `ApplicationConfig`, and the older members `ExcludedRules`, `LoginPath`, `PayloadType`, `UsernameField` and `PasswordField` of a managed rule group
 
-Your own rule groups have no resource yet. Make them outside Notation, and refer to them by ARN. For an [IP set](#ip-set) or a [regex pattern set](#regex-pattern-set), use the output `ARN` of its resource.
+To refer to a [rule group](#rule-group), an [IP set](#ip-set) or a [regex pattern set](#regex-pattern-set), use the output `ARN` of its resource.
 
 ## Protect a resource
 
@@ -172,6 +175,134 @@ AWS WAF can need several minutes until a new web ACL is ready to use. Deploy tri
 Create fails if the resource already has a web ACL, even the same one. Otherwise a later destroy could remove the protection that another team set up. If a deploy stopped while it made the association, check the web ACL in AWS WAF, and remove the resource from it before you deploy again.
 
 Both parameters are required, and deploy refuses to change them. AWS documents only for Envoy proxies that it swaps the web ACL of a resource without a gap. Change the rules of the web ACL in place where you can. To move a resource to another web ACL, remove the association and deploy, then add one for the new web ACL. The resource has no protection in between.
+
+## Logging
+
+This configuration writes the requests that the web ACL from above blocks to a log group:
+
+```ts [infra/firewall.ts]
+import { WAFV2LoggingConfiguration } from "@notation/aws/resources/wafv2";
+
+new WAFV2LoggingConfiguration("firewall:logs", {
+  config: {
+    ResourceArn: firewall.outputRef("ARN"),
+    LogDestinationConfigs: [
+      // The name must start with aws-waf-logs-, and the ARN has no :* at the end
+      "arn:aws:logs:eu-west-2:123456789012:log-group:aws-waf-logs-shop",
+    ],
+    RedactedFields: [{ SingleHeader: { Name: "authorization" } }],
+    LoggingFilter: {
+      DefaultBehavior: "DROP",
+      Filters: [
+        {
+          Behavior: "KEEP",
+          Requirement: "MEETS_ANY",
+          Conditions: [{ ActionCondition: { Action: "BLOCK" } }],
+        },
+      ],
+    },
+  },
+});
+```
+
+**The logs contain the headers and the query string of each request, and these can hold secrets of your users.** Use `RedactedFields` for the ones that the logs must leave out: a `SingleHeader`, the `UriPath`, the `QueryString` or the `Method`. AWS WAF takes no other part. Redacted fields still appear in the samples of requests that AWS WAF keeps.
+
+- Create fails if the web ACL already has a logging configuration, and deploy never takes it over.
+- `ResourceArn` can't change. The other settings can.
+- Deploy leaves the filter of AWS WAF as it is if your code never sets `LoggingFilter`. If you remove it from your code, the logs keep all requests.
+- **Deploy refuses to change or delete a configuration that AWS Firewall Manager has taken over.** Logs for Amazon Security Lake are a separate configuration, which this resource doesn't manage.
+- Destroy turns logging off. The logs that were already written stay.
+
+## Rule group
+
+A rule group holds rules that several web ACLs can use. Its rules look the same as those of a web ACL:
+
+```ts [infra/firewall.ts]
+import { WAFV2RuleGroup } from "@notation/aws/resources/wafv2";
+
+export const adminRules = new WAFV2RuleGroup("firewall:admin-rules", {
+  config: {
+    Name: "shop-admin",
+    Scope: "REGIONAL",
+    Capacity: 50, // <- can't change later
+    VisibilityConfig: metrics("shop-admin"),
+    Rules: [
+      {
+        Name: "admin-pages",
+        Priority: 1,
+        Action: { Block: {} },
+        Statement: {
+          ByteMatchStatement: {
+            SearchString: "/admin",
+            PositionalConstraint: "STARTS_WITH",
+            FieldToMatch: { UriPath: {} },
+            TextTransformations: [{ Priority: 0, Type: "NONE" }],
+          },
+        },
+        VisibilityConfig: metrics("admin-pages"),
+      },
+    ],
+  },
+});
+```
+
+A rule of a web ACL then refers to the group, and takes an `OverrideAction`:
+
+```ts
+{
+  Name: "admin",
+  Priority: 3,
+  OverrideAction: { None: {} },
+  Statement: {
+    RuleGroupReferenceStatement: { ARN: adminRules.outputRef("ARN") },
+  },
+  VisibilityConfig: metrics("admin"),
+},
+```
+
+`Capacity` is how many capacity units the rules can need, up to 5,000. **Choose a value with room for more rules**, because `Capacity`, `Name` and `Scope` can't change.
+
+Each change sends the whole set of rules, so a rule that isn't in your code is removed. A change applies to every web ACL that uses the group. The [limits for secrets](#secrets-in-rules) are those of a web ACL.
+
+A rule group can't refer to another rule group, including a managed one. Notation doesn't check this, so AWS WAF refuses it during the deploy.
+
+AWS WAF refuses to delete a rule group while a web ACL uses it, also one in another account. Deploy waits for some minutes and then stops with an error. Payments (`MonetizationConfig`) are left out, and deploy keeps a configuration that you made elsewhere.
+
+The outputs are `Id`, `ARN` and `LabelNamespace`, which AWS WAF puts before each label that the rules add.
+
+## Share a rule group
+
+This policy lets another account use the rule group in its own web ACLs:
+
+```ts [infra/firewall.ts]
+import { WAFV2PermissionPolicy } from "@notation/aws/resources/wafv2";
+
+new WAFV2PermissionPolicy("firewall:share-admin-rules", {
+  config: {
+    ResourceArn: adminRules.outputRef("ARN"),
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "111122223333" },
+          Action: [
+            "wafv2:CreateWebACL",
+            "wafv2:UpdateWebACL",
+            "wafv2:PutFirewallManagerRuleGroups",
+          ],
+        },
+      ],
+    },
+  },
+});
+```
+
+AWS WAF needs these three actions in each statement. `wafv2:GetRuleGroup` is optional and lets the other account read the rules. Deploy refuses any other action, `Resource`, and `"*"` as the principal. It also refuses `Condition`, because AWS doesn't document one here.
+
+Create fails if the rule group already has a policy, and deploy never takes it over. Each change replaces the whole policy, and `ResourceArn` can't change.
+
+**If you remove an account or destroy the policy, that account can't add the rule group to a web ACL any more.** AWS doesn't document what happens to the web ACLs that already use it.
 
 ## IP set
 
@@ -249,9 +380,12 @@ Deploy needs these actions of `wafv2`:
 | :--- | :--- |
 | Web ACL | `CreateWebACL`, `GetWebACL`, `UpdateWebACL`, `DeleteWebACL`, `ListTagsForResource`, `TagResource` and `UntagResource` |
 | Association | `AssociateWebACL`, `GetWebACLForResource`, `GetWebACL` and `DisassociateWebACL` |
+| Logging | `PutLoggingConfiguration`, `GetLoggingConfiguration` and `DeleteLoggingConfiguration` |
+| Rule group | `CreateRuleGroup`, `GetRuleGroup`, `UpdateRuleGroup`, `DeleteRuleGroup`, `ListTagsForResource`, `TagResource` and `UntagResource` |
+| Permission policy | `PutPermissionPolicy`, `GetPermissionPolicy` and `DeletePermissionPolicy` |
 | IP set | `CreateIPSet`, `GetIPSet`, `UpdateIPSet` and `DeleteIPSet` |
 | Regex pattern set | `CreateRegexPatternSet`, `GetRegexPatternSet`, `UpdateRegexPatternSet` and `DeleteRegexPatternSet` |
 | Both sets | `ListTagsForResource`, `TagResource` and `UntagResource` |
 | API key | `CreateAPIKey`, `ListAPIKeys` and `DeleteAPIKey` |
 
-An association also needs an action of the service that it protects, such as `elasticloadbalancing:SetWebAcl`, `apigateway:SetWebACL` or `appsync:SetWebACL`. A web ACL with Bedrock guardrails needs `iam:PassRole` on the role.
+The first logging configuration of an account also needs `iam:CreateServiceLinkedRole`, and logging needs the permissions of the destination, such as `logs:CreateLogDelivery`. An association also needs an action of the service that it protects, such as `elasticloadbalancing:SetWebAcl`, `apigateway:SetWebACL` or `appsync:SetWebACL`. A web ACL with Bedrock guardrails needs `iam:PassRole` on the role.

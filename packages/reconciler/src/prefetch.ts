@@ -10,7 +10,8 @@ import {
   validateParams,
 } from "@notation/resource";
 import { scrubError } from "@notation/utils";
-import { messageScrubber, scrubFailure } from "./sensitive";
+import { messageScrubber, revealForCall, scrubFailure } from "./sensitive";
+import { readPlanParams } from "./sensitive-outputs";
 import type { ReconcilerEventEmitter } from "./events";
 import { getDependencyIds } from "./plan";
 
@@ -122,7 +123,7 @@ export async function prefetchSources({
   for (const resource of resources.filter(canPrefetch)) {
     // A `~state` ref resolves through `recordedOutputs`, and is unknown when
     // its target has no record.
-    const params = await resource.planParams({ recordedOutputs });
+    const params = await readPlanParams(resource, { recordedOutputs });
     if (containsUnknownAfterApply(params)) continue;
     await validateParams(resource, params, point);
     const group = groups.get(resource.prefetch) ?? {
@@ -130,7 +131,10 @@ export async function prefetchSources({
       schema: resource.schema,
       sources: [],
     };
-    group.sources.push({ id: resource.id, params });
+    group.sources.push({
+      id: resource.id,
+      params: revealForCall(resource, params),
+    });
     groups.set(resource.prefetch, group);
   }
 

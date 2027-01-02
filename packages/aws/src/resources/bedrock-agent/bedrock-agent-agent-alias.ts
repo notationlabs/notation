@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BedrockAgentAgentAliasKey = {
   AgentId: string;
@@ -272,10 +276,16 @@ export const BedrockAgentAgentAlias = bedrockAgentAgentAlias
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "Description",
+            ]);
             try {
-              await bedrockAgent.updateAgentAlias(updateRequest(key, params));
+              await bedrockAgent.updateAgentAlias(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update BedrockAgentAgentAlias",

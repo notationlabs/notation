@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { securityAgentClient } from "src/resources/securityagent/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SecurityAgentAgentSpaceKey = {
   AgentSpaceId: string;
@@ -251,11 +255,19 @@ export const SecurityAgentAgentSpace = securityAgentAgentSpace
         throw new Error(
           "AWS doesn't say how an update removes CodeReviewSettings. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "AwsResources",
+        "CodeReviewSettings",
+      ]);
       const securityAgent = securityAgentClient();
       try {
-        await securityAgent.updateAgentSpace(updateRequest(key, params));
+        await securityAgent.updateAgentSpace(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

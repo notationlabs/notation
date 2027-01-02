@@ -18,6 +18,10 @@ import {
 import { ivsChatClient } from "src/resources/ivschat/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IVSChatLoggingConfigurationKey = {
   Arn: string;
@@ -258,12 +262,16 @@ export const IVSChatLoggingConfiguration = ivsChatLoggingConfiguration
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "LoggingConfigurationName",
+            ]);
             try {
               await ivsChat.updateLoggingConfiguration(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update IVSChatLoggingConfiguration",

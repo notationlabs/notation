@@ -192,7 +192,9 @@ const readOutput = async (key: EC2WindowsFastLaunchKey) => {
  * Untested. Replacement is disabled. Configure pre-provisioned snapshots for
  * faster launches from a Windows AMI. Deploy reads the resource before it
  * creates it, and refuses one that exists. If someone else creates it between
- * the read and the create, deploy overwrites it or takes it over.
+ * the read and the create, deploy overwrites it or takes it over. An update
+ * might remove a value that someone sets outside deploy for LaunchTemplate, if
+ * the config leaves it out.
  *
  * Follows the blueprint `aws/ec2/windows-fast-launch` at version 1.1.0.
  */

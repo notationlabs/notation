@@ -214,6 +214,38 @@ describe("ECSService", () => {
     expect(disabled).not.toHaveProperty("vpcLatticeConfigurations");
   });
 
+  it("keeps the settings that someone else has made", async () => {
+    const outside = {
+      enableExecuteCommand: true,
+      enableECSManagedTags: true,
+      propagateTags: "SERVICE",
+      healthCheckGracePeriodSeconds: 30,
+    };
+    await deploy();
+    Object.assign(service!, outside);
+    await deploy({ DesiredCount: 1 });
+    expect(service).toMatchObject({ desiredCount: 1, ...outside });
+  });
+
+  it("doesn't keep a grace period without a load balancer", async () => {
+    const LoadBalancers = [
+      { targetGroupArn: "arn:group", containerName: "web", containerPort: 80 },
+    ];
+    await deploy({ LoadBalancers });
+    service!.healthCheckGracePeriodSeconds = 30;
+    await deploy();
+    expect(service!.healthCheckGracePeriodSeconds).toBe(0);
+  });
+
+  it("resets a setting that the last deploy had", async () => {
+    await deploy({ EnableExecuteCommand: true, PropagateTags: "SERVICE" });
+    await deploy();
+    expect(service).toMatchObject({
+      enableExecuteCommand: false,
+      propagateTags: "NONE",
+    });
+  });
+
   it("sends a setting again after an update with an unknown outcome", async () => {
     await deploy(settings);
     const update = answers.UpdateService!;

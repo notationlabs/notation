@@ -1,5 +1,9 @@
 import { afterAll, expect, it } from "vitest";
-import { ResourceNotFoundError } from "@notation/resource";
+import {
+  ResourceNotFoundError,
+  ResourceOperationPendingError,
+  type ResourceOperationContext,
+} from "@notation/resource";
 import { Api } from "src/resources/api-gateway/api";
 import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
@@ -7,6 +11,24 @@ import { Route } from "src/resources/api-gateway/route";
 import { Stage } from "src/resources/api-gateway/stage";
 import { getAwsAccountId } from "src/resources/context";
 import { describeE2e, region, runPrefix } from "../e2e";
+
+/** Calls `operation` until it doesn't end pending, as the reconciler does. */
+async function settle(
+  operation: (context: ResourceOperationContext) => Promise<unknown>,
+): Promise<void> {
+  let context: ResourceOperationContext = {};
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await operation(context);
+      return;
+    } catch (error) {
+      if (!ResourceOperationPendingError.is(error)) throw error;
+      context = error.callbackContext ?? {};
+      await new Promise((done) => setTimeout(done, error.retryAfterMs));
+    }
+  }
+  throw new Error("The operation stayed pending");
+}
 
 // Calls the operations of the resources directly, on one HTTP API that the
 // test creates. Deleting the API deletes everything else that the test
@@ -126,11 +148,13 @@ describeE2e("API Gateway resources", () => {
       StageVariables: { a: "1 -._~:/?#&=,*@", b: "2" },
     });
 
-    await stage.update!(
-      key,
-      { StageVariables: { a: "1" }, AutoDeploy: undefined } as any,
-      { ...key, StageVariables: { a: "1" } },
-      {} as any,
+    await settle((context) =>
+      stage.update!(
+        key,
+        { StageVariables: { a: "1" }, AutoDeploy: undefined } as any,
+        { ...key, StageVariables: { a: "1" } },
+        context as any,
+      ),
     );
 
     const read = (await stage.read!(key)) as Record<string, unknown>;

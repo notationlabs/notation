@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { dataZoneClient } from "src/resources/datazone/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DataZoneAssetKey = {
   DomainId: string;
@@ -287,6 +291,8 @@ const readOutput = async (key: DataZoneAssetKey) => {
 /**
  * Untested. Replacement is disabled. A catalog inventory entry owned by a
  * project. DataZone tracks revisions and can publish a revision as a listing.
+ * An update might remove a value that someone sets outside deploy for
+ * FormsInput, PredictionConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/datazone/asset` at version 1.0.0.
  */
@@ -347,12 +353,18 @@ export const DataZoneAsset = dataZoneAsset
           "PredictionConfiguration" in patch
         ) {
           if (done < 1) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "TypeRevision",
+              "Description",
+              "GlossaryTerms",
+            ]);
             try {
               await dataZone.createAssetRevision(
-                createAssetRevisionRequest(key, params),
+                createAssetRevisionRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
           }
         }

@@ -2,11 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { eventContext } from "../events";
 import {
   containsUnknownAfterApply,
-  deployLookup,
   isCredentialMarker,
   isCredentialRef,
   isCredentialSource,
-  resolveOutputRefs,
   validateParams,
   type BaseCredentialSource,
   type BaseResource,
@@ -15,7 +13,6 @@ import {
   type ResourceGroupRef,
 } from "@notation/resource";
 import { isCreatingRecord } from "@notation/state";
-import { scrubError } from "@notation/utils";
 import {
   getCredentialVersion,
   holdCredential,
@@ -24,6 +21,8 @@ import {
 import { emitErrorEvent, emitLifecycleEvent } from "../operations";
 import { getDependencyIds, hasSameEdges } from "../plan";
 import { assertSameType } from "../resource-type";
+import { messageScrubber, recordedConfig, scrubCallError } from "../sensitive";
+import { readPlanParams } from "../sensitive-outputs";
 import { canPrefetch, prefetchedFor } from "../prefetch";
 import {
   dependsOnCreation,
@@ -32,7 +31,7 @@ import {
   replacementSourceError,
 } from "../sources";
 import { mustPropagate } from "./graph";
-import { openStateSession, sameGroup } from "./reconcile";
+import { openStateSession, readParamsStep, sameGroup } from "./reconcile";
 import { durableEmitter, type DurableStepRunner } from "./step";
 import type { CheckedSource, DeployContext } from "./types";
 
@@ -67,9 +66,9 @@ export async function* reconcileSource(
   const record =
     session.node && !isCreatingRecord(session.node) ? session.node : undefined;
 
-  const params = yield* step.run("params", () =>
-    source.getParams({ recordedOutputs: opts.recordedOutputs }),
-  );
+  const params = yield* readParamsStep(step, source, {
+    recordedOutputs: opts.recordedOutputs,
+  });
   await validateParams(source, params, "deploy");
   const dependsOn = getDependencyIds(source);
 
@@ -101,7 +100,8 @@ export async function* reconcileSource(
   const group = (record?.group ?? null) as ResourceGroupRef | null;
   const rewrite =
     record &&
-    (!hasSameEdges(record, dependsOn) ||
+    (session.unhidden ||
+      !hasSameEdges(record, dependsOn) ||
       record.provider !== source.provider ||
       !sameGroup(group, source.group));
   if (!opts.dryRun && (decision !== "noop" || rewrite)) {
@@ -113,7 +113,7 @@ export async function* reconcileSource(
       kind: "credential-source",
       lastOperation: decision === "create" ? "create" : "update",
       lastOperationAt: new Date().toISOString(),
-      config: resolveOutputRefs(source.config, deployLookup) as DurableObject,
+      config: recordedConfig(source, params),
       params: source.toState(params),
       output: source.toState(output),
       dependsOn,
@@ -155,7 +155,10 @@ export async function* loadSourceCredential(
       holdCredential(value, version);
     }
   } catch (error) {
-    const scrubbed = scrubError(error);
+    const scrubbed = scrubCallError(
+      error,
+      messageScrubber(source.schema, source.output),
+    );
     yield* emitErrorEvent(event, "load", scrubbed, { credential: name });
     throw scrubbed;
   }
@@ -184,7 +187,7 @@ export async function* checkReplacementSources(
         const params = yield* scope.run(
           "params",
           async () =>
-            (await source.planParams({
+            (await readPlanParams(source, {
               recordedOutputs: opts.recordedOutputs,
             })) as DurableObject,
         );

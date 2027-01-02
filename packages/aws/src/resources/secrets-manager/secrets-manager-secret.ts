@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { secretsManagerClient } from "src/resources/secrets-manager/client";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type SecretsManagerSecretKey = {
   ARN: string;
@@ -212,10 +216,18 @@ export const SecretsManagerSecret = secretsManagerSecret
         );
       const secretsManager = secretsManagerClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "KmsKeyId",
+          "Type",
+        ]);
         try {
-          await secretsManager.updateSecret(updateRequest(key, params));
+          await secretsManager.updateSecret(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

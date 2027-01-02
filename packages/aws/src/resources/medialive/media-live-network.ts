@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MediaLiveNetworkKey = {
   Id: string;
@@ -234,10 +238,18 @@ export const MediaLiveNetwork = mediaLiveNetwork
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "IpPools",
+              "Name",
+              "Routes",
+            ]);
             try {
-              await mediaLive.updateNetwork(updateRequest(key, params));
+              await mediaLive.updateNetwork(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update MediaLiveNetwork", context, {
               updated: true,

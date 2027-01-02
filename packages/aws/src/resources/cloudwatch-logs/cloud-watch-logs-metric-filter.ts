@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudWatchLogsMetricFilterKey = {
   LogGroupName: string;
@@ -267,12 +271,19 @@ export const CloudWatchLogsMetricFilter = cloudWatchLogsMetricFilter
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "FieldSelectionCriteria",
+        "EmitSystemFieldDimensions",
+      ]);
       const cloudWatchLogs = cloudWatchLogsClient();
       try {
-        await cloudWatchLogs.putMetricFilter(updateRequest(key, params));
+        await cloudWatchLogs.putMetricFilter(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

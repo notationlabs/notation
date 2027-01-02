@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/workspaces/ip-group",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateRulesOfIpGroup"],
+  "unordered": {
+    "UserRules": "Each rule only allows a range of addresses, so the order of the rules has no meaning."
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException for CreateIpGroup. The request has no idempotency token.",
+  "deletionRefused": "Remove the group from GroupIds of every directory first."
+}

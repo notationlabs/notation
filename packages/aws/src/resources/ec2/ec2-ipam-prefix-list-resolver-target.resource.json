@@ -16,7 +16,8 @@
       "external": true
     },
     "DesiredVersion": {
-      "rejectClear": "AWS doesn't say how to remove DesiredVersion."
+      "rejectClear": "AWS doesn't say how to remove DesiredVersion.",
+      "notSentBack": "AWS can refuse it while TrackLatestVersion is on."
     }
   },
   "waitForDelete": true,

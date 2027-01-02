@@ -9,6 +9,15 @@
   "fields": {
     "account_id": {
       "rejectReplace": "An allow policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "is_recipient": {
+      "notSentBack": "It is deprecated. is_exempt_recipient has the same meaning."
+    },
+    "is_sender": {
+      "notSentBack": "It is deprecated. is_trusted_sender has the same meaning."
+    },
+    "is_spoof": {
+      "notSentBack": "It is deprecated. is_acceptable_sender has the same meaning."
     }
   }
 }

@@ -10,6 +10,10 @@ import type {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { observability } from "src/api/observability";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ObservabilityIssueAutomationKey = {
   AccountId: string;
@@ -172,6 +176,24 @@ const readParams = (output: NonNullable<GetIssueAutomationOutput>) => ({
   Service: output.automation?.service,
 });
 
+const readOutput = async (key: ObservabilityIssueAutomationKey) => {
+  let output: GetIssueAutomationOutput | undefined;
+  try {
+    output = await observability.getIssueAutomation(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, observability.getIssueAutomation);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "ObservabilityIssueAutomation was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A rule that sends a Workers issue to a
  * notification destination when the issue meets a trigger condition.
@@ -204,28 +226,31 @@ export const ObservabilityIssueAutomation = observabilityIssueAutomation
     },
 
     read: async (key) => {
-      let output: GetIssueAutomationOutput | undefined;
-      try {
-        output = await observability.getIssueAutomation(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, observability.getIssueAutomation);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ObservabilityIssueAutomation was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "AfterInactivitySeconds",
+          "AfterOccurrences",
+          "Enabled",
+          "AutomationName",
+          "Service",
+        ],
+        [["AfterOccurrences", "AfterInactivitySeconds"]],
+      );
       try {
-        await observability.updateIssueAutomation(updateRequest(key, params));
+        await observability.updateIssueAutomation(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

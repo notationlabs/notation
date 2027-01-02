@@ -18,6 +18,10 @@ import {
 import { ivsClient } from "src/resources/ivs/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IvsFailoverSlateConfigurationKey = {
   Arn: string;
@@ -251,12 +255,16 @@ export const IvsFailoverSlateConfiguration = ivsFailoverSlateConfiguration
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "FailoverSlateConfigurationName",
+            ]);
             try {
               await ivs.updateFailoverSlateConfiguration(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update IvsFailoverSlateConfiguration",

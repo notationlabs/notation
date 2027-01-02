@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -287,10 +291,16 @@ export const RDSEventSubscription = rdsEventSubscription
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "SourceType",
+            ]);
             try {
-              await rds.modifyEventSubscription(updateRequest(key, params));
+              await rds.modifyEventSubscription(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update RDSEventSubscription",

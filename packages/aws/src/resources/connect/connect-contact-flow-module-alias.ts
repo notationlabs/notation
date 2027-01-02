@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { connectClient } from "src/resources/connect/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ConnectContactFlowModuleAliasKey = {
   InstanceId: string;
@@ -153,6 +157,25 @@ const readParams = (
   Name: output.ContactFlowModuleAlias?.Name,
 });
 
+const readOutput = async (key: ConnectContactFlowModuleAliasKey) => {
+  let output: DescribeContactFlowModuleAliasOutput | undefined;
+  const connect = connectClient();
+  try {
+    output = await connect.describeContactFlowModuleAlias(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, connect.describeContactFlowModuleAlias);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "ConnectContactFlowModuleAlias was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates a named alias that points to a
  * specific version of a contact flow module.
@@ -182,21 +205,7 @@ export const ConnectContactFlowModuleAlias = connectContactFlowModuleAlias
     },
 
     read: async (key) => {
-      let output: DescribeContactFlowModuleAliasOutput | undefined;
-      const connect = connectClient();
-      try {
-        output = await connect.describeContactFlowModuleAlias(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, connect.describeContactFlowModuleAlias);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "ConnectContactFlowModuleAlias was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -205,11 +214,17 @@ export const ConnectContactFlowModuleAlias = connectContactFlowModuleAlias
         throw new Error(
           "Connect might keep the old description. Set another one instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+      ]);
       const connect = connectClient();
       try {
-        await connect.updateContactFlowModuleAlias(updateRequest(key, params));
+        await connect.updateContactFlowModuleAlias(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

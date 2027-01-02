@@ -13,7 +13,8 @@
     },
     "LaunchTemplate": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove LaunchTemplate."
+      "rejectClear": "AWS doesn't say how to remove LaunchTemplate.",
+      "notSentBack": "AWS accepts either the name or the ID of the launch template, and the read can return both."
     },
     "ResourceType": {
       "required": true

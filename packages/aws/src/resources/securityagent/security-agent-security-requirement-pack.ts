@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { securityAgentClient } from "src/resources/securityagent/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -124,6 +128,25 @@ const readParams = (output: NonNullable<GetSecurityRequirementPackOutput>) => ({
   Status: output.status,
 });
 
+const readOutput = async (key: SecurityAgentSecurityRequirementPackKey) => {
+  let output: GetSecurityRequirementPackOutput | undefined;
+  const securityAgent = securityAgentClient();
+  try {
+    output = await securityAgent.getSecurityRequirementPack(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, securityAgent.getSecurityRequirementPack);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "SecurityAgentSecurityRequirementPack was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A pack of security requirements shared
  * across agent spaces in an account.
@@ -154,26 +177,7 @@ export const SecurityAgentSecurityRequirementPack =
       },
 
       read: async (key) => {
-        let output: GetSecurityRequirementPackOutput | undefined;
-        const securityAgent = securityAgentClient();
-        try {
-          output = await securityAgent.getSecurityRequirementPack(
-            keyRequest(key),
-          );
-        } catch (error) {
-          const known = matchError(
-            error,
-            securityAgent.getSecurityRequirementPack,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "SecurityAgentSecurityRequirementPack was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
@@ -182,13 +186,18 @@ export const SecurityAgentSecurityRequirementPack =
           throw new Error(
             "AWS doesn't say how an update removes Description. Set it to another value instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "Status",
+        ]);
         const securityAgent = securityAgentClient();
         try {
           await securityAgent.updateSecurityRequirementPack(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

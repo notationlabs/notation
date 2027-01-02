@@ -37,6 +37,8 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitFields`                                         | The fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                                 |
 | `omitEvidence`                                       | For each whole field in `omitFields`, the evidence that an update keeps its value, if the blueprint doesn't say. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                      |
 | `sendBack`                                           | For AWS, each whole field in `omitFields` that an update reads and sends back, with the evidence that the read returns all of it. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                     |
+| `exclusive`                                          | Pairs of settings that an update can't send together. See [settings that the config leaves out](#settings-that-the-config-leaves-out)                                                                                                                                                     |
+| `emptyWhenUnset`                                     | For AWS, each object in which a read returns `{}` for a member that isn't set, with the evidence. The read then leaves out such members                                                                                                                                                   |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
 | `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
@@ -333,6 +335,35 @@ An update that takes the members one by one might keep the old value of a member
 Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
 
 Cloudflare takes an entry of a list without its ID for a new entry. If the entries have an ID that the config can't give, such as the policies of an API token, an update could give every entry a new ID. Codegen refuses that list, unless each entry refers to another resource that identifies it.
+
+## Settings that the config leaves out
+
+Deploy compares only the settings that the config has, or that have a `default`. If someone sets another one outside deploy, the plan doesn't show it, and an update would remove it without a sign. So an update reads the resource first, and sends back each setting that:
+
+- the config doesn't have,
+- the last deploy didn't have either, and no interrupted one might have set, and
+- the service returns with a value.
+
+Codegen does this by itself for each update, unless the blueprint says `onOmittedFields: "kept"`. It never does it for a setting with a secret inside, with a part that the blueprint doesn't say the read returns, or with a part in `omitFields` that the update might take. The description of the resource then names the setting.
+
+If the service refuses the update, the error names the settings that were sent back, and hides their values. Two decisions avoid a refusal that you can foresee:
+
+```json
+"exclusive": [["WorkerType", "MaxCapacity"]],
+"fields": {
+  "AllocatedCapacity": { "notSentBack": "AWS has deprecated it. MaxCapacity has the same meaning." }
+}
+```
+
+`exclusive` has pairs that the service refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and the service returns both, it sends only the first. If the config has just removed one of them, it sends neither, because the service can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that is deprecated, that repeats another one, that a read returns in an old state while a change waits, or that the service accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
+
+The meaning of a setting can depend on another one. For example, the method of a health monitor depends on its type. Set `sentBackWith` to the path of that other setting. The update then leaves the value out if it changes the other setting, and the description of the resource says so:
+
+```json
+"fields": {
+  "method": { "sentBackWith": "type" }
+}
+```
 
 ## Lists without an order
 

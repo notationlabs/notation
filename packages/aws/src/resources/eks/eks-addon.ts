@@ -19,6 +19,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EKSAddonKey = {
   ClusterName: string;
@@ -203,7 +207,9 @@ const readOutput = async (key: EKSAddonKey) => {
 };
 
 /**
- * An EKS-managed installation of operational software on a cluster.
+ * An EKS-managed installation of operational software on a cluster. An update
+ * might remove a value that someone sets outside deploy for
+ * PodIdentityAssociations, if the config leaves it out.
  *
  * Follows the blueprint `aws/eks/addon` at version 1.0.0.
  */
@@ -260,10 +266,15 @@ export const EKSAddon = eksAddon.defineSchema(eksAddonItems).defineOperations({
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "ServiceAccountRoleArn",
+            "ConfigurationValues",
+          ]);
           try {
-            await eks.updateAddon(updateRequest(key, params));
+            await eks.updateAddon(updateRequest(key, { ...params, ...unset }));
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update EKSAddon", context, {
             updated: true,

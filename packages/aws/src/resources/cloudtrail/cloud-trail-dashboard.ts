@@ -19,6 +19,10 @@ import {
 import { cloudTrailClient } from "src/resources/cloudtrail/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -253,11 +257,18 @@ export const CloudTrailDashboard = cloudTrailDashboard
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "RefreshSchedule",
+            "Widgets",
+          ]);
           const cloudTrail = cloudTrailClient();
           try {
-            await cloudTrail.updateDashboard(updateRequest(key, params));
+            await cloudTrail.updateDashboard(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update CloudTrailDashboard", context, {
             updated: true,

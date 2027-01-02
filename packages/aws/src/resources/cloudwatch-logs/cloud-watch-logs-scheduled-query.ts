@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type CloudWatchLogsScheduledQueryKey = {
   ScheduledQueryArn: string;
@@ -469,10 +473,23 @@ export const CloudWatchLogsScheduledQuery = cloudWatchLogsScheduledQuery
         );
       const cloudWatchLogs = cloudWatchLogsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "LogGroupIdentifiers",
+          "Timezone",
+          "StartTimeOffset",
+          "EndTimeOffset",
+          "DestinationConfiguration",
+          "ScheduleStartTime",
+          "ScheduleEndTime",
+        ]);
         try {
-          await cloudWatchLogs.updateScheduledQuery(updateRequest(key, params));
+          await cloudWatchLogs.updateScheduledQuery(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

@@ -865,7 +865,18 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. An Autonomous Database Serverless instance
- * reached through an ODB network.
+ * reached through an ODB network. An update might remove a value that someone
+ * sets outside deploy for DisplayName, DbName, AdminPassword, ComputeCount,
+ * DataStorageSizeInTBs, DataStorageSizeInGBs, DbWorkload, IsAutoScalingEnabled,
+ * IsAutoScalingForStorageEnabled, LicenseModel, DbVersion, DatabaseEdition,
+ * StandbyAllowlistedIpsSource, AutonomousMaintenanceScheduleType,
+ * BackupRetentionPeriodInDays, ByolComputeCountLimit, CpuCoreCount,
+ * CustomerContactsToSendToOCI, PrivateEndpointIp, PrivateEndpointLabel,
+ * ResourcePoolLeaderId, ResourcePoolSummary, ScheduledOperations,
+ * StandbyAllowlistedIps, AllowlistedIps, IsBackupRetentionLocked,
+ * IsLocalDataGuardEnabled, IsMtlsConnectionRequired, DbToolsDetails,
+ * EncryptionKeyProvider, EncryptionKeyConfiguration, AdminPasswordSource,
+ * AdminPasswordSourceConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/odb/autonomous-database` at version 1.0.0.
  */

@@ -20,6 +20,10 @@ import { codeBuildClient } from "src/resources/codebuild/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -494,11 +498,24 @@ export const CodeBuildFleet = codeBuildFleet
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "ComputeConfiguration",
+            "ScalingConfiguration",
+            "OverflowBehavior",
+            "VpcConfig",
+            "ProxyConfiguration",
+            "ImageId",
+            "FleetServiceRole",
+            "Tags",
+          ]);
           const codeBuild = codeBuildClient();
           try {
-            await codeBuild.updateFleet(updateRequest(key, params));
+            await codeBuild.updateFleet(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update CodeBuildFleet", context, {
             updated: true,

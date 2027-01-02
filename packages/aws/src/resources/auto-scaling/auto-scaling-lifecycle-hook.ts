@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { autoScalingClient } from "src/resources/auto-scaling/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -280,11 +284,19 @@ export const AutoScalingLifecycleHook = autoScalingLifecycleHook
         throw new Error(
           "AWS doesn't say how to remove NotificationMetadata. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "RoleARN",
+        "NotificationTargetARN",
+        "NotificationMetadata",
+      ]);
       const autoScaling = autoScalingClient();
       try {
-        await autoScaling.putLifecycleHook(updateRequest(key, params));
+        await autoScaling.putLifecycleHook(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -6,10 +6,14 @@ Systems Manager stores the configuration values that your apps read, and runs co
 | :--- | :--- | :--- |
 | [`SystemsManagerParameter`](#parameter) | A value in Parameter Store | |
 | [`SystemsManagerDocument`](#document) | The steps of a command or a runbook | **Untested** |
+| [`SystemsManagerDocumentPermission`](#document-permission) | Which accounts can use a document | **Untested** |
 | [`SystemsManagerAssociation`](#association) | Which servers run a document, and when | **Untested** |
 | [`SystemsManagerMaintenanceWindow`](#maintenance-window) | The hours in which Systems Manager can run tasks | **Untested** |
 | [`SystemsManagerMaintenanceWindowTarget`](#maintenance-window-target) | The servers that the tasks of a window run on | **Untested** |
+| [`SystemsManagerMaintenanceWindowTask`](#maintenance-window-task) | What a window runs | **Untested** |
 | [`SystemsManagerPatchBaseline`](#patch-baseline) | The rules for which patches a server gets | **Untested** |
+| [`SystemsManagerPatchGroupRegistration`](#patch-group) | The baseline for a group of servers | **Untested** |
+| [`SystemsManagerDefaultPatchBaseline`](#default-patch-baseline) | The baseline for all other servers of a system | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production servers first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
 
@@ -61,7 +65,7 @@ export const stripeParameter = new SystemsManagerParameter("stripe-key", {
 });
 ```
 
-**State stores a `Value` that you write as plain text in the config.** Plans and logs hide it.
+If you write a `Value` as plain text in the config instead, the state has a [hash](../../core/state.md#secret-values) of it. Plans and logs hide it.
 
 ### Change a parameter
 
@@ -144,7 +148,7 @@ AWS can't change a version of a document. So deploy makes a new version, waits u
 
 ### Delete a document
 
-**Deleting a document deletes all of its versions.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. They refuse to delete a document that an [association](#association) still uses, because AWS could delete the association with it. AWS also refuses to delete a document that you share with other accounts.
+**Deleting a document deletes all of its versions.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. They refuse to delete a document that an [association](#association) still uses, because AWS could delete the association with it. AWS also refuses to delete a document that you [share with other accounts](#document-permission).
 
 Deploy fails if the account already has a document with the name. If a deploy stops while it creates a document, the next one refuses the name too. Delete the document only if that deploy made it.
 
@@ -164,7 +168,36 @@ Deploy fails if the account already has a document with the name. If a deploy st
 | `Attachments` | Up to 20 places where AWS finds the files of the document. Each has a `Key`, one entry in `Values`, and can have a `Name` |
 | `Tags` | Up to 50 tags as an object |
 
-The outputs are `DefaultVersion` and `LatestVersion`. Notation doesn't share documents, and refuses the type `ApplicationConfigurationSchema`, because AWS deletes such a document only by force.
+The outputs are `DefaultVersion` and `LatestVersion`. Notation refuses the type `ApplicationConfigurationSchema`, because AWS deletes such a document only by force.
+
+## Document permission
+
+A document permission shares a document with other AWS accounts, which can then read and run it. This one shares it with two accounts:
+
+```ts [infra/restart.ts]
+import { SystemsManagerDocumentPermission } from "@notation/aws/resources/ssm";
+
+export const sharing = new SystemsManagerDocumentPermission("restart-sharing", {
+  config: {
+    Name: restart.outputRef("Name"),
+    AccountIds: ["111122223333", "444455556666"],
+  },
+});
+```
+
+**`AccountIds` is the whole list.** If someone shares the document with another account, the next deploy removes that account. Each account can use the default version of the document. Notation can't share another version, and doesn't notice if someone else does.
+
+**`Public: true` shares the document with every AWS account**, so anyone can read the steps of all its versions. Set it in place of `AccountIds`. Deploy refuses `"All"` in `AccountIds`, so that a document is never public by mistake.
+
+Deploy fails if the document is already shared, because those accounts could lose access. Stop sharing it in Systems Manager first.
+
+**A delete stops all sharing of the document**, also with accounts that someone else added. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first.
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. The name of a document of your account. Can't change |
+| `AccountIds` | Up to 1,000 account IDs with 12 digits |
+| `Public` | `true` to share the document with everyone |
 
 ## Association
 
@@ -233,7 +266,7 @@ export const sundayNight = new SystemsManagerMaintenanceWindow("sunday-night", {
 });
 ```
 
-Add the servers with a [maintenance window target](#maintenance-window-target). Notation has no resource for the tasks of a window yet. Register them with another tool, and use the output `WindowId`. **You lose the targets and tasks when you delete the window**, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
+Add the servers with a [maintenance window target](#maintenance-window-target). Then add what to run with a [maintenance window task](#maintenance-window-task). **You lose the targets and tasks when you delete the window**, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
 
 Notation doesn't manage whether the window is enabled. An update keeps the current setting.
 
@@ -270,7 +303,7 @@ export const shopServers = new SystemsManagerMaintenanceWindowTarget(
 );
 ```
 
-Use the output `WindowTargetId` when you register a task with another tool.
+A [task](#maintenance-window-task) uses the output `WindowTargetId`.
 
 | Parameter | Description |
 | :--- | :--- |
@@ -286,6 +319,91 @@ Deploy can change `Name`, `Description` and `OwnerInformation`, but refuses to r
 **AWS refuses to delete a target that a task still uses.** Change or remove the task first.
 
 If a deploy stops while it creates a target, AWS might have registered it although Notation has no record of it. Look at the targets of the window before you deploy again, and remove the one that you don't need.
+
+## Maintenance window task
+
+A task is what a window runs: a command, an Automation runbook, a Lambda function or a Step Functions state machine. This one restarts the shop on one server after the other:
+
+```ts [infra/maintenance.ts]
+import { SystemsManagerMaintenanceWindowTask } from "@notation/aws/resources/ssm";
+
+export const restartTask = new SystemsManagerMaintenanceWindowTask(
+  "restart-task",
+  {
+    config: {
+      WindowId: sundayNight.outputRef("WindowId"),
+      Name: "restart-shop",
+      TaskType: "RUN_COMMAND",
+      TaskArn: "AWS-RunShellScript",
+      Targets: [
+        {
+          Key: "WindowTargetIds",
+          Values: [shopServers.outputRef("WindowTargetId")],
+        },
+      ],
+      MaxConcurrency: "1",
+      MaxErrors: "0", // <- stops after the first error
+      TaskInputFile: "infra/restart-input.json",
+    },
+  },
+);
+```
+
+`TaskInputFile` has the parameters of the document:
+
+```json [infra/restart-input.json]
+{ "commands": ["systemctl restart shop"] }
+```
+
+### Task input
+
+The input of a task can contain a secret, and AWS returns it as plain text to everyone who can read the task. So state never has the input. Set it in one of two ways:
+
+| Parameter | Use it for | What state has |
+| :--- | :--- | :--- |
+| `TaskInputFile` | A file in your project, relative to its root | The path and a SHA-256 hash of the text |
+| `TaskInput` | A secret, from a [credential source](../../core/secrets.md#external-sources). Deploy refuses plain text | The version of the credential |
+
+**Don't put a secret in the file**, because the hash can help someone to guess a short one. Keep it in a [`SecureString`](#store-a-secret) where you can, and read it in the task.
+
+The text depends on `TaskType`:
+
+| `TaskType` | `TaskArn` | Input |
+| :--- | :--- | :--- |
+| `"RUN_COMMAND"` | The name or ARN of a document | The parameters as JSON, with a list of texts for each |
+| `"AUTOMATION"` | The name or ARN of a runbook | The parameters as JSON, with a list of texts for each |
+| `"LAMBDA"` | The ARN of a function | The payload, up to 4,096 bytes |
+| `"STEP_FUNCTIONS"` | The ARN of a state machine | The input, up to 4,096 bytes |
+
+Deploy notices when someone changes the input of a `TaskInputFile`, and sets it back. **It can't notice that for a `TaskInput`.** It keeps the changed input until the credential has a new version. If your code has no input, an update keeps the one that someone else set.
+
+Notation doesn't manage the `ClientContext` of a Lambda task, `LoggingInfo` or the old `TaskParameters`. An update keeps them, and nothing shows the values of `ClientContext` and `TaskParameters` in plans, logs or state.
+
+### Change or delete a task
+
+Deploy changes a task in place, except `WindowId` and `TaskType`. It keeps settings that someone else added, and removes a setting that you remove from your code.
+
+Two tasks of a window can have the same name in AWS. Deploy refuses that, so that an interrupted deploy doesn't register the task twice. If a deploy stops while it creates a task, the next one refuses the name too. Remove the task from the window only if that deploy made it.
+
+**If you delete a task, you lose the input that someone set outside Notation.** Deploy and destroy ask you to approve that first.
+
+| Parameter | Description |
+| :--- | :--- |
+| `WindowId` | Required. The maintenance window. Can't change |
+| `Name` | Required. 3 to 128 letters, digits and `_-.`. No other task of the window can have it |
+| `TaskType` | Required. See the table above. Can't change |
+| `TaskArn` | Required. What to run |
+| `Targets` | Up to 5 selectors. The `Key` is `WindowTargetIds` or `InstanceIds`. A `RUN_COMMAND` task needs it |
+| `MaxConcurrency`, `MaxErrors` | How many targets run at once, and how many errors stop the task. A number or a percentage, such as `"10%"`. Required with `Targets`, and not allowed without |
+| `TaskInput`, `TaskInputFile` | The [input](#task-input) |
+| `TaskInvocationParameters` | More settings, in a member for the type: `RunCommand`, `Automation`, `Lambda` or `StepFunctions` |
+| `ServiceRoleArn` | The role of the task. Systems Manager uses its own role by default |
+| `Priority` | The task with the lowest number runs first. Defaults to 0 |
+| `CutoffBehavior` | `"CANCEL_TASK"` stops a running task at the cutoff. Defaults to `"CONTINUE_TASK"` |
+| `AlarmConfiguration` | A CloudWatch alarm that stops the task |
+| `Description` | Up to 128 characters |
+
+The output is `WindowTaskId`.
 
 ## Patch baseline
 
@@ -312,7 +430,7 @@ export const linuxPatches = new SystemsManagerPatchBaseline("linux-patches", {
 });
 ```
 
-Notation doesn't register the baseline for a patch group or make it the default. Do that with another tool, and use the output `BaselineId`. AWS refuses to delete a baseline that is registered for a patch group, so remove the registration first.
+A new baseline does nothing until you register it for a [patch group](#patch-group), or make it the [default](#default-patch-baseline). Both use its output `BaselineId`. AWS refuses to delete a baseline that is registered for a patch group.
 
 Deploy refuses a change of `OperatingSystem`, because AWS can't change it. Declare a new baseline instead.
 
@@ -331,18 +449,74 @@ Deploy refuses a change of `OperatingSystem`, because AWS can't change it. Decla
 | `Description` | Up to 1,024 characters |
 | `Tags` | Up to 50 tags as an object |
 
+## Patch group
+
+A patch group is a name for some of your servers. A server is in the group if its tag `PatchGroup` or `Patch Group` has that name. This registers the baseline for the group `shop`:
+
+```ts [infra/patches.ts]
+import { SystemsManagerPatchGroupRegistration } from "@notation/aws/resources/ssm";
+
+export const shopPatches = new SystemsManagerPatchGroupRegistration(
+  "shop-patches",
+  {
+    config: {
+      BaselineId: linuxPatches.outputRef("BaselineId"),
+      PatchGroup: "shop",
+    },
+  },
+);
+```
+
+`BaselineId` and `PatchGroup` are both required, and neither can change. `BaselineId` has to be an ID such as `pb-0123456789abcdef0`, so Notation can't register a baseline of AWS, which has an ARN.
+
+A group can have one baseline for each operating system. Deploy fails if the group already has one for that system, also if it is the same. After a delete, the servers of the group use the default baseline of their operating system.
+
+## Default patch baseline
+
+The default baseline applies to the servers of an operating system that are in no [patch group](#patch-group). AWS has one of its own for each system. This uses yours instead:
+
+```ts [infra/patches.ts]
+import { SystemsManagerDefaultPatchBaseline } from "@notation/aws/resources/ssm";
+
+export const linuxDefault = new SystemsManagerDefaultPatchBaseline(
+  "linux-default",
+  {
+    config: {
+      OperatingSystem: "AMAZON_LINUX_2023",
+      BaselineId: linuxPatches.outputRef("BaselineId"),
+    },
+  },
+);
+```
+
+Declare it once for each operating system in an account and region. It changes which patches all of those servers get.
+
+**Deploy fails if someone has already chosen another default than that of AWS.** If yours can take its place, set `Replaces` to the ID of that baseline. Deploy only reads `Replaces` when it creates the resource, so you can remove it afterwards. If a deploy stops while it sets the default, set `Replaces` to your own baseline.
+
+After that, deploy sets your baseline back if someone chooses another one. **A delete goes back to the baseline of AWS**, and not to another one that was the default before. If someone else has chosen another default, the delete leaves it.
+
+| Parameter | Description |
+| :--- | :--- |
+| `OperatingSystem` | Required. Such as `"AMAZON_LINUX_2023"`. Can't change |
+| `BaselineId` | Required. The ID of a baseline for this operating system, or the ARN of one of AWS |
+| `Replaces` | The baseline that is the default before the create, and that yours takes the place of |
+
 ## AWS permissions
 
 Deploy needs these `ssm` actions for each resource that you use:
 
 | Resource | Actions |
 | :--- | :--- |
-| All except the maintenance window target | `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource` |
+| Parameter, document, association, maintenance window and patch baseline | `AddTagsToResource`, `ListTagsForResource`, `RemoveTagsFromResource` |
 | Parameter | `PutParameter`, `GetParameter`, `DescribeParameters`, `DeleteParameter` |
 | Document | `CreateDocument`, `DescribeDocument`, `GetDocument`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `DeleteDocument`, `ListAssociations` |
+| Document permission | `DescribeDocumentPermission`, `ModifyDocumentPermission` |
 | Association | `CreateAssociation`, `DescribeAssociation`, `ListAssociations`, `UpdateAssociation`, `DeleteAssociation` |
 | Maintenance window | `CreateMaintenanceWindow`, `GetMaintenanceWindow`, `UpdateMaintenanceWindow`, `DeleteMaintenanceWindow` |
 | Maintenance window target | `RegisterTargetWithMaintenanceWindow`, `DescribeMaintenanceWindowTargets`, `UpdateMaintenanceWindowTarget`, `DeregisterTargetFromMaintenanceWindow` |
+| Maintenance window task | `RegisterTaskWithMaintenanceWindow`, `DescribeMaintenanceWindowTasks`, `GetMaintenanceWindowTask`, `UpdateMaintenanceWindowTask`, `DeregisterTaskFromMaintenanceWindow` |
 | Patch baseline | `CreatePatchBaseline`, `GetPatchBaseline`, `UpdatePatchBaseline`, `DeletePatchBaseline` |
+| Patch group | `RegisterPatchBaselineForPatchGroup`, `DescribePatchGroups`, `DeregisterPatchBaselineForPatchGroup` |
+| Default patch baseline | `RegisterDefaultPatchBaseline`, `GetDefaultPatchBaseline`, `GetPatchBaseline`, `DescribePatchBaselines` |
 
-The `AssociationDispatchAssumeRole` of an association needs `iam:PassRole` for that role. A `SecureString` with your own KMS key also needs permission to encrypt and decrypt with that key.
+The `AssociationDispatchAssumeRole` of an association needs `iam:PassRole` for that role. So do the `ServiceRoleArn` and the role for notifications of a maintenance window task. A `SecureString` with your own KMS key also needs permission to encrypt and decrypt with that key.

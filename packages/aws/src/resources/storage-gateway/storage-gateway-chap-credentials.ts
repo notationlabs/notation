@@ -167,7 +167,9 @@ const readOutput = async (key: StorageGatewayChapCredentialsKey) => {
  * Untested. Replacement is disabled. Mutual CHAP credentials scoped to an iSCSI
  * target and initiator. Deploy reads the resource before it creates it, and
  * refuses one that exists. If someone else creates it between the read and the
- * create, deploy overwrites it or takes it over.
+ * create, deploy overwrites it or takes it over. An update might remove a value
+ * that someone sets outside deploy for SecretToAuthenticateTarget, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/storage-gateway/chap-credentials` at version 1.0.0.
  */

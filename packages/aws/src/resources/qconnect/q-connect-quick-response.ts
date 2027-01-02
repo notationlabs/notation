@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type QConnectQuickResponseKey = {
   KnowledgeBaseId: string;
@@ -390,10 +394,22 @@ export const QConnectQuickResponse = qConnectQuickResponse
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "ContentType",
+              "GroupingConfiguration",
+              "Description",
+              "ShortcutKey",
+              "IsActive",
+              "Channels",
+              "Language",
+            ]);
             try {
-              await qInConnect.updateQuickResponse(updateRequest(key, params));
+              await qInConnect.updateQuickResponse(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update QConnectQuickResponse",

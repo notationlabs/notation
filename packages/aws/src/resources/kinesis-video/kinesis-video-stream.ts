@@ -21,6 +21,10 @@ import {
 } from "src/resources/utils/errors";
 import { kinesisVideoClient } from "src/resources/kinesis-video/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -300,12 +304,17 @@ export const KinesisVideoStream = kinesisVideoStream
         const done = typeof context?.done === "number" ? context.done : 0;
         if ("DeviceName" in patch || "MediaType" in patch) {
           if (done < 1) {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DeviceName",
+              "MediaType",
+            ]);
             try {
               await kinesisVideo.updateStream(
-                updateStreamRequest(key, params, await readOutput(key)),
+                updateStreamRequest(key, { ...params, ...unset }, current),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update KinesisVideoStream", context, {
               done: 1,

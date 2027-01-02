@@ -9,6 +9,10 @@ import type {
 } from "@notation/blueprints-cloudflare/waf-detections";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { wafDetections } from "src/api/waf-detections";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type LeakedCredentialDetectionKey = {
   ZoneId: string;
@@ -106,6 +110,26 @@ const readParams = (
   Username: output.username,
 });
 
+const readOutput = async (key: LeakedCredentialDetectionKey) => {
+  let output: GetLeakedCredentialDetectionOutput | undefined;
+  try {
+    output = await wafDetections.getLeakedCredentialDetection(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, wafDetections.getLeakedCredentialDetection) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("LeakedCredentialDetection was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Rules language expressions that tell
  * leaked credentials detection where to find the username and password in a
@@ -135,36 +159,21 @@ export const LeakedCredentialDetection = leakedCredentialDetection
     },
 
     read: async (key) => {
-      let output: GetLeakedCredentialDetectionOutput | undefined;
-      try {
-        output = await wafDetections.getLeakedCredentialDetection(
-          keyRequest(key),
-        );
-      } catch (error) {
-        const known =
-          matchError(error, wafDetections.getLeakedCredentialDetection) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "LeakedCredentialDetection was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Password",
+      ]);
       try {
         await wafDetections.updateLeakedCredentialDetection(
-          updateRequest(key, params),
+          updateRequest(key, { ...params, ...unset }),
         );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

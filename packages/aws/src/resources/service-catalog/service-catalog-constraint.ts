@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { serviceCatalogClient } from "src/resources/service-catalog/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ServiceCatalogConstraintKey = {
   ConstraintId: string;
@@ -196,7 +200,7 @@ export const ServiceCatalogConstraint = serviceCatalogConstraint
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -207,11 +211,17 @@ export const ServiceCatalogConstraint = serviceCatalogConstraint
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "Description",
+          ]);
           const serviceCatalog = serviceCatalogClient();
           try {
-            await serviceCatalog.updateConstraint(updateRequest(key, params));
+            await serviceCatalog.updateConstraint(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update ServiceCatalogConstraint",

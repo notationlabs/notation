@@ -17,6 +17,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -454,6 +458,23 @@ const readParams = (output: NonNullable<GetCrawlerOutput>) => ({
   CatalogId: output.Crawler?.CatalogId,
 });
 
+const readOutput = async (key: GlueCrawlerKey) => {
+  let output: GetCrawlerOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getCrawler(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getCrawler);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueCrawler was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A crawler definition that discovers
  * schemas and writes metadata to the Data Catalog.
@@ -464,16 +485,14 @@ export const GlueCrawler = glueCrawler
   .defineSchema(glueCrawlerItems)
   .defineOperations({
     create: async (params) => {
-      const glue = glueClient();
-      try {
-        await glue.getCrawler(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing GlueCrawler.");
-      } catch (error) {
-        const known = matchError(error, glue.getCrawler);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const glue = glueClient();
       try {
         await glue.createCrawler(createRequest(params));
       } catch (error) {
@@ -484,28 +503,28 @@ export const GlueCrawler = glueCrawler
     },
 
     read: async (key) => {
-      let output: GetCrawlerOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getCrawler(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getCrawler);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GlueCrawler was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "DatabaseName",
+        "Description",
+        "Schedule",
+        "Classifiers",
+        "TablePrefix",
+        "LineageConfiguration",
+        "LakeFormationConfiguration",
+        "Configuration",
+        "CrawlerSecurityConfiguration",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateCrawler(updateRequest(key, params));
+        await glue.updateCrawler(updateRequest(key, { ...params, ...unset }));
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

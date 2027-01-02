@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -468,7 +472,10 @@ const readTags = async (target: string) => {
 
 /**
  * A regional Amazon DocumentDB storage volume and the configuration shared by
- * its database instances.
+ * its database instances. An update might remove a value that someone sets
+ * outside deploy for VpcSecurityGroupIds, MasterUserPassword,
+ * ManageMasterUserPassword, MasterUserSecretKmsKeyId, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/docdb/db-cluster` at version 1.0.0.
  */
@@ -627,10 +634,25 @@ export const DocDBCluster = docDBCluster
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "BackupRetentionPeriod",
+              "DBClusterParameterGroupName",
+              "EngineVersion",
+              "Port",
+              "PreferredBackupWindow",
+              "PreferredMaintenanceWindow",
+              "StorageType",
+              "ServerlessV2ScalingConfiguration",
+              "NetworkType",
+              "CopyTagsToSnapshot",
+            ]);
             try {
-              await docDB.modifyDBCluster(updateRequest(key, params));
+              await docDB.modifyDBCluster(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting("the service to update DocDBCluster", context, {
               updated: true,

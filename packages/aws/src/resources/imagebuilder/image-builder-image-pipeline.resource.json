@@ -57,5 +57,6 @@
       "clearByOmission": true
     }
   },
-  "name": "ImageBuilderImagePipeline"
+  "name": "ImageBuilderImagePipeline",
+  "exclusive": [["imageRecipeArn", "containerRecipeArn"]]
 }

@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -475,7 +479,9 @@ const readOutput = async (key: MediaLiveInputKey) => {
 
 /**
  * Untested. Replacement is disabled. Configures a source for MediaLive
- * channels, including endpoints for push or pull delivery.
+ * channels, including endpoints for push or pull delivery. An update might
+ * remove a value that someone sets outside deploy for Destinations, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/medialive/input` at version 1.0.0.
  */
@@ -570,10 +576,25 @@ export const MediaLiveInput = mediaLiveInput
         );
       const mediaLive = mediaLiveClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "InputDevices",
+          "SecurityGroups",
+          "MediaConnectFlows",
+          "Name",
+          "RoleArn",
+          "Sources",
+          "SrtSettings",
+          "MulticastSettings",
+          "Smpte2110ReceiverGroupSettings",
+          "SdiSources",
+        ]);
         try {
-          await mediaLive.updateInput(updateRequest(key, params));
+          await mediaLive.updateInput(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

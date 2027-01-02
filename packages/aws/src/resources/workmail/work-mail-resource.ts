@@ -18,6 +18,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { workMailClient } from "src/resources/workmail/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -231,11 +235,18 @@ export const WorkMailResource = workMailResource
         throw new Error(
           "AWS doesn't document how to remove this setting. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "HiddenFromGlobalAddressList",
+      ]);
       const workMail = workMailClient();
       try {
-        await workMail.updateResource(updateRequest(key, params));
+        await workMail.updateResource(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

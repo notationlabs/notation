@@ -1,0 +1,354 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateWebAppInput,
+  UpdateWebAppInput,
+  DescribeWebAppOutput,
+} from "@notation/blueprints-aws-transfer";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { transferFamilyClient } from "src/resources/transfer/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { IAMIdentityCenterApplicationInstance } from "src/resources/sso-admin/iam-identity-center-application";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
+
+const values = (
+  await optionalPackage(
+    "transfer",
+    () => import("@notation/blueprints-aws-transfer/web-app"),
+  )
+).values;
+
+export type TransferFamilyWebAppKey = {
+  WebAppId: string;
+};
+
+export type TransferFamilyWebAppCreateParams = {
+  IdentityProviderDetails: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["IdentityProviderDetails"]["value"]
+  >;
+  AccessEndpoint?: string;
+  WebAppUnits?: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["WebAppUnits"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof transferFamilyWebAppItems)["Tags"]["value"]>;
+  WebAppEndpointPolicy?: (typeof values)["WebAppEndpointPolicy"][number];
+  EndpointDetails?: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["EndpointDetails"]["value"]
+  >;
+};
+
+export type TransferFamilyWebAppUpdateParams = {
+  IdentityProviderDetails: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["IdentityProviderDetails"]["value"]
+  >;
+  AccessEndpoint?: string;
+  WebAppUnits?: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["WebAppUnits"]["value"]
+  >;
+  EndpointDetails?: v.InferOutput<
+    (typeof transferFamilyWebAppItems)["EndpointDetails"]["value"]
+  >;
+};
+
+export type TransferFamilyWebAppReadResult = {
+  Arn?: string;
+  WebAppEndpoint?: string;
+  EndpointType?: (typeof values)["EndpointType"][number];
+};
+
+export type TransferFamilyWebAppSchema = {
+  Key: TransferFamilyWebAppKey;
+  CreateParams: TransferFamilyWebAppCreateParams;
+  UpdateParams: TransferFamilyWebAppUpdateParams;
+  ReadResult: TransferFamilyWebAppReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type TransferFamilyWebAppDependencies = {
+  iAMRole: IAMRoleInstance;
+  iAMIdentityCenterApplication: IAMIdentityCenterApplicationInstance;
+  eC2Subnet: EC2SubnetInstance;
+  eC2VPC: EC2VpcInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  eC2VPCEndpoint: EC2VpcEndpointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns WebAppId.
+// TODO: depend on aws/sso-admin/instance, which has no resource in the package
+//   yet.
+const transferFamilyWebApp = resource<TransferFamilyWebAppSchema>({
+  type: "aws/transfer/TransferFamilyWebApp",
+  provider: "@notation/aws/resources/transfer",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const transferFamilyWebAppItems = {
+  /** Returns a unique identifier for the web app. */
+  WebAppId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: IdentityProviderDetails.IdentityCenterConfig.InstanceArn: check: 10
+  //   to 1224 characters, matching
+  //   ^arn:[\w-]+:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$.
+  // TODO: IdentityProviderDetails.IdentityCenterConfig.Role: check: 20 to 2048
+  //   characters, matching ^arn:.*role/\S+$.
+  // TODO: IdentityProviderDetails.IdentityCenterConfig.ApplicationArn: an
+  //   output inside an input value, left out.
+  /** You can provide a structure that contains the details for the identity provider to use with your web app. */
+  IdentityProviderDetails: {
+    propertyType: "param",
+    presence: "required",
+    value: v.strictObject({
+      /** A structure that describes the values to use for the IAM Identity Center settings when you create a web app. */
+      IdentityCenterConfig: v.object({
+        /**
+         * The Amazon Resource Name (ARN) for the IAM Identity Center used for the web app.
+         *
+         * Constraint: 10 to 1224 characters, matching ^arn:[\w-]+:sso:::instance/(sso)?ins-[a-zA-Z0-9-.]{16}$
+         */
+        InstanceArn: v.optional(v.string()),
+        /**
+         * The IAM role in IAM Identity Center used for the web app.
+         *
+         * Constraint: 20 to 2048 characters, matching ^arn:.*role/\S+$
+         */
+        Role: v.optional(v.string()),
+      }),
+    }),
+  },
+  // TODO: check: 1 to 1024 characters.
+  /**
+   * The AccessEndpoint is the URL that you provide to your users for them to interact with the Transfer Family web app.
+   *
+   * Constraint: 1 to 1024 characters
+   */
+  AccessEndpoint: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: WebAppUnits.Provisioned: check: at least 1.
+  /** A union that contains the value for number of concurrent connections or the user sessions on your web app. */
+  WebAppUnits: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.strictObject({
+      /**
+       * An integer that represents the number of units for your desired number of concurrent connections, or the number of user sessions on your web app at the same time.
+       *
+       * Constraint: at least 1
+       */
+      Provisioned: v.pipe(v.number(), v.integer()),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/transfer/tag,
+  //   UntagResource of aws/transfer/tag, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  // TODO: Tags[].Key: check: 0 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  /**
+   * Key-value pairs that can be used to group and search for web apps.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name assigned to the tag that you create.
+         *
+         * Constraint: 0 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * Contains one or more values that you assigned to the key name you create.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /**
+   * Setting for the type of endpoint policy for the web app.
+   *
+   * Default: `"STANDARD"`.
+   */
+  WebAppEndpointPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.WebAppEndpointPolicy),
+  },
+  // TODO: EndpointDetails.Vpc.SecurityGroupIds: check: each entry 11 to 20
+  //   characters, each entry matching ^sg-[0-9a-f]{8,17}$.
+  // TODO: EndpointDetails.Vpc.IpAddressType: VPC web apps default to dual-stack
+  //   for backward compatibility. Update the web app to change the endpoint
+  //   between IPv4 and dual-stack.
+  // TODO: EndpointDetails.Vpc.VpcEndpointId: an output inside an input value,
+  //   left out.
+  /** The endpoint configuration for the web app. */
+  EndpointDetails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.strictObject({
+      /** The VPC configuration for hosting the web app endpoint within a VPC. */
+      Vpc: v.object({
+        /** The list of subnet IDs within the VPC where the web app endpoint will be deployed. */
+        SubnetIds: v.optional(v.array(v.string())),
+        /** The identifier of the VPC where the web app endpoint will be hosted. */
+        VpcId: v.optional(v.string()),
+        /**
+         * The list of security group IDs that control access to the web app endpoint.
+         *
+         * Constraint: each entry 11 to 20 characters, each entry matching ^sg-[0-9a-f]{8,17}$
+         */
+        SecurityGroupIds: v.optional(v.array(v.string())),
+        /** The IP address type for the web app's VPC endpoint. */
+        IpAddressType: v.optional(
+          v.picklist(values["EndpointDetails.Vpc.IpAddressType"]),
+        ),
+      }),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the web app. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The WebAppEndpoint is the unique URL for your Transfer Family web app. */
+  WebAppEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of endpoint hosting the web app. */
+  EndpointType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.EndpointType),
+  },
+} as const;
+
+const createRequest = (
+  params: TransferFamilyWebAppCreateParams,
+): CreateWebAppInput => ({
+  IdentityProviderDetails: params.IdentityProviderDetails,
+  AccessEndpoint: params.AccessEndpoint,
+  WebAppUnits: params.WebAppUnits,
+  Tags: params.Tags,
+  WebAppEndpointPolicy: params.WebAppEndpointPolicy,
+  EndpointDetails: params.EndpointDetails,
+});
+
+const updateRequest = (
+  key: TransferFamilyWebAppKey,
+  params: TransferFamilyWebAppUpdateParams,
+): UpdateWebAppInput => ({
+  WebAppId: key.WebAppId,
+  IdentityProviderDetails: params.IdentityProviderDetails,
+  AccessEndpoint: params.AccessEndpoint,
+  WebAppUnits: params.WebAppUnits,
+  EndpointDetails: params.EndpointDetails,
+});
+
+const keyRequest = (key: TransferFamilyWebAppKey) => ({
+  WebAppId: key.WebAppId,
+});
+
+const readParams = (output: DescribeWebAppOutput) => ({
+  IdentityProviderDetails: output.WebApp?.DescribedIdentityProviderDetails,
+  AccessEndpoint: output.WebApp?.AccessEndpoint,
+  WebAppUnits: output.WebApp?.WebAppUnits,
+  Tags: output.WebApp?.Tags,
+  WebAppEndpointPolicy: output.WebApp?.WebAppEndpointPolicy,
+  EndpointDetails: output.WebApp?.DescribedEndpointDetails,
+  Arn: output.WebApp?.Arn,
+  WebAppEndpoint: output.WebApp?.WebAppEndpoint,
+  EndpointType: output.WebApp?.EndpointType,
+});
+
+/**
+ * Provides a browser endpoint for authorized users to work with files in Amazon
+ * S3.
+ *
+ * Follows the blueprint `aws/transfer/web-app` at version 1.0.0.
+ */
+export const TransferFamilyWebApp = transferFamilyWebApp
+  .defineSchema(transferFamilyWebAppItems)
+  .defineOperations({
+    // TODO: To enable file access, assign users or groups in IAM Identity
+    //   Center and configure S3 Access Grants. Configure CORS on the buckets for
+    //   the web app origin.
+    create: async (params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        const output = await transferFamily.createWebApp(createRequest(params));
+        return { WebAppId: output.WebAppId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeWebAppOutput | undefined;
+      const transferFamily = transferFamilyClient();
+      try {
+        output = await transferFamily.describeWebApp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.describeWebApp);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("TransferFamilyWebApp was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.updateWebApp(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const transferFamily = transferFamilyClient();
+      try {
+        await transferFamily.deleteWebApp(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, transferFamily.deleteWebApp);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<TransferFamilyWebAppDependencies>()
+  .deriveParams(async () => ({}));
+
+export type TransferFamilyWebAppInstance = InstanceType<
+  typeof TransferFamilyWebApp
+>;

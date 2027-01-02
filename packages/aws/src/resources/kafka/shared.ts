@@ -6,7 +6,7 @@ import {
 import { matchError } from "@notation/blueprints-core";
 import type { DescribeClusterV2Output } from "@notation/blueprints-aws-kafka";
 import { mapToStandardError } from "src/resources/utils/errors";
-import { waitingLong } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { kafkaClient } from "./client";
 
 export type LiveCluster = DescribeClusterV2Output["ClusterInfo"];

@@ -245,7 +245,9 @@ const readOutput = async (key: QBusinessGroupKey) => {
  * Untested. Replacement is disabled. A mapping of users and nested groups to an
  * index-level or data-source-specific group. Deploy reads the resource before
  * it creates it, and refuses one that exists. If someone else creates it
- * between the read and the create, deploy overwrites it or takes it over.
+ * between the read and the create, deploy overwrites it or takes it over. An
+ * update might remove a value that someone sets outside deploy for RoleArn, if
+ * the config leaves it out.
  *
  * Follows the blueprint `aws/qbusiness/group` at version 1.0.0.
  */

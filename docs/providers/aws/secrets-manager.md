@@ -9,6 +9,8 @@ Secrets Manager stores passwords, tokens and other secrets that your apps read w
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`SecretsManagerSecret`](#secret) | A secret without its value | Tested |
+| [`SecretsManagerSecretVersion`](#secret-value) | The value of a secret | **Untested** |
+| [`SecretsManagerRotation`](#rotation) | When a Lambda function changes the value | **Untested** |
 | [`SecretsManagerResourcePolicy`](#resource-policy) | Who else can use a secret | **Untested** |
 
 Secrets Manager is an [optional service](./overview.md#optional-services), so install its package first:
@@ -33,7 +35,7 @@ export const paymentKey = new SecretsManagerSecret("payment-key", {
 });
 ```
 
-**Notation doesn't set the value of the secret.** Set it with another tool, such as `aws secretsmanager put-secret-value`. Deploy never reads or changes the value. To set a secret value from Notation, use a [`SecureString` parameter](./ssm.md#store-a-secret).
+**The new secret has no value.** Set it with a [`SecretsManagerSecretVersion`](#secret-value), or with another tool, such as `aws secretsmanager put-secret-value`.
 
 To read the secret, an app needs the permission `secretsmanager:GetSecretValue` on `paymentKey.outputRef("ARN")`.
 
@@ -64,6 +66,97 @@ Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the los
 AWS refuses to delete a secret that still has replicas, so remove them first.
 
 If someone schedules the deletion outside Notation, deploy takes the secret for deleted and tries to create it again. This fails while AWS keeps the name. Restore the secret, then deploy again.
+
+## Secret value
+
+This stores a key from an environment variable in the secret:
+
+```ts [infra/secrets.ts]
+import { SecretsManagerSecretVersion } from "@notation/aws/resources/secrets-manager";
+import { sources } from "@notation/std/resources";
+
+const source = new sources.Env("payment-key:source", {
+  config: { key: "PAYMENT_KEY", version: "1" }, // <- raise it with each new key
+});
+
+export const paymentKeyValue = new SecretsManagerSecretVersion("payment-key:value", {
+  config: {
+    SecretARN: paymentKey.outputRef("ARN"),
+    SecretString: source.credentials.value,
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `SecretARN` | Required and fixed. The whole ARN of the secret, with the 6 characters at its end |
+| `SecretString` | Required. A [credential](../../core/secrets.md) with up to 65,536 characters. Deploy refuses plain text, because the state would contain it |
+
+The output `VersionId` is the ID of the current version. Deploy never reads the value, and it isn't in the state, in plans or in logs.
+
+**A new credential stores a new version, and apps get it with their next read.** AWS keeps the version before it with the label `AWSPREVIOUS`. Don't store a new value more than once in 10 minutes for long, because a secret can have only 100 versions.
+
+Deploy doesn't replace a value that it didn't write:
+
+- The create fails if the secret already has a value.
+- **If a rotation or another tool changes the value, deploy leaves the new one in place and doesn't report it.** If you then change the credential in your code, deploy fails. Remove the resource from your code to keep the new value.
+- An update fails while a rotation is running, or after one that failed.
+
+Don't let another tool store a value during a deploy, because Secrets Manager can't refuse the second write.
+
+If a deploy is interrupted while it stores the first value, deploy again with the same value.
+
+**Destroy leaves the value in the secret.** AWS can only delete the current value together with the secret. If you remove this resource from your code and add it again later, deploy can refuse the value that it finds.
+
+The resource doesn't support `SecretBinary` or labels of your own.
+
+## Rotation
+
+A rotation calls a Lambda function on a schedule. The function changes the password, for example in a database, and stores it in the secret. AWS documents [how to write the function](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html).
+
+```ts [infra/secrets.ts]
+import { lambda } from "@notation/aws/lambda";
+import { lambda as resources } from "@notation/aws/resources";
+import { SecretsManagerRotation } from "@notation/aws/resources/secrets-manager";
+
+const rotate = lambda({ id: "rotate-key", code: { type: "file", path: "dist/rotate.js" } });
+
+const allowRotation = new resources.LambdaPermission("rotate-key:secrets-manager", {
+  config: {
+    Action: "lambda:InvokeFunction",
+    Principal: "secretsmanager.amazonaws.com",
+    SourceArn: paymentKey.outputRef("ARN"),
+  },
+  dependencies: { lambda: rotate.fn },
+});
+
+export const rotation = new SecretsManagerRotation("payment-key:rotation", {
+  config: {
+    SecretARN: paymentKey.outputRef("ARN"),
+    RotationLambdaARN: rotate.fn.outputRef("FunctionArn"),
+    RotationRules: { ScheduleExpression: "rate(30 days)", Duration: "3h" },
+  },
+});
+rotation.dependOn(allowRotation);
+rotation.dependOn(paymentKeyValue); // <- the secret's first value
+```
+
+The secret needs a value before its first rotation. If you store it with a [`SecretsManagerSecretVersion`](#secret-value), let the rotation depend on it, as here. Otherwise, the test of the function can run first and make the create of the value fail. The function's role needs permission to read and write the secret.
+
+| Parameter | Description |
+| :--- | :--- |
+| `SecretARN` | Required and fixed. The whole ARN of the secret |
+| `RotationLambdaARN` | Required. The ARN of the function |
+| `RotationRules` | Required. Either `AutomaticallyAfterDays`, from 1 to 1,000, or a `ScheduleExpression` in UTC, such as `"rate(30 days)"` or `"cron(0 3 1 * ? *)"`. The shortest interval is 4 hours. `Duration` is the length of the window in hours, such as `"3h"` |
+
+- **Deploy doesn't rotate the secret at once.** It sets the schedule, and AWS only calls the function to test it. To rotate now, run `aws secretsmanager rotate-secret`. After a change of the schedule, AWS can still make a rotation that the old one had planned.
+- Deploy fails if the secret already has a rotation. It puts back a schedule or a function that someone changed, and turns a canceled rotation on again. **Don't let another tool set up a rotation during a deploy.**
+- **Deploy and destroy refuse to change or cancel a rotation while one is running**, or after one that failed. The database could already have a password that only the version with the label `AWSPENDING` contains. Wait, or finish the rotation yourself and remove the label.
+- After destroy, the secret keeps its value, and nothing changes it anymore.
+- Once `Duration` is set, deploy can change it but not remove it. Without it, deploy can't see a duration that someone else set. Deploy keeps that duration while the schedule in your code stays the same. With a new schedule, AWS might reset it.
+- If a deploy is interrupted during the create, the next one refuses the rotation that it finds. Cancel it if it is yours, then deploy again.
+
+The resource only supports rotation by a Lambda function. It doesn't support secrets that a partner rotates, or that an AWS service such as RDS manages.
 
 ## Resource policy
 
@@ -105,6 +198,8 @@ AWS checks `BlockPublicPolicy` only when deploy writes the policy, and never ret
 ## AWS permissions
 
 Deploy needs these `secretsmanager` permissions: `CreateSecret`, `DescribeSecret`, `UpdateSecret`, `DeleteSecret`, `TagResource` and `UntagResource`. Replicas in other Regions also need `ReplicateSecretToRegions`, and a copy from another account needs `PutResourcePolicy`.
+
+A secret value needs `PutSecretValue` and `DescribeSecret`. A rotation needs `RotateSecret`, `CancelRotateSecret` and `DescribeSecret`, and `lambda:InvokeFunction` on the function.
 
 A resource policy needs `PutResourcePolicy`, `GetResourcePolicy` and `DeleteResourcePolicy`.
 

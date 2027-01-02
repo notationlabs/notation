@@ -1,15 +1,13 @@
 import {
   assertImmutableOutputs,
   assertRequiredOutputs,
-  deployLookup,
   onlyReplaceChanges,
-  resolveOutputRefs,
   type BaseResource,
-  type DurableObject,
 } from "@notation/resource";
 import {
   type StepRunner,
   type UpdateResourceParams,
+  callProvider,
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
@@ -21,6 +19,7 @@ import {
 } from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
 import { recentUpdates } from "../read-lag";
+import { recordedConfig, revealForCall } from "../sensitive";
 import { recordMutation } from "./deferred-checks";
 import {
   getCredentialOutputs,
@@ -55,20 +54,20 @@ export async function* updateResourceOperation(
       async (context) => {
         const sent = getSentVersions(params.resourceParams);
         try {
-          await params.resource.update!(
-            params.resource.key,
+          const reveal = (values: Record<string, unknown>) =>
             revealCredentials(
-              params.patch,
+              revealForCall(params.resource, values),
               params.resource,
               params.recordedParams,
+            );
+          await callProvider(params, async () =>
+            params.resource.update!(
+              params.resource.key,
+              reveal(params.patch),
+              reveal(params.resourceParams),
+              getOperationState(params.resource),
+              context,
             ),
-            revealCredentials(
-              params.resourceParams,
-              params.resource,
-              params.recordedParams,
-            ),
-            getOperationState(params.resource),
-            context,
           );
         } catch (error) {
           throw markSentVersions(error, sent);
@@ -116,11 +115,9 @@ export async function* updateResourceOperation(
         ...(typeof result?.updatedAt === "number"
           ? recentUpdates(params, result.updatedAt)
           : {}),
-        config: (params.config ??
-          resolveOutputRefs(
-            params.resource.config,
-            deployLookup,
-          )) as DurableObject,
+        config:
+          params.config ??
+          recordedConfig(params.resource, params.resourceParams),
         params: params.resource.toState(params.resourceParams),
         output: params.resource.toState(output),
         dependsOn: params.dependsOn,

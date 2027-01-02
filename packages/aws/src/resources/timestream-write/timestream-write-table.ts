@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -318,10 +322,17 @@ export const TimestreamWriteTable = timestreamWriteTable
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "RetentionProperties",
+              "MagneticStoreWriteProperties",
+            ]);
             try {
-              await timestreamWrite.updateTable(updateRequest(key, params));
+              await timestreamWrite.updateTable(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update TimestreamWriteTable",

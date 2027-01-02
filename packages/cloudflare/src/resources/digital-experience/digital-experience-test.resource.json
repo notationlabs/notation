@@ -15,7 +15,8 @@
       "name": "TestName"
     },
     "target_policies": {
-      "external": true
+      "external": true,
+      "sentBackWith": "targeted"
     },
     "targeted": {
       "required": true

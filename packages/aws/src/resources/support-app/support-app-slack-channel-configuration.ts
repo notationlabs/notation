@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { supportAppClient } from "src/resources/support-app/client";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -286,13 +290,17 @@ export const SupportAppSlackChannelConfiguration =
           throw new Error(
             "It isn't known what AWS does when an update leaves out the channel name. Set another value instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "ChannelName",
+        ]);
         const supportApp = supportAppClient();
         try {
           await supportApp.updateSlackChannelConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

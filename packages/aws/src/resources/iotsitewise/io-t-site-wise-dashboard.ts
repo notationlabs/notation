@@ -22,6 +22,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IoTSiteWiseDashboardKey = {
   DashboardId: string;
@@ -230,10 +234,16 @@ export const IoTSiteWiseDashboard = ioTSiteWiseDashboard
         );
       const ioTSiteWise = ioTSiteWiseClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "DashboardDescription",
+        ]);
         try {
-          await ioTSiteWise.updateDashboard(updateRequest(key, params));
+          await ioTSiteWise.updateDashboard(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

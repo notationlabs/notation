@@ -1,6 +1,6 @@
 # AWS DynamoDB
 
-Amazon DynamoDB stores items in tables and finds each item by its key. Notation manages a table with its indexes and settings as one low-level resource, `dynamodb.Table`. It can also make a [backup](#backups) of a table. It doesn't read or write items.
+Amazon DynamoDB stores items in tables and finds each item by its key. Notation manages a table with its indexes and settings as one low-level resource, `dynamodb.Table`. It can also make a [backup](#backups) of a table. Separate resources manage a table's [policy](#resource-policy), its [Kinesis stream](#send-changes-to-kinesis), [Contributor Insights](#contributor-insights) and [legacy global tables](#legacy-global-tables). It doesn't read or write items.
 
 For AWS credential and region setup, see [AWS Overview](./overview.md).
 
@@ -182,6 +182,117 @@ AWS charges for a backup for as long as it exists. The backup leaves out the tag
 
 If a deploy stops while it makes a backup, look for an extra backup in DynamoDB before you deploy again. Backup names aren't unique, so the next deploy can make a second one.
 
+## Resource policy
+
+> `DynamoDBResourcePolicy` is **Untested**. It only follows AWS's documentation, and Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`.
+
+A resource policy says who else can use a table and its indexes, such as another AWS account:
+
+```ts [infra/orders.ts]
+new dynamodb.DynamoDBResourcePolicy("orders-policy", {
+  config: {
+    ResourceArn: ordersTable.outputRef("TableArn"),
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "123456789012" },
+          Action: ["dynamodb:GetItem", "dynamodb:Query"],
+          Resource: ordersTable.outputRef("TableArn"),
+        },
+      ],
+    },
+  },
+});
+```
+
+- A table has one policy, so put all statements in one resource. A stream has its own policy. To manage it, use the ARN of the stream as `ResourceArn`.
+- **Deploy never overwrites a policy that it didn't write.** It tells DynamoDB to refuse the first write if there is a policy. If a deploy stops during that write, the next one refuses the policy too. Delete it only if that deploy wrote it.
+- If someone changes the policy outside Notation, the next deploy writes yours again.
+- DynamoDB refuses a policy that gives public access. It can also refuse one that would stop you from changing the policy later. Notation doesn't use the option that forces such a policy.
+- DynamoDB blocks the next change of a policy for 15 seconds, and a new policy takes some time to apply. Deploy waits if DynamoDB asks it to, but it doesn't check that the policy applies.
+- Removing the policy takes away the access that it gave.
+- If you delete a role that the policy names, the next deploy tries to write the policy again, and DynamoDB refuses it. Remove the role from the policy too.
+
+## Send changes to Kinesis
+
+> `DynamoDBKinesisStreamingDestination` is **Untested**. It only follows AWS's documentation, and Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`.
+
+This resource sends each change to the items of a table to a Kinesis data stream in the same account and region:
+
+```ts [infra/orders.ts]
+new dynamodb.DynamoDBKinesisStreamingDestination("orders-changes", {
+  config: {
+    TableName: ordersTable.outputRef("TableName"),
+    StreamArn: "arn:aws:kinesis:eu-west-1:123456789012:stream/orders",
+  },
+});
+```
+
+- **A table sends its changes to one stream at a time.** Deploy refuses a table that already has an active stream, and refuses to change `StreamArn` or `TableName`. To move to another stream, remove the resource and deploy, and then declare it with the new stream.
+- **The stream misses the changes that are made while the resource is off.** DynamoDB doesn't send them later.
+- `ApproximateCreationDateTimePrecision` is `"MILLISECOND"` or `"MICROSECOND"`, and defaults to `"MILLISECOND"`. DynamoDB allows three changes of it in 24 hours.
+- If DynamoDB can't use the stream, deploy fails with its reason. DynamoDB reports a stream that doesn't exist as a missing permission. Fix the cause and deploy again.
+- If someone disables the destination outside Notation, the next deploy enables it again.
+- Records can arrive more than once and in another order. DynamoDB skips a record that is larger than the stream allows.
+- AWS charges for the change records and for the stream.
+
+## Contributor Insights
+
+> `DynamoDBContributorInsights` is **Untested**. It only follows AWS's documentation, and Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`.
+
+Contributor Insights shows which keys of a table are used and throttled most:
+
+```ts [infra/orders.ts]
+new dynamodb.DynamoDBContributorInsights("orders-insights", {
+  config: {
+    TableName: ordersTable.outputRef("TableName"),
+    ContributorInsightsMode: "THROTTLED_KEYS",
+  },
+});
+```
+
+**The graphs show the values of your keys as plain text** to everyone who can read CloudWatch in the account. Don't turn it on if a key holds private data, such as an email address.
+
+- `IndexName` turns it on for a global secondary index instead. The table and each index need their own resource. Both names are fixed.
+- `ContributorInsightsMode` is `"ACCESSED_AND_THROTTLED_KEYS"`, the default, or `"THROTTLED_KEYS"`.
+- AWS charges for each CloudWatch rule that DynamoDB makes, and for its events. A table can have up to four rules.
+- Deploy refuses a table or index for which it is already on. If a deploy stops while it turns it on, turn it off in DynamoDB and deploy again.
+- **Removing the resource deletes the CloudWatch rules.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first, because AWS doesn't say whether you can still see their history.
+
+## Legacy global tables
+
+> `DynamoDBGlobalTable` is **Untested**. It only follows AWS's documentation, and Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`.
+
+`dynamodb.DynamoDBGlobalTable` makes tables with the same name in several regions copy their changes to each other. It uses version 2017.11.29, which AWS calls legacy. **AWS recommends version 2019.11.21 instead, and refuses the legacy version in some accounts.** Notation has no resource for the newer version. Use this one only if you already depend on the legacy version.
+
+```ts [infra/orders.ts]
+new dynamodb.DynamoDBGlobalTable("orders-global", {
+  config: {
+    GlobalTableName: ordersTable.outputRef("TableName"),
+    ReplicationGroup: [{ RegionName: "eu-west-1" }, { RegionName: "us-east-1" }],
+  },
+});
+```
+
+Each region in `ReplicationGroup` must already have a table with this name, the same keys and indexes, no items, and a stream with `NEW_AND_OLD_IMAGES`. Notation generates the name of a table and makes it in one region. So deploy the table first, make the tables in the other regions with the same name yourself, and then add the global table to your code.
+
+**Notation never removes a replica.** AWS's documentation disagrees on whether a table keeps its items when it stops being a replica. So deploy lets you add a region, but fails if you drop a region that still has a replica. Plan doesn't check this, and shows the change as an update. To drop a region:
+
+1. Back up the items that you need from the table in that region.
+2. Remove the replica yourself, with `UpdateGlobalTable` in the AWS CLI or an SDK.
+3. Remove the region from `ReplicationGroup` and deploy. Deploy changes nothing in AWS, and Notation stops managing the region.
+
+Don't deploy between steps 2 and 3. While the region is in your code, deploy tries to add its replica again. That fails if the table is missing or still has items, and otherwise replication starts again.
+
+For the same reason, **Notation can't delete a global table that has replicas**:
+
+- If you remove the resource from your code or run [`notation destroy`](../../cli/destroy.md), the command fails and the global table stays. With the output ref in the example, the table stays too.
+- To go on, back up the items that you need, remove the replicas yourself, and run the command again.
+
+Deploy refuses a global table that already exists. It doesn't report a region that someone else adds. It also doesn't manage the capacity and auto scaling of the replicas, which must be the same in every region. If you change `ProvisionedThroughput` or `BillingMode` of a replica's table, make the same change in the other regions.
+
 ## Tables that already exist
 
 Deploy fails if a table with the generated name exists, and never takes that table over.
@@ -198,6 +309,17 @@ The identity that deploys needs these actions on `arn:aws:dynamodb:<region>:<acc
 - `dynamodb:ListTagsOfResource`, `dynamodb:TagResource` and `dynamodb:UntagResource` for `Tags`
 
 For a backup, it also needs `dynamodb:CreateBackup` on the table, and `dynamodb:DescribeBackup` and `dynamodb:DeleteBackup` on `<table ARN>/backup/*`.
+
+The other resources need these actions on the table:
+
+| Used for | Actions |
+| :--- | :--- |
+| `DynamoDBResourcePolicy` | `dynamodb:GetResourcePolicy`, `dynamodb:PutResourcePolicy` and `dynamodb:DeleteResourcePolicy`, on the stream if the policy is for a stream |
+| `DynamoDBKinesisStreamingDestination` | `dynamodb:DescribeKinesisStreamingDestination`, `dynamodb:EnableKinesisStreamingDestination`, `dynamodb:UpdateKinesisStreamingDestination` and `dynamodb:DisableKinesisStreamingDestination`, and `kinesis:PutRecords` and `kinesis:DescribeStream` on the stream |
+| `DynamoDBContributorInsights` | `dynamodb:DescribeContributorInsights` and `dynamodb:UpdateContributorInsights`, and `kms:Decrypt` if the table uses a KMS key |
+| `DynamoDBGlobalTable` | `dynamodb:CreateGlobalTable`, `dynamodb:DescribeGlobalTable` and `dynamodb:UpdateGlobalTable`, also on the global table and on the table in each region |
+
+The first Kinesis destination and the first use of Contributor Insights in an account also need `iam:CreateServiceLinkedRole`, because DynamoDB creates a role for each.
 
 A KMS key of your own needs permissions too, which [the DynamoDB guide](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html) lists.
 
@@ -223,7 +345,7 @@ A KMS key of your own needs permissions too, which [the DynamoDB guide](https://
 
 The outputs are `TableName`, `TableArn` and `LatestStreamArn`.
 
-Notation doesn't manage or compare the resource policy, replicas, auto scaling, vector indexes, on-demand maximums, warm throughput or Contributor Insights. Deploy leaves them as they are, but a replaced table starts without them.
+`dynamodb.Table` doesn't manage or compare the resource policy, Kinesis destinations, replicas, auto scaling, vector indexes, on-demand maximums, warm throughput or Contributor Insights. Deploy leaves them as they are, but a replaced table starts without them.
 
 `dynamodb.DynamoDBBackup` (`aws/dynamodb/DynamoDBBackup`) accepts these config parameters:
 

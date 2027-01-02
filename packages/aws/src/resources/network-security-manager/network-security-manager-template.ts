@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { networkSecurityManagerClient } from "src/resources/network-security-manager/client";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -256,12 +260,16 @@ export const NetworkSecurityManagerTemplate = networkSecurityManagerTemplate
         );
       const networkSecurityManager = networkSecurityManagerClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "TemplateDescription",
+        ]);
         try {
           await networkSecurityManager.updateTemplate(
-            updateRequest(key, params, await readOutput(key)),
+            updateRequest(key, { ...params, ...unset }, current),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

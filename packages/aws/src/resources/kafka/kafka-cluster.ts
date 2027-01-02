@@ -24,7 +24,8 @@ import {
   tagsOfMap,
   type Tags,
 } from "src/resources/utils/tags";
-import { keepContext, waitingLong } from "src/resources/utils/wait";
+import { keepContext } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { kafkaClient } from "./client";
 import {
   checkCluster,

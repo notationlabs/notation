@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { emrClient } from "src/resources/emr/client";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -373,10 +377,15 @@ export const EMRStudio = emrStudio
         );
       const emr = emrClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "EncryptionKeyArn",
+        ]);
         try {
-          await emr.updateStudio(updateRequest(key, params));
+          await emr.updateStudio(updateRequest(key, { ...params, ...unset }));
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

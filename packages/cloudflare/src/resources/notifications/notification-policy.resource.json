@@ -9,10 +9,12 @@
     },
     "filters": {
       "external": true,
-      "rejectClear": "Notation doesn't know how Cloudflare removes the filters of a policy. Keep them, or declare another policy with a new resource ID."
+      "rejectClear": "Notation doesn't know how Cloudflare removes the filters of a policy. Keep them, or declare another policy with a new resource ID.",
+      "sentBackWith": "alert_type"
     },
     "alert_interval": {
-      "rejectClear": "Notation doesn't know how Cloudflare removes the interval of a policy. Keep it, or declare another policy with a new resource ID."
+      "rejectClear": "Notation doesn't know how Cloudflare removes the interval of a policy. Keep it, or declare another policy with a new resource ID.",
+      "sentBackWith": "alert_type"
     },
     "description": {
       "clear": ""

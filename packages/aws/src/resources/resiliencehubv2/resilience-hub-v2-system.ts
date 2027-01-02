@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { nextGenerationResilienceHubClient } from "src/resources/resiliencehubv2/client";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type ResilienceHubV2SystemKey = {
   SystemArn: string;
@@ -210,12 +214,16 @@ export const ResilienceHubV2System = resilienceHubV2System
         );
       const nextGenerationResilienceHub = nextGenerationResilienceHubClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await nextGenerationResilienceHub.updateSystem(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

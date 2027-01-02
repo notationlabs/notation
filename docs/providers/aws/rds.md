@@ -1,6 +1,6 @@
 # AWS RDS
 
-RDS runs relational databases, including Aurora clusters. Notation manages the databases and what surrounds them, such as subnet groups, parameter groups, proxies and endpoints.
+RDS runs relational databases, including Aurora clusters. Notation manages the databases and what surrounds them, such as subnet groups, parameter groups, proxies, endpoints and snapshots.
 
 | Class                                             | Manages                                                             | Status       |
 | :------------------------------------------------ | :------------------------------------------------------------------ | :----------- |
@@ -11,12 +11,16 @@ RDS runs relational databases, including Aurora clusters. Notation manages the d
 | [`RDSDBClusterParameterGroup`](#parameter-groups) | The engine's settings for a whole cluster                           |              |
 | [`RDSOptionGroup`](#option-group)                 | Optional features of the engine, such as audit logs                 |              |
 | [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | Tested       |
+| [`RDSDBProxyTarget`](#proxy-target)               | The database that a proxy connects to                               | **Untested** |
+| [`RDSDBProxyTargetGroup`](#proxy-target-group)    | The connection pool settings of a proxy                             | **Untested** |
 | [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC            | **Untested** |
 | [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | Tested       |
 | [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database              | **Untested** |
 | [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions                 | **Untested** |
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it             | **Untested** |
 | [`RDSBranch`](#branch)                            | A temporary copy of an Aurora PostgreSQL cluster                    | **Untested** |
+| [`RDSDBSnapshot`](#snapshots)                     | A backup of a DB instance, or a copy of one                         | **Untested** |
+| [`RDSDBClusterSnapshot`](#snapshots)              | A backup of a DB cluster, or a copy of one                          | **Untested** |
 | [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases             | **Untested** |
 
 > **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
@@ -35,9 +39,9 @@ Import the classes from the path of the service, `@notation/aws/resources/rds`.
 
 The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too, except that a new name replaces a [subnet group](#subnet-group), a [parameter group](#parameter-groups) or an [option group](#option-group).
 
-Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new database, proxy, endpoint, shard group, global database, blue/green deployment or branch is available. It also waits until a deleted one is gone, except for a global database.
+Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new database, snapshot, proxy, endpoint, shard group, global database, blue/green deployment or branch is available. It also waits until a deleted one is gone, except for a global database.
 
-All of these resources except the blue/green deployment take `Tags`, an object with a value for each key. You can change the tags in place.
+All of these resources except the blue/green deployment, the proxy target and the proxy target group take `Tags`, an object with a value for each key. You can change the tags in place.
 
 **AWS can return a list in another order than your code**, such as the security groups of a proxy. The order doesn't matter for databases, parameter groups and option groups. For the other resources, every deploy then shows a change. If this happens, write the list in the order that AWS returned.
 
@@ -344,7 +348,7 @@ export const proxy = new RDSDBProxy("proxy", {
 });
 ```
 
-**A new proxy has no database.** Register the database with another tool, such as the AWS console. Notation doesn't manage the target group, which also has the settings of the connection pool.
+**A new proxy has no database.** Connect one with a [proxy target](#proxy-target). To change the settings of the connection pool, use a [proxy target group](#proxy-target-group).
 
 | Parameter                     | Description                                                                                          |
 | :---------------------------- | :--------------------------------------------------------------------------------------------------- |
@@ -366,6 +370,68 @@ Each entry in `Auth` can have `AuthScheme`, `SecretArn`, `IAMAuth` and `ClientPa
 RDS probably turns `DebugLogging` off after 24 hours. If your code has `true`, the next deploy turns it on again.
 
 Destroying a proxy also deletes all of its endpoints, and clients can't connect through it anymore. The database stays. **AWS bills a proxy by the size of its database, even without traffic.**
+
+## Proxy target
+
+A proxy only accepts queries when it is connected to a database. This connects the [proxy](#proxy) from above to a DB instance:
+
+```ts [infra/database.ts]
+import { RDSDBProxyTarget } from "@notation/aws/resources/rds";
+
+export const proxyTarget = new RDSDBProxyTarget("proxy-target", {
+  config: {
+    DBProxyName: proxy.outputRef("DBProxyName"),
+    DBInstanceIdentifier: "shop",
+  },
+});
+```
+
+| Parameter              | Description                                                            |
+| :--------------------- | :--------------------------------------------------------------------- |
+| `DBProxyName`          | Required, fixed. The proxy                                             |
+| `DBInstanceIdentifier` | Fixed. The DB instance. Set either this or `DBClusterIdentifier`       |
+| `DBClusterIdentifier`  | Fixed. The DB cluster. The proxy then connects to all of its instances |
+
+A proxy has one database. Deploy fails if the proxy already has any, so it never takes over a connection that someone else made.
+
+Deploy waits up to about 20 minutes until the proxy can connect to the database. If it can't, deploy fails with the reason that RDS gives, such as a secret that the proxy can't read. The target stays registered, so **the next deploy only checks that the target exists, and doesn't check the connection again**. Look at the state of the target in RDS after you fix the cause.
+
+If you declare a cluster and its instances in the same app, call `proxyTarget.dependOn(instance)` for an [explicit order](../../core/resources.md). The proxy can't connect to a cluster without instances, so deploy doesn't wait for such a cluster.
+
+**Destroying the target cuts off all clients of the proxy.** The database and its data stay. To move a proxy to another database, remove the target and deploy, and then add the new one. The proxy has no database in between. To avoid that, make a second proxy and move the clients to it.
+
+## Proxy target group
+
+RDS makes a target group named `default` with each proxy. The group has the settings of the connection pool:
+
+```ts [infra/database.ts]
+import { RDSDBProxyTargetGroup } from "@notation/aws/resources/rds";
+
+export const pool = new RDSDBProxyTargetGroup("pool", {
+  config: {
+    DBProxyName: proxy.outputRef("DBProxyName"),
+    MaxConnectionsPercent: 60, // <- leaves 40% for clients without the proxy
+    MaxIdleConnectionsPercent: 20,
+  },
+});
+```
+
+| Parameter                   | Description                                                                                                                      |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| `DBProxyName`               | Required, fixed. The proxy                                                                                                       |
+| `MaxConnectionsPercent`     | Required. The most connections that the proxy opens, as a percentage of the `max_connections` of the database. `1` to `100`      |
+| `MaxIdleConnectionsPercent` | Required. The most idle connections that the proxy keeps. Not higher than `MaxConnectionsPercent`                                |
+| `ConnectionBorrowTimeout`   | How many seconds a client waits for a free connection, up to `300`. Defaults to `120`                                            |
+| `SessionPinningFilters`     | `["EXCLUDE_VARIABLE_SETS"]` lets clients share a connection after they set a variable. Only for MySQL. Defaults to an empty list |
+
+The output is `TargetGroupArn`.
+
+Deploy fails if someone else already changed the settings of the group, unless they are equal to your code. To take such a group over, first deploy the settings that the group has.
+
+**Destroying the resource leaves the settings as they are.** RDS has no call that resets them, and the defaults could open more connections than your database has left. Deploy the settings that you want before you remove the resource.
+
+- **Notation doesn't manage the initialization query of the group** (`InitQuery`). The query can contain a secret, which the state would show as text. Deploy sends an existing query back to RDS with each update, so that the query stays.
+- **It isn't known whether RDS removes a filter when `SessionPinningFilters` becomes empty.** If RDS keeps the filter, every deploy shows a change.
 
 ## Proxy endpoint
 
@@ -553,6 +619,69 @@ The outputs are `BranchArn`, `Endpoint`, `Port` and `BranchExpiryTime`.
 
 **Destroying a branch deletes its database.** The cluster stays as it is. Delete the branches that were made from a branch first.
 
+## Snapshots
+
+A snapshot is a backup that stays until someone deletes it. The automated backups of a database expire instead. This takes a snapshot of a DB instance before a migration:
+
+```ts [infra/backups.ts]
+import { RDSDBSnapshot } from "@notation/aws/resources/rds";
+
+export const beforeMigration = new RDSDBSnapshot("before-migration", {
+  config: {
+    DBSnapshotIdentifier: "shop-before-migration",
+    DBInstanceIdentifier: "shop",
+    Tags: { team: "shop" },
+  },
+});
+```
+
+Use `RDSDBClusterSnapshot` for an Aurora or Multi-AZ DB cluster. To copy a snapshot instead of taking one, name the snapshot to copy:
+
+```ts [infra/backups.ts]
+import { RDSDBClusterSnapshot } from "@notation/aws/resources/rds";
+
+export const copy = new RDSDBClusterSnapshot("copy", {
+  config: {
+    DBClusterSnapshotIdentifier: "shop-copy",
+    SourceDBClusterSnapshotIdentifier: "shop-2026-12-01",
+    KmsKeyId: "alias/backups",
+  },
+});
+```
+
+| `RDSDBSnapshot`              | `RDSDBClusterSnapshot`              | Description                                                                                        |
+| :--------------------------- | :---------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `DBSnapshotIdentifier`       | `DBClusterSnapshotIdentifier`       | Required, fixed. The name of the snapshot in lowercase. Up to 255 characters, or 63 for a cluster  |
+| `DBInstanceIdentifier`       | `DBClusterIdentifier`               | Fixed. The database to back up. Set either this or the source below                                |
+| `SourceDBSnapshotIdentifier` | `SourceDBClusterSnapshotIdentifier` | Fixed. The snapshot to copy. Use its ARN for a snapshot of another Region or account               |
+| `KmsKeyId`                   | `KmsKeyId`                          | Fixed. The KMS key that encrypts a copy                                                            |
+| `OptionGroupName`            |                                     | Fixed. The option group of a copy                                                                  |
+| `SharedAccounts`             | `SharedAccounts`                    | The IDs of up to 20 AWS accounts that can copy and restore the snapshot. Defaults to an empty list |
+| `AllowDeletion`              | `AllowDeletion`                     | Whether deploy and destroy may delete the snapshot. Defaults to `false`                            |
+
+The outputs are `SnapshotCreateTime`, and `DBSnapshotArn` or `DBClusterSnapshotArn`.
+
+### Delete a snapshot
+
+**Deploy and destroy refuse to delete a snapshot until you allow it**, because the snapshot can be the last copy of your data. To delete one:
+
+1. Set `AllowDeletion: true` and deploy.
+2. Remove the snapshot from your code and deploy again, or run `notation destroy`. Notation still asks you to approve the loss.
+
+Notation compares the creation time before it deletes or changes a snapshot. If someone deleted your snapshot and made another with the same name, deploy and destroy leave that one alone. A deploy that changes a setting then fails, also if it only sets `AllowDeletion`.
+
+**If someone deletes the snapshot outside Notation, the next deploy takes a new one with the data of today.** The old data is lost. Remove the resource from your code if you don't want a new snapshot.
+
+### Share and copy
+
+Deploy shares the snapshot with exactly the accounts in `SharedAccounts`. It removes an account that someone else added, and makes a public snapshot private. An account that restores an encrypted snapshot also needs access to its KMS key. RDS can't share a snapshot that uses the default key `aws/rds`. If RDS refuses to share a new snapshot, deploy still records the snapshot, and the next deploy tries again.
+
+Deploy removes a tag that isn't in your code, also one that RDS copied from the database.
+
+Notation can't upgrade the engine version of a snapshot, make a snapshot public, or store it in a Local Zone or on an Outpost.
+
+AWS bills the storage of a snapshot until you delete it, also after the database is gone.
+
 ## Event subscription
 
 This sends a message to an SNS topic when a database fails or fails over:
@@ -595,12 +724,16 @@ Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToRe
 | `RDSOptionGroup`             | `CreateOptionGroup`, `DescribeOptionGroups`, `ModifyOptionGroup`, `DeleteOptionGroup`                                                                                                                |
 | `RDSDBSubnetGroup`           | `CreateDBSubnetGroup`, `DescribeDBSubnetGroups`, `ModifyDBSubnetGroup`, `DeleteDBSubnetGroup`                                                                                                        |
 | `RDSDBProxy`                 | `CreateDBProxy`, `DescribeDBProxies`, `ModifyDBProxy`, `DeleteDBProxy`, and `iam:PassRole` for `RoleArn`                                                                                             |
+| `RDSDBProxyTarget`           | `RegisterDBProxyTargets`, `DescribeDBProxyTargets`, `DeregisterDBProxyTargets`                                                                                                                       |
+| `RDSDBProxyTargetGroup`      | `DescribeDBProxyTargetGroups`, `ModifyDBProxyTargetGroup`                                                                                                                                            |
 | `RDSDBProxyEndpoint`         | `CreateDBProxyEndpoint`, `DescribeDBProxyEndpoints`, `ModifyDBProxyEndpoint`, `DeleteDBProxyEndpoint`                                                                                                |
 | `RDSDBClusterEndpoint`       | `CreateDBClusterEndpoint`, `DescribeDBClusterEndpoints`, `ModifyDBClusterEndpoint`, `DeleteDBClusterEndpoint`                                                                                        |
 | `RDSDBShardGroup`            | `CreateDBShardGroup`, `DescribeDBShardGroups`, `ModifyDBShardGroup`, `DeleteDBShardGroup`                                                                                                            |
 | `RDSGlobalCluster`           | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                                                                                                        |
 | `RDSBlueGreenDeployment`     | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below                                                                                     |
 | `RDSBranch`                  | `CreateBranch`, `DescribeBranches`, `DeleteBranch`                                                                                                                                                   |
+| `RDSDBSnapshot`              | `CreateDBSnapshot`, `CopyDBSnapshot`, `DescribeDBSnapshots`, `DescribeDBSnapshotAttributes`, `ModifyDBSnapshotAttribute`, `DeleteDBSnapshot`                                                         |
+| `RDSDBClusterSnapshot`       | `CreateDBClusterSnapshot`, `CopyDBClusterSnapshot`, `DescribeDBClusterSnapshots`, `DescribeDBClusterSnapshotAttributes`, `ModifyDBClusterSnapshotAttribute`, `DeleteDBClusterSnapshot`               |
 | `RDSEventSubscription`       | `CreateEventSubscription`, `DescribeEventSubscriptions`, `ModifyEventSubscription`, `DeleteEventSubscription`                                                                                        |
 
 A database needs more permissions for some of its settings:

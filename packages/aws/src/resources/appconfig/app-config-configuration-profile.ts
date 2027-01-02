@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appConfigClient } from "src/resources/appconfig/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AppConfigConfigurationProfileKey = {
   ApplicationId: string;
@@ -176,6 +180,25 @@ const readParams = (output: NonNullable<GetConfigurationProfileOutput>) => ({
   KmsKeyIdentifier: output.KmsKeyIdentifier,
 });
 
+const readOutput = async (key: AppConfigConfigurationProfileKey) => {
+  let output: GetConfigurationProfileOutput | undefined;
+  const appConfig = appConfigClient();
+  try {
+    output = await appConfig.getConfigurationProfile(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, appConfig.getConfigurationProfile);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "AppConfigConfigurationProfile was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Select a configuration source and
  * configure validation and access to it.
@@ -205,21 +228,7 @@ export const AppConfigConfigurationProfile = appConfigConfigurationProfile
     },
 
     read: async (key) => {
-      let output: GetConfigurationProfileOutput | undefined;
-      const appConfig = appConfigClient();
-      try {
-        output = await appConfig.getConfigurationProfile(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, appConfig.getConfigurationProfile);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "AppConfigConfigurationProfile was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -236,11 +245,19 @@ export const AppConfigConfigurationProfile = appConfigConfigurationProfile
         throw new Error(
           "AWS doesn't document how to remove the key. Set another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "RetrievalRoleArn",
+        "KmsKeyIdentifier",
+      ]);
       const appConfig = appConfigClient();
       try {
-        await appConfig.updateConfigurationProfile(updateRequest(key, params));
+        await appConfig.updateConfigurationProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

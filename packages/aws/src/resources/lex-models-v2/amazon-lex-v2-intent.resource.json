@@ -59,7 +59,6 @@
       "rejectClear": "AWS doesn't document how to remove the initial response. Set another value instead."
     }
   },
-  "omitRequests": [
-    "slotPriorities"
-  ]
+  "omitRequests": ["slotPriorities"],
+  "exclusive": [["qnAIntentConfiguration", "kendraConfiguration"]]
 }

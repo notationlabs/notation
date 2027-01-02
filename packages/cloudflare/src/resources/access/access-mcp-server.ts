@@ -15,6 +15,10 @@ import { values } from "@notation/blueprints-cloudflare/access/mcp-server";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AccessMcpServerKey = {
   AccountId: string;
@@ -279,9 +283,29 @@ const readParams = (output: NonNullable<GetMcpServerOutput>) => ({
   XaaMode: output.xaa_mode,
 });
 
+const readOutput = async (key: AccessMcpServerKey) => {
+  let output: GetMcpServerOutput | undefined;
+  try {
+    output = await access.getMcpServer(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, access.getMcpServer);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AccessMcpServer was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. An upstream Model Context Protocol server
- * registered with Access, whose tools and prompts portals offer.
+ * registered with Access, whose tools and prompts portals offer. An update
+ * might remove a value that someone sets outside deploy for AuthCredentials,
+ * AutomaticXaaEnabled, ClientSecret, if the config leaves it out. An update
+ * that changes AutomaticXaaEnabled removes a value that someone sets outside
+ * deploy for XaaMode, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/access/mcp-server` at version 1.0.0.
  */
@@ -289,14 +313,12 @@ export const AccessMcpServer = accessMcpServer
   .defineSchema(accessMcpServerItems)
   .defineOperations({
     create: async (params) => {
-      try {
-        await access.getMcpServer(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing AccessMcpServer.");
-      } catch (error) {
-        const known = matchError(error, access.getMcpServer);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
       try {
         await access.createMcpServer(createRequest(params));
@@ -308,18 +330,7 @@ export const AccessMcpServer = accessMcpServer
     },
 
     read: async (key) => {
-      let output: GetMcpServerOutput | undefined;
-      try {
-        output = await access.getMcpServer(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, access.getMcpServer);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AccessMcpServer was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -347,10 +358,21 @@ export const AccessMcpServer = accessMcpServer
         throw new Error(
           "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["Description", "UpdatedPrompts", "UpdatedTools", "XaaMode"],
+        [],
+        { XaaMode: ["AutomaticXaaEnabled", null] },
+      );
       try {
-        await access.updateMcpServer(updateRequest(key, params));
+        await access.updateMcpServer(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

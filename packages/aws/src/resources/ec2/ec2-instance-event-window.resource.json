@@ -22,5 +22,6 @@
   "waitForDelete": true,
   "waitStates": {
     "State": ["creating", "deleting"]
-  }
+  },
+  "exclusive": [["TimeRanges", "CronExpression"]]
 }

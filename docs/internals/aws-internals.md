@@ -89,7 +89,7 @@ Some resources need more calls after the one that creates them, such as `StartLo
 
 `read` must show each setting that these calls make, because step 4 depends on it. For example, `AWSConfigDeliveryChannel` reads whether the recorder runs.
 
-CloudTrail's error for a missing trail has two documented statuses, 404 and 400, but the blueprint matches 404 only. `packages/aws/src/resources/cloudtrail/shared.ts` therefore knows that error, and the ones for a conflict and for throttling, by their code alone.
+CloudTrail's error for a missing trail has two documented statuses, 404 and 400, but the blueprint matches 404 only. `packages/aws/src/resources/cloudtrail/shared.ts` therefore knows that error, and the ones for a conflict and for throttling, by their code alone. AWS documents two statuses for most errors of Organizations and IAM Identity Center too, so their hand-written resources make each call through `callsByCode` (`packages/aws/src/resources/utils/calls-by-code.ts`).
 
 ## Compiler stubs
 
@@ -351,11 +351,7 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 
 `ECSTaskDefinition` and `ECSDaemonTaskDefinition` are written by hand, because the generator can't protect a secret inside an object. They started as generated modules. When a blueprint changes, edit the schema and the calls by hand.
 
-`sensitive` in a schema only hides a value in plans and events, and state keeps the config and the params of a resource as they are. So `hideContainerValues` (`packages/aws/src/resources/ecs/container-values.ts`) changes the config in the constructor, before the engine can read it. It replaces the value of each environment variable and log option with an scrypt hash, salted with the resource ID and the name. For a ref it adds a `map`, so the hash replaces the value once deploy knows it.
-
-The process keeps the value of each hash in memory. `create` calls `revealContainerValues`, which puts the values back for the request and removes them from its error. If the process doesn't know a hash, `create` fails before the call. This happens when a deploy continues in a new process with params that it recorded earlier, and a value has changed since.
-
-`VISIBLE_OPTIONS` lists the log options that stay as they are. **Add an option only if it can never contain a secret.** A read returns no containers, so the values that ECS returns never reach the engine.
+`sensitiveContainerValues` (`packages/aws/src/resources/ecs/container-values.ts`) lists the paths of the secret values in `ContainerDefinitions`. The engine [hides them](./secrets-engine.md#sensitive-values) as it does for any `sensitive` field. `except` names the log options that stay visible. **Add an option only if it can never contain a secret.** A read returns no containers, so the values that ECS returns never reach the engine.
 
 ## EventBridge internals
 

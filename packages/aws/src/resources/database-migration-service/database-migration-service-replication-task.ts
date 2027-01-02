@@ -20,6 +20,10 @@ import { databaseMigrationServiceClient } from "src/resources/database-migration
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -289,7 +293,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The endpoints, instance and rules for a
- * provisioned DMS migration.
+ * provisioned DMS migration. An update might remove a value that someone sets
+ * outside deploy for ReplicationTaskSettings, CdcStartTime, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/database-migration-service/replication-task` at version 1.0.0.
  */
@@ -382,12 +388,20 @@ export const DatabaseMigrationServiceReplicationTask =
                 context,
               );
             } else {
+              const current = await readOutput(key);
+              const unset = unsetSettings(
+                patch,
+                params,
+                readParams(current),
+                ["CdcStartPosition", "CdcStopPosition", "TaskData"],
+                [["CdcStartTime", "CdcStartPosition"]],
+              );
               try {
                 await databaseMigrationService.modifyReplicationTask(
-                  updateRequest(key, params),
+                  updateRequest(key, { ...params, ...unset }),
                 );
               } catch (error) {
-                throw mapToStandardError(error);
+                throw explainUnsetSettings(mapToStandardError(error), unset);
               }
               throw waiting(
                 "the service to update DatabaseMigrationServiceReplicationTask",

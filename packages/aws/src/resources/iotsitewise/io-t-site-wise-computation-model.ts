@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type IoTSiteWiseComputationModelKey = {
   ComputationModelId: string;
@@ -327,12 +331,16 @@ export const IoTSiteWiseComputationModel = ioTSiteWiseComputationModel
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "ComputationModelDescription",
+            ]);
             try {
               await ioTSiteWise.updateComputationModel(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update IoTSiteWiseComputationModel",

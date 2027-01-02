@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { observedSettings } from "src/resources/utils/settings";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { emrClient } from "./client";
 import { EMRCluster } from "./emr-cluster";
 import { findCluster, isTerminated } from "./shared";
@@ -135,11 +139,25 @@ export const EMRManagedScalingPolicy = emrManagedScalingPolicy
       };
     },
 
-    update: async ({ ClusterId }, _patch, params) => {
+    // A put replaces the whole policy.
+    update: async ({ ClusterId }, patch, params) => {
+      const live = (await findPolicy(ClusterId)) ?? {};
+      const unset = unsetSettings(
+        patch,
+        params,
+        live as Partial<EMRManagedScalingPolicyUpdateParams>,
+        // Only the strategy ADVANCED has an index.
+        params.ScalingStrategy === "DEFAULT"
+          ? []
+          : ["ScalingStrategy", "UtilizationPerformanceIndex"],
+      );
       try {
-        await putPolicy({ ...params, ClusterId });
+        await putPolicy({ ...params, ...unset, ClusterId });
       } catch (error) {
-        throw mapToStandardError(error, { known: matchError(error) });
+        throw explainUnsetSettings(
+          mapToStandardError(error, { known: matchError(error) }),
+          unset,
+        );
       }
     },
 

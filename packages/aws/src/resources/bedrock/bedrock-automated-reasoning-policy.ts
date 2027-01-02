@@ -17,6 +17,10 @@ import {
 } from "src/resources/utils/errors";
 import { bedrockClient } from "src/resources/bedrock/client";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type BedrockAutomatedReasoningPolicyKey = {
   PolicyArn: string;
@@ -331,12 +335,16 @@ export const BedrockAutomatedReasoningPolicy = bedrockAutomatedReasoningPolicy
         );
       const bedrock = bedrockClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+        ]);
         try {
           await bedrock.updateAutomatedReasoningPolicy(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

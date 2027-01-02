@@ -21,6 +21,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -1040,7 +1044,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a prompt flow that you can use to
- * send an input through various steps to yield an output.
+ * send an input through various steps to yield an output. An update might
+ * remove a value that someone sets outside deploy for Definition, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/flow` at version 1.0.0.
  */
@@ -1076,10 +1082,17 @@ export const BedrockAgentFlow = bedrockAgentFlow
     update: async (key, patch, params) => {
       const bedrockAgent = bedrockAgentClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "CustomerEncryptionKeyArn",
+        ]);
         try {
-          await bedrockAgent.updateFlow(updateRequest(key, params));
+          await bedrockAgent.updateFlow(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

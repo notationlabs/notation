@@ -1,7 +1,7 @@
 import { DEFAULT_MAX_OPERATION_ATTEMPTS } from "@notation/reconciler";
 import type { ResourceOperationContext } from "@notation/resource";
 import { expect, it } from "vitest";
-import { waitingLong } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 
 it("waits more than an hour before deploy gives up", () => {
   let context: ResourceOperationContext | undefined;

@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type OmicsRunGroupKey = {
   RunGroupId: string;
@@ -238,10 +242,20 @@ export const OmicsRunGroup = omicsRunGroup
         );
       const omics = omicsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "RunGroupName",
+          "MaxCpus",
+          "MaxRuns",
+          "MaxDuration",
+          "MaxGpus",
+        ]);
         try {
-          await omics.updateRunGroup(updateRequest(key, params));
+          await omics.updateRunGroup(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

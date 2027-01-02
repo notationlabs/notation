@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AWSConfigConfigRule,
+  AWSConfigConfigurationAggregator,
   AWSConfigConfigurationRecorder,
   AWSConfigConformancePack,
   AWSConfigDeliveryChannel,
+  AWSConfigRemediationConfiguration,
 } from "src/resources/config-service";
 import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 
@@ -15,6 +17,10 @@ let recording: boolean;
 let channel: Live;
 let rule: Live;
 let pack: Live;
+let aggregator: Live;
+let remediation: Live;
+/** Why AWS Config refuses the next remediation, without an error. */
+let refused: string | undefined;
 /** The states that the next reads of the pack return before its own. */
 let packStates: string[];
 /** What a change of the pack leads to. */
@@ -45,6 +51,8 @@ const NO_RECORDER = "NoSuchConfigurationRecorderException";
 const NO_CHANNEL = "NoSuchDeliveryChannelException";
 const NO_RULE = "NoSuchConfigRuleException";
 const NO_PACK = "NoSuchConformancePackException";
+const NO_AGGREGATOR = "NoSuchConfigurationAggregatorException";
+const NO_REMEDIATION = "NoSuchRemediationConfigurationException";
 
 beforeEach(() => {
   recorder = undefined;
@@ -52,6 +60,9 @@ beforeEach(() => {
   channel = undefined;
   rule = undefined;
   pack = undefined;
+  aggregator = undefined;
+  remediation = undefined;
+  refused = undefined;
   packStates = [];
   packResult = undefined;
   ruleReads = 2;
@@ -62,9 +73,11 @@ beforeEach(() => {
     sdkClient("config-service", "ConfigServiceClient"),
     [
       AWSConfigConfigRule,
+      AWSConfigConfigurationAggregator,
       AWSConfigConfigurationRecorder,
       AWSConfigConformancePack,
       AWSConfigDeliveryChannel,
+      AWSConfigRemediationConfiguration,
     ],
     {
       PutConfigurationRecorder({ ConfigurationRecorder, Tags }) {
@@ -145,6 +158,7 @@ beforeEach(() => {
       }),
       DeleteConfigRule() {
         fail("DeleteConfigRule");
+        if (remediation) throw awsError("ResourceInUseException", "In use");
         live(rule, NO_RULE).ConfigRuleState = "DELETING";
       },
       PutConformancePack({ Tags, TemplateBody, TemplateS3Uri, ...input }) {
@@ -186,6 +200,47 @@ beforeEach(() => {
         live(pack, NO_PACK).state = packResult ?? "GONE";
         packStates = ["DELETE_IN_PROGRESS"];
         packResult = undefined;
+      },
+      PutConfigurationAggregator({ Tags, ...input }) {
+        aggregator = {
+          ...aggregator,
+          ...defined(input),
+          ConfigurationAggregatorArn: arn("config-aggregator"),
+        };
+        saveTags({ Tags });
+        fail("PutConfigurationAggregator");
+      },
+      DescribeConfigurationAggregators: () => ({
+        ConfigurationAggregators: [live(aggregator, NO_AGGREGATOR)],
+      }),
+      DeleteConfigurationAggregator() {
+        live(aggregator, NO_AGGREGATOR);
+        aggregator = undefined;
+      },
+      PutRemediationConfigurations({ RemediationConfigurations: [input] }) {
+        fail("PutRemediationConfigurations");
+        if (refused) {
+          const FailureMessage = refused;
+          refused = undefined;
+          return {
+            FailedBatches: [
+              { FailureMessage, FailedRemediationConfigurations: [input] },
+            ],
+          };
+        }
+        remediation = { ...defined(input), Arn: arn("remediation") };
+        return { FailedBatches: [] };
+      },
+      // AWS answers with an empty list if the rule has no remediation.
+      DescribeRemediationConfigurations: () => ({
+        RemediationConfigurations: remediation ? [remediation] : [],
+      }),
+      DeleteRemediationConfiguration({ ResourceType }) {
+        fail("DeleteRemediationConfiguration");
+        if (live(remediation, NO_REMEDIATION).ResourceType !== ResourceType) {
+          throw awsError(NO_REMEDIATION);
+        }
+        remediation = undefined;
       },
       ListTagsForResource: () => ({
         Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })),
@@ -668,5 +723,260 @@ describe("AWSConfigConformancePack", () => {
     await expect(fake.destroy()).rejects.toThrow("DELETE_FAILED");
     await fake.destroy();
     expect(pack).toBeUndefined();
+  });
+});
+
+describe("AWSConfigConfigurationAggregator", () => {
+  type Config = NonNullable<
+    ConstructorParameters<typeof AWSConfigConfigurationAggregator>[1]
+  >["config"];
+  const base = {
+    ConfigurationAggregatorName: "all",
+    AccountAggregationSources: [
+      {
+        AccountIds: ["123456789012", "210987654321"],
+        AwsRegions: ["us-west-2", "eu-west-1"],
+      },
+    ],
+  } satisfies Config;
+  const full = {
+    ...base,
+    AggregatorFilters: {
+      ResourceType: { Type: "INCLUDE", Value: ["AWS::S3::Bucket"] },
+    },
+    Tags: { team: "shop" },
+  } satisfies Config;
+  const deploy = (config: Config) =>
+    fake.deploy(() => {
+      new AWSConfigConfigurationAggregator("all", { config });
+    });
+
+  it("creates an aggregator, and then changes nothing", async () => {
+    await deploy(full);
+    aggregator!.AccountAggregationSources = [
+      {
+        AccountIds: ["210987654321", "123456789012"],
+        AwsRegions: ["eu-west-1", "us-west-2"],
+        AllAwsRegions: false,
+      },
+    ];
+    await deploy(full);
+    expect(calls()).toEqual(["PutConfigurationAggregator"]);
+  });
+
+  it("repairs a filter that someone added to", async () => {
+    await deploy(full);
+    aggregator!.AggregatorFilters.ServicePrincipal = {
+      Type: "INCLUDE",
+      Value: ["theirs"],
+    };
+    await deploy(full);
+    expect(aggregator!.AggregatorFilters).toEqual(full.AggregatorFilters);
+  });
+
+  it("sends back what the config doesn't set", async () => {
+    await deploy(base);
+    fake.takeWrites();
+    aggregator!.AggregatorFilters = full.AggregatorFilters;
+    const sources = [{ AccountIds: ["123456789012"], AllAwsRegions: true }];
+    await deploy({ ...base, AccountAggregationSources: sources });
+    expect(fake.takeWrites()).toEqual([
+      [
+        "PutConfigurationAggregator",
+        {
+          ConfigurationAggregatorName: "all",
+          AccountAggregationSources: sources,
+          AggregatorFilters: full.AggregatorFilters,
+        },
+      ],
+    ]);
+  });
+
+  it("refuses to remove a setting or to replace the aggregator", async () => {
+    await deploy(full);
+    calls();
+    await expect(
+      deploy({ ...full, AggregatorFilters: undefined }),
+    ).rejects.toThrow("removes AggregatorFilters");
+    await expect(
+      deploy({ ...full, ConfigurationAggregatorName: "other" }),
+    ).rejects.toThrow("Cannot replace an untested");
+    expect(calls()).toEqual([]);
+  });
+
+  it("doesn't take over an aggregator, also not one of a lost create", async () => {
+    failures.PutConfigurationAggregator = [
+      awsError("InternalError", "Server error", 500),
+    ];
+    await expect(deploy(base)).rejects.toThrow();
+    await expect(deploy(base)).rejects.toThrow("Refusing to take over");
+    await expect(fake.destroy()).rejects.toThrow("Cannot confirm that deploy");
+    expect(aggregator).toBeDefined();
+  });
+
+  it("changes tags, and deletes the aggregator", async () => {
+    await deploy(full);
+    calls();
+    await deploy({ ...full, Tags: { owner: "me" } });
+    expect(tags).toEqual({ owner: "me" });
+    expect(calls()).not.toContain("PutConfigurationAggregator");
+    await fake.destroy();
+    expect(aggregator).toBeUndefined();
+  });
+});
+
+describe("AWSConfigRemediationConfiguration", () => {
+  type Config = NonNullable<
+    ConstructorParameters<typeof AWSConfigRemediationConfiguration>[1]
+  >["config"];
+  const base = {
+    ConfigRuleName: "encrypted",
+    TargetType: "SSM_DOCUMENT",
+    TargetId: "AWS-EnableS3BucketEncryption",
+  } satisfies Config;
+  const full = {
+    ...base,
+    ResourceType: "AWS::S3::Bucket",
+    Parameters: {
+      BucketName: { ResourceValue: { Value: "RESOURCE_ID" } },
+      SSEAlgorithm: { StaticValue: { Values: ["AES256"] } },
+    },
+    Automatic: true,
+    MaximumAutomaticAttempts: 3,
+    RetryAttemptSeconds: 60,
+  } satisfies Config;
+  const deploy = (config: Config) =>
+    fake.deploy(() => {
+      new AWSConfigRemediationConfiguration("encrypt", { config });
+    });
+
+  it("creates a remediation, and then changes nothing", async () => {
+    await deploy(full);
+    await deploy(full);
+    expect(fake.takeWrites()).toEqual([
+      ["PutRemediationConfigurations", { RemediationConfigurations: [full] }],
+    ]);
+  });
+
+  it("repairs a parameter that someone changed or added", async () => {
+    await deploy(full);
+    remediation!.Parameters.SSEAlgorithm.StaticValue.Values = ["aws:kms"];
+    await deploy(full);
+    expect(remediation!.Parameters).toEqual(full.Parameters);
+    remediation!.Parameters.Theirs = { StaticValue: { Values: ["x"] } };
+    await deploy(full);
+    expect(remediation!.Parameters).toEqual(full.Parameters);
+  });
+
+  it("sends back what the config doesn't set", async () => {
+    await deploy(base);
+    fake.takeWrites();
+    const { ConfigRuleName: _, ...theirs } = full;
+    Object.assign(remediation!, theirs);
+    await deploy({ ...base, TargetId: "other" });
+    expect(fake.takeWrites()).toEqual([
+      [
+        "PutRemediationConfigurations",
+        { RemediationConfigurations: [{ ...full, TargetId: "other" }] },
+      ],
+    ]);
+  });
+
+  it("sends back the limits that the config doesn't set, and removes its own", async () => {
+    const limits = (SsmControls: object) => ({
+      ...base,
+      ExecutionControls: { SsmControls },
+    });
+    await deploy(limits({ ErrorPercentage: 10 }));
+    remediation!.ExecutionControls.SsmControls.ConcurrentExecutionRatePercentage = 5;
+    await deploy({ ...limits({ ErrorPercentage: 10 }), TargetId: "other" });
+    expect(remediation!.ExecutionControls.SsmControls).toEqual({
+      ErrorPercentage: 10,
+      ConcurrentExecutionRatePercentage: 5,
+    });
+    await deploy(limits({ ConcurrentExecutionRatePercentage: 7 }));
+    expect(remediation!.ExecutionControls.SsmControls).toEqual({
+      ConcurrentExecutionRatePercentage: 7,
+    });
+  });
+
+  it("doesn't show a value that it sends back in an error", async () => {
+    await deploy(base);
+    remediation!.Parameters = {
+      Token: { StaticValue: { Values: ["their-long-value"] } },
+    };
+    failures.PutRemediationConfigurations = [
+      awsError(
+        "InvalidParameterValueException",
+        "Bad value their-long-value for Token",
+      ),
+    ];
+    const error = await deploy({ ...base, TargetId: "other" }).then(
+      () => undefined,
+      (caught: Error) => caught,
+    );
+    expect(error?.message).toMatch(/Bad value/);
+    expect(error?.message).not.toContain("their-long-value");
+    expect(JSON.stringify(fake.events)).not.toContain("their-long-value");
+  });
+
+  it("reports a remediation that AWS refuses without an error", async () => {
+    refused = "The document doesn't exist.";
+    await expect(deploy(full)).rejects.toThrow("The document doesn't exist.");
+    expect(remediation).toBeUndefined();
+    await deploy(full);
+    refused = "The document doesn't exist.";
+    await expect(deploy({ ...full, TargetId: "other" })).rejects.toThrow(
+      /couldn't update .*The document doesn't exist/,
+    );
+    await deploy({ ...full, TargetId: "other" });
+    expect(remediation!.TargetId).toBe("other");
+  });
+
+  it("refuses to remove a setting or to change the type", async () => {
+    await deploy(full);
+    calls();
+    await expect(deploy({ ...full, Automatic: undefined })).rejects.toThrow(
+      "removes Automatic",
+    );
+    await expect(
+      deploy({ ...full, ResourceType: "AWS::IAM::Role" }),
+    ).rejects.toThrow("can change ResourceType");
+    expect(calls()).toEqual([]);
+  });
+
+  it("doesn't take over a remediation", async () => {
+    remediation = { ...base, TargetId: "theirs" };
+    await expect(deploy(base)).rejects.toThrow("Refusing to take over");
+    await fake.destroy();
+    expect(remediation.TargetId).toBe("theirs");
+  });
+
+  it("is deleted before its rule, and after a running repair", async () => {
+    await fake.deploy(() => {
+      const rule = new AWSConfigConfigRule("rule", {
+        config: {
+          ConfigRuleName: "encrypted",
+          Source: {
+            Owner: "AWS",
+            SourceIdentifier: "S3_DEFAULT_ENCRYPTION_KMS",
+          },
+        },
+      });
+      new AWSConfigRemediationConfiguration("encrypt", {
+        config: { ...full, ConfigRuleName: rule.outputRef("ConfigRuleName") },
+      });
+    });
+    failures.DeleteRemediationConfiguration = [
+      awsError("RemediationInProgressException", "It runs."),
+    ];
+    calls();
+    await fake.destroy();
+    expect(remediation).toBeUndefined();
+    expect(calls()).toEqual([
+      "DeleteRemediationConfiguration",
+      "DeleteRemediationConfiguration",
+      "DeleteConfigRule",
+    ]);
   });
 });

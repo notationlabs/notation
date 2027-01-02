@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -320,7 +324,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. A repository of FHIR R4 health data in one
- * Region, with its own FHIR REST API endpoint.
+ * Region, with its own FHIR REST API endpoint. An update might remove a value
+ * that someone sets outside deploy for BackupConfiguration, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/healthlake/fhir-datastore` at version 1.0.0.
  */
@@ -425,10 +431,20 @@ export const HealthLakeFhirDatastore = healthLakeFhirDatastore
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DatastoreName",
+              "IdentityProviderConfiguration",
+              "AnalyticsConfiguration",
+              "NlpConfiguration",
+              "ProfileConfiguration",
+            ]);
             try {
-              await healthLake.updateFHIRDatastore(updateRequest(key, params));
+              await healthLake.updateFHIRDatastore(
+                updateRequest(key, { ...params, ...unset }),
+              );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update HealthLakeFhirDatastore",

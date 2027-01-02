@@ -123,7 +123,7 @@ export const task = new ECSTaskDefinition("task", {
     expect((await live()).arn).toBe(first.arn);
 
     const changedPassword = change("E2E_PASSWORD");
-    expect(await run("plan")).toContain("hidden:");
+    expect(await run("plan")).toContain("ContainerDefinitions.0.environment");
     await run("deploy");
     const second = await live();
     expect(second.arn).not.toBe(first.arn);

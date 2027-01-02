@@ -19,6 +19,10 @@ import {
 import { securityAgentClient } from "src/resources/securityagent/client";
 import { checkFailures } from "src/resources/utils/failures";
 import { findEntry } from "src/resources/utils/find-entry";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -421,11 +425,23 @@ export const SecurityAgentCodeReview = securityAgentCodeReview
         throw new Error(
           "AWS doesn't document how an update removes reportFilters. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "ServiceRole",
+        "LogConfig",
+        "CodeRemediationStrategy",
+        "ValidationMode",
+        "MaxTaskHours",
+        "ReportDestination",
+        "ReportFilters",
+      ]);
       const securityAgent = securityAgentClient();
       try {
-        await securityAgent.updateCodeReview(updateRequest(key, params));
+        await securityAgent.updateCodeReview(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

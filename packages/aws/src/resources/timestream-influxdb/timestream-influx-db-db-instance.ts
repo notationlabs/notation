@@ -25,6 +25,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -457,7 +461,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Manages standalone InfluxDB DB instances
- * and describes instances provisioned by a DB cluster.
+ * and describes instances provisioned by a DB cluster. An update might remove a
+ * value that someone sets outside deploy for DbStorageType, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/timestream-influxdb/db-instance` at version 1.0.0.
  */
@@ -571,12 +577,20 @@ export const TimestreamInfluxDBDbInstance = timestreamInfluxDBDbInstance
               context,
             );
           } else {
+            const current = await readOutput(key);
+            const unset = unsetSettings(patch, params, readParams(current), [
+              "DbParameterGroupIdentifier",
+              "DeploymentType",
+              "LogDeliveryConfiguration",
+              "MaintenanceSchedule",
+              "DbBackupConfigurations",
+            ]);
             try {
               await timestreamInfluxDB.updateDbInstance(
-                updateRequest(key, params),
+                updateRequest(key, { ...params, ...unset }),
               );
             } catch (error) {
-              throw mapToStandardError(error);
+              throw explainUnsetSettings(mapToStandardError(error), unset);
             }
             throw waiting(
               "the service to update TimestreamInfluxDBDbInstance",

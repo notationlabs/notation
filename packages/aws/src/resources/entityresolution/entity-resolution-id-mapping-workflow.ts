@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { entityResolutionClient } from "src/resources/entityresolution/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -315,6 +319,25 @@ const readParams = (output: NonNullable<GetIdMappingWorkflowOutput>) => ({
   WorkflowArn: output.workflowArn,
 });
 
+const readOutput = async (key: EntityResolutionIdMappingWorkflowKey) => {
+  let output: GetIdMappingWorkflowOutput | undefined;
+  const entityResolution = entityResolutionClient();
+  try {
+    output = await entityResolution.getIdMappingWorkflow(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, entityResolution.getIdMappingWorkflow);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "EntityResolutionIdMappingWorkflow was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Configures a job that maps IDs from a
  * source dataset to a target with matching rules or a provider service.
@@ -326,21 +349,16 @@ export const EntityResolutionIdMappingWorkflow =
     .defineSchema(entityResolutionIdMappingWorkflowItems)
     .defineOperations({
       create: async (params) => {
-        const entityResolution = entityResolutionClient();
-        try {
-          await entityResolution.getIdMappingWorkflow(keyRequest(params));
+        const existing = await readOutput(params).catch((error) => {
+          if (ResourceNotFoundError.is(error)) return undefined;
+          throw error;
+        });
+        if (existing) {
           throw new Error(
             "Refusing to take over an existing EntityResolutionIdMappingWorkflow.",
           );
-        } catch (error) {
-          const known = matchError(
-            error,
-            entityResolution.getIdMappingWorkflow,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
         }
+        const entityResolution = entityResolutionClient();
         try {
           await entityResolution.createIdMappingWorkflow(createRequest(params));
         } catch (error) {
@@ -351,24 +369,7 @@ export const EntityResolutionIdMappingWorkflow =
       },
 
       read: async (key) => {
-        let output: GetIdMappingWorkflowOutput | undefined;
-        const entityResolution = entityResolutionClient();
-        try {
-          output = await entityResolution.getIdMappingWorkflow(keyRequest(key));
-        } catch (error) {
-          const known = matchError(
-            error,
-            entityResolution.getIdMappingWorkflow,
-          );
-          if (known?.kind !== "not found") {
-            throw mapToStandardError(error, { known });
-          }
-        }
-        if (!output) {
-          throw new ResourceNotFoundError(
-            "EntityResolutionIdMappingWorkflow was not found",
-          );
-        }
+        const output = await readOutput(key);
         return { ...key, ...readParams(output) };
       },
 
@@ -391,13 +392,19 @@ export const EntityResolutionIdMappingWorkflow =
           throw new Error(
             "AWS does not document how to remove the role. Set it to the value that you want instead.",
           );
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "OutputSourceConfig",
+          "IncrementalRunConfig",
+          "RoleArn",
+        ]);
         const entityResolution = entityResolutionClient();
         try {
           await entityResolution.updateIdMappingWorkflow(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       },
 

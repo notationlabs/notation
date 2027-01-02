@@ -6,7 +6,12 @@
     "account_id": {
       "rejectReplace": "An issue automation can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
     },
-    "name": { "name": "AutomationName" },
-    "policyId": { "external": true }
-  }
+    "name": {
+      "name": "AutomationName"
+    },
+    "policyId": {
+      "external": true
+    }
+  },
+  "exclusive": [["afterOccurrences", "afterInactivitySeconds"]]
 }

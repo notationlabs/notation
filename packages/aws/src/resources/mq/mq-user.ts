@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { mqClient } from "src/resources/mq/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type MQUserKey = {
   BrokerId: string;
@@ -139,24 +143,41 @@ const readParams = (output: NonNullable<DescribeUserOutput>) => ({
   ReplicationUser: output.ReplicationUser,
 });
 
+const readOutput = async (key: MQUserKey) => {
+  let output: DescribeUserOutput | undefined;
+  const mq = mqClient();
+  try {
+    output = await mq.describeUser(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, mq.describeUser);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("MQUser was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A credential and optional group membership
- * scoped to an Amazon MQ for ActiveMQ broker.
+ * scoped to an Amazon MQ for ActiveMQ broker. An update might remove a value
+ * that someone sets outside deploy for ConsoleAccess, Groups, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/mq/user` at version 1.0.0.
  */
 export const MQUser = mqUser.defineSchema(mqUserItems).defineOperations({
   create: async (params) => {
-    const mq = mqClient();
-    try {
-      await mq.describeUser(keyRequest(params));
+    const existing = await readOutput(params).catch((error) => {
+      if (ResourceNotFoundError.is(error)) return undefined;
+      throw error;
+    });
+    if (existing) {
       throw new Error("Refusing to take over an existing MQUser.");
-    } catch (error) {
-      const known = matchError(error, mq.describeUser);
-      if (known?.kind !== "not found") {
-        throw mapToStandardError(error, { known });
-      }
     }
+    const mq = mqClient();
     try {
       await mq.createUser(createRequest(params));
     } catch (error) {
@@ -167,28 +188,20 @@ export const MQUser = mqUser.defineSchema(mqUserItems).defineOperations({
   },
 
   read: async (key) => {
-    let output: DescribeUserOutput | undefined;
-    const mq = mqClient();
-    try {
-      output = await mq.describeUser(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, mq.describeUser);
-      if (known?.kind !== "not found") {
-        throw mapToStandardError(error, { known });
-      }
-    }
-    if (!output) {
-      throw new ResourceNotFoundError("MQUser was not found");
-    }
+    const output = await readOutput(key);
     return { ...key, ...readParams(output) };
   },
 
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params) => {
+    const current = await readOutput(key);
+    const unset = unsetSettings(patch, params, readParams(current), [
+      "ReplicationUser",
+    ]);
     const mq = mqClient();
     try {
-      await mq.updateUser(updateRequest(key, params));
+      await mq.updateUser(updateRequest(key, { ...params, ...unset }));
     } catch (error) {
-      throw mapToStandardError(error);
+      throw explainUnsetSettings(mapToStandardError(error), unset);
     }
   },
 

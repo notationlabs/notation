@@ -18,6 +18,10 @@ import {
 } from "src/resources/utils/errors";
 import { kendraClient } from "src/resources/kendra/client";
 import { checkFailures } from "src/resources/utils/failures";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -201,7 +205,8 @@ const readOutput = async (key: KendraFeaturedResultsSetKey) => {
 
 /**
  * Untested. Replacement is disabled. Maps exact queries to documents to feature
- * above ordinary results.
+ * above ordinary results. An update might remove a value that someone sets
+ * outside deploy for FeaturedDocuments, if the config leaves it out.
  *
  * Follows the blueprint `aws/kendra/featured-results-set` at version 1.0.0.
  */
@@ -258,11 +263,19 @@ export const KendraFeaturedResultsSet = kendraFeaturedResultsSet
         throw new Error(
           "AWS doesn't document how an update removes FeaturedDocuments. Set the value that you want instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Description",
+        "Status",
+        "QueryTexts",
+      ]);
       const kendra = kendraClient();
       try {
-        await kendra.updateFeaturedResultsSet(updateRequest(key, params));
+        await kendra.updateFeaturedResultsSet(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

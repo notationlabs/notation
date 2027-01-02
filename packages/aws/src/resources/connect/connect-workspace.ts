@@ -24,6 +24,10 @@ import {
   tagTarget,
   tagsOfMap,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -589,21 +593,30 @@ export const ConnectWorkspace = connectWorkspace
         );
       const connect = connectClient();
       if ("Name" in patch || "Description" in patch || "Title" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Description",
+          "Title",
+        ]);
         try {
           await connect.updateWorkspaceMetadata(
-            updateWorkspaceMetadataRequest(key, params),
+            updateWorkspaceMetadataRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if ("Theme" in patch) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "Theme",
+        ]);
         try {
           await connect.updateWorkspaceTheme(
-            updateWorkspaceThemeRequest(key, params),
+            updateWorkspaceThemeRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

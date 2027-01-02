@@ -16,6 +16,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { s3TablesClient } from "src/resources/s3tables/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -334,12 +338,32 @@ const readParams = (
   StorageLensArn: output.storageLensConfiguration?.storageLensArn,
 });
 
+const readOutput = async (key: S3TablesStorageLensConfigurationKey) => {
+  let output: GetStorageLensConfigurationOutput | undefined;
+  const s3Tables = s3TablesClient();
+  try {
+    output = await s3Tables.getStorageLensConfiguration(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, s3Tables.getStorageLensConfiguration);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError(
+      "S3TablesStorageLensConfiguration was not found",
+    );
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Creates a new Amazon S3 Storage Lens for
  * Tables configuration, or replaces an existing configuration that has the same
  * ID. Deploy reads the resource before it creates it, and refuses one that
  * exists. If someone else creates it between the read and the create, deploy
- * overwrites it or takes it over.
+ * overwrites it or takes it over. An update might remove a value that someone
+ * sets outside deploy for Tags, if the config leaves it out.
  *
  * Follows the blueprint `aws/s3tables/storage-lens-configuration` at version 1.0.0.
  */
@@ -347,18 +371,16 @@ export const S3TablesStorageLensConfiguration = s3TablesStorageLensConfiguration
   .defineSchema(s3TablesStorageLensConfigurationItems)
   .defineOperations({
     create: async (params) => {
-      const s3Tables = s3TablesClient();
-      try {
-        await s3Tables.getStorageLensConfiguration(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error(
           "Refusing to take over an existing S3TablesStorageLensConfiguration.",
         );
-      } catch (error) {
-        const known = matchError(error, s3Tables.getStorageLensConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const s3Tables = s3TablesClient();
       try {
         await s3Tables.putStorageLensConfiguration(createRequest(params));
       } catch (error) {
@@ -369,21 +391,7 @@ export const S3TablesStorageLensConfiguration = s3TablesStorageLensConfiguration
     },
 
     read: async (key) => {
-      let output: GetStorageLensConfigurationOutput | undefined;
-      const s3Tables = s3TablesClient();
-      try {
-        output = await s3Tables.getStorageLensConfiguration(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, s3Tables.getStorageLensConfiguration);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "S3TablesStorageLensConfiguration was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -408,11 +416,21 @@ export const S3TablesStorageLensConfiguration = s3TablesStorageLensConfiguration
         throw new Error(
           "AWS doesn't say how to remove the tags. Set it to another value instead.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["Include", "Exclude", "DataExport", "AwsOrg"],
+        [["Include", "Exclude"]],
+      );
       const s3Tables = s3TablesClient();
       try {
-        await s3Tables.putStorageLensConfiguration(updateRequest(key, params));
+        await s3Tables.putStorageLensConfiguration(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

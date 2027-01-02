@@ -27,8 +27,10 @@ import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import {
   beingDeleted,
   keptSetting,
+  parsedJson,
   readOnly,
   readTags,
+  sameJson,
   setTags,
   takeoverRefusal,
 } from "./shared";
@@ -185,7 +187,7 @@ const awsConfigConfigRuleItems = {
       v.minLength(1),
       v.maxLength(1024),
       v.check(
-        (text) => parsed(text) !== undefined,
+        (text) => parsedJson(text) !== undefined,
         "Expected a JSON object, such as the result of JSON.stringify",
       ),
     ),
@@ -362,32 +364,6 @@ export const AWSConfigConfigRule = refuseCredentials(
 export type AWSConfigConfigRuleInstance = InstanceType<
   typeof AWSConfigConfigRule
 >;
-
-function parsed(text: string): object | undefined {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? value
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The order of the members and white space mean nothing to a rule. */
-function sameJson(live: string | undefined, wanted: string): boolean {
-  const actual = parsed(live || "{}");
-  const config = parsed(wanted);
-  return (
-    actual !== undefined &&
-    config !== undefined &&
-    JSON.stringify(Object.entries(actual).sort(byName)) ===
-      JSON.stringify(Object.entries(config).sort(byName))
-  );
-}
-
-const byName = ([a]: [string, unknown], [b]: [string, unknown]) =>
-  a < b ? -1 : 1;
 
 const ruleRequest = (ConfigRuleName: string, params: Params) => ({
   ConfigRuleName,

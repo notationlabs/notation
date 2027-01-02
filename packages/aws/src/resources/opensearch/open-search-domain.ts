@@ -29,7 +29,8 @@ import {
   tagTarget,
   type Tags,
 } from "src/resources/utils/tags";
-import { keepContext, waitingLong } from "src/resources/utils/wait";
+import { keepContext } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { amazonOpenSearchServiceClient } from "./client";
 import {
   knownMembers,

@@ -19,6 +19,10 @@ import {
 import { chatbotClient } from "src/resources/chatbot/client";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -335,12 +339,19 @@ export const ChatbotSlackChannelConfiguration = chatbotSlackChannelConfiguration
         );
       const chatbot = chatbotClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "SlackChannelName",
+          "SnsTopicArns",
+          "LoggingLevel",
+          "UserAuthorizationRequired",
+        ]);
         try {
           await chatbot.updateSlackChannelConfiguration(
-            updateRequest(key, params),
+            updateRequest(key, { ...params, ...unset }),
           );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

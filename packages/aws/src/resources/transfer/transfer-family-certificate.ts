@@ -23,6 +23,10 @@ import {
   tagTarget,
   tagsOfList,
 } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -269,10 +273,18 @@ export const TransferFamilyCertificate = transferFamilyCertificate
         );
       const transferFamily = transferFamilyClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const current = await readOutput(key);
+        const unset = unsetSettings(patch, params, readParams(current), [
+          "ActiveDate",
+          "InactiveDate",
+          "Description",
+        ]);
         try {
-          await transferFamily.updateCertificate(updateRequest(key, params));
+          await transferFamily.updateCertificate(
+            updateRequest(key, { ...params, ...unset }),
+          );
         } catch (error) {
-          throw mapToStandardError(error);
+          throw explainUnsetSettings(mapToStandardError(error), unset);
         }
       }
       if (!("Tags" in patch)) return;

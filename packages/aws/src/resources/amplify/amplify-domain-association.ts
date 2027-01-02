@@ -13,6 +13,10 @@ import {
 } from "src/resources/utils/errors";
 import { amplifyClient } from "src/resources/amplify/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type AmplifyDomainAssociationKey = {
   AppId: string;
@@ -271,7 +275,7 @@ export const AmplifyDomainAssociation = amplifyDomainAssociation
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -292,11 +296,18 @@ export const AmplifyDomainAssociation = amplifyDomainAssociation
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "AutoSubDomainCreationPatterns",
+            "AutoSubDomainIAMRole",
+          ]);
           const amplify = amplifyClient();
           try {
-            await amplify.updateDomainAssociation(updateRequest(key, params));
+            await amplify.updateDomainAssociation(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting(
             "the service to update AmplifyDomainAssociation",

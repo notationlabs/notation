@@ -16,6 +16,7 @@ import {
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  revealSensitive,
   type BaseResource,
   type ResourceOperationContext,
 } from "@notation/resource";
@@ -58,9 +59,14 @@ export function testLifecycle<T extends Options>(
   Resource: Constructor<T>,
   prefix: string,
   example: Example<NoInfer<T>>,
+  /** How many milliseconds the provider can take for each change. */
+  timeout?: number,
 ) {
-  it("deploys, reconciles and destroys", { tags: ["lifecycle"] }, () =>
-    runLifecycle(Resource, prefix, example),
+  it(
+    "deploys, reconciles and destroys",
+    // The test makes several changes, so it can need more than the usual limit.
+    { tags: ["lifecycle"], ...(timeout && { timeout: timeout * 4 }) },
+    () => runLifecycle(Resource, prefix, example, timeout),
   );
 }
 
@@ -219,9 +225,10 @@ export async function runLifecycle<T extends Options>(
     const record = await runtime.state.get(resource.id);
     if (!record || record.lastOperation === "creating") return;
     const key = resource.keyOf(record.output);
-    const read = () => resource.read!(key, undefined, record.params);
+    const params = revealSensitive(record.params);
+    const read = () => resource.read!(key, undefined, params);
     observed.set(JSON.stringify([resource.id, key]), read);
-    return { key, read, params: record.params };
+    return { key, read, params };
   }
 
   async function deploy(graph: Graph, decision: string) {

@@ -15,6 +15,10 @@ import { values } from "@notation/blueprints-cloudflare/devices/profile";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { devices } from "src/api/devices";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type DevicesProfileKey = {
   AccountId: string;
@@ -630,6 +634,26 @@ const readParams = (output: NonNullable<GetProfileOutput>) => ({
   VirtualNetworks: output.virtual_networks,
 });
 
+const readOutput = async (key: DevicesProfileKey) => {
+  let output: GetProfileOutput | undefined;
+  try {
+    output = await devices.getProfile(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, devices.getProfile) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("DevicesProfile was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Applies Cloudflare One Client settings to
  * devices that match its selection criteria.
@@ -660,22 +684,7 @@ export const DevicesProfile = devicesProfile
     },
 
     read: async (key) => {
-      let output: GetProfileOutput | undefined;
-      try {
-        output = await devices.getProfile(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, devices.getProfile) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("DevicesProfile was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
@@ -714,10 +723,36 @@ export const DevicesProfile = devicesProfile
         throw new Error(
           "VirtualNetworks can't be removed, because Cloudflare's API can't send null for it. Set the networks that the devices may use.",
         );
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "BrowserExtensionConfig",
+          "Exclude",
+          "GlobalAcceleration",
+          "Include",
+          "LanAllowMinutes",
+          "LanAllowSubnetSize",
+          "ServiceModeV2",
+          "Default",
+          "Description",
+          "DnsSearchSuffixes",
+          "VirtualNetworks",
+        ],
+        [["Include", "Exclude"]],
+        {
+          BrowserExtensionConfig: ["ProfileType", ["browser_extension"]],
+          Default: ["ProfileType", ["browser_extension"]],
+        },
+      );
       try {
-        await devices.updateProfile(updateRequest(key, params));
+        await devices.updateProfile(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 
