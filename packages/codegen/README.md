@@ -265,7 +265,7 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
-## JSON that a read returns URL-encoded
+## JSON that a read returns in another form
 
 IAM returns a policy URL-encoded, and `GetRole` also removes the white space between its tokens. Without a decision, each deploy would take that for a change. Codegen asks for `urlEncoded` if the blueprint says in a note that the read returns the field in this form. It can't recognise every such note, so you can also set it yourself:
 
@@ -279,7 +279,9 @@ IAM returns a policy URL-encoded, and `GetRole` also removes the white space bet
 
 The config takes the document as a string, which deploy sends unchanged. The read decodes the document. If it differs from the config only in the white space between tokens, deploy finds no change. It finds every other difference, such as another order of the members or white space inside a string.
 
-Use `false` if the note is about something else. Codegen accepts `urlEncoded` only for a top-level AWS string that an update can change.
+Some services return the text unencoded, but with white space of their own. For example, `GetKeyPolicy` of KMS puts each member on a line. Set `reformatted` to the evidence, which has the same effect.
+
+Use `"urlEncoded": false` if the note is about something else. Codegen accepts both only for a top-level AWS string that an update can change.
 
 ## Objects with a member that the resource can't manage
 

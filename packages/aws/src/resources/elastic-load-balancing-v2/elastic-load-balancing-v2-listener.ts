@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -99,7 +99,6 @@ const elasticLoadBalancingV2Listener =
     type: "aws/elastic-load-balancing-v2/ElasticLoadBalancingV2Listener",
     provider: "@notation/aws/resources/elastic-load-balancing-v2",
     deletes: "listener rules",
-    untested: true,
     readLagsCreate: true,
     blocksDeleteOf: [
       ElasticLoadBalancingV2LoadBalancer.type,
@@ -262,11 +261,11 @@ const keptMessage = (param: keyof typeof KEPT) =>
   `AWS keeps ${param === "Certificates" ? "the default certificate" : param} when an update leaves it out. ${KEPT[param]}`;
 
 /**
- * Untested. Replacement is disabled. Protocol, port, and default routing
- * actions for incoming load balancer connections. Deploy looks for a resource
- * with the same LoadBalancerArn and Port before it creates one, and refuses to
- * take it over. If someone else creates it between the search and the create,
- * with the same settings, AWS returns theirs and deploy takes it over.
+ * Protocol, port, and default routing actions for incoming load balancer
+ * connections. Deploy looks for a resource with the same LoadBalancerArn and
+ * Port before it creates one, and refuses to take it over. If someone else
+ * creates it between the search and the create, with the same settings, AWS
+ * returns theirs and deploy takes it over.
  *
  * Follows the blueprint `aws/elastic-load-balancing-v2/listener` at version 1.0.0.
  */

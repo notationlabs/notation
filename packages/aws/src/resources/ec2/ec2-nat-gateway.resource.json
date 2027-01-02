@@ -1,6 +1,7 @@
 {
   "blueprint": "aws/ec2/nat-gateway",
-  "level": "untested",
+  "level": "standard",
+  "cost": true,
   "deletes": false,
   "omitRequests": [
     "DryRun",

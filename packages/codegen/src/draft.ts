@@ -2975,10 +2975,13 @@ function encodingProblem(
     !immutable &&
     field.type === "string" &&
     !choice?.writeOnly;
-  if (choice?.urlEncoded !== undefined) {
+  const chosen = (["urlEncoded", "reformatted"] as const).find(
+    (name) => choice?.[name] !== undefined,
+  );
+  if (chosen) {
     return isCompared
       ? undefined
-      : `Leave out urlEncoded for ${path}, which needs an AWS string that an update changes and a read returns`;
+      : `Leave out ${chosen} for ${path}, which needs an AWS string that an update changes and a read returns`;
   }
   if (!isCompared) return undefined;
   // A note of the read names the field in words, such as `policy document`.
@@ -7472,9 +7475,10 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
-  const encoded = params.filter(
-    (param) => spec?.fields[param.path]?.urlEncoded,
-  );
+  const encoded = params.filter(({ path }) => {
+    const choice = spec?.fields[path];
+    return choice?.urlEncoded || choice?.reformatted;
+  });
   const inForm = (value: string) =>
     encoded.length
       ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`

@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -75,7 +75,6 @@ const kinesisStream = resource<KinesisStreamSchema>({
   type: "aws/kinesis/KinesisStream",
   provider: "@notation/aws/resources/kinesis",
   deletes: "records",
-  untested: true,
   // A stream with the name can hold someone else's records, so an interrupted
   // create never gives deploy the right to take it over or delete it.
   requireCreateResult: true,
@@ -192,9 +191,9 @@ const kinesisStreamSchema = kinesisStream.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A Kinesis data stream with its capacity,
- * retention, encryption, shard metrics and tags. Create fails when a stream has
- * the name, and deploy doesn't take it over. Delete also deletes the records.
+ * A Kinesis data stream with its capacity, retention, encryption, shard metrics
+ * and tags. Create fails when a stream has the name, and deploy doesn't take it
+ * over. Delete also deletes the records.
  *
  * Follows the blueprints `aws/kinesis/stream` at version 1.0.0 and
  * `aws/kinesis/resource-tags` at version 1.0.0.
@@ -315,7 +314,10 @@ export const KinesisStream = kinesisStreamSchema.defineOperations({
     }),
 
   rejectChange: (previous, desired, { replace }) => {
-    if (replace || !desired) return undefined;
+    if (replace) {
+      return "Replacing this stream would delete its records. Declare another stream with its own ID, move the producers and consumers to it, then remove this one.";
+    }
+    if (!desired) return undefined;
     return (
       rejectRetentionRemoval(previous, desired) ??
       rejectEncryptionRemoval(previous, desired) ??

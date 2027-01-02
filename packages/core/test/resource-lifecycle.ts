@@ -38,8 +38,15 @@ type Example<T extends Options> = (prefix: string) => T & {
    * deploys again, as deploy would take the resource for a deleted one.
    */
   createLag?: number;
-  /** Set to false when deletion and recreation are unsafe. */
+  /**
+   * How many seconds the test waits for a read to show a change, or for an
+   * operation that the test calls itself. Defaults to 75.
+   */
+  timeout?: number;
+  /** Set to false when deletion and recreation are unsafe or too slow. */
   recreate?: boolean;
+  /** Lets deploy lose the data that replacing the subject deletes. */
+  approveLoss?: boolean;
   /** Inputs that the provider never returns. */
   writeOnly?: (keyof NonNullable<T["config"]>)[];
 };
@@ -140,7 +147,7 @@ export async function runLifecycle<T extends Options>(
   Resource: Constructor<T>,
   prefix: string,
   example: Example<NoInfer<T>>,
-  timeout = 75_000,
+  defaultTimeout = 75_000,
 ) {
   if (!/^ne2e-[a-z0-9-]+$/.test(prefix)) {
     throw new Error("Expected an ne2e- run prefix");
@@ -170,6 +177,9 @@ export async function runLifecycle<T extends Options>(
   };
   type Graph = Awaited<ReturnType<typeof declare>>;
   const initial = await declare("config");
+  const timeout = initial.spec.timeout
+    ? initial.spec.timeout * 1000
+    : defaultTimeout;
   const changed = await declare("changed");
   const dir = mkdtempSync(join(tmpdir(), prefix + "-"));
   const runtime = new NodeDurableRuntime({
@@ -232,6 +242,7 @@ export async function runLifecycle<T extends Options>(
       resources,
       runtime,
       emit,
+      ...(graph.spec.approveLoss && { params: { approval: "all" } }),
     });
     expect(takenOver).toBe(false);
     expect(decisions.sort()).toEqual(
@@ -291,7 +302,12 @@ export async function runLifecycle<T extends Options>(
           subject.update!(updated.key, patch, params, state, context),
         timeout,
       );
-      await waitForRead(updated.read, timeout, patch);
+      // A read can return a value in the form of the config it gets.
+      await waitForRead(
+        () => subject.read!(updated.key, undefined, params),
+        timeout,
+        patch,
+      );
       await deploy(await declare("changed"), "drift-update");
     }
     if (spec.recreate !== false) {
@@ -340,9 +356,18 @@ export async function runLifecycle<T extends Options>(
     rmSync(dir, { recursive: true });
   }
 
+  let failure: unknown;
   try {
     await exercise();
-  } finally {
-    await cleanup();
+  } catch (error) {
+    failure = error;
   }
+  try {
+    await cleanup();
+  } catch (error) {
+    if (!failure) throw error;
+    const { message } = error as Error;
+    throw new AggregateError([failure, error], `${failure}\n${message}`);
+  }
+  if (failure) throw failure;
 }

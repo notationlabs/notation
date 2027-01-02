@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { Buffer } from "node:buffer";
 import * as v from "valibot";
 import { errorMetadata } from "@notation/blueprints-core";
@@ -106,7 +106,6 @@ const ec2Instance = resource<EC2InstanceSchema>({
   // EC2 refuses to delete a subnet or a security group of an instance.
   blocksDeleteOf: [EC2Subnet.type, EC2SecurityGroup.type],
   readLagsCreate: true,
-  untested: true,
 });
 
 const optional = { propertyType: "param", presence: "optional" } as const;
@@ -379,10 +378,12 @@ export const EC2Instance = ec2InstanceSchema.defineOperations({
     throw waiting(`the instance ${InstanceId} to terminate`, context);
   },
 
-  rejectChange: (previous, desired) =>
-    !desired && previous.DisableApiTermination
-      ? "Termination protection of the instance is on. Set DisableApiTermination to false and deploy, before you remove the instance."
-      : undefined,
+  rejectChange: (previous, desired, { replace }) =>
+    replace
+      ? "EC2 fixes this setting at the launch, and replacing the instance would delete its data. Declare another instance with its own ID, move to it, then remove this one."
+      : !desired && previous.DisableApiTermination
+        ? "Termination protection of the instance is on. Set DisableApiTermination to false and deploy, before you remove the instance."
+        : undefined,
 
   deriveParams: ({ config }) => {
     const spot = config.InstanceMarketOptions?.SpotOptions;

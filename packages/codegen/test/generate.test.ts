@@ -2071,6 +2071,16 @@ describe("an IAM role", () => {
     expect(code).toContain("PolicyDocument: params.AssumeRolePolicyDocument");
   });
 
+  it("accepts a policy that a read returns with other white space", () => {
+    const answer = { urlEncoded: undefined, reformatted: "The live test." };
+    expect(
+      generate(role, withField("AssumeRolePolicyDocument", answer)).code,
+    ).toContain("return withDecodedJson(");
+    expect(() =>
+      generate(role, withField("MaxSessionDuration", answer)),
+    ).toThrow("Leave out reformatted for MaxSessionDuration");
+  });
+
   it("asks whether a policy is URL-encoded, and never assumes it", () => {
     const { AssumeRolePolicyDocument: _, ...others } = fields;
     expect(() => generate(role, { ...roleSpec, fields: others })).toThrow(

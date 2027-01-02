@@ -9,6 +9,7 @@ import {
   createError,
   readOne,
   remove,
+  removeWhenFree,
   setTags,
   tagsValue,
 } from "src/resources/ec2/shared";
@@ -117,9 +118,13 @@ export const EC2InternetGateway = ec2InternetGatewaySchema.defineOperations({
     }
   },
 
-  delete: async (key) => {
+  delete: async (key, _state, context) => {
     // A VPC that is already gone must not keep the gateway from being deleted.
-    await remove(() => attach(key.InternetGatewayId, null));
+    // EC2 refuses to detach it while the VPC still has a public address, such
+    // as that of a load balancer.
+    await removeWhenFree(key.InternetGatewayId, context, () =>
+      attach(key.InternetGatewayId, null),
+    );
     await remove(() => ec2Client().deleteInternetGateway(key));
   },
 });

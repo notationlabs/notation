@@ -66,7 +66,6 @@ const ec2NatGateway = resource<EC2NatGatewaySchema>({
   type: "aws/ec2/EC2NatGateway",
   provider: "@notation/aws/resources/ec2",
   deletes: false,
-  untested: true,
 });
 
 const ec2NatGatewayItems = {
@@ -242,8 +241,7 @@ const readOutput = async (key: EC2NatGatewayKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Manages a public or private NAT gateway
- * and its addresses.
+ * Manages a public or private NAT gateway and its addresses.
  *
  * Follows the blueprint `aws/ec2/nat-gateway` at version 1.1.0.
  */

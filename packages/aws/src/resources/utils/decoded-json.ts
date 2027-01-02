@@ -1,7 +1,8 @@
 /**
- * Returns a read with its URL-encoded JSON documents decoded. A document that
- * differs from `config` only in the white space between its tokens gets the
- * text of the config, because IAM can remove that white space.
+ * Returns a read with its JSON documents decoded, if they are URL-encoded. A
+ * document that differs from `config` only in the white space between its
+ * tokens gets the text of the config, because IAM can remove that white space
+ * and KMS adds its own.
  */
 export function withDecodedJson<T extends object>(
   read: T,
