@@ -11,7 +11,11 @@ Write a class that extends `WorkflowEntrypoint` in a `runtime/` module, and decl
 ::code-group
 
 ```ts [runtime/order-report.ts]
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import {
+  WorkflowEntrypoint,
+  type WorkflowEvent,
+  type WorkflowStep,
+} from "cloudflare:workers";
 import { $workflow } from "@notation/cloudflare/workers";
 
 type Params = { month: string };
@@ -19,10 +23,14 @@ type Params = { month: string };
 export class OrderReport extends WorkflowEntrypoint<unknown, Params> {
   async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
     const orders = await step.do("load orders", async () => {
-      const response = await fetch(`https://api.example.com/orders?month=${event.payload.month}`);
+      const response = await fetch(
+        `https://api.example.com/orders?month=${event.payload.month}`,
+      );
       return (await response.json()) as { total: number }[];
     });
-    return step.do("add totals", async () => orders.reduce((sum, order) => sum + order.total, 0));
+    return step.do("add totals", async () =>
+      orders.reduce((sum, order) => sum + order.total, 0),
+    );
   }
 }
 
@@ -86,7 +94,11 @@ See [Limits and retention](#limits-and-retention) for what they do. When a sched
 `$workflow` can't be used with a Worker that you declare as a `workers.WorkerScript`, and it can't be the target of an [event trigger](#start-an-instance-on-an-event). For these, declare a `workflows.Workflow`. First write the Worker, which exports the class:
 
 ```ts [worker/orders.ts]
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import {
+  WorkflowEntrypoint,
+  type WorkflowEvent,
+  type WorkflowStep,
+} from "cloudflare:workers";
 
 export class OrderReport extends WorkflowEntrypoint {
   async run(event: WorkflowEvent<unknown>, step: WorkflowStep) {
@@ -94,7 +106,9 @@ export class OrderReport extends WorkflowEntrypoint {
       const response = await fetch("https://api.example.com/orders");
       return (await response.json()) as { total: number }[];
     });
-    return step.do("add totals", async () => orders.reduce((sum, order) => sum + order.total, 0));
+    return step.do("add totals", async () =>
+      orders.reduce((sum, order) => sum + order.total, 0),
+    );
   }
 }
 
@@ -199,6 +213,8 @@ config: {
 
 When you remove `Limits`, `Concurrency` or `DefaultRetention` from your code, the next deploy resets it to the default of your Cloudflare account and plan.
 
+If someone sets one of them outside Notation and your code leaves it out, an update keeps it. But Cloudflare doesn't tell a limit of 1,024 or 10,000 steps from the default of the plan, so an update resets such a limit. An update also resets a duration of `DefaultRetention` if your code has only the other one.
+
 On Workers Paid, an instance that a schedule starts doesn't count towards `Concurrency` for its first hour. So scheduled instances can overlap, even with `{ limit: 1 }`.
 
 A retention is a number of milliseconds, or a number and a unit from `second` to `month`, in lower case. Notation refuses any other unit. Cloudflare would accept `"10 h"` and keep the instance for 10 milliseconds.
@@ -233,29 +249,29 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 
 `$workflow` from `@notation/cloudflare/workers` creates a [`Workflow`](#workflow) with the ID `cloudflare:workflow:<id>` for the Worker that runs it. It accepts these options:
 
-| Option | Description |
-| :--- | :--- |
-| `id` | Required, 1 to 64 letters, digits, `_` and `-`. The workflow's name in Cloudflare is `<app>--<stage>--<id>`, and the plan fails when it has more than 64 characters |
-| `class` | Required class, passed by its name |
-| `schedules` | As `Schedules` of `Workflow` |
-| `limits` | As `Limits` of `Workflow` |
-| `concurrency` | As `Concurrency` of `Workflow` |
-| `retention` | Optional `{ success, error }`, as `DefaultRetention` of `Workflow` |
-| `jurisdiction` | As `Jurisdiction` of `Workflow` |
+| Option         | Description                                                                                                                                                         |
+| :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`           | Required, 1 to 64 letters, digits, `_` and `-`. The workflow's name in Cloudflare is `<app>--<stage>--<id>`, and the plan fails when it has more than 64 characters |
+| `class`        | Required class, passed by its name                                                                                                                                  |
+| `schedules`    | As `Schedules` of `Workflow`                                                                                                                                        |
+| `limits`       | As `Limits` of `Workflow`                                                                                                                                           |
+| `concurrency`  | As `Concurrency` of `Workflow`                                                                                                                                      |
+| `retention`    | Optional `{ success, error }`, as `DefaultRetention` of `Workflow`                                                                                                  |
+| `jurisdiction` | As `Jurisdiction` of `Workflow`                                                                                                                                     |
 
 ### `Workflow`
 
 `workflows.Workflow` (`cloudflare/workflows/Workflow`) requires `dependencies: { script }`. It takes `ScriptName` and `ScriptVersionId` from the Worker, and `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. It accepts these config parameters:
 
-| Parameter | Description |
-| :--- | :--- |
-| `WorkflowName` | Required immutable name, unique in the account. 1 to 64 letters, digits, `_` and `-`. It can't start with `-`. Upper and lower case are different names |
-| `ClassName` | Required name of the class that the Worker's main module exports |
-| `Jurisdiction` | Optional immutable region that instances run in and store their state in: `"eu"`, `"us"` or `"fedramp"` |
-| `Schedules` | Optional list of `{ cron }`, each a different cron expression in UTC with five fields. An account can have 100 |
-| `Limits` | Optional `{ steps }`, the most steps that an instance can run, from 1 to 25,000. Sleeps don't count |
-| `Concurrency` | Optional `{ limit }`, the most instances that can run at once, from 1 to 50,000. Waiting and paused instances don't count, and scheduled instances only count after an hour on Workers Paid |
-| `DefaultRetention` | Optional `{ success_retention, error_retention }`, up to 30 days each |
+| Parameter          | Description                                                                                                                                                                                 |
+| :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `WorkflowName`     | Required immutable name, unique in the account. 1 to 64 letters, digits, `_` and `-`. It can't start with `-`. Upper and lower case are different names                                     |
+| `ClassName`        | Required name of the class that the Worker's main module exports                                                                                                                            |
+| `Jurisdiction`     | Optional immutable region that instances run in and store their state in: `"eu"`, `"us"` or `"fedramp"`                                                                                     |
+| `Schedules`        | Optional list of `{ cron }`, each a different cron expression in UTC with five fields. An account can have 100                                                                              |
+| `Limits`           | Optional `{ steps }`, the most steps that an instance can run, from 1 to 25,000. Sleeps don't count                                                                                         |
+| `Concurrency`      | Optional `{ limit }`, the most instances that can run at once, from 1 to 50,000. Waiting and paused instances don't count, and scheduled instances only count after an hour on Workers Paid |
+| `DefaultRetention` | Optional `{ success_retention, error_retention }`, up to 30 days each                                                                                                                       |
 
 The Workers Free plan has lower limits, such as 1,024 steps. When a value is over the limit of your plan, Cloudflare refuses it without saying which value is wrong.
 
@@ -267,10 +283,10 @@ Cloudflare counts the days of the week in a cron expression from 1 for Sunday to
 
 `workflows.WorkflowsScriptTriggers` (`cloudflare/workflows/WorkflowsScriptTriggers`) requires `dependencies: { script }`, the Worker that owns the triggers. It takes `ScriptName` from that Worker, and `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. It accepts the config parameter `Triggers`, a list of 1 to 100 triggers. Each trigger has these properties:
 
-| Property | Description |
-| :--- | :--- |
-| `Type` | Required type of the event |
-| `Filter` | Optional values that the event must have. Each is a number, a boolean or a string of up to 1,024 characters. The keys depend on `Type` |
+| Property  | Description                                                                                                                                                      |
+| :-------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Type`    | Required type of the event                                                                                                                                       |
+| `Filter`  | Optional values that the event must have. Each is a number, a boolean or a string of up to 1,024 characters. The keys depend on `Type`                           |
 | `Targets` | Required list of 1 to 100 workflows, each as `{ ScriptName, WorkflowName }`. `ScriptName` is the Worker of the workflow, which can be another one than the owner |
 
 Cloudflare accepts these types for repositories in Artifacts, with the filter keys `namespace` and `repo_name`, whose values are strings:

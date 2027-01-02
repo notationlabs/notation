@@ -399,6 +399,22 @@ describe("R2LifecycleRule", () => {
     });
   });
 
+  it("sends back what the config leaves out, unless the config has removed it", async () => {
+    const Enabled = false;
+    const own = { ...apiRule, conditions: { prefix: "tmp/" } };
+    const { Prefix, ...rest } = { Prefix: undefined, ...params };
+    for (const [patch, conditions] of [
+      [{}, own.conditions],
+      [{ Prefix: undefined }, {}],
+    ]) {
+      mockResponses([ok({ rules: [own] }), ok()]);
+      await rule.update!(key, patch as any, { ...rest, Enabled }, params);
+      expect(calls.at(-1)!.body).toEqual({
+        rules: [{ ...own, enabled: false, conditions }],
+      });
+    }
+  });
+
   it("deletes a rule whose bucket is deleted after the read", async () => {
     mockResponses([ok({ rules: [apiRule] }), noSuchBucket()]);
 
