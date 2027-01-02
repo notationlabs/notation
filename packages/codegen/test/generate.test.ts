@@ -1157,6 +1157,66 @@ describe("a create that can return the resource with the same unique name", () =
     expect(() => generate(b, spec)).toThrow("No call lists the resources");
   });
 
+  it("searches with the read if that takes the name in place of the key", () => {
+    const cluster = loadBlueprint(
+      join(repo, `${awsInstalled}ecs/cluster.json`),
+    );
+    const required = { required: true };
+    const choose = (b = cluster, race = {}, more = {}) =>
+      generate(b, {
+        blueprint: b.id,
+        deletes: false,
+        tags: false,
+        acceptCreateRace: {
+          createEvidence: "The same arguments return the existing cluster.",
+          readEvidence: "The name is unique in the account and Region.",
+          ...race,
+        },
+        deletedStates: { status: ["INACTIVE"] },
+        missingReasons: { "failures[].reason": ["MISSING"] },
+        waitStates: { attachmentsStatus: ["UPDATE_IN_PROGRESS"] },
+        updateCalls: ["UpdateCluster", "PutClusterCapacityProviders"],
+        fields: {
+          clusterName: required,
+          settings: required,
+          configuration: { ...required, external: true },
+          capacityProviders: { ...required, external: true },
+          defaultCapacityProviderStrategy: { ...required, external: true },
+          serviceConnectDefaults: { ...required, external: true },
+        },
+        ...more,
+      }).code;
+    expect(() => choose()).toThrow(
+      "If DescribeClusters also finds a resource by its clusterName in place of clusterArn, set acceptCreateRace.readByNameEvidence",
+    );
+    const race = { readByNameEvidence: "It takes names or full ARNs." };
+    const search = /const findExisting = [^]+?\n\s*\};\n/.exec(
+      choose(cluster, race),
+    )![0];
+    expect(search).toMatch(/clusters: \[\s*params\.ClusterName,?\s*\]/);
+    expect(search).toContain("[entry.clusterName], [params.ClusterName]");
+    // A deleted cluster doesn't block a new one, and a failed read does.
+    expect(search).toContain('!["INACTIVE"].includes(String(entry.status))');
+    expect(search).toContain('!["MISSING"].includes(String(entry.reason))');
+
+    // The name alone doesn't say which of the resources it is.
+    const b = structuredClone(cluster);
+    b.identity.lookups![0]!.fields = ["clusterName", "settings"];
+    expect(() => choose(b, race)).toThrow("before the create.");
+    const listed = { ...spec.acceptCreateRace, ...race };
+    expect(() =>
+      generate(activity, { ...spec, acceptCreateRace: listed }),
+    ).toThrow("Leave out readByNameEvidence, because ListActivities lists");
+    b.identity.fields = ["clusterName"];
+    for (const call of b.calls) {
+      const key = call.sends.find(
+        (entry) => "field" in entry && entry.field === "clusterArn",
+      );
+      if (key) Object.assign(key, { field: "clusterName" });
+    }
+    expect(() => choose(b, race)).toThrow("because deploy reads the key");
+  });
+
   it("refuses a search that could miss a resource or print a secret", () => {
     const failing = structuredClone(activity);
     failing.calls
@@ -1578,6 +1638,14 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, { ...spec, updateCalls: [] })).toThrow(
       "how to update Color. UpdateColor can change it",
     );
+    // The call can take a field that doesn't name it.
+    const silent = structuredClone(b);
+    for (const { name } of [{ name: "Color" }, { name: "Size" }]) {
+      delete silent.fields.find((field) => field.name === name)!.updatedBy;
+    }
+    expect(() => generate(silent, { ...spec, updateCalls: [] })).toThrow(
+      "updateCalls leaves out UpdateColor, which can change Color",
+    );
     const idle = structuredClone(b);
     idle.fields = idle.fields.filter(
       ({ name }) => name !== "Color" && name !== "Size",
@@ -1823,6 +1891,15 @@ describe("an AWS resource whose calls need more than its key", () => {
     list.sends = list.sends.filter(({ path }) => path !== "Cluster");
     expect(generate(b, { ...listed, fields, keyFields }).code).toMatch(
       /\(entry\) => \[entry\.Cluster, entry\.Arn\], \[key\.Cluster, key\.Arn\]/,
+    );
+    list.returns = list.returns.filter(({ path }) => !/Cluster$/.test(path));
+    expect(() => generate(b, { ...listed, fields, keyFields })).toThrow(
+      "ListScheduleGroups neither takes nor returns Cluster",
+    );
+    const nested = { path: "ScheduleGroups[].Targets[].Cluster" };
+    list.returns.push({ ...nested, field: "Cluster" });
+    expect(() => generate(b, { ...listed, fields, keyFields })).toThrow(
+      "ListScheduleGroups neither takes nor returns Cluster",
     );
   });
 
@@ -2905,23 +2982,38 @@ describe("what an AWS service does without a word", () => {
       const port = { acceptedBy: ["CreateScheduleGroup"] };
       for (const b of [config({ ...port, requiredBy }), config(port, [])]) {
         expect(() => choose(b, required)).toThrow("add Config to omitFields");
-        const omitted = { omitFields: ["Config"] };
-        expect(() => choose(b, omitted)).toThrow("UpdateGroup might remove");
-        const omitEvidence = { Config: "UpdateGroup keeps it." };
-        expect(choose(b, { ...omitted, omitEvidence })).not.toContain("Config");
-        const update = called(b, "UpdateGroup");
-        update.onOmittedFields = "kept";
-        expect(choose(b, omitted)).not.toContain("Config");
-        expect(() => choose(b, { ...omitted, omitEvidence })).toThrow(
-          "Leave out omitEvidence.Config",
-        );
-        update.onOmittedFields = "removed";
-        expect(() => choose(b, { ...omitted, omitEvidence })).toThrow(
-          "UpdateGroup removes Config",
-        );
+        expect(choose(b, { omitFields: ["Config"] })).not.toContain("Config");
         named(b, "Config").requiredBy = requiredBy as never;
         expect(() => choose(b)).toThrow("but CreateScheduleGroup requires");
       }
+    });
+
+    it("asks whether an update keeps an object that is left out", () => {
+      const b = config({ acceptedBy: ["CreateScheduleGroup"] }, []);
+      const update = called(b, "UpdateGroup");
+      b.fields.push({ ...member, name: "Size", updatedBy: ["UpdateGroup"] });
+      for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+        called(b, name).sends.push({ path: "Size", field: "Size" });
+      }
+      called(b, "GetScheduleGroup").returns.push({
+        path: "Size",
+        field: "Size",
+      });
+      const omitted = {
+        omitFields: ["Config"],
+        fields: { Size: { required: true } },
+      };
+      const proven = {
+        ...omitted,
+        omitEvidence: { Config: "UpdateGroup keeps it." },
+      };
+      expect(() => choose(b, omitted)).toThrow("UpdateGroup might remove");
+      expect(choose(b, proven)).not.toContain("Config");
+      update.onOmittedFields = "kept";
+      expect(choose(b, omitted)).not.toContain("Config");
+      expect(() => choose(b, proven)).toThrow("Leave out omitEvidence.Config");
+      update.onOmittedFields = "removed";
+      expect(() => choose(b, proven)).toThrow("UpdateGroup removes Config");
     });
   });
 });

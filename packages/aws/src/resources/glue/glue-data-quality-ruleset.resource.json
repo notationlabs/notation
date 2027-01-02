@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/glue/data-quality-ruleset",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "TargetTable": {
+      "external": true
+    },
+    "DataQualitySecurityConfiguration": {
+      "external": true
+    }
+  }
+}

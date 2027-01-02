@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/glue/column-statistics-task-settings",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateColumnStatisticsTaskSettings"],
+  "tags": false,
+  "fields": {
+    "CatalogID": {
+      "external": true
+    },
+    "DatabaseName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "TableName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "Schedule": {
+      "required": true
+    },
+    "ColumnNameList": {
+      "clear": []
+    },
+    "SampleSize": {
+      "required": true
+    },
+    "SecurityConfiguration": {
+      "external": true,
+      "clearByOmission": true
+    }
+  }
+}

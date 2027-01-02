@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/glue/blueprint",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetBlueprint",
+  "tags": false,
+  "omitRequests": ["IncludeBlueprint", "IncludeParameterSpec"],
+  "fields": {
+    "Description": {
+      "required": true
+    }
+  }
+}

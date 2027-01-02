@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/devops-agent/trigger",
+  "level": "untested",
+  "deletes": false,
+  "documents": {
+    "action": "The AWS API model gives action the free-form document type, so the service takes any JSON value there and the client sends it unchanged."
+  },
+  "fields": {
+    "agentSpaceId": {
+      "external": true
+    },
+    "status": {
+      "required": true
+    }
+  },
+  "omitRequests": ["clientToken"],
+  "name": "DevOpsAgentTrigger"
+}

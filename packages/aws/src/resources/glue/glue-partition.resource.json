@@ -1,0 +1,41 @@
+{
+  "blueprint": "aws/glue/partition",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "CreatePartition",
+  "readCall": "GetPartition",
+  "updateCall": "UpdatePartition",
+  "deleteCall": "DeletePartition",
+  "omitRequests": [
+    "AuditContext",
+    "AuditContext.AdditionalAuditContext",
+    "AuditContext.RequestedColumns",
+    "AuditContext.AllColumnsRequested"
+  ],
+  "fields": {
+    "CatalogId": {
+      "external": true
+    },
+    "LastAccessTime": {
+      "clearByOmission": true
+    },
+    "LastAnalyzedTime": {
+      "clearByOmission": true
+    },
+    "DatabaseName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "TableName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "StorageDescriptor": {
+      "external": true,
+      "required": true
+    },
+    "Parameters": {
+      "clearByOmission": true
+    }
+  }
+}
