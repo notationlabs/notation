@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/deadline/metered-product",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "PutMeteredProduct takes only the license endpoint and the product, which are the whole key, so it can't change another product.",
+    "readEvidence": "ListMeteredProducts takes the license endpoint and returns every product on it with its ID. The IDs have only the forms that the patterns of the blueprint allow."
+  },
+  "fields": {
+    "licenseEndpointId": {
+      "external": true
+    }
+  }
+}

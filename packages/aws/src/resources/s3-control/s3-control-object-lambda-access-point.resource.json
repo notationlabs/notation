@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/s3-control/object-lambda-access-point",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetAccessPointForObjectLambda",
+  "laterReadCalls": ["GetAccessPointConfigurationForObjectLambda"],
+  "secrets": {
+    "Configuration.TransformationConfigurations[].ContentTransformation.AwsLambda.FunctionPayload": true
+  },
+  "omitFields": [
+    "Configuration.TransformationConfigurations[].ContentTransformation.AwsLambda.FunctionPayload"
+  ],
+  "outputs": ["Alias"],
+  "fields": {
+    "Configuration": {
+      "external": true
+    }
+  }
+}

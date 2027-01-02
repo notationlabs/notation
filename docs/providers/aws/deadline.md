@@ -1,0 +1,123 @@
+# AWS Deadline Cloud
+
+AWS Deadline Cloud renders graphics and runs other large jobs. Its farms have queues for the jobs and fleets of workers. These resources manage who can use them, how workers are set up, and licenses.
+
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+| Class                                                 | Manages                                        | Status       |
+| :---------------------------------------------------- | :--------------------------------------------- | :----------- |
+| [`DeadlineCloudFarmMember`](#members)                 | Access to a farm                               | **Untested** |
+| [`DeadlineCloudQueueMember`](#members)                | Access to a queue                              | **Untested** |
+| [`DeadlineCloudFleetMember`](#members)                | Access to a fleet                              | **Untested** |
+| [`DeadlineCloudQueueEnvironment`](#queue-environment) | A template that sets up the workers of a queue | **Untested** |
+| [`DeadlineCloudLicenseEndpoint`](#licenses)           | An endpoint in your VPC that serves licenses   | **Untested** |
+| [`DeadlineCloudMeteredProduct`](#licenses)            | A product that a license endpoint serves       | **Untested** |
+
+Deadline Cloud is an [optional service](./overview.md#optional-services), so install its package first:
+
+```sh [Terminal]
+@pm.add("@notation/blueprints-aws-deadline")
+```
+
+Import the classes from the path of the service, `@notation/aws/resources/deadline`.
+
+Notation doesn't manage farms, queues or fleets. Create them outside Notation.
+
+## Members
+
+A member is a user or a group of IAM Identity Center. This gives a group access to a farm:
+
+```ts [infra/artists.ts]
+import { DeadlineCloudFarmMember } from "@notation/aws/resources/deadline";
+
+export const artists = new DeadlineCloudFarmMember("deadline:artists", {
+  config: {
+    FarmId: "farm-0123456789abcdef0123456789abcdef",
+    PrincipalType: "GROUP",
+    PrincipalId: "11111111-2222-3333-4444-555555555555",
+    IdentityStoreId: "d-0123456789",
+    MembershipLevel: "CONTRIBUTOR",
+  },
+});
+```
+
+`DeadlineCloudQueueMember` also needs `QueueId`, and `DeadlineCloudFleetMember` needs `FleetId`. The level is `"VIEWER"`, `"CONTRIBUTOR"`, `"OWNER"` or `"MANAGER"`.
+
+**A lower level on a queue or a fleet doesn't reduce the access from the farm.** The highest level applies. The levels control only people who sign in through the Deadline Cloud monitor. IAM controls calls with AWS credentials.
+
+Deploy refuses a change of the farm, queue, fleet or `PrincipalId`. Set `IdentityCenterRegion` if IAM Identity Center is in another region than the farm. Deploy can't read this value, and refuses to remove it.
+
+Deploy refuses a member that already exists. AWS overwrites one without an error, so if someone else adds the same member during the deploy, deploy changes its level and takes it over.
+
+## Queue environment
+
+```ts [infra/environment.ts]
+import { DeadlineCloudQueueEnvironment } from "@notation/aws/resources/deadline";
+
+const template = `
+specificationVersion: environment-2023-09
+environment:
+  name: Studio
+  variables:
+    STUDIO: shop
+`;
+
+export const studio = new DeadlineCloudQueueEnvironment("deadline:studio", {
+  config: {
+    FarmId: "farm-0123456789abcdef0123456789abcdef",
+    QueueId: "queue-0123456789abcdef0123456789abcdef",
+    Priority: 1,
+    TemplateType: "YAML",
+    Template: template,
+  },
+});
+```
+
+The worker activates the environment with the lowest `Priority` first. `Priority`, `TemplateType` and `Template` can change.
+
+Plans and logs hide `Template`, but state stores a template that you write as plain text. If it has a secret, pass it from a [credential source](../../core/secrets.md#external-sources). Deploy can't see whether the template was changed outside your code.
+
+## Licenses
+
+A license endpoint gives the workers in your VPC licenses that you pay for by use:
+
+```ts [infra/licenses.ts]
+import {
+  DeadlineCloudLicenseEndpoint,
+  DeadlineCloudMeteredProduct,
+} from "@notation/aws/resources/deadline";
+
+const endpoint = new DeadlineCloudLicenseEndpoint("deadline:licenses", {
+  config: {
+    VpcId: "vpc-0123456789abcdef0",
+    SubnetIds: ["subnet-0123456789abcdef0"],
+    SecurityGroupIds: ["sg-0123456789abcdef0"],
+  },
+});
+
+export const maya = new DeadlineCloudMeteredProduct("deadline:maya", {
+  config: {
+    LicenseEndpointId: endpoint.outputRef("LicenseEndpointId"),
+    ProductId: "maya-2024",
+  },
+});
+```
+
+**AWS charges for a license endpoint until you delete it.** The security groups must let the workers reach the ports of the products. Workers find the license server at the output `DnsName`.
+
+AWS can't change an endpoint or a product, and deploy refuses a change of their parameters. Deploy only checks that the endpoint exists, and can't see whether its network settings differ from your code. It doesn't manage the tags of the endpoint.
+
+Deploy refuses a product that the endpoint already has. If someone else adds the same product during the deploy, deploy takes it over.
+
+AWS doesn't delete a VPC, subnet or security group that the endpoint uses, so destroy the endpoint first.
+
+## Permissions
+
+| Resource          | Permissions of `deadline`                                                                           |
+| :---------------- | :-------------------------------------------------------------------------------------------------- |
+| Farm member       | `AssociateMemberToFarm`, `ListFarmMembers`, `DisassociateMemberFromFarm`                            |
+| Queue member      | `AssociateMemberToQueue`, `ListQueueMembers`, `DisassociateMemberFromQueue`                         |
+| Fleet member      | `AssociateMemberToFleet`, `ListFleetMembers`, `DisassociateMemberFromFleet`                         |
+| Queue environment | `CreateQueueEnvironment`, `GetQueueEnvironment`, `UpdateQueueEnvironment`, `DeleteQueueEnvironment` |
+| License endpoint  | `CreateLicenseEndpoint`, `GetLicenseEndpoint`, `DeleteLicenseEndpoint`                              |
+| Metered product   | `PutMeteredProduct`, `ListMeteredProducts`, `DeleteMeteredProduct`                                  |

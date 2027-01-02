@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/securityagent/membership",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "applicationId": {
+      "external": true
+    },
+    "agentSpaceId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["memberType"]
+}

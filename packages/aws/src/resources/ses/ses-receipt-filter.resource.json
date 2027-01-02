@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/ses/receipt-filter",
+  "level": "untested",
+  "deletes": false
+}
