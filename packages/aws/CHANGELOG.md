@@ -1,5 +1,41 @@
 # @notation/aws
 
+## 0.45.0
+
+### Minor Changes
+
+- 32d1543: Add the optional service Amazon ECR, with the package `@notation/blueprints-aws-ecr`. Import `ECRRepository`, `ECRLifecyclePolicy` and `ECRRepositoryPolicy` from `@notation/aws/resources/ecr`. Deploy never deletes the images in a repository itself, and refuses a repository or a policy that already exists. The resources have no Blood version.
+- 023b921: Add AWS IoT Core as an optional service. Install `@notation/blueprints-aws-iot` and import its 13 classes from `@notation/aws/resources/iot`:
+
+  - Devices that sign in: `IoTRoleAlias`, `IoTAuthorizer`, `IoTCertificateProvider`, `IoTPolicyVersion` and `IoTProvisioningTemplateVersion`
+  - Jobs and files: `IoTJobTemplate` and `IoTStream`
+  - Metrics and audits: `IoTFleetMetric`, `IoTCustomMetric`, `IoTDimension`, `IoTScheduledAudit`, `IoTAuditSuppression` and `IoTMitigationAction`
+
+  They are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. Deploy never makes a new version of a policy or a provisioning template the default. They have no Blood version.
+
+- 9c46d11: Add Amazon CloudFront as an optional service, with the package `@notation/blueprints-aws-cloudfront`. Import its resources from `@notation/aws/resources/cloudfront`:
+
+  - `CloudFrontCachePolicy`, `CloudFrontOriginRequestPolicy` and `CloudFrontOriginAccessControl`
+  - `CloudFrontKeyGroup`, `CloudFrontMonitoringSubscription`, `CloudFrontRealtimeLogConfig` and `CloudFrontContinuousDeploymentPolicy`, which are **Untested**, so deploy refuses to replace them
+
+  Deploy never takes over an existing resource. None of them has a Blood version.
+
+- 4b14242: Add optional AWS services, which you import from `@notation/aws/resources/<service>` after you install the blueprint package of the service. The main services stay in `@notation/aws/resources`. If the package is missing, the import fails with an error that says what to install.
+
+  The first optional service is AWS CodeDeploy, with the package `@notation/blueprints-aws-codedeploy`. Its resource `CodeDeployDeploymentConfig` is **Untested**. It only follows AWS's documentation, and deploy refuses to replace it. It has no Blood version.
+
+- 63600df: Add AWS Systems Manager as an optional service. Install `@notation/blueprints-aws-ssm`, then import `SystemsManagerParameter`, `SystemsManagerMaintenanceWindow` and `SystemsManagerPatchBaseline` from `@notation/aws/resources/ssm`. The maintenance window and the patch baseline are **Untested**. They only follow AWS's documentation, and deploy refuses to replace them. None of the three has a Blood version.
+
+### Patch Changes
+
+- Updated dependencies [72634d9]
+- Updated dependencies [4b14242]
+  - @notation/resource@0.45.0
+  - @notation/core@0.45.0
+  - @notation/build@0.45.0
+  - @notation/std@0.45.0
+  - @notation/utils@0.45.0
+
 ## 0.44.0
 
 ### Patch Changes

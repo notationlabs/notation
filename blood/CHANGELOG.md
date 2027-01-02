@@ -1,6 +1,6 @@
 # Blood release notes
 
-## Unreleased
+## v0.45.0
 
 Declare resources for these Cloudflare services with functions of `notation.cloudflare`. They are **Untested**, so deploy refuses to replace them.
 
