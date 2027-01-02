@@ -2350,8 +2350,9 @@ function sendsMembers(index: FieldIndex, call: Call, path: string): boolean {
 /**
  * Returns the members of a field that an update might keep when the config no
  * longer has them: an optional member that the update sends one by one, and a
- * member that it sends as a list of values, such as `SubnetIds[]`. `kept` has
- * those that the blueprint says it keeps.
+ * member that it sends as a list of values, such as `SubnetIds[]`. Also a list
+ * or a map that a POST might add to. `kept` has those that the blueprint says it
+ * keeps.
  */
 function keepableMembers(
   index: FieldIndex,
@@ -2364,11 +2365,22 @@ function keepableMembers(
   const sends = withoutRepeatedSends(index, call)
     .sends.filter(isMapped)
     .filter((entry) => topField(index, entry.field) === path);
+  const mightGrow =
+    isSharedProvider(index.blueprint) &&
+    name !== create.name &&
+    name.startsWith("POST ")
+      ? [path, ...inputsInside(index, path)].filter(
+          (member) =>
+            // `changesPart` refuses a field that is a list or a map itself.
+            (member === path
+              ? index.get(member).type === "json"
+              : /^((list|map|set)<|json$)/.test(index.get(member).type)) &&
+            index.get(member).onOmittedEntries?.entries !== "removed",
+        )
+      : [];
   if (sends.some((entry) => entry.field === path)) {
-    return {
-      members: unseenMembers(index, path, [create.name, name], isWriteOnly),
-      kept: [],
-    };
+    const unseen = unseenMembers(index, path, [create.name, name], isWriteOnly);
+    return { members: [...new Set([...unseen, ...mightGrow])], kept: [] };
   }
   const listed = sends
     .filter((entry) => entry.path.endsWith("[]") && entry.field.includes("[]."))
@@ -2382,7 +2394,9 @@ function keepableMembers(
         );
   const replacesList = index.get(path).onOmittedEntries?.entries === "removed";
   return {
-    members: [...optional, ...(replacesList ? [] : listed)],
+    members: [
+      ...new Set([...optional, ...(replacesList ? [] : listed), ...mightGrow]),
+    ],
     // `onOmittedFields` is only about the fields of the request itself.
     kept:
       call.onOmittedFields === "kept"
@@ -3140,6 +3154,7 @@ function changesPart(
     // Other providers often change a single value with POST, or replace a list.
     !(
       isSharedProvider(index.blueprint) &&
+      update.name.startsWith("POST ") &&
       (!isCollection || index.get(path).onOmittedEntries?.entries === "removed")
     )
   ) {
