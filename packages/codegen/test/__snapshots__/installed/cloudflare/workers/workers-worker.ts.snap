@@ -189,8 +189,6 @@ const workersWorkerItems = {
   //   above 1.
   // TODO: observability.traces.head_sampling_rate: check: 0 to 1, such as 0.1
   //   for 10%.
-  // TODO: GET /accounts/{account_id}/workers/workers/{worker_id} doesn't return
-  //   it.
   /** Observability settings for the Worker. */
   Observability: {
     propertyType: "param",
@@ -643,6 +641,7 @@ const readParams = (output: GetWorkerOutput) => ({
   WorkerName: output.name,
   Subdomain: output.subdomain,
   Logpush: output.logpush,
+  Observability: output.observability,
   Tags: output.tags,
   CreatedOn: output.created_on,
   UpdatedOn: output.updated_on,

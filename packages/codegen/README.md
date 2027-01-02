@@ -27,7 +27,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                                      |
 | `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                               |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
-| `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
+| `omitFields`                                         | The fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                                 |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
@@ -61,8 +61,6 @@ Many AWS services have no call that reads a single resource. Codegen can then us
 
 Codegen refuses a list whose entries lack the key, or whose next page it can't find. Options of a read that don't decide which resource it finds, such as `MaxResults` and `Filters`, need no entry in `omitRequests`. If a request can send a field at two paths, `omitRequests` can name all but one of them.
 
-An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
-
 An idempotency token that a call requires gets a new random value for each request.
 
 ## Several calls for an operation
@@ -89,11 +87,15 @@ If an update or a delete requires an output of the resource, such as `LockToken`
 
 ## Objects with a member that the resource can't manage
 
-The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error, and Cloudflare can ignore it. An object with a member that the service never returns is refused too, because every deploy would update it.
 
 The refusal names the members to add to `omitFields`. The resource then refuses them in the config and leaves them out of reads. If a call requires the member, or the object has no other member, the refusal names the whole object. Codegen refuses an entry that the resource can manage or that a call requires.
 
 An update sends the object without these members, so it might reset a value that was set outside deploy. Check what the service does, and document that the resource doesn't manage them.
+
+Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
+
+Cloudflare takes an entry of a list without its ID for a new entry. If the entries have an ID that the config can't give, such as the policies of an API token, an update could give every entry a new ID. Codegen refuses that list, unless each entry refers to another resource that identifies it.
 
 ## Waits for AWS resources
 

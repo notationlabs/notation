@@ -244,8 +244,6 @@ const pipelinesStreamItems = {
   // TODO: http.cors.origins: Cloudflare refuses in every call that sets it with
   //   2 invalid input: An entry other than `*` without an HTTP or HTTPS scheme,
   //   or with a path or trailing slash.
-  // TODO: GET /accounts/{account_id}/pipelines/v1/streams/{stream_id} doesn't
-  //   return it.
   /** The HTTP ingest settings. */
   Http: {
     propertyType: "param",
@@ -364,6 +362,7 @@ const readParams = (output: GetStreamOutput) => ({
   Jurisdiction: output.jurisdiction,
   Format: output.format,
   Schema: output.schema,
+  Http: output.http,
   WorkerBinding: output.worker_binding,
 });
 

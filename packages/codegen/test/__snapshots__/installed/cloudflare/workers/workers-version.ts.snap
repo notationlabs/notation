@@ -1245,9 +1245,6 @@ const workersVersionItems = {
   //   hour. After that, a create refuses the completion token with error 10021,
   //   and the upload answers 401 to the session's token. A new session gives new
   //   tokens.
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /** Configuration for assets within a Worker. */
   Assets: {
     propertyType: "param",
@@ -1434,6 +1431,7 @@ const readParams = (output: GetVersionOutput) => ({
   CompatibilityFlags: output.compatibility_flags,
   MainModule: output.main_module,
   Exports: output.exports,
+  Assets: output.assets,
   Limits: output.limits,
   CacheOptions: output.cache_options,
   MigrationTag: output.migration_tag,

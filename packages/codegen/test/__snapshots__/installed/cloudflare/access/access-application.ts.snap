@@ -771,7 +771,6 @@ const accessApplicationItems = {
   //   mcp_portal.
   // TODO: oauth_configuration.dynamic_client_registration: When it is left out,
   //   registration is on for redirect URIs on localhost and 127.0.0.1.
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
   /**
    * Makes Access the OAuth authorization server of the application. Cloudflare calls it beta.
    *
@@ -1179,6 +1178,7 @@ const readParams = (output: GetApplicationOutput) => ({
   EagerRedirectCookieSetting: output.eager_redirect_cookie_setting,
   AllowIframe: output.allow_iframe,
   SkipInterstitial: output.skip_interstitial,
+  OauthConfiguration: output.oauth_configuration,
   CreatedAt: output.created_at,
   UpdatedAt: output.updated_at,
 });

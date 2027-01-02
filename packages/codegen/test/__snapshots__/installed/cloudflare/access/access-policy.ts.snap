@@ -957,8 +957,6 @@ const accessPolicyItems = {
   //   commands and SFTP. A member that is left out of the object is `false`.
   // TODO: connection_rules.rdp.allowed_clipboard_local_to_remote_formats: An
   //   empty list is returned as if it wasn't sent.
-  // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
-  //   it.
   /**
    * What a visitor can do on a target of the application.
    *
@@ -1154,6 +1152,7 @@ const readParams = (output: GetPolicyOutput) => ({
   PurposeJustificationRequired: output.purpose_justification_required,
   PurposeJustificationPrompt: output.purpose_justification_prompt,
   ApprovalRequired: output.approval_required,
+  ConnectionRules: output.connection_rules,
   Reusable: output.reusable,
   AppCount: output.app_count,
   AppId: output.app_id,

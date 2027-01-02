@@ -941,8 +941,6 @@ const accessApplicationPolicyItems = {
   //   member is `true`.
   // TODO: connection_rules.ssh.capabilities: Without it, Access allows a shell,
   //   commands and SFTP. A member that is left out of the object is `false`.
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
-  //   doesn't return it.
   /**
    * What a visitor can do on a target of the application.
    *
@@ -1121,6 +1119,7 @@ const readParams = (output: GetApplicationPolicyOutput) => ({
   PurposeJustificationRequired: output.purpose_justification_required,
   PurposeJustificationPrompt: output.purpose_justification_prompt,
   ApprovalRequired: output.approval_required,
+  ConnectionRules: output.connection_rules,
   Reusable: output.reusable,
   Uid: output.uid,
   CreatedAt: output.created_at,

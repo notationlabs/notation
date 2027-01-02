@@ -1058,10 +1058,15 @@ function generatedParams(
         `${changes.map((op) => op.call.name).join(" and ")} both change ${path}`,
       );
     }
-    const member =
-      blueprint.provider === "AWS" &&
-      memberProblem(index, path, create.call, changes[0]?.call);
+    const member = memberProblem(index, path, create.call, changes[0]?.call);
     if (member) unsupported(member);
+    const sender = senders(path).find(({ call }) => !unchangedBy(field, call));
+    const lost = sender && entriesMadeAgain(index, path, create.call);
+    if (lost) {
+      unsupported(
+        `The config can't give the ID of an entry of ${lost}, so ${sender!.call.name} might make the entries again with new IDs`,
+      );
+    }
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
         `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
@@ -1107,9 +1112,10 @@ function generatedParams(
 }
 
 /**
- * Returns why an AWS resource can't take an object whole, if so. The create and
- * the update get the same object, and the AWS client drops a member that the
- * call doesn't have, so a configured value would be lost without an error.
+ * Returns why a resource can't take an object whole, if so. The create and the
+ * update get the same object. The AWS client drops a member that the call
+ * doesn't have, and Cloudflare can ignore one, so a configured value would be
+ * lost without an error.
  */
 function memberProblem(
   index: FieldIndex,
@@ -1150,6 +1156,69 @@ function memberProblem(
   return (
     first &&
     `${first}. To leave out what the resource can't manage, add ${omit.join(", ")} to omitFields`
+  );
+}
+
+/**
+ * Returns a list in a Cloudflare field whose entries an update might make again,
+ * if any. Cloudflare takes an entry without its ID for a new one, and other
+ * resources can use the old ID. An entry that must refer to another resource has
+ * that reference to identify it.
+ */
+function entriesMadeAgain(
+  index: FieldIndex,
+  path: string,
+  create: Call,
+): string | undefined {
+  if (index.blueprint.provider !== "Cloudflare") return undefined;
+  return [
+    path,
+    ...index.paths().filter((inside) => index.ancestors(inside).includes(path)),
+  ].find((list) => {
+    const field = index.get(list);
+    if (field.role === "output" || !field.fields) return false;
+    if (!parseType(field.type).collections.includes("list")) return false;
+    const members = index
+      .children(index.container(list))
+      .map((member) => index.get(member));
+    return (
+      members.some(
+        ({ name, role }) => role === "output" && /^(id|uuid)$/i.test(name),
+      ) &&
+      !members.some(
+        (member) => member.references && isRequiredBy(member, create.name),
+      )
+    );
+  });
+}
+
+/**
+ * Whether a call that sends an object sends every member that the config can
+ * give, in one value or one by one. A list inside the object must be sent as one
+ * value. An update that takes the members one by one must clear the ones that a
+ * request leaves out, because the config might no longer have them.
+ */
+function sendsWhole(
+  index: FieldIndex,
+  call: Call,
+  path: string,
+  isUpdate: boolean,
+): boolean {
+  const sent = call.sends
+    .filter(isMapped)
+    .map((entry) => entry.field)
+    .filter((field) => topField(index, field) === path);
+  if (sent.every((field) => field === path)) return true;
+  if (index.blueprint.provider !== "Cloudflare") return false;
+  if (isUpdate && call.onOmittedFields !== "removed") return false;
+  return (
+    !sent.some((field) => field === path || field.includes("[]")) &&
+    inputsInside(index, path).every(
+      (member) =>
+        [member, ...index.ancestors(member)].some((field) =>
+          sent.includes(field),
+        ) || sent.some((field) => index.ancestors(field).includes(member)),
+    )
   );
 }
 
@@ -1247,7 +1316,6 @@ function checkOmittedFields(
     const top = index.get(topField(index, path));
     const update = updates.find((call) => namesCall(top.updatedBy, call.name));
     if (
-      index.blueprint.provider !== "AWS" ||
       ![path, ...inputsInside(index, path)].some(
         (member) =>
           index.ancestors(member).length > 0 &&
@@ -1437,9 +1505,8 @@ function applyFieldChoices(
         .filter((member) => index.ancestors(member).includes(path));
       for (const member of nested) {
         const child = index.get(member);
-        // The schema leaves these out, and an AWS read does too.
+        // The schema and the read leave these out.
         if (
-          index.blueprint.provider === "AWS" &&
           outputsInside(index, path).some(
             (output) =>
               member === output || index.ancestors(member).includes(output),
@@ -1448,23 +1515,12 @@ function applyFieldChoices(
           continue;
         }
         if (child.references) hasReference = true;
-        if (
-          child.sensitive ||
-          (child.references && !choice?.external) ||
-          (child.role === "output" && field.role !== "output")
-        ) {
+        if (child.sensitive || (child.references && !choice?.external)) {
           unsupported(`${member} needs custom handling`);
         }
       }
       for (const call of [create.call, ...updates.map((op) => op.call)]) {
-        if (
-          call.sends.some(
-            (entry) =>
-              isMapped(entry) &&
-              entry.field !== path &&
-              topField(index, entry.field) === path,
-          )
-        ) {
+        if (!sendsWhole(index, call, path, call !== create.call)) {
           unsupported(`${path} must be sent as a whole`);
         }
       }
@@ -2348,8 +2404,9 @@ function objectReturned(
   for (const child of index.children(index.container(path))) {
     const entry = shape.members.find((entry) => entry.field === child);
     const name = index.get(child).name;
-    if (!entry?.path.endsWith(`.${name}`)) return undefined;
-    const prefix = entry.path.slice(0, -name.length - 1);
+    const path = entry?.path ?? objectReturned(index, shape, child);
+    if (!path?.endsWith(`.${name}`)) return undefined;
+    const prefix = path.slice(0, -name.length - 1);
     if (parent !== undefined && parent !== prefix) return undefined;
     parent = prefix;
   }
@@ -4124,12 +4181,11 @@ function readParams(
         "text",
       );
       const unset = context.spec && valueOfNull(param, context.spec);
-      const outputs =
-        context.spec && context.blueprint.provider === "AWS"
-          ? outputsInside(context.index, param.path).map((path) =>
-              path.slice(param.path.length).replace(/^\./, ""),
-            )
-          : [];
+      const outputs = context.spec
+        ? outputsInside(context.index, param.path).map((path) =>
+            path.slice(param.path.length).replace(/^\./, ""),
+          )
+        : [];
       const input = outputs.length
         ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
         : value;
