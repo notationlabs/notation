@@ -50,6 +50,43 @@ export const domain = new networking.ServiceDomain("domain:web", {
 - **Sealed variables** – Don't seal a variable that Notation manages. Railway's API doesn't return sealed variables, so deploy would write it again every time. Notation also can't see a sealed variable with the same name, and overwrites it.
 - **`SkipDeploys`** – Railway deploys a service again when a variable changes. Set `SkipDeploys` to `true` to wait for the next deployment.
 
+## Run a service
+
+```ts [infra/service.ts]
+import { buckets, networking, services } from "@notation/railway/resources";
+
+const place = {
+  ProjectId: "<project ID>",
+  EnvironmentId: "<environment ID>",
+};
+
+export const files = new buckets.Bucket("bucket:files", {
+  config: { ...place, BucketName: "files", Region: "ams" },
+});
+
+export const web = new services.Service("service:web", {
+  config: {
+    ProjectId: place.ProjectId,
+    ServiceName: "web",
+    Source: { image: "nginx:1.29" },
+  },
+});
+
+export const domain = new networking.CustomDomain("domain:shop", {
+  config: {
+    ...place,
+    ServiceId: web.outputRef("ServiceId"),
+    Domain: "shop.example.com",
+    TargetPort: 80,
+  },
+});
+```
+
+- **Service** – Railway creates it in every environment of the project, and `notation destroy` deletes it from all of them. With the `EnvironmentId` of a fork, Railway creates it only there. Deploy changes the image, repository or branch when the config changes, but doesn't notice if someone changes them in Railway. It also doesn't wait until the service runs. Notation can't set a service's credentials for a private registry, or its start command and other deploy settings.
+- **Custom domain** – The output `Status` has the DNS records that you need to create. Railway routes traffic once they work.
+- **Bucket** – A bucket belongs to one environment. Services take its keys from Railway's variables, so Notation never sees them. Deleting a bucket deletes its files, so Notation does that only if you allow it. Railway can restore it for 52 hours.
+- **Changes that wait in Railway** – Notation refuses to create or delete a bucket while the environment has changes in Railway that aren't deployed yet. Deploy or discard them first.
+
 ## Create a project
 
 ```ts [infra/project.ts]
@@ -79,9 +116,11 @@ Railway also creates a first environment with the project. Its ID is the project
 
 Another resource takes the token's value with `token.credentials.Value`. Notation refuses a change to a token. To get a new one, add a token with another ID, deploy, and remove the old one when nothing uses it any more.
 
+**Don't move a project that Notation manages to another workspace.** Deploy looks for it in the workspace of the config, so it would take the project for deleted and create a second, empty one. The moved project keeps its data.
+
 Notation deletes a project at once, without the 48 hours in which Railway could restore it.
 
-If a deploy stops before Railway has answered, for example because of a lost connection, look for a project, an environment, a volume, a domain, a TCP proxy or a token that nobody uses before you deploy again. Otherwise the next deploy creates a second one.
+If a deploy stops before Railway has answered, for example because of a lost connection, look for a project, an environment, a service, a bucket, a volume, a domain, a TCP proxy or a token that nobody uses before you deploy again. Otherwise the next deploy creates a second one.
 
 ## Resources
 
@@ -90,7 +129,10 @@ If a deploy stops before Railway has answered, for example because of a lost con
 | `projects.Project`         | Groups environments, services and volumes. Deleting it deletes them, so Notation does that only if you allow it                                                                                                                                                                     |
 | `projects.Environment`     | A separate copy of a project's services, with its own variables. Only its name can change. It can't be ephemeral                                                                                                                                                                    |
 | `projects.ProjectToken`    | A token for one environment of a project                                                                                                                                                                                                                                            |
+| `services.Service`         | What runs from an image or a repository                                                                                                                                                                                                                                             |
 | `services.Variable`        | A variable of a service in one environment. Notation can't manage the shared variables of an environment                                                                                                                                                                            |
 | `networking.ServiceDomain` | A domain under Railway's own that leads to a service. Railway chooses the name, which is the output `Domain`. Notation can't change its port yet. Change it in Railway, and keep the old `TargetPort` in the config. A domain that deploy creates again gets the port in the config |
+| `networking.CustomDomain`  | A domain of your own that leads to a service. Only its port can change                                                                                                                                                                                                              |
 | `networking.TcpProxy`      | A public host and port that forward TCP traffic to a service. Railway chooses them, and they are the outputs `Domain` and `ProxyPort`. They only work after you deploy the service again in Railway                                                                                 |
+| `buckets.Bucket`           | A bucket for files. Only its name can change                                                                                                                                                                                                                                        |
 | `storage.Volume`           | A disk for a service. Railway chooses its name                                                                                                                                                                                                                                      |

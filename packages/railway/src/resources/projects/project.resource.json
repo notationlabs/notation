@@ -6,7 +6,8 @@
   "updateCalls": ["Mutation.projectUpdate"],
   "fields": {
     "workspaceId": {
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't move a Railway project to another workspace. Put WorkspaceId back, or add a Project with another ID"
     },
     "name": {
       "required": true

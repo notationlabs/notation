@@ -1687,7 +1687,9 @@ function keyFieldsProblem(
     }
     // Another value would replace the resource, and a call with it could miss
     // the resource after a change outside deploy.
-    if (updatedBy?.length) {
+    const isForbidden =
+      isSharedProvider(blueprint) && spec.fields[path]?.rejectReplace;
+    if (updatedBy?.length && !isForbidden) {
       return `Remove ${path} from keyFields, because ${updatedBy.map(callRefName).join(" and ")} can change it`;
     }
   }
@@ -3755,7 +3757,8 @@ function isGraphql(call: Call): boolean {
 // its `clientFunction`, and a REST call without one has no method. The method of
 // an AWS call is its name in camelCase, such as `createLogGroup`. The method of
 // a GraphQL call without a `clientFunction` is its root field, such as
-// `teamCreate` for `Mutation.teamCreate`.
+// `teamCreate` for `Mutation.teamCreate`. Of a field inside it, such as
+// `Query.domains.customDomains`, it is the last name.
 function clientWriter(
   context: Context,
   // The calls that the draft makes.
@@ -3777,8 +3780,7 @@ function clientWriter(
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
   const name = (call: Call) =>
-    call.clientFunction ??
-    lowerFirst(call.name.replace(/^(Query|Mutation)\./, ""));
+    call.clientFunction ?? lowerFirst(call.name.split(".").at(-1)!);
   const type = (call: Call, suffix: string) =>
     `${name(call).charAt(0).toUpperCase()}${name(call).slice(1)}${suffix}`;
 
@@ -7106,7 +7108,13 @@ function insideEntries(
     }
     shared.push(name);
   }
-  if (shared.length === 0) {
+  // Such as `input`, which has the image of a service and also its branch.
+  const hasOthers = call.sends.some(
+    (entry) =>
+      entry.path.startsWith(`${shared.join(".")}.`) &&
+      !mappings.some(({ path }) => path === entry.path),
+  );
+  if (shared.length === 0 || hasOthers) {
     return [
       ...projected,
       ...inside.map((entry): [string, string] => [
@@ -7573,7 +7581,7 @@ function requestBuilders(
 /** Returns the name of the function that builds an update's request. */
 function updateRequest(updates: DraftOperation[], update: DraftOperation) {
   return updates.length > 1
-    ? `${camel(/^\w+$/.test(update.call.name) ? update.call.name : update.call.clientFunction!)}Request`
+    ? `${camel(/^\w+$/.test(update.call.name) ? update.call.name : (update.call.clientFunction ?? update.call.name.split(".").at(-1)!))}Request`
     : "updateRequest";
 }
 
