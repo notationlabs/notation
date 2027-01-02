@@ -185,7 +185,7 @@ const readOutput = async (key: AlertKey) => {
 /**
  * Untested. Replacement is disabled. An alert on an uptime check.
  *
- * Follows the blueprint `digitalocean/uptime/alert` at version 1.1.0.
+ * Follows the blueprint `digitalocean/uptime/alert` at version 1.2.0.
  */
 export const Alert = alert.defineSchema(alertItems).defineOperations({
   create: async (params) => {

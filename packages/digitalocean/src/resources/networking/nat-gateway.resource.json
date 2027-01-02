@@ -1,0 +1,35 @@
+{
+  "blueprint": "digitalocean/networking/nat-gateway",
+  "deletes": "address",
+  "level": "untested",
+  "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
+  "fields": {
+    "vpcs": {
+      "external": true,
+      "writeOnly": true
+    },
+    "udp_timeout_seconds": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without udp_timeout_seconds. Set a value instead of removing it"
+    },
+    "icmp_timeout_seconds": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without icmp_timeout_seconds. Set a value instead of removing it"
+    },
+    "tcp_timeout_seconds": {
+      "rejectClear": "DigitalOcean doesn't document what an update does without tcp_timeout_seconds. Set a value instead of removing it"
+    },
+    "type": {
+      "rejectReplace": "Notation can't change Type, because a new NatGateway would lose the address. Put Type back, or add a NatGateway with another ID and remove this one when nothing uses it"
+    },
+    "region": {
+      "rejectReplace": "Notation can't change Region, because a new NatGateway would lose the address. Put Region back, or add a NatGateway with another ID and remove this one when nothing uses it"
+    }
+  },
+  "waitStates": {
+    "state": ["NEW", "PROVISIONING"]
+  },
+  "failedStates": {
+    "state": ["ERROR", "INVALID"]
+  },
+  "waitForDelete": true,
+  "name": "NatGateway"
+}

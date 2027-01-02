@@ -121,6 +121,7 @@ DigitalOcean adds values of its own to some settings. Deploy sends these setting
 - `Data` of a DNS record
 - `Purpose` of a project
 - `Spec` of an app
+- `Vpcs` of a NAT gateway
 - `Alerts` of an alert policy, and `Notifications` of an uptime alert
 
 It also doesn't notice changes to a setting that Notation can't change.
@@ -143,6 +144,7 @@ If a deploy stops before DigitalOcean has answered, for example because of a los
 | `volumes.Volume`, `volumes.Snapshot`                                                       | A disk, and a copy of one. A disk can grow but not shrink. One from a snapshot needs at least the snapshot's size. Notation can't attach it to a Droplet |
 | `networking.Vpc`, `networking.VpcPeering`                                                  | A private network, and a connection between two                                                                                                          |
 | `networking.Firewall`, `networking.LoadBalancer`                                           | Which traffic reaches Droplets, and how it is spread over them                                                                                           |
+| `networking.NatGateway`                                                                    | Gives Droplets without a public address access to the internet. Notation doesn't return the gateway's own address yet                                    |
 | `networking.ReservedIp`                                                                    | An address that stays when its Droplet goes. Notation can't move it to another Droplet                                                                   |
 | `databases.Cluster`, `databases.Replica`                                                   | A managed database, and a copy of it for reading                                                                                                         |
 | `databases.Database`, `databases.User`, `databases.ConnectionPool`, `databases.KafkaTopic` | What belongs to a cluster                                                                                                                                |

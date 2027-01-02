@@ -316,7 +316,7 @@ const readOutput = async (key: ClusterKey) => {
  * Untested. Replacement is disabled. A managed database cluster (PostgreSQL,
  * MySQL, Valkey, Kafka, OpenSearch or MongoDB).
  *
- * Follows the blueprint `digitalocean/databases/cluster` at version 1.2.0.
+ * Follows the blueprint `digitalocean/databases/cluster` at version 1.3.0.
  */
 export const Cluster = cluster.defineSchema(clusterItems).defineOperations({
   create: async (params) => {

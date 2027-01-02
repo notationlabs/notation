@@ -93,7 +93,7 @@ const readParams = (output: NonNullable<GetNamespaceOutput>) => ({
  * Untested. Replacement is disabled. A namespace that holds serverless
  * functions.
  *
- * Follows the blueprint `digitalocean/functions/namespace` at version 1.1.0.
+ * Follows the blueprint `digitalocean/functions/namespace` at version 1.2.0.
  */
 export const Namespace = namespace
   .defineSchema(namespaceItems)

@@ -4,13 +4,6 @@
   "level": "untested",
   "notFoundEvidence": "DigitalOcean's API model describes a 404 as \"The resource was not found.\" Its docs on personal access tokens say that a call that the token has no scope for gets a 403.",
   "name": "App",
-  "secrets": {
-    "spec.services[].envs[].value": true,
-    "spec.static_sites[].envs[].value": true,
-    "spec.jobs[].envs[].value": true,
-    "spec.workers[].envs[].value": true,
-    "spec.functions[].envs[].value": true
-  },
   "fields": {
     "spec": {
       "writeOnly": true,

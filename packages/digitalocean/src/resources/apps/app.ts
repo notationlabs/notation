@@ -1654,7 +1654,7 @@ const readParams = (output: NonNullable<GetAppOutput>) => ({});
  * Untested. Replacement is disabled. An App Platform application, defined by
  * its app spec.
  *
- * Follows the blueprint `digitalocean/apps/app` at version 1.2.0.
+ * Follows the blueprint `digitalocean/apps/app` at version 1.3.0.
  */
 export const App = app.defineSchema(appItems).defineOperations({
   create: async (params) => {

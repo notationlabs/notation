@@ -175,7 +175,7 @@ const readParams = (output: NonNullable<GetAlertPolicyOutput>) => ({
  * Untested. Replacement is disabled. A threshold alert on the metrics of
  * Droplets, load balancers or databases.
  *
- * Follows the blueprint `digitalocean/monitoring/alert-policy` at version 1.1.0.
+ * Follows the blueprint `digitalocean/monitoring/alert-policy` at version 1.2.0.
  */
 export const AlertPolicy = alertPolicy
   .defineSchema(alertPolicyItems)
