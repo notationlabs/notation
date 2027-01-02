@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/kms/alias",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["AliasArn"],
+  "omitRequests": ["KeyId"],
+  "fields": {
+    "AliasName": { "pattern": "^alias/(?!aws/)[a-zA-Z0-9/_\\-]{1,250}$" },
+    "TargetKeyId": { "external": true, "pattern": "^[a-zA-Z0-9\\-]+$" }
+  }
+}

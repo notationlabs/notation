@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/redshift/endpoint-access",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ClusterIdentifier": { "external": true },
+    "SubnetGroupName": { "external": true },
+    "VpcSecurityGroupIds": {
+      "external": true,
+      "required": true,
+      "writeOnly": true
+    }
+  },
+  "omitRequests": ["ClusterIdentifier", "ResourceOwner", "VpcId"],
+  "waitForDelete": true
+}

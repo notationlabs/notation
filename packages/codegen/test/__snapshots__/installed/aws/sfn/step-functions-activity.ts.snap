@@ -1,0 +1,248 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateActivityInput,
+  DescribeActivityOutput,
+} from "@notation/blueprints-aws-sfn";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { stepFunctionsClient } from "src/resources/sfn/client";
+
+export type StepFunctionsActivityKey = {
+  ActivityArn: string;
+};
+
+export type StepFunctionsActivityCreateParams = {
+  ActivityName: string;
+  Tags?: v.InferOutput<(typeof stepFunctionsActivityItems)["Tags"]["value"]>;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof stepFunctionsActivityItems)["EncryptionConfiguration"]["value"]
+  >;
+};
+
+export type StepFunctionsActivityUpdateParams = {};
+
+export type StepFunctionsActivityReadResult = {
+  CreationDate?: Date;
+};
+
+export type StepFunctionsActivitySchema = {
+  Key: StepFunctionsActivityKey;
+  CreateParams: StepFunctionsActivityCreateParams;
+  UpdateParams: StepFunctionsActivityUpdateParams;
+  ReadResult: StepFunctionsActivityReadResult;
+};
+
+// TODO: Activity names are scoped to an account and Region. Recreating a
+//   deleted name reused its ARN with a new creation time.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ActivityArn.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+const stepFunctionsActivity = resource<StepFunctionsActivitySchema>({
+  type: "aws/sfn/StepFunctionsActivity",
+  provider: "@notation/aws/resources/sfn",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const stepFunctionsActivityItems = {
+  // TODO: check: ARN of 1 to 256 characters.
+  /** Constraint: ARN of 1 to 256 characters. */
+  ActivityArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 80 characters. Exclude whitespace, U+0000–U+001F,
+  //   U+007F–U+009F, U+D800–U+DFFF, U+FFFE, U+FFFF, U+10FFFF and these symbols
+  //   <>[]{}?*"#%\^|~`$&,;:/. For CloudWatch Logs use ASCII letters, digits,
+  //   hyphens and underscores.
+  /** Constraint: 1 to 80 characters. Exclude whitespace, U+0000–U+001F, U+007F–U+009F, U+D800–U+DFFF, U+FFFE, U+FFFF, U+10FFFF and these symbols <>[]{}?*"#%\^|~`$&,;:/. For CloudWatch Logs use ASCII letters, digits, hyphens and underscores. */
+  ActivityName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/sfn/state-machine, UntagResource of aws/sfn/state-machine, which the
+  //   update doesn't make.
+  // TODO: check: Keys and values accept Unicode letters, digits, whitespace and
+  //   _ . : / = + - @. The aws: prefix is reserved on keys.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: When a request repeats a key, the last value wins. TagResource
+  //   updates just the submitted keys. Removing a key that is already absent
+  //   succeeds.
+  // TODO: tags[].key: check: 1 to 128 Unicode characters. Keys are
+  //   case-sensitive.
+  // TODO: tags[].key: AWS refuses in CreateActivity with AccessDeniedException
+  //   permission: A key starting with aws:.
+  // TODO: tags[].key: AWS refuses in CreateActivity with
+  //   InvalidParameterValueException invalid input: A key containing !
+  // TODO: tags[].value: check: Up to 256 Unicode characters.
+  // TODO: tags[].value: AWS refuses in CreateActivity with
+  //   InvalidParameterValueException invalid input: A value containing !
+  // TODO: tags[].value: Both creation and subsequent tag writes stored values
+  //   beginning with aws:.
+  // TODO: DescribeActivity doesn't return it.
+  /**
+   * Constraint: Keys and values accept Unicode letters, digits, whitespace and _ . : / = + - @. The aws: prefix is reserved on keys.
+   *
+   * Default: `[]`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 Unicode characters. Keys are case-sensitive. */
+        key: v.string(),
+        /** Constraint: Up to 256 Unicode characters. */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: encryptionConfiguration.kmsKeyId: check: A symmetric KMS key ID, key
+  //   ARN, alias name or alias ARN. For a cross-account key supply the key ARN or
+  //   alias ARN.
+  // TODO: encryptionConfiguration.kmsKeyId: AWS refuses when
+  //   encryptionConfiguration.type is AWS_OWNED_KEY in every call that sets it
+  //   with InvalidEncryptionConfiguration invalid input: A supplied value with
+  //   AWS owned encryption.
+  // TODO: encryptionConfiguration.kmsKeyId: required when
+  //   encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY, which the schema
+  //   may not check.
+  // TODO: encryptionConfiguration.kmsKeyId: accepted only when
+  //   encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY.
+  // TODO: encryptionConfiguration.kmsKeyId: when the aws/kms/key doesn't exist,
+  //   AWS refuses the call with InvalidEncryptionConfiguration invalid input.
+  // TODO: encryptionConfiguration.kmsKeyId: A read identifies the key by its
+  //   full ARN.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: check: 60 to
+  //   900 seconds.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: AWS refuses
+  //   when encryptionConfiguration.type is AWS_OWNED_KEY in every call that sets
+  //   it with InvalidEncryptionConfiguration invalid input: A supplied value with
+  //   AWS owned encryption.
+  // TODO: encryptionConfiguration.kmsDataKeyReusePeriodSeconds: accepted only
+  //   when encryptionConfiguration.type is CUSTOMER_MANAGED_KMS_KEY.
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.variant("type", [
+      v.object({
+        /** Default: `AWS_OWNED_KEY`. */
+        type: v.literal("AWS_OWNED_KEY"),
+      }),
+      v.object({
+        /** Constraint: A symmetric KMS key ID, key ARN, alias name or alias ARN. For a cross-account key supply the key ARN or alias ARN. */
+        kmsKeyId: v.string(),
+        /**
+         * Constraint: 60 to 900 seconds.
+         *
+         * Default: `300`.
+         */
+        kmsDataKeyReusePeriodSeconds: v.optional(
+          v.pipe(v.number(), v.integer()),
+        ),
+        /** Default: `AWS_OWNED_KEY`. */
+        type: v.literal("CUSTOMER_MANAGED_KMS_KEY"),
+      }),
+    ]),
+  },
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: StepFunctionsActivityCreateParams,
+): CreateActivityInput => ({
+  name: params.ActivityName,
+  tags: params.Tags,
+  encryptionConfiguration: params.EncryptionConfiguration,
+});
+
+const keyRequest = (key: StepFunctionsActivityKey) => ({
+  activityArn: key.ActivityArn,
+});
+
+const readParams = (output: DescribeActivityOutput) => ({
+  ActivityName: output.name,
+  EncryptionConfiguration: output.encryptionConfiguration,
+  CreationDate: output.creationDate,
+});
+
+/**
+ * A registered task endpoint where workers poll for work from Standard
+ * Workflows.
+ *
+ * Follows the blueprint `aws/sfn/activity` at version 1.1.1.
+ */
+export const StepFunctionsActivity = stepFunctionsActivity
+  .defineSchema(stepFunctionsActivityItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "unknown".
+    // TODO: Creating the same name with a different encryption configuration
+    //   returns ActivityAlreadyExists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        const output = await stepFunctions.createActivity(
+          createRequest(params),
+        );
+        return { ActivityArn: output.activityArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Use the activity ARN with ListTagsForResource to read its tags.
+    //   DescribeActivity omits them.
+    // TODO: DescribeActivity may lag a recent change.
+    read: async (key) => {
+      let output: DescribeActivityOutput | undefined;
+      const stepFunctions = stepFunctionsClient();
+      try {
+        output = await stepFunctions.describeActivity(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, stepFunctions.describeActivity);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("StepFunctionsActivity was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: After deletion, polling returns ActivityDoesNotExist and
+    //   outstanding task tokens return TaskDoesNotExist. A workflow that tried to
+    //   schedule the deleted activity failed with States.Runtime before recording
+    //   any activity event.
+    delete: async (key) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        await stepFunctions.deleteActivity(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type StepFunctionsActivityInstance = InstanceType<
+  typeof StepFunctionsActivity
+>;

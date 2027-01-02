@@ -1,0 +1,430 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateHealthCheckInput,
+  UpdateHealthCheckInput,
+  GetHealthCheckOutput,
+} from "@notation/blueprints-aws-route53";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { amazonRoute53Client } from "src/resources/route53/client";
+import type { AmazonRoute53HealthCheckInstance } from "src/resources/route53/amazon-route53-health-check";
+
+const values = (
+  await optionalPackage(
+    "route53",
+    () => import("@notation/blueprints-aws-route53/health-check"),
+  )
+).values;
+
+export type AmazonRoute53HealthCheckKey = {
+  Id: string;
+};
+
+export type AmazonRoute53HealthCheckCreateParams = {
+  CallerReference: string;
+  HealthCheckConfig?: v.InferOutput<
+    (typeof amazonRoute53HealthCheckItems)["HealthCheckConfig"]["value"]
+  >;
+};
+
+export type AmazonRoute53HealthCheckUpdateParams = {};
+
+export type AmazonRoute53HealthCheckReadResult = {
+  Arn?: string;
+  LinkedService?: v.InferOutput<
+    (typeof amazonRoute53HealthCheckItems)["LinkedService"]["value"]
+  >;
+  HealthCheckVersion?: number;
+  CloudWatchAlarmConfiguration?: v.InferOutput<
+    (typeof amazonRoute53HealthCheckItems)["CloudWatchAlarmConfiguration"]["value"]
+  >;
+};
+
+export type AmazonRoute53HealthCheckSchema = {
+  Key: AmazonRoute53HealthCheckKey;
+  CreateParams: AmazonRoute53HealthCheckCreateParams;
+  UpdateParams: AmazonRoute53HealthCheckUpdateParams;
+  ReadResult: AmazonRoute53HealthCheckReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AmazonRoute53HealthCheckDependencies = {
+  healthCheck: AmazonRoute53HealthCheckInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Create replays, deleted-token retention, effective settings and first
+//   probe timing, diagnostic exclusions, omitted updates versus explicit resets,
+//   stale versions, disabled and inverted routing, child thresholds, alarm
+//   refresh, service ownership, and DNS answers after deleting a referenced check
+//   have no live observations.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+// TODO: ResourceTagSet is not a param, since CreateHealthCheck doesn't send it.
+// TODO: depend on aws/route53/health-check-source, which has no resource in the
+//   package yet.
+// TODO: depend on aws/route53-recovery-control-config/routing-control, which
+//   has no resource in the package yet.
+// TODO: HealthCheckConfig.HealthCheckSourceId: optional, since the validator
+//   can't check that it is required when HealthCheckConfig.EndpointType is
+//   PRIVATE.
+const amazonRoute53HealthCheck = resource<AmazonRoute53HealthCheckSchema>({
+  type: "aws/route53/AmazonRoute53HealthCheck",
+  provider: "@notation/aws/resources/route53",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const amazonRoute53HealthCheckItems = {
+  // TODO: check: Length 0 to 64.
+  /** Constraint: Length 0 to 64. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GetHealthCheck doesn't return it.
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: Length 1 to 64.
+  /** Constraint: Length 1 to 64. */
+  CallerReference: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: LinkedService.ServicePrincipal: check: Length 0 to 128.
+  // TODO: LinkedService.Description: check: Length 0 to 256.
+  LinkedService: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Constraint: Length 0 to 128. */
+      ServicePrincipal: v.optional(v.string()),
+      /** Constraint: Length 0 to 256. */
+      Description: v.optional(v.string()),
+    }),
+  },
+  // TODO: UpdateHealthCheck changes HealthCheckConfig.IPAddress,
+  //   HealthCheckConfig.Port, HealthCheckConfig.ResourcePath,
+  //   HealthCheckConfig.FullyQualifiedDomainName, HealthCheckConfig.SearchString,
+  //   HealthCheckConfig.FailureThreshold, HealthCheckConfig.Inverted,
+  //   HealthCheckConfig.Disabled, HealthCheckConfig.HealthThreshold,
+  //   HealthCheckConfig.ChildHealthChecks, HealthCheckConfig.EnableSNI,
+  //   HealthCheckConfig.Regions, HealthCheckConfig.AlarmIdentifier,
+  //   HealthCheckConfig.InsufficientDataHealthStatus,
+  //   HealthCheckConfig.HealthCheckSourceId, which the update doesn't send, since
+  //   the param is immutable.
+  // TODO: HealthCheckConfig.IPAddress: check: Length 0 to 45. Pattern
+  //   `^(^((([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$|^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$)$`.
+  // TODO: HealthCheckConfig.IPAddress: accepted only when
+  //   HealthCheckConfig.Type is HTTP or HTTPS or HTTP_STR_MATCH or
+  //   HTTPS_STR_MATCH or TCP.
+  // TODO: HealthCheckConfig.Port: check: Value 1 to 65535.
+  // TODO: HealthCheckConfig.Port: accepted only when HealthCheckConfig.Type is
+  //   unset.
+  // TODO: HealthCheckConfig.ResourcePath: check: Length 0 to 255.
+  // TODO: HealthCheckConfig.FullyQualifiedDomainName: check: Length 0 to 255.
+  // TODO: HealthCheckConfig.SearchString: check: Length 0 to 255.
+  // TODO: HealthCheckConfig.SearchString: accepted only when
+  //   HealthCheckConfig.Type is HTTP_STR_MATCH or HTTPS_STR_MATCH.
+  // TODO: HealthCheckConfig.RequestInterval: check: Value 10 to 30.
+  // TODO: HealthCheckConfig.RequestInterval: accepted only when
+  //   HealthCheckConfig.Type is unset.
+  // TODO: HealthCheckConfig.FailureThreshold: check: Value 1 to 10.
+  // TODO: HealthCheckConfig.FailureThreshold: accepted only when
+  //   HealthCheckConfig.Type is unset.
+  // TODO: HealthCheckConfig.MeasureLatency: accepted only when
+  //   HealthCheckConfig.Type is unset.
+  // TODO: HealthCheckConfig.HealthThreshold: check: Value 0 to 256.
+  // TODO: HealthCheckConfig.HealthThreshold: accepted only when
+  //   HealthCheckConfig.Type is CALCULATED.
+  // TODO: HealthCheckConfig.ChildHealthChecks: check: Items 0 to 256. Per item.
+  //   Length 0 to 64.
+  // TODO: HealthCheckConfig.ChildHealthChecks: accepted only when
+  //   HealthCheckConfig.Type is CALCULATED.
+  // TODO: HealthCheckConfig.Regions: check: Items 3 to 64. Per item. Length 1
+  //   to 64.
+  // TODO: HealthCheckConfig.AlarmIdentifier: accepted only when
+  //   HealthCheckConfig.Type is CLOUDWATCH_METRIC.
+  // TODO: HealthCheckConfig.AlarmIdentifier.Region: check: Length 1 to 64.
+  // TODO: HealthCheckConfig.AlarmIdentifier.Name: check: Length 1 to 256.
+  // TODO: HealthCheckConfig.InsufficientDataHealthStatus: accepted only when
+  //   HealthCheckConfig.Type is CLOUDWATCH_METRIC.
+  // TODO: HealthCheckConfig.RoutingControlArn: check: Length 1 to 255.
+  // TODO: HealthCheckConfig.RoutingControlArn: accepted only when
+  //   HealthCheckConfig.Type is RECOVERY_CONTROL.
+  // TODO: HealthCheckConfig.HealthCheckSourceId: check: Length 1 to 64.
+  // TODO: HealthCheckConfig.HealthCheckSourceId: required when
+  //   HealthCheckConfig.EndpointType is PRIVATE, which the schema may not check.
+  // TODO: HealthCheckConfig.HealthCheckSourceId: accepted only when
+  //   HealthCheckConfig.EndpointType is PRIVATE.
+  // TODO: GetHealthCheck doesn't return it.
+  HealthCheckConfig: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Constraint: Length 0 to 45. Pattern `^(^((([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$|^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$)$`. */
+      IPAddress: v.optional(v.string()),
+      /** Constraint: Value 1 to 65535. */
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+      Type: v.picklist(values["HealthCheckConfig.Type"]),
+      /** Constraint: Length 0 to 255. */
+      ResourcePath: v.optional(v.string()),
+      /** Constraint: Length 0 to 255. */
+      FullyQualifiedDomainName: v.optional(v.string()),
+      /** Constraint: Length 0 to 255. */
+      SearchString: v.optional(v.string()),
+      /** Constraint: Value 10 to 30. */
+      RequestInterval: v.optional(v.pipe(v.number(), v.integer())),
+      /** Constraint: Value 1 to 10. */
+      FailureThreshold: v.optional(v.pipe(v.number(), v.integer())),
+      MeasureLatency: v.optional(v.boolean()),
+      Inverted: v.optional(v.boolean()),
+      Disabled: v.optional(v.boolean()),
+      /** Constraint: Value 0 to 256. */
+      HealthThreshold: v.optional(v.pipe(v.number(), v.integer())),
+      /** Constraint: Items 0 to 256. Per item. Length 0 to 64. */
+      ChildHealthChecks: v.optional(v.array(v.string())),
+      EnableSNI: v.optional(v.boolean()),
+      /** Constraint: Items 3 to 64. Per item. Length 1 to 64. */
+      Regions: v.optional(
+        v.array(v.picklist(values["HealthCheckConfig.Regions"])),
+      ),
+      AlarmIdentifier: v.optional(
+        v.object({
+          /** Constraint: Length 1 to 64. */
+          Region: v.picklist(
+            values["HealthCheckConfig.AlarmIdentifier.Region"],
+          ),
+          /** Constraint: Length 1 to 256. */
+          Name: v.string(),
+        }),
+      ),
+      InsufficientDataHealthStatus: v.optional(
+        v.picklist(values["HealthCheckConfig.InsufficientDataHealthStatus"]),
+      ),
+      /** Constraint: Length 1 to 255. */
+      RoutingControlArn: v.optional(v.string()),
+      EndpointType: v.optional(
+        v.picklist(values["HealthCheckConfig.EndpointType"]),
+      ),
+      /** Constraint: Length 1 to 64. */
+      HealthCheckSourceId: v.optional(v.string()),
+    }),
+  },
+  // TODO: check: Minimum value 1.
+  // TODO: a precondition of UpdateHealthCheck.
+  /** Constraint: Minimum value 1. */
+  HealthCheckVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: CloudWatchAlarmConfiguration.EvaluationPeriods: check: Minimum value
+  //   1.
+  // TODO: CloudWatchAlarmConfiguration.Period: check: Minimum value 60.
+  // TODO: CloudWatchAlarmConfiguration.MetricName: check: Length 1 to 255.
+  // TODO: CloudWatchAlarmConfiguration.Namespace: check: Length 1 to 255.
+  // TODO: CloudWatchAlarmConfiguration.Dimensions: check: Items 0 to 10.
+  // TODO: CloudWatchAlarmConfiguration.Dimensions[].Name: check: Length 1 to
+  //   255.
+  // TODO: CloudWatchAlarmConfiguration.Dimensions[].Value: check: Length 1 to
+  //   255.
+  // TODO: GetHealthCheck doesn't return it.
+  CloudWatchAlarmConfiguration: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Constraint: Minimum value 1. */
+      EvaluationPeriods: v.optional(v.pipe(v.number(), v.integer())),
+      Threshold: v.optional(v.number()),
+      ComparisonOperator: v.optional(
+        v.picklist(values["CloudWatchAlarmConfiguration.ComparisonOperator"]),
+      ),
+      /** Constraint: Minimum value 60. */
+      Period: v.optional(v.pipe(v.number(), v.integer())),
+      /** Constraint: Length 1 to 255. */
+      MetricName: v.optional(v.string()),
+      /** Constraint: Length 1 to 255. */
+      Namespace: v.optional(v.string()),
+      Statistic: v.optional(
+        v.picklist(values["CloudWatchAlarmConfiguration.Statistic"]),
+      ),
+      /** Constraint: Items 0 to 10. */
+      Dimensions: v.optional(
+        v.array(
+          v.object({
+            /** Constraint: Length 1 to 255. */
+            Name: v.optional(v.string()),
+            /** Constraint: Length 1 to 255. */
+            Value: v.optional(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: AmazonRoute53HealthCheckCreateParams,
+): CreateHealthCheckInput => ({
+  CallerReference: params.CallerReference,
+  HealthCheckConfig: params.HealthCheckConfig && {
+    IPAddress: params.HealthCheckConfig.IPAddress,
+    Port: params.HealthCheckConfig.Port,
+    Type: params.HealthCheckConfig.Type,
+    ResourcePath: params.HealthCheckConfig.ResourcePath,
+    FullyQualifiedDomainName: params.HealthCheckConfig.FullyQualifiedDomainName,
+    SearchString: params.HealthCheckConfig.SearchString,
+    RequestInterval: params.HealthCheckConfig.RequestInterval,
+    FailureThreshold: params.HealthCheckConfig.FailureThreshold,
+    MeasureLatency: params.HealthCheckConfig.MeasureLatency,
+    Inverted: params.HealthCheckConfig.Inverted,
+    Disabled: params.HealthCheckConfig.Disabled,
+    HealthThreshold: params.HealthCheckConfig.HealthThreshold,
+    ChildHealthChecks: params.HealthCheckConfig.ChildHealthChecks,
+    EnableSNI: params.HealthCheckConfig.EnableSNI,
+    Regions: params.HealthCheckConfig.Regions,
+    AlarmIdentifier: params.HealthCheckConfig.AlarmIdentifier,
+    InsufficientDataHealthStatus:
+      params.HealthCheckConfig.InsufficientDataHealthStatus,
+    RoutingControlArn: params.HealthCheckConfig.RoutingControlArn,
+    EndpointType: params.HealthCheckConfig.EndpointType,
+    HealthCheckSourceId: params.HealthCheckConfig.HealthCheckSourceId,
+  },
+});
+
+const updateRequest = (
+  key: AmazonRoute53HealthCheckKey,
+  params: AmazonRoute53HealthCheckUpdateParams,
+): UpdateHealthCheckInput => ({ HealthCheckId: key.Id });
+
+const keyRequest = (key: AmazonRoute53HealthCheckKey) => ({
+  HealthCheckId: key.Id,
+});
+
+const readParams = (output: GetHealthCheckOutput) => ({
+  CallerReference: output.HealthCheck?.CallerReference,
+  LinkedService: output.HealthCheck?.LinkedService,
+  HealthCheckVersion: output.HealthCheck?.HealthCheckVersion,
+});
+
+/**
+ * Monitors an endpoint, child checks, a CloudWatch metric alarm, or an ARC
+ * routing control for DNS routing.
+ *
+ * Follows the blueprint `aws/route53/health-check` at version 1.1.1.
+ */
+export const AmazonRoute53HealthCheck = amazonRoute53HealthCheck
+  .defineSchema(amazonRoute53HealthCheckItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   HealthCheckAlreadyExists already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        const output = await amazonRoute53.createHealthCheck(
+          createRequest(params),
+        );
+        return { Id: output.HealthCheck.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetHealthCheckOutput | undefined;
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        output = await amazonRoute53.getHealthCheck(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, amazonRoute53.getHealthCheck);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AmazonRoute53HealthCheck was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateHealthCheck leaves out ResetElements, which no
+    //   field maps.
+    // TODO: the request of UpdateHealthCheck leaves out HealthCheckVersion,
+    //   since HealthCheckVersion is an output, which the params don't have.
+    // TODO: the request of UpdateHealthCheck leaves out IPAddress, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out Port, since the param
+    //   is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out ResourcePath, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out
+    //   FullyQualifiedDomainName, since the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out SearchString, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out FailureThreshold, since
+    //   the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out Inverted, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out Disabled, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out HealthThreshold, since
+    //   the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out ChildHealthChecks,
+    //   since the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out EnableSNI, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out Regions, since the
+    //   param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out AlarmIdentifier, since
+    //   the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out
+    //   InsufficientDataHealthStatus, since the param is immutable.
+    // TODO: the request of UpdateHealthCheck leaves out HealthCheckSourceId,
+    //   since the param is immutable.
+    update: async (key, _patch, params) => {
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        await amazonRoute53.updateHealthCheck(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const amazonRoute53 = amazonRoute53Client();
+      try {
+        await amazonRoute53.deleteHealthCheck(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, amazonRoute53.deleteHealthCheck);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AmazonRoute53HealthCheckDependencies>()
+  .deriveParams(async () => ({}));
+
+export type AmazonRoute53HealthCheckInstance = InstanceType<
+  typeof AmazonRoute53HealthCheck
+>;

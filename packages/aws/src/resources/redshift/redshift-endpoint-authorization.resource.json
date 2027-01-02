@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/redshift/endpoint-authorization",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ClusterIdentifier": { "external": true },
+    "VpcIds": { "external": true }
+  },
+  "omitRequests": ["Grantee", "Force", "VpcIds"]
+}

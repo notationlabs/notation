@@ -1,0 +1,261 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateStateMachineAliasInput,
+  UpdateStateMachineAliasInput,
+  DescribeStateMachineAliasOutput,
+} from "@notation/blueprints-aws-sfn";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { stepFunctionsClient } from "src/resources/sfn/client";
+import type { StepFunctionsStateMachineVersionInstance } from "src/resources/sfn/step-functions-state-machine-version";
+
+export type StepFunctionsStateMachineAliasKey = {
+  StateMachineAliasArn: string;
+};
+
+export type StepFunctionsStateMachineAliasCreateParams = {
+  Description?: string;
+  StateMachineAliasName: string;
+  RoutingConfiguration: v.InferOutput<
+    (typeof stepFunctionsStateMachineAliasItems)["RoutingConfiguration"]["value"]
+  >;
+};
+
+export type StepFunctionsStateMachineAliasUpdateParams = {
+  Description?: string;
+  RoutingConfiguration: v.InferOutput<
+    (typeof stepFunctionsStateMachineAliasItems)["RoutingConfiguration"]["value"]
+  >;
+};
+
+export type StepFunctionsStateMachineAliasReadResult = {
+  CreationDate?: Date;
+  UpdateDate?: Date;
+};
+
+export type StepFunctionsStateMachineAliasSchema = {
+  Key: StepFunctionsStateMachineAliasKey;
+  CreateParams: StepFunctionsStateMachineAliasCreateParams;
+  UpdateParams: StepFunctionsStateMachineAliasUpdateParams;
+  ReadResult: StepFunctionsStateMachineAliasReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type StepFunctionsStateMachineAliasDependencies = {
+  stateMachineVersion: StepFunctionsStateMachineVersionInstance;
+};
+
+// TODO: An alias ARN appends a colon and the alias name to the parent ARN. The
+//   versions in the routing configuration identify the parent. Two machines can
+//   have aliases of the same name.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns StateMachineAliasArn.
+const stepFunctionsStateMachineAlias =
+  resource<StepFunctionsStateMachineAliasSchema>({
+    type: "aws/sfn/StepFunctionsStateMachineAlias",
+    provider: "@notation/aws/resources/sfn",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const stepFunctionsStateMachineAliasItems = {
+  // TODO: check: Alias ARN of 1 to 256 characters for creation, reads, updates
+  //   and deletion. ListStateMachineAliases allows up to 2,000 characters in each
+  //   result.
+  /** Constraint: Alias ARN of 1 to 256 characters for creation, reads, updates and deletion. ListStateMachineAliases allows up to 2,000 characters in each result. */
+  StateMachineAliasArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 256 characters.
+  // TODO: An empty string overwrites a previous description and remains present
+  //   on read. An alias created without a description omits the property.
+  /**
+   * Constraint: Up to 256 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 80 ASCII letters, digits, hyphens, underscores or
+  //   periods. At least one character must be a letter, hyphen, underscore or
+  //   period.
+  /** Constraint: 1 to 80 ASCII letters, digits, hyphens, underscores or periods. At least one character must be a letter, hyphen, underscore or period. */
+  StateMachineAliasName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Route to one or two versions of the same state machine. The
+  //   weights must sum to 100.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: Weights that total less or more than 100.
+  // TODO: AWS refuses two entries with the same stateMachineVersionArn, with
+  //   ValidationException invalid input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Each start samples the configured weights. An existing execution
+  //   keeps its version when the routes change.
+  // TODO: For invalid sums, repeated versions and unqualified targets, the
+  //   error carries reason INVALID_ROUTING_CONFIGURATION.
+  // TODO: routingConfiguration[].stateMachineVersionArn: AWS refuses in every
+  //   call that sets it with ValidationException invalid input: An unqualified
+  //   state machine ARN or an alias ARN.
+  // TODO: routingConfiguration[].stateMachineVersionArn: when the
+  //   aws/sfn/state-machine-version doesn't exist, AWS refuses the call with
+  //   ResourceNotFound not found.
+  // TODO: routingConfiguration[].weight: check: An integer percentage from 0 to
+  //   100.
+  // TODO: routingConfiguration[].weight: Both setters reject a lone route with
+  //   no weight. A second route carrying all 100 percentage points permits
+  //   omission on the first route.
+  /** Constraint: Route to one or two versions of the same state machine. The weights must sum to 100. */
+  RoutingConfiguration: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        stateMachineVersionArn: v.string(),
+        /**
+         * Constraint: An integer percentage from 0 to 100.
+         *
+         * Default: `0`.
+         */
+        weight: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+    ),
+  },
+  // TODO: creationDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Default: the read leaves it out. */
+  UpdateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: StepFunctionsStateMachineAliasCreateParams,
+): CreateStateMachineAliasInput => ({
+  description: params.Description,
+  name: params.StateMachineAliasName,
+  routingConfiguration: params.RoutingConfiguration,
+});
+
+const updateRequest = (
+  key: StepFunctionsStateMachineAliasKey,
+  params: StepFunctionsStateMachineAliasUpdateParams,
+): UpdateStateMachineAliasInput => ({
+  stateMachineAliasArn: key.StateMachineAliasArn,
+  description: params.Description,
+  routingConfiguration: params.RoutingConfiguration,
+});
+
+const keyRequest = (key: StepFunctionsStateMachineAliasKey) => ({
+  stateMachineAliasArn: key.StateMachineAliasArn,
+});
+
+const readParams = (output: DescribeStateMachineAliasOutput) => ({
+  StateMachineAliasName: output.name,
+  RoutingConfiguration: output.routingConfiguration,
+  CreationDate: output.creationDate,
+  UpdateDate: output.updateDate,
+});
+
+/**
+ * A named route to a published version or a weighted split between two versions
+ * of the same state machine.
+ *
+ * Follows the blueprint `aws/sfn/state-machine-alias` at version 1.1.1.
+ */
+export const StepFunctionsStateMachineAlias = stepFunctionsStateMachineAlias
+  .defineSchema(stepFunctionsStateMachineAliasItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   ConflictException already exists.
+    // TODO: A change in description alone causes the same conflict as a change
+    //   in routes. The error mentions routing in either case.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        const output = await stepFunctions.createStateMachineAlias(
+          createRequest(params),
+        );
+        return { StateMachineAliasArn: output.stateMachineAliasArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeStateMachineAliasOutput | undefined;
+      const stepFunctions = stepFunctionsClient();
+      try {
+        output = await stepFunctions.describeStateMachineAlias(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          stepFunctions.describeStateMachineAlias,
+        );
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "StepFunctionsStateMachineAlias was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Repeating an identical update preserves the updateDate. Reads and
+    //   starts can briefly use the previous settings. Wait for
+    //   DescribeStateMachineAlias to reflect the change.
+    update: async (key, _patch, params) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        await stepFunctions.updateStateMachineAlias(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting the alias leaves its target versions available. Deleting
+    //   the parent also removes its aliases.
+    delete: async (key) => {
+      const stepFunctions = stepFunctionsClient();
+      try {
+        await stepFunctions.deleteStateMachineAlias(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<StepFunctionsStateMachineAliasDependencies>()
+  .deriveParams(async () => ({}));
+
+export type StepFunctionsStateMachineAliasInstance = InstanceType<
+  typeof StepFunctionsStateMachineAlias
+>;
