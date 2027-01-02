@@ -190,6 +190,11 @@ export const IpAssignment = ipAssignment
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "A replacement would get another address. Add an IpAssignment with another ID, and remove this one when nothing uses it."
+        : undefined,
   });
 
 export type IpAssignmentInstance = InstanceType<typeof IpAssignment>;
