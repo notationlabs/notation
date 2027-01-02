@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/glue/trigger",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetTrigger",
+  "updateCalls": ["UpdateTrigger"],
+  "tags": false,
+  "waitStates": {
+    "State": ["CREATING", "ACTIVATING", "DEACTIVATING", "UPDATING"]
+  },
+  "waitForDelete": true,
+  "fields": {
+    "WorkflowName": {
+      "external": true
+    },
+    "Schedule": {
+      "clearByOmission": true
+    },
+    "Predicate": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "Actions": {
+      "external": true
+    },
+    "Description": {
+      "clear": ""
+    },
+    "EventBatchingCondition": {
+      "clearByOmission": true
+    }
+  }
+}

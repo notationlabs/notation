@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/glue/glossary",
+  "level": "untested",
+  "deletes": false,
+  "deletionRefused": "Delete the terms of the glossary first.",
+  "omitRequests": ["ClientToken"]
+}

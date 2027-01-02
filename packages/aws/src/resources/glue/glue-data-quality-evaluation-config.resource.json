@@ -1,0 +1,44 @@
+{
+  "blueprint": "aws/glue/data-quality-evaluation-config",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["PauseRuns", "ClientToken"],
+  "fields": {
+    "DataSource": {
+      "external": true
+    },
+    "RulesetName": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "ManagedRulesetName": {
+      "clearByOmission": true
+    },
+    "StartAt": {
+      "clearByOmission": true
+    },
+    "EndAt": {
+      "clearByOmission": true
+    },
+    "Triggers": {
+      "required": true
+    },
+    "ScheduleExpression": {
+      "clearByOmission": true
+    },
+    "NumberOfWorkers": {
+      "required": true
+    },
+    "Timeout": {
+      "required": true
+    },
+    "AdditionalRunOptions": {
+      "required": true
+    },
+    "AdditionalDataSources": {
+      "external": true,
+      "clear": {}
+    }
+  }
+}

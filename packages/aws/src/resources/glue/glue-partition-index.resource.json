@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/glue/partition-index",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CatalogId": {
+      "external": true
+    },
+    "DatabaseName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "TableName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    }
+  }
+}

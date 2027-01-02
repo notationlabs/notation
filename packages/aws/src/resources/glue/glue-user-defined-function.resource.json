@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/glue/user-defined-function",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CatalogId": {
+      "external": true
+    },
+    "DatabaseName": {
+      "external": true,
+      "pattern": "^[^A-Z]+$"
+    },
+    "ClassName": {
+      "clearByOmission": true
+    },
+    "OwnerName": {
+      "clearByOmission": true
+    },
+    "FunctionType": {
+      "clearByOmission": true
+    },
+    "OwnerType": {
+      "clearByOmission": true
+    },
+    "ResourceUris": {
+      "clearByOmission": true
+    },
+    "ArtifactLocation": {
+      "clearByOmission": true
+    },
+    "GovernanceMode": {
+      "clearByOmission": true
+    }
+  }
+}
