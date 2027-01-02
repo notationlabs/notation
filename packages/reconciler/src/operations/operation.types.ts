@@ -66,6 +66,7 @@ export type PersistedResourceState = Pick<
   | "pendingUpdate"
   | "pendingDelete"
   | "needsRead"
+  | "hasLateOutput"
   | "urls"
 > & {
   group: ResourceGroupRef | null;
@@ -209,6 +210,8 @@ export type CreateResourceParams = ResolvedResourceParams & {
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {
+  /** The `hasLateOutput` of the record. */
+  hasLateOutput?: boolean;
   prior?: StateNode;
   patch: Record<string, unknown>;
   /**

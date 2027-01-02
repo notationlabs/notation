@@ -15,7 +15,12 @@ pub struct Kind {
     pub provider: str = ""
     pub has_public_urls: bool = false
     pub source: bool = false
+    /// The path to the secret values in each field. An empty path is the whole
+    /// field. `*` stands for each member.
     pub sensitive: Map<str, Vec<str>> = Map.new()
+    /// The exact paths of a field that one path can't describe. Its path in
+    /// `sensitive` covers the whole field.
+    pub sensitive_parts: Map<str, Vec<SensitivePath>> = Map.new()
     pub schema_fields: Vec<str> = []
     pub reads: bool = true
     pub read_lags_create: bool = false

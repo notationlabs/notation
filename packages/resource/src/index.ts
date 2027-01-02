@@ -19,6 +19,7 @@ export * from "./declared-in";
 export * from "./value-validation";
 export * from "./credential";
 export * from "./credential-source";
+export * from "./late-state";
 export * from "./sensitive-value";
 export * from "./provider-errors";
 export * from "./standard-errors";

@@ -3,10 +3,11 @@ namespace notation.cli
 // packages/resource/src/diff-params.ts
 
 priv fn sensitive_fields(kind: str, params: Map<str, std.json.Value>) -> Map<str, Vec<str>> needs { Cloud } {
-    let fields: Map<str, Vec<str>> = Map.new()
-    if Cloud.kind(kind, params) is .Some(info) {
-        fields = info.sensitive.clone()
-    }
+    fields_to_hide(kind, Cloud.kind(kind, params).map({ move info => info.sensitive }) ?? Map.new())
+}
+
+priv fn fields_to_hide(kind: str, declared: Map<str, Vec<str>>) -> Map<str, Vec<str>> {
+    let fields = declared.clone()
     match kind {
         "aws/lambda/LambdaFunction" => fields.insert("Environment", ["Variables", "*"]),
         "cloudflare/workers/WorkerScript" => fields.insert("Secrets", ["*"]),
@@ -18,23 +19,23 @@ priv fn sensitive_fields(kind: str, params: Map<str, std.json.Value>) -> Map<str
     fields
 }
 
-priv fn protect_refs(mut fields: Map<str, Vec<str>>, resource: notation.Resource, wanted: notation.Manifest) needs { Cloud } {
-    for name in resource.params.keys_view() {
-        for input in resource.inputs(name) {
-            for ref in notation.references(input, false) {
-                if wanted.resources.find({ r => r.id == ref.resource }) is .Some(producer)
-                    && sensitive_fields(producer.kind, producer.params).contains(ref.name) {
-                    fields.insert(name.clone(), [])
-                }
-            }
-        }
+/// Adds the params that take a sensitive output. A key among them has no hash,
+/// so its value is only hidden here.
+priv fn protect_refs(mut fields: Map<str, Vec<str>>, id: str, kind: str) needs { Cloud } {
+    for name in Cloud.protected(id, kind) {
+        if !fields.contains(name) { fields.insert(name.clone(), []) }
     }
 }
 
+priv fn hidden_value() -> std.json.Value {
+    std.json.Value.parse(r#"{"$hidden":true}"#) ?? .Null
+}
+
 priv fn masked(value: std.json.Value, path: Option<Vec<str>>) -> std.json.Value {
-    if value.is_null() || value.get_view("$$unknown").is_some() { return value.clone() }
-    if (path is .Some(keys) && keys.is_empty()) || value.get_view("$$credential").is_some() {
-        return std.json.Value.parse(r#"{"$hidden":true}"#) ?? .Null
+    // A diff lists the lost marker of an unknown value as `{"$unknown": null}`.
+    if value.is_null() || notation.at(value, "$$unknown").as_str().is_some() { return value.clone() }
+    if (path is .Some(keys) && keys.is_empty()) || notation.is_sensitive_marker(value) || value.get_view("$$credential").is_some() {
+        return hidden_value()
     }
     if value is .List { items } {
         let out: Vec<std.json.Value> = [masked(items[i], child_path(path, "$i")) for i in 0..items.len()]
@@ -75,7 +76,7 @@ priv fn display_diff(diff: Diff, fields: Map<str, Vec<str>>) -> Diff {
 
 priv fn branch(v: Option<std.json.Value>) -> bool {
     let .Some(value) = v else { return true }
-    (value is .Object { .. } || value is .List { .. }) && value.get_view("$$unknown").is_none()
+    (value is .Object { .. } || value is .List { .. }) && !notation.is_sensitive_marker(value) && value.get_view("$$unknown").is_none()
         && value.get_view("$$credential").is_none() && (tag_of(value).is_empty() || tag_of(value) == "object")
 }
 
@@ -119,11 +120,11 @@ priv fn change_at(
     })
 }
 
-priv fn changes_of(resource: notation.Resource, wanted: notation.Manifest, record: Record, change: Change,
+priv fn changes_of(resource: notation.Resource, record: Record, change: Change,
     params: Map<str, std.json.Value>) -> Vec<ParamChange> needs { Cloud } {
     let out: Vec<ParamChange> = []
     let fields = sensitive_fields(resource.kind, params)
-    protect_refs(mut fields, resource, wanted)
+    protect_refs(mut fields, resource.id, resource.kind)
     let schema = Cloud.kind(resource.kind, params)
     let names = change.names.clone()
     if schema is .Some(info) && !info.schema_fields.is_empty() {

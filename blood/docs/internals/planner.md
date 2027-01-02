@@ -13,6 +13,8 @@ flowchart TD
   ROT --> SWEEP["sweep() (orphans + retired)"]
 ```
 
+The plan never has a sensitive value. `make_plan()` first puts [a hash in place of each one](./secrets-engine.md#sensitive-values) in the records and the params.
+
 Preview plans pass `applying: false` and run drift detection and source prefetching. Pre-write plans under the lock pass `applying: true` and skip remote drift reads and preview prefetching because the apply phase handles reads and credential loads directly.
 
 ## Graph ordering and cycles

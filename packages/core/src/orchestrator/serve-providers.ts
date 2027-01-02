@@ -66,6 +66,7 @@ import {
   withPossibleDrift,
   workflowRegistry,
   type EmitStep,
+  type ResourceRegistry,
   type OperationEvent,
   type ResourceAction,
 } from "@notation/reconciler";
@@ -208,7 +209,7 @@ export function providerSession(
       for (const resource of resources) {
         kinds.set(
           resource.type,
-          describe(resource, registry.get(resource.type)!.blocksDeleteOf),
+          describe(resource, registry.get(resource.type)!),
         );
       }
       for (const record of request.records) {
@@ -224,7 +225,7 @@ export function providerSession(
             type,
             config: record.config,
           });
-          kinds.set(type, describe(resource, Resource.blocksDeleteOf));
+          kinds.set(type, describe(resource, Resource));
         }
       }
       return {
@@ -280,10 +281,17 @@ export function providerSession(
     }
     if (request.op === "cascade") {
       const { id, previous, params } = request;
-      hideSensitive(inCode(id), params);
-      assertChangeAllowed(id, inCode(id).rejectChange, previous, params, {
-        replace: true,
-      });
+      const { rejectChange, schema } = inCode(id);
+      const context = { replace: true };
+      assertChangeAllowed(
+        id,
+        rejectChange,
+        previous,
+        params,
+        context,
+        undefined,
+        schema,
+      );
       return {};
     }
     if (request.op === "name") {
@@ -457,7 +465,15 @@ const cannotAsk: AnswerRequest = async () => ({
     "The Blood engine can't ask for this value. Run the command again with --live --engine typescript.",
 });
 
-function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
+function describe(
+  resource: BaseResource,
+  { blocksDeleteOf, schema }: NonNullable<ReturnType<ResourceRegistry["get"]>>,
+) {
+  // A ref can make a param sensitive in one resource of the class. The
+  // manifest names those params.
+  const sensitive = Object.entries<SchemaItem>(schema).filter(
+    ([, item]) => item.sensitive,
+  );
   const entries = Object.entries(resource.schema);
   const keys = entries
     .filter(([, item]) => "primaryKey" in item && item.primaryKey)
@@ -478,11 +494,10 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     provider: resource.provider,
     hasPublicUrls: !!resource.publicUrls,
     sensitive: Object.fromEntries(
-      entries.flatMap(([field, item]) =>
-        "sensitive" in item && item.sensitive
-          ? [[field, sensitivePath(item)]]
-          : [],
-      ),
+      sensitive.map(([field, item]) => [field, sensitivePath(item)]),
+    ),
+    sensitiveParts: Object.fromEntries(
+      sensitive.map(([field, item]) => [field, sensitivePaths(item)]),
     ),
     schemaFields: entries.map(([name]) => name),
     source: isCredentialSource(resource),
@@ -524,7 +539,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     updatable: updatableParams(resource),
     reads: Boolean(resource.read),
     finds: Boolean(resource.find),
-    blocks: blocks ?? [],
+    blocks: blocksDeleteOf ?? [],
     checksChanges: Boolean(resource.rejectChange),
     createFirst: Boolean(resource.replaceCreatesFirst || physical.length),
     deleteTakesDependents: Boolean(resource.deleteTakesDependents),
@@ -551,7 +566,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
 }
 
 /**
- * The path that the Blood engine hides in a field. It takes one path, without
+ * The path that the Blood engine hides in a plan. It takes one path, without
  * exceptions, so it hides the whole field of any other item.
  */
 function sensitivePath(item: SchemaItem): readonly string[] {
@@ -565,8 +580,8 @@ async function decide(
   events: EmitStep<OperationEvent>,
 ) {
   const { requested, partial, mayKeep } = request;
-  // The TypeScript engine writes markers to state, and the Blood engine
-  // writes the values. Two markers are equal if their values are.
+  // Blood sends the values that it has, and a marker for any other. Two
+  // markers are equal if their values are.
   const params = hideSensitive(resource, request.params);
   const previous = {
     ...request.previous,
