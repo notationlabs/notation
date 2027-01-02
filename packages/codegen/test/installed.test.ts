@@ -190,6 +190,8 @@ const refused: Record<string, string> = {
   "aws/s3/request-payment":
     "PutBucketRequestPayment sends Payer, which the request can't set",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/s3-control/tags":
+    "UntagResource sends Tags[].Key, which the request can't set",
   "aws/secrets-manager/resource-policy":
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
   "aws/secrets-manager/rotation": "The blueprint has no create operation",
@@ -202,6 +204,9 @@ const refused: Record<string, string> = {
     "EnableSecurityHub doesn't return HubArn, a key that AWS assigns",
   "aws/securityhub/standard":
     "BatchEnableStandards sends StandardsSubscriptionRequests[].StandardsArn, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ses/active-receipt-rule-set": "The blueprint has no create operation",
+  "aws/ses/configuration-set-event-destination":
+    "The blueprint has no read operation",
   "aws/sesv2/email-identity-policy": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
@@ -210,6 +215,7 @@ const refused: Record<string, string> = {
     "DeleteAccountAssignment sends TargetType, which the request can't set",
   "aws/ssm/association":
     "UpdateAssociation sends AssociationVersion, which the create doesn't send, and removes the value when the request leaves it out",
+  "aws/ssm/default-patch-baseline": "The blueprint has no create operation",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
   "aws/ssm/tags": "The blueprint has no read operation",
@@ -283,6 +289,13 @@ const typeErrors: Record<string, string[]> = {
   "aws/ec2/transit-gateway-vpc-attachment": [
     "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
   ],
+  // A call adds accounts or removes them, and the blueprint has no field for the
+  // two lists. So the draft sends neither.
+  "aws/ssm/document-permission": [
+    "TS2322 Type '{ Name: string; PermissionType: \"Share\"; }'",
+    "TS2322 Type '{ Name: string; PermissionType: \"Share\"; }'",
+    "TS2769 No overload matches this call",
+  ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],
@@ -293,6 +306,12 @@ const typeErrors: Record<string, string[]> = {
   // `FolderArns` is a list, and the draft derives one ARN from the folder.
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
+  ],
+  // The create and the delete need `ClientToken`, which the blueprint has no
+  // field for. AWS returns the token of a request in place of the access point.
+  "aws/s3-control/multi-region-access-point": [
+    "TS2741 Property 'ClientToken' is missing",
+    "TS2769 No overload matches this call",
   ],
   // `SubnetIds` and `SecurityGroupIds` are lists, and the draft derives one ID.
   "aws/sagemaker/domain": [

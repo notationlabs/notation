@@ -1,0 +1,245 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConfigurationSetInput,
+  DescribeConfigurationSetOutput,
+} from "@notation/blueprints-aws-ses";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sesClient } from "src/resources/ses/client";
+
+const values = (
+  await optionalPackage(
+    "ses",
+    () => import("@notation/blueprints-aws-ses/configuration-set"),
+  )
+).values;
+
+export type SESConfigurationSetKey = {
+  Name: string;
+};
+
+export type SESConfigurationSetCreateParams = {
+  Name: string;
+};
+
+export type SESConfigurationSetUpdateParams = {};
+
+export type SESConfigurationSetReadResult = {
+  EventDestinations?: v.InferOutput<
+    (typeof sesConfigurationSetItems)["EventDestinations"]["value"]
+  >;
+  TrackingOptions?: v.InferOutput<
+    (typeof sesConfigurationSetItems)["TrackingOptions"]["value"]
+  >;
+  ReputationOptions?: v.InferOutput<
+    (typeof sesConfigurationSetItems)["ReputationOptions"]["value"]
+  >;
+};
+
+export type SESConfigurationSetSchema = {
+  Key: SESConfigurationSetKey;
+  CreateParams: SESConfigurationSetCreateParams;
+  UpdateParams: SESConfigurationSetUpdateParams;
+  ReadResult: SESConfigurationSetReadResult;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   PutConfigurationSetDeliveryOptions,
+//   UpdateConfigurationSetReputationMetricsEnabled,
+//   UpdateConfigurationSetSendingEnabled.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: DeliveryOptions is not a param, since CreateConfigurationSet doesn't
+//   send it. It is set by PutConfigurationSetDeliveryOptions.
+const sesConfigurationSet = resource<SESConfigurationSetSchema>({
+  type: "aws/ses/SESConfigurationSet",
+  provider: "@notation/aws/resources/ses",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sesConfigurationSetItems = {
+  // TODO: check: Up to 64 ASCII letters, digits, hyphens or underscores.
+  /**
+   * The name of the configuration set.
+   *
+   * Constraint: Up to 64 ASCII letters, digits, hyphens or underscores.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** A list of event destinations associated with the configuration set. */
+  EventDestinations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the event destination. */
+        Name: v.optional(v.string()),
+        /** Sets whether Amazon SES publishes events to this destination when you send an email with the associated configuration set. */
+        Enabled: v.optional(v.boolean()),
+        /** The type of email sending events to publish to the event destination. */
+        MatchingEventTypes: v.optional(
+          v.array(v.picklist(values["EventDestinations[].MatchingEventTypes"])),
+        ),
+        /** An object that contains the delivery stream ARN and the IAM role ARN associated with an Amazon Kinesis Firehose event destination. */
+        KinesisFirehoseDestination: v.optional(
+          v.object({
+            /** The ARN of the IAM role under which Amazon SES publishes email sending events to the Amazon Kinesis Firehose stream. */
+            IAMRoleARN: v.optional(v.string()),
+            /** The ARN of the Amazon Kinesis Firehose stream that email sending events should be published to. */
+            DeliveryStreamARN: v.optional(v.string()),
+          }),
+        ),
+        /** An object that contains the names, default values, and sources of the dimensions associated with an Amazon CloudWatch event destination. */
+        CloudWatchDestination: v.optional(
+          v.object({
+            /** A list of dimensions upon which to categorize your emails when you publish email sending events to Amazon CloudWatch. */
+            DimensionConfigurations: v.optional(
+              v.array(
+                v.object({
+                  /** The name of an Amazon CloudWatch dimension associated with an email sending metric. */
+                  DimensionName: v.optional(v.string()),
+                  /** The place where Amazon SES finds the value of a dimension to publish to Amazon CloudWatch. */
+                  DimensionValueSource: v.optional(
+                    v.picklist(
+                      values[
+                        "EventDestinations[].CloudWatchDestination.DimensionConfigurations[].DimensionValueSource"
+                      ],
+                    ),
+                  ),
+                  /** The default value of the dimension that is published to Amazon CloudWatch if you do not provide the value of the dimension when you send an email. */
+                  DefaultDimensionValue: v.optional(v.string()),
+                }),
+              ),
+            ),
+          }),
+        ),
+        /** An object that contains the topic ARN associated with an Amazon Simple Notification Service (Amazon SNS) event destination. */
+        SNSDestination: v.optional(
+          v.object({
+            /** The ARN of the Amazon SNS topic for email sending events. */
+            TopicARN: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** The name of the custom open and click tracking domain associated with the configuration set. */
+  TrackingOptions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The custom subdomain that is used to redirect email recipients to the Amazon SES event tracking domain. */
+      CustomRedirectDomain: v.optional(v.string()),
+    }),
+  },
+  // TODO: ReputationOptions.LastFreshStart: Re-enabling sending after a pause
+  //   resets the configuration set’s reputation metrics. AWS documents a null
+  //   timestamp if sending has never been paused and re-enabled.
+  /** An object that represents the reputation settings for the configuration set. */
+  ReputationOptions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Describes whether email sending is enabled or disabled for the configuration set.
+       *
+       * Default: `true`.
+       */
+      SendingEnabled: v.optional(v.boolean()),
+      /**
+       * Describes whether or not Amazon SES publishes reputation metrics for the configuration set, such as bounce and complaint rates, to Amazon CloudWatch.
+       *
+       * Default: `false`.
+       */
+      ReputationMetricsEnabled: v.optional(v.boolean()),
+      /** The date and time at which the reputation metrics for the configuration set were last reset. */
+      LastFreshStart: v.optional(v.date()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: SESConfigurationSetCreateParams,
+): CreateConfigurationSetInput => ({ ConfigurationSet: { Name: params.Name } });
+
+const keyRequest = (key: SESConfigurationSetKey) => ({
+  ConfigurationSetName: key.Name,
+});
+
+const readParams = (output: DescribeConfigurationSetOutput) => ({
+  EventDestinations: output.EventDestinations,
+  TrackingOptions: output.TrackingOptions,
+  ReputationOptions: output.ReputationOptions,
+});
+
+/**
+ * Groups delivery, reputation and event publishing settings for messages that
+ * use a named configuration set.
+ *
+ * Follows the blueprint `aws/ses/configuration-set` at version 1.0.0.
+ */
+export const SESConfigurationSet = sesConfigurationSet
+  .defineSchema(sesConfigurationSetItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConfigurationSetAlreadyExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ses = sesClient();
+      try {
+        await ses.createConfigurationSet(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeConfigurationSet leaves out
+    //   ConfigurationSetAttributeNames, which no field maps. A list of
+    //   configuration set attributes to return.
+    read: async (key) => {
+      let output: DescribeConfigurationSetOutput | undefined;
+      const ses = sesClient();
+      try {
+        output = await ses.describeConfigurationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ses.describeConfigurationSet);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SESConfigurationSet was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    delete: async (key) => {
+      const ses = sesClient();
+      try {
+        await ses.deleteConfigurationSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ses.deleteConfigurationSet);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type SESConfigurationSetInstance = InstanceType<
+  typeof SESConfigurationSet
+>;
