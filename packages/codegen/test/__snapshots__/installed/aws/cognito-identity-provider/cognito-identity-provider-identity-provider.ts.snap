@@ -1,0 +1,278 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateIdentityProviderInput,
+  UpdateIdentityProviderInput,
+  DescribeIdentityProviderOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () =>
+      import("@notation/blueprints-aws-cognito-identity-provider/identity-provider"),
+  )
+).values;
+
+export type CognitoIdentityProviderIdentityProviderKey = {
+  UserPoolId: string;
+  ProviderName: string;
+};
+
+export type CognitoIdentityProviderIdentityProviderCreateParams = {
+  UserPoolId: string;
+  ProviderName: string;
+  ProviderType: (typeof values)["ProviderType"][number];
+  ProviderDetails: Record<string, string>;
+  AttributeMapping?: Record<string, string>;
+  IdpIdentifiers?: Array<string>;
+  AcrMapping?: Record<string, string>;
+};
+
+export type CognitoIdentityProviderIdentityProviderUpdateParams = {
+  ProviderDetails: Record<string, string>;
+  AttributeMapping?: Record<string, string>;
+  IdpIdentifiers?: Array<string>;
+  AcrMapping?: Record<string, string>;
+};
+
+export type CognitoIdentityProviderIdentityProviderReadResult = {
+  LastModifiedDate?: Date;
+  CreationDate?: Date;
+};
+
+export type CognitoIdentityProviderIdentityProviderSchema = {
+  Key: CognitoIdentityProviderIdentityProviderKey;
+  CreateParams: CognitoIdentityProviderIdentityProviderCreateParams;
+  UpdateParams: CognitoIdentityProviderIdentityProviderUpdateParams;
+  ReadResult: CognitoIdentityProviderIdentityProviderReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+const cognitoIdentityProviderIdentityProvider =
+  resource<CognitoIdentityProviderIdentityProviderSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderIdentityProvider",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderIdentityProviderItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The Id of the user pool where you want to create an IdP.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 32 characters, matching
+  //   ^[^_\p{Z}][\p{L}\p{M}\p{S}\p{N}\p{P}][^_\p{Z}]+$.
+  /**
+   * The name that you want to assign to the IdP.
+   *
+   * Constraint: 1 to 32 characters, matching ^[^_\p{Z}][\p{L}\p{M}\p{S}\p{N}\p{P}][^_\p{Z}]+$
+   */
+  ProviderName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The type of IdP that you want to add. */
+  ProviderType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.ProviderType),
+  },
+  // TODO: Supply details for the selected provider type. Supported keys vary by
+  //   protocol and the read response can include provider-derived keys.
+  // TODO: OIDC and social provider configuration may include a client secret.
+  //   DescribeIdentityProvider can return the secret in ProviderDetails.
+  /** The scopes, URLs, and identifiers for your external identity provider. */
+  ProviderDetails: {
+    propertyType: "param",
+    presence: "required",
+    sensitive: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: Mapped user pool attributes must be mutable when federated sign-ins
+  //   can update them.
+  /** A mapping of IdP attributes to standard and custom user pool attributes. */
+  AttributeMapping: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: check: 0 to 50 entries, each entry 1 to 40 characters, each entry
+  //   matching ^[\w\s+=.@-]+$.
+  /**
+   * An array of IdP identifiers, for example "IdPIdentifiers": [ "MyIdP", "MyIdP2" ].
+   *
+   * Constraint: 0 to 50 entries, each entry 1 to 40 characters, each entry matching ^[\w\s+=.@-]+$
+   */
+  IdpIdentifiers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 4 entries.
+  /**
+   * A mapping between the authentication context class reference (ACR) levels of your user pool and the ACR values of the external OpenID Connect (OIDC) identity provider (IdP).
+   *
+   * Constraint: 0 to 4 entries
+   */
+  AcrMapping: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The date and time when the item was modified. */
+  LastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderIdentityProviderCreateParams,
+): CreateIdentityProviderInput => ({
+  UserPoolId: params.UserPoolId,
+  ProviderName: params.ProviderName,
+  ProviderType: params.ProviderType,
+  ProviderDetails: params.ProviderDetails,
+  AttributeMapping: params.AttributeMapping,
+  IdpIdentifiers: params.IdpIdentifiers,
+  AcrMapping: params.AcrMapping,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderIdentityProviderKey,
+  params: CognitoIdentityProviderIdentityProviderUpdateParams,
+): UpdateIdentityProviderInput => ({
+  UserPoolId: key.UserPoolId,
+  ProviderName: key.ProviderName,
+  ProviderDetails: params.ProviderDetails,
+  AttributeMapping: params.AttributeMapping,
+  IdpIdentifiers: params.IdpIdentifiers,
+  AcrMapping: params.AcrMapping,
+});
+
+const keyRequest = (key: CognitoIdentityProviderIdentityProviderKey) => ({
+  UserPoolId: key.UserPoolId,
+  ProviderName: key.ProviderName,
+});
+
+const readParams = (output: DescribeIdentityProviderOutput) => ({
+  ProviderType: output.IdentityProvider?.ProviderType,
+  AttributeMapping: output.IdentityProvider?.AttributeMapping,
+  IdpIdentifiers: output.IdentityProvider?.IdpIdentifiers,
+  AcrMapping: output.IdentityProvider?.AcrMapping,
+  LastModifiedDate: output.IdentityProvider?.LastModifiedDate,
+  CreationDate: output.IdentityProvider?.CreationDate,
+});
+
+/**
+ * Federation settings for an external identity provider in a user pool.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/identity-provider` at version 1.0.0.
+ */
+export const CognitoIdentityProviderIdentityProvider =
+  cognitoIdentityProviderIdentityProvider
+    .defineSchema(cognitoIdentityProviderIdentityProviderItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "refused", with
+      //   DuplicateProviderException already exists.
+      // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+      //   an "already exists" error, and deploy takes the existing resource over.
+      //   Throw another error in the catch to fail instead.
+      create: async (params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.createIdentityProvider(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: DescribeIdentityProviderOutput | undefined;
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          output = await cognitoIdentityProvider.describeIdentityProvider(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.describeIdentityProvider,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "CognitoIdentityProviderIdentityProvider was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.updateIdentityProvider(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.deleteIdentityProvider(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.deleteIdentityProvider,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type CognitoIdentityProviderIdentityProviderInstance = InstanceType<
+  typeof CognitoIdentityProviderIdentityProvider
+>;

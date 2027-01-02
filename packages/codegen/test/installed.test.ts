@@ -23,6 +23,8 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/cognito-identity-provider/user-pool-domain":
+    "DeleteUserPoolDomain sends UserPoolId, which the request can't set",
   "aws/dynamodb/continuous-backups":
     "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
   "aws/dynamodb/tags":
@@ -34,6 +36,11 @@ const refused: Record<string, string> = {
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/route53/hosted-zone": "CreateHostedZone sends two values at VPC",
+  "aws/route53/resource-record-set": "The blueprint has no read operation",
+  "aws/route53/tag":
+    "ChangeTagsForResource sends AddTags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
@@ -92,6 +99,12 @@ const typeErrors: Record<string, string[]> = {
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  // The client has a type for each `Type` of a health check. It also exports
+  // `AmazonRoute53HealthCheckInstance`, which the draft declares.
+  "aws/route53/health-check": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type '{ IPAddress: ",
+  ],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [
     "TS2339 Property 'ApplicationId' does not exist",
