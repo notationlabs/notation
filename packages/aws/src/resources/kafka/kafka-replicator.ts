@@ -253,6 +253,8 @@ const kafkaReplicator = resource<KafkaReplicatorSchema>({
   provider: "@notation/aws/resources/kafka",
   deletes: "position of the replication",
   untested: true,
+  // AWS doesn't document how soon a read finds a new replicator.
+  readLagsCreate: true,
   // The network interfaces of the replicator use these.
   blocksDeleteOf: ["aws/ec2/EC2Subnet", "aws/ec2/EC2SecurityGroup"],
 });
@@ -454,7 +456,7 @@ export const KafkaReplicator = kafkaReplicatorSchema.defineOperations({
 
   rejectChange: (previous, desired, { replace }) => {
     if (replace) {
-      return "Replacing this KafkaReplicator would lose its position. The new one starts with the newest messages, and skips the ones in between.";
+      return "Replacing this KafkaReplicator would lose its position. The new one starts at its StartingPosition. With LATEST, the default, it skips the messages in between.";
     }
     if (!desired) return undefined;
     const removed = removedMember(

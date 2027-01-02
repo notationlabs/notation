@@ -9,6 +9,8 @@ const ReplicatorArn = "arn:aws:kafka:us-west-2:123456789012:replicator/copy/1";
 let replicator: Record<string, any> | undefined;
 /** The states that the next reads return before `RUNNING`. */
 let states: string[];
+/** How many of the next reads don't find the replicator yet. */
+let lag: number;
 /** The state that the next create ends in. */
 let ends: string;
 let failures: Record<string, Error[]>;
@@ -27,6 +29,7 @@ const live = () => {
 beforeEach(() => {
   replicator = undefined;
   states = [];
+  lag = 0;
   ends = "RUNNING";
   failures = {};
   let version = 0;
@@ -67,6 +70,10 @@ beforeEach(() => {
       return { ReplicatorArn };
     },
     DescribeReplicator() {
+      if (lag > 0) {
+        lag--;
+        throw missing();
+      }
       const ReplicatorState = states.shift();
       if (ReplicatorState === "GONE") replicator = undefined;
       return { ...live(), ...(ReplicatorState && { ReplicatorState }) };
@@ -165,6 +172,13 @@ describe("KafkaReplicator", () => {
     await fake.destroy();
     expect(calls()).toEqual(["DeleteReplicator"]);
     expect(replicator).toBeUndefined();
+  });
+
+  it("waits until MSK finds the new replicator", async () => {
+    lag = 2;
+    await deploy();
+    await deploy();
+    expect(calls()).toEqual(["CreateReplicator"]);
   });
 
   it("updates each flow and the logs in a call of its own", async () => {

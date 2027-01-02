@@ -145,9 +145,16 @@ export const LakeFormationDataLakeSettings =
       await write(params.CatalogId, params, {});
     },
 
+    // State records what this returns, and an update removes only entries that
+    // state has. So the read leaves out the entries that config doesn't have,
+    // because someone else added them.
     read: async ({ CatalogId }, _context, params) => ({
       CatalogId,
-      ...observedSettings(SETTINGS, await liveSettings(CatalogId), params),
+      ...observedSettings(
+        SETTINGS,
+        withoutOthers(await liveSettings(CatalogId), params),
+        params,
+      ),
     }),
 
     update: async ({ CatalogId }, _patch, params, state) => {
@@ -177,19 +184,55 @@ const SETTINGS = [
   "IdpSettings",
 ] as const;
 
-/** The lists in which a missing entry takes access from someone. */
-const GUARDED = [
-  "DataLakeAdmins",
-  "ReadOnlyAdmins",
-  "TrustedResourceOwners",
-  "ExternalDataFilteringAllowList",
-  "AuthorizedSessionTagValueList",
-] as const;
+type Entry = string | Principal;
 
-function idOf(entry: string | { DataLakePrincipalIdentifier?: string }) {
+/** The lists in which a missing entry takes access from someone. */
+const guardedLists = (settings: Settings) => ({
+  DataLakeAdmins: settings.DataLakeAdmins,
+  ReadOnlyAdmins: settings.ReadOnlyAdmins,
+  TrustedResourceOwners: settings.TrustedResourceOwners,
+  ExternalDataFilteringAllowList: settings.ExternalDataFilteringAllowList,
+  AuthorizedSessionTagValueList: settings.AuthorizedSessionTagValueList,
+  "IdpSettings.Scope": settings.IdpSettings?.Scope,
+});
+
+function idOf(entry: Entry): string {
   return typeof entry === "string"
     ? entry
     : (entry.DataLakePrincipalIdentifier ?? "");
+}
+
+/** Returns the live settings without the guarded entries that config lacks. */
+function withoutOthers(live: Settings, params: Settings = {}): Settings {
+  const wanted = guardedLists(params);
+  const own = <T extends Entry>(
+    name: keyof typeof wanted,
+    list: T[] | undefined,
+  ) => {
+    const ids = (wanted[name] ?? []).map(idOf);
+    return list?.filter((entry) => ids.includes(idOf(entry)));
+  };
+  return {
+    ...live,
+    DataLakeAdmins: own("DataLakeAdmins", live.DataLakeAdmins),
+    ReadOnlyAdmins: own("ReadOnlyAdmins", live.ReadOnlyAdmins),
+    TrustedResourceOwners: own(
+      "TrustedResourceOwners",
+      live.TrustedResourceOwners,
+    ),
+    ExternalDataFilteringAllowList: own(
+      "ExternalDataFilteringAllowList",
+      live.ExternalDataFilteringAllowList,
+    ),
+    AuthorizedSessionTagValueList: own(
+      "AuthorizedSessionTagValueList",
+      live.AuthorizedSessionTagValueList,
+    ),
+    IdpSettings: live.IdpSettings && {
+      ...live.IdpSettings,
+      Scope: own("IdpSettings.Scope", live.IdpSettings.Scope),
+    },
+  };
 }
 
 async function liveSettings(CatalogId: string): Promise<Settings> {
@@ -209,7 +252,8 @@ async function liveSettings(CatalogId: string): Promise<Settings> {
 /**
  * Writes the config over the live settings. A write replaces all settings, and
  * Lake Formation has no condition for it, so it sends back the ones that config
- * leaves out. `recorded` has what the last deploy set.
+ * leaves out. `recorded` has the entries that were in the config of the last
+ * deploy and that its read found.
  */
 async function write(
   CatalogId: string,
@@ -217,11 +261,13 @@ async function write(
   recorded: Settings,
 ): Promise<void> {
   const live = await liveSettings(CatalogId);
-  const extra = GUARDED.flatMap((name) => {
-    const wanted = params[name];
-    if (!wanted) return [];
-    const expected = [...wanted, ...(recorded[name] ?? [])].map(idOf);
-    const others = (live[name] ?? [])
+  const wanted = guardedLists(params);
+  const before = guardedLists(recorded);
+  const extra = Object.entries(guardedLists(live)).flatMap(([key, entries]) => {
+    const name = key as keyof typeof wanted;
+    if (!wanted[name]) return [];
+    const expected = [...wanted[name], ...(before[name] ?? [])].map(idOf);
+    const others = (entries ?? [])
       .map(idOf)
       .filter((id) => !expected.includes(id));
     return others.length > 0 ? [`${name} has ${others.join(", ")}`] : [];

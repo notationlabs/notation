@@ -66,7 +66,7 @@ export const settings = new LakeFormationDataLakeSettings("lake-settings", {
 
 Deploy keeps each setting that your code leaves out, and each member of `Parameters` and `IdpSettings`. If you remove a setting from your code, it keeps its value.
 
-**Deploy refuses to remove an entry that it didn't add** from `DataLakeAdmins`, `ReadOnlyAdmins`, `TrustedResourceOwners`, `ExternalDataFilteringAllowList` or `AuthorizedSessionTagValueList`. The error names the entry. Add it to your code, or remove it in Lake Formation.
+**Deploy refuses to remove an entry that it didn't add** from `DataLakeAdmins`, `ReadOnlyAdmins`, `TrustedResourceOwners`, `ExternalDataFilteringAllowList`, `AuthorizedSessionTagValueList` or `IdpSettings.Scope`. If someone else adds an entry, it stays, and deploy doesn't report it while your code stays the same. The next time that you change the settings in your code, deploy stops and names the entry. Add it to your code, or remove it in Lake Formation.
 
 Lake Formation can only write all settings together, and has no way to check that nobody else writes. Deploy reads the settings just before it writes them. A change that someone makes in between is lost, so don't change the settings elsewhere during a deploy.
 

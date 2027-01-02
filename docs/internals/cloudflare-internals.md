@@ -546,7 +546,7 @@ The class has no `find`, because rules can share a name.
 - `readHeaders` ignores the order of the headers and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
 - `update` sends the headers only when they changed, because Cloudflare accepts them only for a generic webhook. Without them, the `PUT` keeps the live ones.
 - `read` leaves out `Url`, which can't be updated, so drift in it can't start a replace.
-- `Url` and `Secret` are immutable, so the planner refuses a credential in them (`assertNoReplaceOnlyCredential`). State keeps their plain values.
+- `Url` and `Secret` are immutable, so the planner refuses a credential in them (`assertNoReplaceOnlyCredential`). State has a hash of each.
 
 ## Tunnels
 

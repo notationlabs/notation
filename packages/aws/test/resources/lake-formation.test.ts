@@ -29,6 +29,8 @@ let grants: Entry[];
 let tableExists: boolean;
 /** The errors of the next calls. They come after the call took effect. */
 let lostReplies: Record<string, Error[]>;
+/** What happens in Lake Formation right after the next write of settings. */
+let afterPut: (() => void) | undefined;
 let fake: ReturnType<typeof fakeDeploys>;
 
 const missing = () => awsError("EntityNotFoundException", "Entity not found.");
@@ -65,6 +67,7 @@ beforeEach(() => {
   grants = [];
   tableExists = true;
   lostReplies = {};
+  afterPut = undefined;
   fake = fakeDeploys(
     sdkClient("lakeformation", "LakeFormationClient"),
     [
@@ -75,9 +78,14 @@ beforeEach(() => {
       LakeFormationPermissionGrant,
     ],
     {
-      GetDataLakeSettings: () => ({ DataLakeSettings: settings }),
+      GetDataLakeSettings() {
+        lost("GetDataLakeSettings");
+        return { DataLakeSettings: settings };
+      },
       PutDataLakeSettings({ DataLakeSettings }) {
         settings = DataLakeSettings;
+        afterPut?.();
+        afterPut = undefined;
         lost("PutDataLakeSettings");
       },
 
@@ -279,11 +287,90 @@ describe("LakeFormationDataLakeSettings", () => {
 
     const both = [person("admin"), person("first")];
     await deploy({ CatalogId, DataLakeAdmins: both });
+    calls();
     settings.DataLakeAdmins = [...both, person("later")];
-    await expect(deploy({ CatalogId, DataLakeAdmins: both })).rejects.toThrow(
-      "role/later",
-    );
+    await deploy({ CatalogId, DataLakeAdmins: both });
+    for (const change of [
+      { DataLakeAdmins: [person("admin")] },
+      { DataLakeAdmins: both, AllowExternalDataFiltering: true },
+    ]) {
+      await expect(deploy({ CatalogId, ...change })).rejects.toThrow(
+        /DataLakeAdmins has arn:\S+role\/later\. Add each/,
+      );
+    }
+    expect(calls()).toEqual([]);
     expect(settings.DataLakeAdmins).toHaveLength(3);
+  });
+
+  const guarded: [string, (names: string[]) => Record<string, any>][] = [
+    ...[
+      "DataLakeAdmins",
+      "ReadOnlyAdmins",
+      "ExternalDataFilteringAllowList",
+    ].map((name): [string, (names: string[]) => Record<string, any>] => [
+      name,
+      (names) => ({ [name]: names.map(person) }),
+    ]),
+    ["TrustedResourceOwners", (names) => ({ TrustedResourceOwners: names })],
+    [
+      "AuthorizedSessionTagValueList",
+      (names) => ({ AuthorizedSessionTagValueList: names }),
+    ],
+    [
+      "IdpSettings.Scope",
+      (names) => ({ IdpSettings: { Scope: names.map(person) } }),
+    ],
+  ];
+
+  describe.each(guarded)("%s", (_, listOfNames) => {
+    const deployNames = (...names: string[]) =>
+      deploy({ CatalogId, ...listOfNames(names) });
+    const addLater = (...names: string[]) =>
+      Object.assign(settings, listOfNames([...names, "later"]));
+
+    it.each(["create", "update"])(
+      "keeps an entry added after a failed read of the %s",
+      async (operation) => {
+        if (operation === "update") await deployNames("a");
+        // The first read is the one before the write.
+        afterPut = () => {
+          lostReplies.GetDataLakeSettings = [awsError("AccessDeniedException")];
+        };
+        await expect(deployNames("a", "b")).rejects.toThrow("AccessDenied");
+        addLater("a", "b");
+        calls();
+        await deployNames("a", "b");
+        await expect(deployNames("a")).rejects.toThrow("later. Add each");
+        expect(calls()).toEqual([]);
+        expect(settings).toMatchObject(listOfNames(["a", "b", "later"]));
+      },
+    );
+
+    it.each(["create", "update"])(
+      "keeps an entry added between the %s and its read",
+      async (operation) => {
+        if (operation === "update") await deployNames("a");
+        afterPut = () => addLater("a", "b");
+        await deployNames("a", "b");
+        calls();
+        await deployNames("a", "b");
+        await expect(deployNames("a")).rejects.toThrow("later. Add each");
+        expect(calls()).toEqual([]);
+        expect(settings).toMatchObject(listOfNames(["a", "b", "later"]));
+      },
+    );
+
+    it("removes its own entry after a failed read, and restores one", async () => {
+      afterPut = () => {
+        lostReplies.GetDataLakeSettings = [awsError("AccessDeniedException")];
+      };
+      await expect(deployNames("a", "b")).rejects.toThrow("AccessDenied");
+      await deployNames("a");
+      expect(settings).toMatchObject(listOfNames(["a"]));
+      Object.assign(settings, listOfNames([]));
+      await deployNames("a");
+      expect(settings).toMatchObject(listOfNames(["a"]));
+    });
   });
 
   it("removes an administrator that the code had, but not all", async () => {
