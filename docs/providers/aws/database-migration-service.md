@@ -1,6 +1,6 @@
 # AWS Database Migration Service
 
-AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and notifications about DMS.
+AWS Database Migration Service (DMS) copies data between databases. These resources manage homogeneous migrations, in which the source and the target have the same kind of database, and notifications about DMS. They can also test the connection of a replication instance to a database.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -11,6 +11,7 @@ AWS Database Migration Service (DMS) copies data between databases. These resour
 | [`DatabaseMigrationServiceMigrationProject`](#migration-project) | A source database, a target database and an instance profile | **Untested** |
 | [`DatabaseMigrationServiceDataMigration`](#data-migration) | The tables to copy, and how to copy them | **Untested** |
 | [`DatabaseMigrationServiceEventSubscription`](#event-subscription) | An SNS topic that gets messages about DMS | **Untested** |
+| [`DatabaseMigrationServiceConnection`](#connection) | A tested connection to a database | **Untested** |
 
 DMS is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -188,6 +189,28 @@ export const failures = new DatabaseMigrationServiceEventSubscription(
 
 Deploy fails if DMS can't publish to the topic. Allow `dms.amazonaws.com` in the policy of the topic.
 
+## Connection
+
+DMS needs a successful connection test before a replication instance can use an endpoint. This resource runs the test:
+
+```ts [infra/dms.ts]
+import { DatabaseMigrationServiceConnection } from "@notation/aws/resources/database-migration-service";
+
+export const oldOrders = new DatabaseMigrationServiceConnection(
+  "dms:old-orders",
+  {
+    config: {
+      ReplicationInstanceArn: "arn:aws:dms:eu-west-1:123456789012:rep:ORDERS",
+      EndpointArn: "arn:aws:dms:eu-west-1:123456789012:endpoint:OLDORDERS",
+    },
+  },
+);
+```
+
+Deploy waits for the result, and fails if the test fails. **Later deploys also fail while the last test of this pair has failed.** Fix the problem, then run the test again in the DMS console.
+
+Both ARNs are fixed. Deploy refuses a pair that already has a connection, for example from a test in the console. If someone else tests the pair just before deploy does, deploy takes the connection over. Destroying the resource deletes only the record of the connection, and keeps the endpoint and the replication instance.
+
 ## Permissions
 
 | Resource | Permissions |
@@ -197,5 +220,6 @@ Deploy fails if DMS can't publish to the topic. Allow `dms.amazonaws.com` in the
 | Migration project | `dms:CreateMigrationProject`, `dms:ListMigrationProjects`, `dms:UpdateMigrationProject`, `dms:DeleteMigrationProject` |
 | Data migration | `dms:CreateDataMigration`, `dms:DescribeDataMigrations`, `dms:ModifyDataMigration`, `dms:DeleteDataMigration` |
 | Event subscription | `dms:CreateEventSubscription`, `dms:DescribeEventSubscriptions`, `dms:ModifyEventSubscription`, `dms:DeleteEventSubscription` |
+| Connection | `dms:TestConnection`, `dms:DescribeConnections`, `dms:DeleteConnection` |
 | Every resource with `Tags` | `dms:ListTagsForResource`, `dms:AddTagsToResource`, `dms:RemoveTagsFromResource` |
 | Instance profile, migration project, data migration | `iam:PassRole` for the roles |

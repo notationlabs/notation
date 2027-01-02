@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/fis/experiment-template",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetExperimentTemplate",
+  "fields": {
+    "stopConditions": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true
+    },
+    "targets": {
+      "external": true,
+      "rejectClear": "It isn't known whether AWS removes the targets of a template when an update leaves them out. Set Targets to {} instead."
+    },
+    "actions": {
+      "external": true
+    },
+    "logConfiguration": {
+      "external": true
+    },
+    "experimentReportConfiguration": {
+      "external": true,
+      "rejectClear": "It isn't known whether AWS turns the report off when an update leaves out its settings. Turn it off in AWS FIS instead."
+    },
+    "experimentOptions": {
+      "rejectClear": "AWS FIS keeps the options when an update leaves them out. Set EmptyTargetResolutionMode to \"fail\" instead."
+    }
+  },
+  "updateCalls": ["UpdateExperimentTemplate"],
+  "tags": false,
+  "omitFields": ["experimentOptions.accountTargeting"],
+  "outputs": ["arn"]
+}

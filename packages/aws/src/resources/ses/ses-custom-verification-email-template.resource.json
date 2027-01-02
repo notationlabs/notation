@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/ses/custom-verification-email-template",
+  "level": "untested",
+  "deletes": false
+}

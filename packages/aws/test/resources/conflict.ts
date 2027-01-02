@@ -75,13 +75,11 @@ export async function expectConflict({
         record.params,
       );
     const before = await read();
-    // A read leaves out the params that can't change.
+    // A generated read leaves out the inputs that can't change, except the key.
     const { schema } = owner.subject;
     const readable = Object.entries(record.params).filter(([name]) => {
-      const item = schema[name];
-      return (
-        name in before || !(item?.propertyType === "param" && item.immutable)
-      );
+      const item = schema[name]!;
+      return !("immutable" in item && item.immutable) || name in before;
     });
     expect(before).toMatchObject(Object.fromEntries(readable));
 

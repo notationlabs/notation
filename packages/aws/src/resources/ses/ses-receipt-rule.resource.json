@@ -1,0 +1,32 @@
+{
+  "blueprint": "aws/ses/receipt-rule",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateReceiptRule", "SetReceiptRulePosition"],
+  "fields": {
+    "RuleSetName": {
+      "external": true
+    },
+    "After": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes After. Set the value that you want instead.",
+      "writeOnly": true
+    },
+    "Enabled": {
+      "rejectClear": "AWS doesn't document how an update removes Enabled. Set the value that you want instead."
+    },
+    "TlsPolicy": {
+      "rejectClear": "AWS doesn't document how an update removes TlsPolicy. Set the value that you want instead."
+    },
+    "Recipients": {
+      "rejectClear": "AWS doesn't document how an update removes Recipients. Set the value that you want instead."
+    },
+    "Actions": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes Actions. Set the value that you want instead."
+    },
+    "ScanEnabled": {
+      "rejectClear": "AWS doesn't document how an update removes ScanEnabled. Set the value that you want instead."
+    }
+  }
+}

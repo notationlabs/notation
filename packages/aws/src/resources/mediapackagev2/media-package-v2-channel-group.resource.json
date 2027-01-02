@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/mediapackagev2/channel-group",
+  "level": "untested",
+  "deletes": "egress domain",
+  "fields": {
+    "Description": {
+      "clear": ""
+    }
+  },
+  "omitRequests": ["ClientToken", "ETag"],
+  "name": "MediaPackageV2ChannelGroup"
+}

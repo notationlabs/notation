@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/location/key",
+  "level": "untested",
+  "deletes": "key value",
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "ExpireTime": {
+      "clearByOmission": true
+    },
+    "NoExpiry": {
+      "writeOnly": true,
+      "clearByOmission": true
+    }
+  },
+  "omitRequests": ["ForceDelete", "ForceUpdate"],
+  "outputs": ["KeyArn"]
+}

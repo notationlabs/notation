@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/networkmanager/connect-peer-association",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The request names one global network and one Connect peer, which are the key. A Connect peer belongs to one core network, and so to one global network.",
+    "readEvidence": "ConnectPeerId has only one form, and the read asks for it in the same global network and compares it with the association that AWS returns."
+  },
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "ConnectPeerId": {
+      "external": true
+    },
+    "DeviceId": {
+      "external": true
+    },
+    "LinkId": {
+      "external": true
+    }
+  }
+}

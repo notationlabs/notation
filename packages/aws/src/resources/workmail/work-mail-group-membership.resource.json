@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/workmail/group-membership",
+  "level": "untested",
+  "deletedStates": {},
+  "waitStates": {},
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the organization, the group and the member, which are the whole key, so a repeated create can only make the same membership again.",
+    "readEvidence": "ListGroupMembers takes the same organization and group, and returns the ID of each member. The pattern of MemberId allows only an ID, because the create also accepts a name or an email address."
+  },
+  "deletes": false,
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "GroupId": {
+      "external": true
+    },
+    "MemberId": {
+      "external": true,
+      "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[rS]-[0-9a-f-]+)$"
+    }
+  }
+}

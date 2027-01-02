@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/workmail/mailbox-permission",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "PutMailboxPermissions replaces only the permissions of the same grantee on the same mailbox.",
+    "readEvidence": "ListMailboxPermissions takes the same organization and mailbox, and returns the ID of each grantee. The pattern of GranteeId allows only an ID, because the create also accepts a name or an email address."
+  },
+  "deletes": false,
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "GranteeId": {
+      "external": true,
+      "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[rS]-[0-9a-f-]+)$"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/iottwinmaker/workspace",
+  "level": "untested",
+  "deletes": "workspace with its entities, component types and scenes",
+  "fields": {
+    "role": {
+      "required": true,
+      "external": true
+    },
+    "s3Location": {
+      "required": true,
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  },
+  "outputs": ["arn"]
+}
