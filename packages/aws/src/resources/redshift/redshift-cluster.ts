@@ -721,10 +721,11 @@ const readOutput = async (key: RedshiftClusterKey) => {
  * warehouse cluster, including restores, resizing, maintenance and IAM roles.
  * An update might remove a value that someone sets outside deploy for
  * ClusterType, MasterUserPassword, ClusterSecurityGroups, VpcSecurityGroupIds,
- * ClusterParameterGroupName, Port, HsmClientCertificateIdentifier,
- * HsmConfigurationIdentifier, ElasticIp, AvailabilityZoneRelocation,
- * ManageMasterPassword, MultiAZ, ExtraComputeForAutomaticOptimization, if the
- * config leaves it out.
+ * AvailabilityZone, ClusterParameterGroupName, Port,
+ * HsmClientCertificateIdentifier, HsmConfigurationIdentifier, ElasticIp,
+ * AvailabilityZoneRelocation, ManageMasterPassword,
+ * MasterPasswordSecretKmsKeyId, MultiAZ, ExtraComputeForAutomaticOptimization,
+ * if the config leaves it out.
  *
  * Follows the blueprint `aws/redshift/cluster` at version 1.0.0.
  */
@@ -1000,7 +1001,6 @@ export const RedshiftCluster = redshiftCluster
           if (done < 1) {
             const current = await readOutput(key);
             const unset = unsetSettings(patch, params, readParams(current), [
-              "AvailabilityZone",
               "PreferredMaintenanceWindow",
               "AutomatedSnapshotRetentionPeriod",
               "ManualSnapshotRetentionPeriod",
@@ -1012,7 +1012,6 @@ export const RedshiftCluster = redshiftCluster
               "KmsKeyId",
               "EnhancedVpcRouting",
               "MaintenanceTrackName",
-              "MasterPasswordSecretKmsKeyId",
               "IpAddressType",
               "IdentityConfiguration",
             ]);

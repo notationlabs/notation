@@ -327,7 +327,7 @@ Deploy compares only the settings that the config has, or that have a `default`.
 - the last deploy didn't have either, and no interrupted one might have set, and
 - AWS returns with a value.
 
-Codegen does this by itself for each update, unless the blueprint says `onOmittedFields: "kept"`. It never does it for a setting with a secret inside, or with a part that the blueprint doesn't say the read returns. The description of the resource then names the setting.
+Codegen does this by itself for each update, unless the blueprint says `onOmittedFields: "kept"`. It never does it for a setting with a secret inside, with a part that the blueprint doesn't say the read returns, or with a part in `omitFields` that the update might take. The description of the resource then names the setting.
 
 If AWS refuses the update, the error names the settings that were sent back, and hides their values. Two decisions avoid a refusal that you can foresee:
 
@@ -338,7 +338,7 @@ If AWS refuses the update, the error names the settings that were sent back, and
 }
 ```
 
-`exclusive` has pairs that AWS refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and AWS returns both, it sends only the first. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that AWS has deprecated, that repeats another one, or that AWS accepts only with some values of another one.
+`exclusive` has pairs that AWS refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and AWS returns both, it sends only the first. If the config has just removed one of them, it sends neither, because AWS can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that AWS has deprecated, that repeats another one, or that AWS accepts only with some values of another one.
 
 ## Lists without an order
 

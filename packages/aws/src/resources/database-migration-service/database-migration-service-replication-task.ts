@@ -294,7 +294,8 @@ const readTags = async (target: string) => {
 /**
  * Untested. Replacement is disabled. The endpoints, instance and rules for a
  * provisioned DMS migration. An update might remove a value that someone sets
- * outside deploy for CdcStartTime, if the config leaves it out.
+ * outside deploy for ReplicationTaskSettings, CdcStartTime, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/database-migration-service/replication-task` at version 1.0.0.
  */
@@ -388,12 +389,13 @@ export const DatabaseMigrationServiceReplicationTask =
               );
             } else {
               const current = await readOutput(key);
-              const unset = unsetSettings(patch, params, readParams(current), [
-                "ReplicationTaskSettings",
-                "CdcStartPosition",
-                "CdcStopPosition",
-                "TaskData",
-              ]);
+              const unset = unsetSettings(
+                patch,
+                params,
+                readParams(current),
+                ["CdcStartPosition", "CdcStopPosition", "TaskData"],
+                [["CdcStartTime", "CdcStartPosition"]],
+              );
               try {
                 await databaseMigrationService.modifyReplicationTask(
                   updateRequest(key, { ...params, ...unset }),

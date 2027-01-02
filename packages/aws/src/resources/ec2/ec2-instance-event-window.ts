@@ -290,11 +290,13 @@ export const EC2InstanceEventWindow = ec2InstanceEventWindow
             );
           } else {
             const current = await readOutput(key);
-            const unset = unsetSettings(patch, params, readParams(current), [
-              "Name",
-              "TimeRanges",
-              "CronExpression",
-            ]);
+            const unset = unsetSettings(
+              patch,
+              params,
+              readParams(current),
+              ["Name", "TimeRanges", "CronExpression"],
+              [["TimeRanges", "CronExpression"]],
+            );
             try {
               await ec2.modifyInstanceEventWindow(
                 updateRequest(key, { ...params, ...unset }),

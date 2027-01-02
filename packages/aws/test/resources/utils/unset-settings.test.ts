@@ -48,6 +48,16 @@ it("leaves out what AWS refuses together with the config", () => {
   expect(unset({}, {}, current, [["a", "b"]])).toEqual({ a: "theirs" });
 });
 
+it("leaves out what AWS derived from a setting that the config has removed", () => {
+  const derived = { a: "derived", b: 1 };
+  expect(unset({ b: undefined }, {}, derived, [["a", "b"]])).toEqual({});
+  expect(unset({ a: undefined }, {}, derived, [["a", "b"]])).toEqual({});
+  // Someone has replaced the removed setting with the other one.
+  expect(unset({ b: undefined }, {}, { a: "theirs" }, [["a", "b"]])).toEqual({
+    a: "theirs",
+  });
+});
+
 it("names the settings in an error, and hides their values", () => {
   const error = new Error("Invalid value s3cret-value");
   const { message } = explainUnsetSettings(error, { a: "s3cret-value" });

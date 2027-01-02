@@ -314,7 +314,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. The training configuration, including the
- * recipe, from which solution versions are trained.
+ * recipe, from which solution versions are trained. An update might remove a
+ * value that someone sets outside deploy for SolutionConfig, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/personalize/solution` at version 1.0.0.
  */
@@ -400,7 +402,6 @@ export const PersonalizeSolution = personalizeSolution
             const current = await readOutput(key);
             const unset = unsetSettings(patch, params, readParams(current), [
               "PerformIncrementalUpdate",
-              "SolutionConfig",
             ]);
             try {
               await personalize.updateSolution(

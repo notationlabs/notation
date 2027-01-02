@@ -263,7 +263,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates an OAuth 2.0 customer managed
- * application in IAM Identity Center for the given application provider.
+ * application in IAM Identity Center for the given application provider. An
+ * update might remove a value that someone sets outside deploy for
+ * PortalOptions, if the config leaves it out.
  *
  * Follows the blueprint `aws/sso-admin/application` at version 1.0.0.
  */
@@ -320,7 +322,6 @@ export const IAMIdentityCenterApplication = iamIdentityCenterApplication
         const current = await readOutput(key);
         const unset = unsetSettings(patch, params, readParams(current), [
           "Description",
-          "PortalOptions",
           "Status",
         ]);
         try {

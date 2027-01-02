@@ -8,7 +8,8 @@ import { hideSentBack } from "src/resources/utils/sent-back";
  *
  * Leaves out empty values, which many calls refuse. AWS doesn't accept the two
  * settings of an `exclusive` pair together, so this leaves out the one that the
- * config doesn't have. If the config has neither, it leaves out the second.
+ * config doesn't have. If the config has neither, it leaves out the second, or
+ * both if the config has just removed one of them.
  */
 export function unsetSettings<P extends object>(
   patch: object,
@@ -23,11 +24,13 @@ export function unsetSettings<P extends object>(
     const value = current[name];
     if (!isEmpty(value)) settings[name] = value as P[typeof name];
   }
+  // AWS can derive a setting from its partner. So if the config has just removed
+  // a partner that AWS still has, the setting goes with it.
+  const excludes = (name: keyof P & string) =>
+    params[name] !== undefined || (name in patch && !isEmpty(current[name]));
   for (const [first, second] of exclusive) {
-    if (params[second] !== undefined) delete settings[first];
-    if (params[first] !== undefined || first in settings) {
-      delete settings[second];
-    }
+    if (excludes(second)) delete settings[first];
+    if (excludes(first) || first in settings) delete settings[second];
   }
   return settings;
 }

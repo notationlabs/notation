@@ -481,8 +481,8 @@ const readOutput = async (key: DataZoneDataSourceKey) => {
 /**
  * Untested. Replacement is disabled. A project-owned definition for importing
  * technical metadata on demand or on a schedule. An update might remove a value
- * that someone sets outside deploy for AssetFormsInput, if the config leaves it
- * out.
+ * that someone sets outside deploy for Configuration, AssetFormsInput, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/datazone/data-source` at version 1.0.0.
  */
@@ -561,7 +561,6 @@ export const DataZoneDataSource = dataZoneDataSource
           const current = await readOutput(key);
           const unset = unsetSettings(patch, params, readParams(current), [
             "Description",
-            "Configuration",
             "Recommendation",
             "EnableSetting",
             "Schedule",

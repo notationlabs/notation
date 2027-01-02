@@ -2797,7 +2797,7 @@ function addSentBack(
  * Returns the params that a config can leave out without an effect in the plan,
  * and whose value the update removes, or might remove, when its request leaves
  * them out. The update sends back those in `keeps`. It can't do that for those
- * in `loses`, because a part of the value is a secret or isn't read.
+ * in `loses`, because a part of the value is a secret, or isn't read or kept.
  */
 function unsetParams(
   index: FieldIndex,
@@ -2833,19 +2833,44 @@ function unsetParams(
     if (!reader || spec.fields[path]?.notSentBack) return false;
     const members = [path, ...membersInside(index, path)];
     return (
+      // The read strips these, so the update would send back a value that
+      // lacks them.
+      !members.some(
+        (member) =>
+          spec.omitFields.includes(member) &&
+          index.get(member).role !== "output" &&
+          takesMember(index, call, member),
+      ) &&
       members.every((member) => {
         const { role, sensitive, neverReturned, returnedBy } =
           index.get(member);
         if (sensitive) return false;
         if (role === "output") return true;
         return !neverReturned && namesCall(returnedBy, reader.call.name);
-      }) && !unaskedOption(index, reader.call, path, spec.sendValues)
+      }) &&
+      !unaskedOption(index, reader.call, path, spec.sendValues)
     );
   };
   return {
     keeps: atRisk.filter(isKept),
     loses: atRisk.filter((param) => !isKept(param)),
   };
+}
+
+/**
+ * Returns whether a call takes a member of a field. It does if it sends the
+ * member, a part of it, or an object around it.
+ */
+function takesMember(index: FieldIndex, call: Call, member: string): boolean {
+  const related = [
+    member,
+    ...membersInside(index, member),
+    ...index.ancestors(member),
+  ];
+  return index
+    .call(call.name)
+    .sends.filter(isMapped)
+    .some(({ field }) => related.includes(field));
 }
 
 /**

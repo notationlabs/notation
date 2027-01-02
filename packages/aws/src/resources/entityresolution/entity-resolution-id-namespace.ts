@@ -301,7 +301,9 @@ const readOutput = async (key: EntityResolutionIdNamespaceKey) => {
 
 /**
  * Untested. Replacement is disabled. Describes a source or target dataset, and
- * how it can be used, in an ID mapping workflow.
+ * how it can be used, in an ID mapping workflow. An update might remove a value
+ * that someone sets outside deploy for IdMappingWorkflowProperties, if the
+ * config leaves it out.
  *
  * Follows the blueprint `aws/entityresolution/id-namespace` at version 1.0.0.
  */
@@ -355,7 +357,6 @@ export const EntityResolutionIdNamespace = entityResolutionIdNamespace
       const current = await readOutput(key);
       const unset = unsetSettings(patch, params, readParams(current), [
         "InputSourceConfig",
-        "IdMappingWorkflowProperties",
         "RoleArn",
       ]);
       const entityResolution = entityResolutionClient();

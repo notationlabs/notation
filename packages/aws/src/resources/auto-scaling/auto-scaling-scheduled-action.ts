@@ -252,7 +252,8 @@ const readOutput = async (key: AutoScalingScheduledActionKey) => {
  * Scaling group’s capacity. Deploy reads the resource before it creates it, and
  * refuses one that exists. If someone else creates it between the read and the
  * create, deploy overwrites it or takes it over. An update might remove a value
- * that someone sets outside deploy for Time, if the config leaves it out.
+ * that someone sets outside deploy for Time, StartTime, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/auto-scaling/scheduled-action` at version 1.0.0.
  */
@@ -319,7 +320,6 @@ export const AutoScalingScheduledAction = autoScalingScheduledAction
         );
       const current = await readOutput(key);
       const unset = unsetSettings(patch, params, readParams(current), [
-        "StartTime",
         "EndTime",
         "Recurrence",
         "MinSize",

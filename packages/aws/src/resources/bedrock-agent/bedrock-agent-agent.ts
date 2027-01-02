@@ -474,7 +474,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Amazon Bedrock Agents (now Amazon Bedrock
- * Agents Classic) is no longer open to new customers.
+ * Agents Classic) is no longer open to new customers. An update might remove a
+ * value that someone sets outside deploy for PromptOverrideConfiguration, if
+ * the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/agent` at version 1.0.0.
  */
@@ -556,7 +558,6 @@ export const BedrockAgentAgent = bedrockAgentAgent
               "CustomOrchestration",
               "IdleSessionTTLInSeconds",
               "CustomerEncryptionKeyArn",
-              "PromptOverrideConfiguration",
               "GuardrailConfiguration",
               "MemoryConfiguration",
               "AgentCollaboration",

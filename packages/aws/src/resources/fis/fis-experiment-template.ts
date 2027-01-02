@@ -434,7 +434,9 @@ const readOutput = async (key: FisExperimentTemplateKey) => {
 
 /**
  * Untested. Replacement is disabled. Defines actions, targets, stop conditions,
- * and the IAM role for repeatable FIS experiments.
+ * and the IAM role for repeatable FIS experiments. An update might remove a
+ * value that someone sets outside deploy for ExperimentOptions, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/fis/experiment-template` at version 1.0.0.
  */
@@ -492,7 +494,6 @@ export const FisExperimentTemplate = fisExperimentTemplate
       const unset = unsetSettings(patch, params, readParams(current), [
         "Targets",
         "LogConfiguration",
-        "ExperimentOptions",
         "ExperimentReportConfiguration",
       ]);
       const fis = fisClient();

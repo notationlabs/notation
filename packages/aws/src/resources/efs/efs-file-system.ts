@@ -20,10 +20,6 @@ import { efsClient } from "src/resources/efs/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
-import {
-  explainUnsetSettings,
-  unsetSettings,
-} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -248,7 +244,9 @@ const readOutput = async (key: EFSFileSystemKey) => {
 };
 
 /**
- * An Amazon EFS file system with Regional or One Zone storage.
+ * An Amazon EFS file system with Regional or One Zone storage. An update might
+ * remove a value that someone sets outside deploy for
+ * ProvisionedThroughputInMibps, if the config leaves it out.
  *
  * Follows the blueprint `aws/efs/file-system` at version 1.0.0.
  */
@@ -307,16 +305,10 @@ export const EFSFileSystem = efsFileSystem
               context,
             );
           } else {
-            const current = await readOutput(key);
-            const unset = unsetSettings(patch, params, readParams(current), [
-              "ProvisionedThroughputInMibps",
-            ]);
             try {
-              await efs.updateFileSystem(
-                updateRequest(key, { ...params, ...unset }),
-              );
+              await efs.updateFileSystem(updateRequest(key, params));
             } catch (error) {
-              throw explainUnsetSettings(mapToStandardError(error), unset);
+              throw mapToStandardError(error);
             }
             throw waiting("the service to update EFSFileSystem", context, {
               updated: true,

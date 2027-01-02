@@ -11,7 +11,8 @@
       "external": true
     },
     "StartTime": {
-      "rejectClear": "AWS doesn't say how to remove StartTime. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove StartTime. Set it to another value instead.",
+      "notSentBack": "For a recurring action, a read returns the next run. An update that sends it back with a new Recurrence still runs the action at the old time."
     },
     "EndTime": {
       "rejectClear": "AWS doesn't say how to remove EndTime. Set it to another value instead."

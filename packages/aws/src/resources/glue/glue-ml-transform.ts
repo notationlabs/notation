@@ -341,7 +341,9 @@ const readOutput = async (key: GlueMLTransformKey) => {
 
 /**
  * Untested. Replacement is disabled. A Glue machine learning transform
- * definition and its training configuration.
+ * definition and its training configuration. An update might remove a value
+ * that someone sets outside deploy for MaxCapacity, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/glue/ml-transform` at version 1.0.0.
  */
@@ -378,7 +380,6 @@ export const GlueMLTransform = glueMLTransform
       const current = await readOutput(key);
       const unset = unsetSettings(patch, params, readParams(current), [
         "Description",
-        "MaxCapacity",
       ]);
       const glue = glueClient();
       try {

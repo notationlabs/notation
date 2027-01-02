@@ -1094,7 +1094,8 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Ingests a live media stream and sends it
- * to outputs or entitled AWS accounts.
+ * to outputs or entitled AWS accounts. An update might remove a value that
+ * someone sets outside deploy for Maintenance, if the config leaves it out.
  *
  * Follows the blueprint `aws/mediaconnect/flow` at version 1.0.0.
  */
@@ -1189,7 +1190,6 @@ export const MediaConnectFlow = mediaConnectFlow
             const current = await readOutput(key);
             const unset = unsetSettings(patch, params, readParams(current), [
               "SourceFailoverConfig",
-              "Maintenance",
               "SourceMonitoringConfig",
               "FlowSize",
               "NdiConfig",

@@ -42,7 +42,8 @@
       "rejectClear": "AWS doesn't say how to remove MasterUserPassword. Set it to another value instead."
     },
     "AvailabilityZone": {
-      "rejectClear": "AWS doesn't say how to remove AvailabilityZone. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove AvailabilityZone. Set it to another value instead.",
+      "notSentBack": "It asks Redshift to relocate the cluster."
     },
     "PreferredMaintenanceWindow": {
       "rejectClear": "AWS doesn't say how to remove PreferredMaintenanceWindow. Set it to another value instead."
@@ -130,7 +131,8 @@
     },
     "MasterPasswordSecretKmsKeyId": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove MasterPasswordSecretKmsKeyId. Set it to another value instead."
+      "rejectClear": "AWS doesn't say how to remove MasterPasswordSecretKmsKeyId. Set it to another value instead.",
+      "notSentBack": "AWS accepts it only together with ManageMasterPassword."
     },
     "ClusterSecurityGroups": {
       "external": true,
@@ -176,8 +178,5 @@
       "deleting"
     ]
   },
-  "outputs": [
-    "Endpoint",
-    "ClusterNamespaceArn"
-  ]
+  "outputs": ["Endpoint", "ClusterNamespaceArn"]
 }

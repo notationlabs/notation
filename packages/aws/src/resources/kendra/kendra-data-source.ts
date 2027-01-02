@@ -3137,7 +3137,8 @@ const readOutput = async (key: KendraDataSourceKey) => {
 
 /**
  * Untested. Replacement is disabled. Connects a document repository to an index
- * and configures its sync schedule.
+ * and configures its sync schedule. An update might remove a value that someone
+ * sets outside deploy for Configuration, if the config leaves it out.
  *
  * Follows the blueprint `aws/kendra/data-source` at version 1.0.0.
  */
@@ -3219,7 +3220,6 @@ export const KendraDataSource = kendraDataSource
         } else {
           const current = await readOutput(key);
           const unset = unsetSettings(patch, params, readParams(current), [
-            "Configuration",
             "VpcConfiguration",
             "Description",
             "Schedule",

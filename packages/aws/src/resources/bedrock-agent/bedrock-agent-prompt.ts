@@ -482,7 +482,8 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a prompt in your prompt library
- * that you can add to a flow.
+ * that you can add to a flow. An update might remove a value that someone sets
+ * outside deploy for Variants, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/prompt` at version 1.0.0.
  */
@@ -523,7 +524,6 @@ export const BedrockAgentPrompt = bedrockAgentPrompt
           "Description",
           "CustomerEncryptionKeyArn",
           "DefaultVariant",
-          "Variants",
         ]);
         try {
           await bedrockAgent.updatePrompt(

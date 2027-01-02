@@ -3527,6 +3527,34 @@ describe("what an AWS service does without a word", () => {
         );
       });
 
+      it("never sends back a value without a part that the resource can't manage", () => {
+        const withParts = (sent: string[]) => {
+          const parts = {
+            updatedBy: ["UpdateGroup"],
+            returnedBy: ["GetScheduleGroup"],
+          };
+          const b = sized({
+            type: "object",
+            fields: [
+              { ...member, ...parts, name: "Width" },
+              // The blueprint doesn't give the shape of this one.
+              { ...member, ...parts, name: "Tool", type: "json" },
+            ],
+          });
+          const call = called(b, "UpdateGroup");
+          call.sends = [
+            ...call.sends.filter(({ path }) => path !== "Size"),
+            ...sent.map((field) => ({ path: field, field })),
+          ];
+          return choose(b, { ...choices, omitFields: ["Size.Tool"] });
+        };
+        expect(sentBack(withParts(["Size"]))).toBe('["Color"]');
+        const all = ["Size.Width", "Size.Tool"];
+        expect(sentBack(withParts(all))).toBe('["Color"]');
+        // The update doesn't take the part, so it can't lose it.
+        expect(sentBack(withParts(["Size.Width"]))).toBe('["Size","Color"]');
+      });
+
       it("never sends back a secret", () => {
         const code = choose(sized({ sensitive: true }), choices);
         expect(sentBack(code)).toBe('["Color"]');

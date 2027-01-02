@@ -722,7 +722,8 @@ const readOutput = async (key: BedrockAgentDataSourceKey) => {
 
 /**
  * Untested. Replacement is disabled. Connects a knowledge base to a data
- * source.
+ * source. An update might remove a value that someone sets outside deploy for
+ * VectorIngestionConfiguration, if the config leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/data-source` at version 1.0.0.
  */
@@ -807,7 +808,6 @@ export const BedrockAgentDataSource = bedrockAgentDataSource
             "Description",
             "DataDeletionPolicy",
             "ServerSideEncryptionConfiguration",
-            "VectorIngestionConfiguration",
           ]);
           const bedrockAgent = bedrockAgentClient();
           try {

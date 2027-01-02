@@ -1044,7 +1044,9 @@ const readTags = async (target: string) => {
 
 /**
  * Untested. Replacement is disabled. Creates a prompt flow that you can use to
- * send an input through various steps to yield an output.
+ * send an input through various steps to yield an output. An update might
+ * remove a value that someone sets outside deploy for Definition, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/bedrock-agent/flow` at version 1.0.0.
  */
@@ -1084,7 +1086,6 @@ export const BedrockAgentFlow = bedrockAgentFlow
         const unset = unsetSettings(patch, params, readParams(current), [
           "Description",
           "CustomerEncryptionKeyArn",
-          "Definition",
         ]);
         try {
           await bedrockAgent.updateFlow(
